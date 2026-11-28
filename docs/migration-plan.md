@@ -1,6 +1,8 @@
 # Project architecture and house migration
 
-Target spec: [project-spec.md](project-spec.md). Baselines: Turnkey `22b995340f013795af05f5d218d3f2766ac54263`, Dayst `92972e4e8a65ddc3901320a4d7b0cb4d25832fb9`.
+The initial migration rehearsal used Turnkey `22b995340f013795af05f5d218d3f2766ac54263` and Dayst `92972e4e8a65ddc3901320a4d7b0cb4d25832fb9`. [Target spec](project-spec.md)
+
+The current house reference is Dayst `647daabebd7d825b92bf85d1ac309f9ab384c2b2`. It includes the repaired living-room bay, the entry cabinet fitted to the finished wall, and the corresponding lamp placement. Use this revision for current-house comparisons and keep the earlier revision for historical reads. The house sources and the walkthrough publication rule are carried in the Dayst migration PR. [Living-room changes](https://github.com/ehfeng/dayst/pull/83) · [Dayst migration and verification](https://github.com/ehfeng/dayst/pull/82)
 
 ## Phase gates
 
