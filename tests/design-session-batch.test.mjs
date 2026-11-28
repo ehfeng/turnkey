@@ -96,3 +96,24 @@ test('reentrant validation changing the host is detected before installing the b
   assert.equal(session.getState().head, 'second'); assert.equal(session.getState().dirty, false);
   assert.deepEqual(session.getState().snapshot, base);
 });
+
+test('observer failure reports the accepted batch and still notifies remaining observers', async () => {
+  const f = fixture(), original = baseline(f.session), received = [];
+  f.session.subscribe(state => { if (state.dirty) throw Error('view failed'); });
+  f.session.subscribe(state => received.push(structuredClone(state)));
+  const result = await f.session.applyBatch(changes, { expectedState: original });
+  assert.deepEqual(result.observerErrors, ['view failed']);
+  assert.equal(result.count, 2); assert.equal(result.sequence, 2);
+  assert.deepEqual(result.snapshot, f.session.getState().snapshot);
+  assert.equal(received.length, 2); assert.equal(received[1].sequence, 2);
+  assert.equal(received[1].dirty, true); assert.equal(f.writes, 1); assert.equal(f.requests.length, 0);
+  assert.deepEqual(fixture({ storage: f.storage }).session.getState().snapshot, result.snapshot);
+});
+
+test('local recovery failure remains explicit after accepting the in-memory batch', async () => {
+  const f = fixture({ storage: { getItem() {}, setItem() { throw Error('quota'); } } });
+  const result = await f.session.applyBatch(changes, { expectedState: baseline(f.session) });
+  assert.match(result.recoveryError, /recovery is unavailable/);
+  assert.equal(f.session.getState().error, result.recoveryError);
+  assert.equal(f.session.getState().sequence, 2); assert.deepEqual(result.snapshot, f.session.getState().snapshot);
+});

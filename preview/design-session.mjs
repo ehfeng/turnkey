@@ -398,8 +398,16 @@ export function createDesignSession({ projectId, branch, head, snapshot, getHead
           guard();
         }
         install({ ...record, edits });
-        notify();
-        return Promise.resolve({ sequence: end(record), count: edits.length, snapshot: copy(working) });
+        const result = { sequence: end(record), count: edits.length, snapshot: copy(working) };
+        const accepted = state(), observerErrors = [];
+        // A view failure cannot undo an already accepted journal. Notify the
+        // remaining views and report the accepted state plus observer failures.
+        for (const listener of listeners) {
+          try { listener(accepted); } catch (error) { observerErrors.push(errorMessage(error)); }
+        }
+        if (observerErrors.length) result.observerErrors = observerErrors;
+        if (storageProblem) result.recoveryError = storageProblem;
+        return Promise.resolve(result);
       } catch (error) { return Promise.reject(error); }
     },
     save(options = {}) {
