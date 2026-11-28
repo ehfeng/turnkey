@@ -32,7 +32,10 @@
     "./project-docs": "./server/project-docs.mjs",
     "./project-board": "./shared/project-board.mjs",
     "./project-assets": "./server/project-assets.mjs",
-    "./project-board-tools": "./server/project-board-tools.mjs"
+    "./project-board-tools": "./server/project-board-tools.mjs",
+    "./local-preview-session": "./preview/local-preview-session.mjs",
+    "./webmcp-preview": "./preview/webmcp-preview.mjs",
+    "./design-session": "./preview/design-session.mjs"
   },
   "files": [
     "bin",
