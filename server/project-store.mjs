@@ -129,8 +129,14 @@ export function createProjectStore({sql,transaction,projectId,validateState,make
   }
   function savePlan(op,details,resolutions={},previousPlanId=null) {
     const base=getRevision(details.baseRevisionId),target=getRevision(details.targetHeadRevisionId),source=getRevision(details.sourceHeadRevisionId);
-    for(const rev of [base,target,source]) assertComplete(rev);
-    const merged=mergeProjectStates(base.state,target.state,source.state,resolutions);
+    assertComplete(target);
+    assertComplete(source);
+    // A source-only ancestor can establish recorded values. Unknown components
+    // have no merge baseline, so divergent reconstructions require a resolution.
+    const baseState = base.completeness === 'source-only'
+      ? Object.fromEntries(Object.entries(base.state).filter(([, value]) => value !== null))
+      : base.state;
+    const merged=mergeProjectStates(baseState,target.state,source.state,resolutions);
     let validation={valid:false,errors:[]};
     if(!merged.conflicts.length) {
       try {merged.candidate=normalizeProjectState(merged.candidate);validate(merged.candidate,target.state,{kind:'merge-preview',sourceRevisionId:source.id,baseRevisionId:base.id});validation={valid:true,errors:[]};}
@@ -177,6 +183,14 @@ export function createProjectStore({sql,transaction,projectId,validateState,make
     if(reconstruction.kind==='recorded-layout') {
       if(!parent.state.design || !equal(parent.state.design,state.design)) throw projectError(409,'recorded_layout_changed','Recorded-layout hydration must preserve the original furniture snapshot exactly.');
     } else if(parent.state.design) throw projectError(409,'recorded_layout_available','A recorded furniture snapshot exists; preserve it rather than substituting a reconstruction.');
+    for (const [component, recorded] of Object.entries(parent.state)) {
+      if (recorded !== null && (!Object.hasOwn(state,component) || !equal(state[component],recorded))) {
+        throw projectError(409,'recorded_component_changed','Hydration must preserve the recorded component.',{component});
+      }
+    }
+    if (parent.state.boards != null && reconstruction.boardState !== 'supplied-recorded') {
+      throw projectError(400,'board_origin_mismatch','Retained board data must be identified as supplied-recorded.');
+    }
     if(reconstruction.boardState==='initialized-empty' && Object.values(state.boards).some(value=>Array.isArray(value)&&value.length)) throw projectError(400,'board_origin_mismatch','An initialized-empty board cannot contain historical records.');
     return publish(op,state,[parent.id],'project.hydrated',{reconstruction},true);
   });}

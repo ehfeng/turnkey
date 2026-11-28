@@ -110,11 +110,13 @@ export function createProjectService({ store, authorize, roomContext, capabiliti
     if (action === 'write' && (identity.actor === undefined || identity.actor === null)) fail(403, 'actor_required', 'An authenticated actor is required for changes.');
     return { ...identity, request, projectId: store.projectId };
   }
-  async function execute(name, args, request) {
+  async function execute(name, argumentsOrReader, request) {
     const descriptor = descriptors.find(tool => tool.name === name);
     // Authenticate even unknown tools so project discovery is never public.
     const context = await authenticate(request, descriptor?.mutates ? 'write' : 'read', name);
     if (!descriptor) fail(404, 'unsupported_tool', 'This project does not support that tool.');
+    // HTTP supplies a reader so the tool's scope is checked before consuming its body.
+    const args = typeof argumentsOrReader === 'function' ? await argumentsOrReader() : argumentsOrReader;
     validateToolArguments(args, descriptor.inputSchema);
     if (args.projectId !== store.projectId) fail(404, 'project_not_found', 'Project was not found.');
     const { projectId: _project, ...input } = args;
@@ -209,13 +211,13 @@ export async function handleProjectRequest(request, service) {
       else if (request.method === 'POST' && route.length === 3 && route[2] === 'commit') tool = 'commit_merge';
     }
     if (!tool) { await service.authenticate(request); fail(404, 'route_not_found', 'Project route was not found.'); }
-    // Check access before parsing a potentially large write body.
-    await service.authenticate(request, request.method === 'POST' ? 'write' : 'read', tool);
-    const args = request.method === 'POST' ? await readJsonRequest(request) : query;
-    if (!args || typeof args !== 'object' || Array.isArray(args)) fail(400, 'invalid_arguments', 'Expected an object.');
-    if (args.projectId !== undefined && args.projectId !== service.projectId) fail(400, 'project_mismatch', 'Body project ID disagrees with URL.');
-    for (const [key, value] of Object.entries(pathArgs)) if (args[key] !== undefined && args[key] !== value) fail(400, 'path_mismatch', 'Body disagrees with path field: ' + key);
-    const result = await service.execute(tool, { ...args, ...pathArgs, projectId: service.projectId }, request);
+    const result = await service.execute(tool, async () => {
+      const args = request.method === 'POST' ? await readJsonRequest(request) : query;
+      if (!args || typeof args !== 'object' || Array.isArray(args)) fail(400, 'invalid_arguments', 'Expected an object.');
+      if (args.projectId !== undefined && args.projectId !== service.projectId) fail(400, 'project_mismatch', 'Body project ID disagrees with URL.');
+      for (const [key, value] of Object.entries(pathArgs)) if (args[key] !== undefined && args[key] !== value) fail(400, 'path_mismatch', 'Body disagrees with path field: ' + key);
+      return { ...args, ...pathArgs, projectId: service.projectId };
+    }, request);
     return jsonResponse(result);
   } catch (error) {
     const result = projectError(error);

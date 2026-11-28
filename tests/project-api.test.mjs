@@ -136,6 +136,12 @@ test('bearer authorizer requires verified subject, resource audience, project me
   const { service, calls } = fixture({ authorize });
   const read = () => handleProjectRequest(req('branches', undefined, 'verified'), service);
   assert.equal((await read()).status, 200);
+  const postRead = await handleProjectRequest(req('tools/list_branches', {}, 'verified'), service);
+  assert.equal(postRead.status, 200);
+  assert.deepEqual(await postRead.json(), await (await read()).json());
+  const deniedWrite = req('tools/create_branch', {}, 'verified');
+  assert.equal((await handleProjectRequest(deniedWrite, service)).status, 403);
+  assert.equal(deniedWrite.bodyUsed, false);
   const body = { name: 'option', fromRevisionId: 'r1', operationId: 'op' };
   assert.equal((await handleProjectRequest(req('branches', body, 'verified'), service)).status, 403);
   assert.deepEqual(calls, []);

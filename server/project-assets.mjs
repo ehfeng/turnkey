@@ -1,6 +1,8 @@
+import { JpegDecoder, WebPDecoder } from 'image-in-browser';
 import { DesignError } from '../shared/design.mjs';
 
 const maxBytes = 32 * 1024 * 1024;
+const maxPixels = 100_000_000;
 const png = [137,80,78,71,13,10,26,10];
 const invalid = message => { throw new DesignError(400,'invalid_image',message); };
 const crcTable = Uint32Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
@@ -17,7 +19,7 @@ async function validatePng(bytes) {
       if(header || length!==13) invalid('Invalid PNG header.');
       header={width:view.getUint32(offset+8),height:view.getUint32(offset+12),depth:bytes[offset+16],color:bytes[offset+17],interlace:bytes[offset+20]};
       const validDepth={0:[1,2,4,8,16],2:[8,16],3:[1,2,4,8],4:[8,16],6:[8,16]};
-      if(!header.width||!header.height||header.width*header.height>100_000_000||!validDepth[header.color]?.includes(header.depth)||bytes[offset+18]!==0||bytes[offset+19]!==0||header.interlace>1) invalid('Invalid PNG header values.');
+      if(!header.width||!header.height||header.width*header.height>maxPixels||!validDepth[header.color]?.includes(header.depth)||bytes[offset+18]!==0||bytes[offset+19]!==0||header.interlace>1) invalid('Invalid PNG header values.');
     } else if(type==='PLTE') {
       if(palette||idat||!length||length%3||length>768||[0,4].includes(header.color)||(header.color===3&&length/3>2**header.depth)) invalid('Invalid PNG palette.');
       palette=true;
@@ -39,17 +41,55 @@ async function validatePng(bytes) {
   if(total!==expected)invalid('PNG image data does not match dimensions.');
   return header;
 }
+// Check chunk boundaries before handing the WebP bitstream to the decoder.
+function checkWebpChunks(view, start, end, frame = false) {
+  for (let pos = start; pos < end;) {
+    if (end - pos < 8) invalid('Incomplete WebP chunk header.');
+    const length = view.getUint32(pos + 4, true);
+    const data = pos + 8;
+    const next = data + length + (length % 2);
+    if (next > end) invalid('Truncated WebP chunk.');
+    if (view.getUint32(pos) === 0x414e4d46) { // ANMF
+      if (frame || length < 16) invalid('Invalid WebP animation frame.');
+      checkWebpChunks(view, data + 16, data + length, true);
+    }
+    pos = next;
+  }
+}
+
+function decodeDimensions(bytes, mimeType) {
+  try {
+    const decoder = mimeType === 'image/jpeg' ? new JpegDecoder(maxPixels, 2) : new WebPDecoder();
+    if (mimeType === 'image/webp') {
+      checkWebpChunks(new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength), 12, bytes.length);
+      decoder.maxPixels = maxPixels;
+    }
+    const info = decoder.startDecode(bytes);
+    if (!info || !info.width || !info.height || info.width * info.height > maxPixels) invalid('Invalid image dimensions.');
+    const {width, height} = info;
+    const frames = info.hasAnimation ? info.numFrames : 1;
+    if (!frames || frames * width * height > maxPixels) invalid('Invalid image frame count or size.');
+    for (let index = 0; index < frames; index++) {
+      if (!decoder.decodeFrame(index)) invalid('Incomplete image frame.');
+    }
+    return {width, height};
+  } catch (error) {
+    if (error instanceof DesignError) throw error;
+    invalid('Invalid ' + mimeType + ' image data.');
+  }
+}
+
 export async function describeProjectImage(bytes) {
   if (!(bytes instanceof Uint8Array) || bytes.length < 24 || bytes.length > maxBytes) throw new DesignError(400,'invalid_image','Supply an image up to 32 MiB.');
   let mimeType, width, height;
   if (png.every((v,i)=>bytes[i]===v) && new TextDecoder().decode(bytes.slice(12,16))==='IHDR') {
     mimeType='image/png'; ({width,height}=await validatePng(bytes));
-    if (!width || !height || width*height > 100_000_000) throw new DesignError(400,'invalid_image','PNG dimensions are invalid or too large.');
   } else if (bytes[0]===255 && bytes[1]===216 && bytes[2]===255 && bytes.at(-2)===255 && bytes.at(-1)===217) mimeType='image/jpeg';
   else if (new TextDecoder().decode(bytes.slice(0,4))==='RIFF' && new TextDecoder().decode(bytes.slice(8,12))==='WEBP' && new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(4,true)+8===bytes.length) mimeType='image/webp';
   else throw new DesignError(400,'invalid_image','Use PNG, JPEG or WebP; floor plans require PNG.');
+  if (mimeType !== 'image/png') ({width,height} = decodeDimensions(bytes,mimeType));
   const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
-  return {id:'image:'+sha256,sha256,storageKey:'images/'+sha256,mimeType,...(width?{width,height}:{})};
+  return {id:'image:'+sha256,sha256,storageKey:'images/'+sha256,mimeType,width,height};
 }
 
 // Backends implement immutable put/get and MUST scope keys to this project. Authorization is required before accessing bytes.

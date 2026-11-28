@@ -144,6 +144,7 @@ test('reviewed hydration creates an editable child and preserves historical unce
   const source={id:'historical-source',parentRevisionIds:[],createdAt:'2020-01-01',actor:null,state:{repository:{commit:sha},design:null,boards:null,viewer:{availability:'source'}},completeness:'source-only'};
   store.importHistory({operationId:'old-source',actor,revisions:[source],branches:[{name:'historical-option',headRevisionId:source.id}]});
   const input={branch:'historical-option',expectedHeadRevisionId:source.id,operationId:'hydrate',actor,state:baseState(),reconstruction:{kind:'authored-reconstruction',sourceRevisionId:source.id,note:'Rebuilt from retained authored schedule and validated artifact.',boardState:'initialized-empty'}};
+  input.state.viewer=source.state.viewer;
   const result=store.hydrate(input);assert.deepEqual(store.hydrate(input),result);
   const child=store.getRevision(result.revisionId);assert.equal(child.completeness,'complete');assert.deepEqual(child.parentRevisionIds,[source.id]);assert.deepEqual(child.reconstruction,input.reconstruction);
   const original=store.getRevision(source.id);assert.equal(original.completeness,'source-only');assert.equal(original.state.design,null);assert.equal(original.actor,null);
@@ -163,4 +164,60 @@ test('hydration fails closed without validator and cannot rewrite recorded layou
     if(mode==='fake-empty')input.state.boards.pins.push({id:'invented'});
     assert.throws(()=>store.hydrate(input));assert.equal(store.listBranches().find(b=>b.name==='old-option').headRevisionId,source.id);assert.equal(store.events().events.filter(e=>e.type==='project.hydrated').length,0);
   }
+});
+
+test('hydration preserves all recorded components and their provenance', () => {
+  const {store} = fixture({validateState: () => true});
+  const state = baseState();
+  state.repository.ref = 'archived';
+  state.boards.pins.push({id:'recorded'});
+  state.evidence = {document:'layout-v1'};
+  const source = {id:'archived', state:{...state, design:null}, parentRevisionIds:[], actor:null, createdAt:'2020-01-01'};
+  store.importHistory({operationId:'import', actor, revisions:[source], branches:[{name:'archive', headRevisionId:source.id}]});
+  const input = {branch:'archive', expectedHeadRevisionId:source.id, operationId:'hydrate', actor, state,
+    reconstruction:{sourceRevisionId:source.id, kind:'authored-reconstruction', boardState:'supplied-recorded', note:'Reviewed layout'}};
+
+  for (const component of ['repository','boards','viewer','evidence']) {
+    const changed = structuredClone(state);
+    if (component === 'evidence') delete changed.evidence;
+    else if (component === 'repository') delete changed.repository.ref;
+    else changed[component] = {};
+    assert.throws(() => store.hydrate({...input, state:changed}),
+      error => error.code === 'recorded_component_changed' && error.details.component === component);
+  }
+  assert.throws(() => store.hydrate({...input, reconstruction:{...input.reconstruction, boardState:'initialized-empty'}}),
+    error => error.code === 'board_origin_mismatch');
+  const child = store.getRevision(store.hydrate(input).revisionId);
+  assert.deepEqual(child.state, state);
+  assert.equal(child.components.boards, store.getRevision(source.id).components.boards);
+});
+
+test('independent hydrations merge recorded edits and resolve differing reconstructions', () => {
+  const {store} = fixture({validateState: () => true});
+  const state = baseState();
+  const source = {id:'old', state:{repository:state.repository, design:null, viewer:state.viewer},
+    parentRevisionIds:[], actor:null, createdAt:'2020-01-01'};
+  const branches = ['left','right'].map(name => ({name, headRevisionId:source.id}));
+  store.importHistory({operationId:'import', actor, revisions:[source], branches});
+  const prepare = (left, right, operationId) => store.prepareMerge({actor, operationId,
+    targetBranch:'left', expectedTargetHeadRevisionId:left, sourceBranch:'right', expectedSourceHeadRevisionId:right});
+  const hydrate = branch => store.hydrate({branch, expectedHeadRevisionId:source.id, operationId:'hydrate-'+branch, actor, state,
+    reconstruction:{kind:'authored-reconstruction', boardState:'initialized-empty', sourceRevisionId:source.id, note:'Review'}}).revisionId;
+  const left = hydrate('left');
+  assert.throws(() => prepare(left, source.id, 'premature'), error => error.code === 'incomplete_revision');
+  const right = hydrate('right');
+  const equalPlan = prepare(left, right, 'equal-reconstructions');
+  assert.deepEqual(equalPlan.conflicts, []);
+  assert.equal(equalPlan.validation.valid, true);
+
+  const leftEdit = edit(store, 'left', left, 'edit-left', s => {s.viewer.a = 1; s.design.instances[0].xMm = 30;});
+  const rightEdit = edit(store, 'right', right, 'edit-right', s => {s.viewer.b = 2; s.design.instances[0].xMm = 40;});
+  const plan = prepare(leftEdit, rightEdit, 'divergent');
+  assert.deepEqual(plan.conflicts.map(c => [c.id, c.kind, c.present.base]), [['/design','add/add',false]]);
+  const resolved = store.resolveMerge({actor, operationId:'resolve', planId:plan.id, resolutions:{'/design':{choice:'source'}}});
+  const merged = store.getRevision(store.commitMerge({actor, operationId:'publish', planId:resolved.id}).revisionId);
+  assert.deepEqual(merged.parentRevisionIds, [leftEdit,rightEdit]);
+  assert.deepEqual(merged.state.viewer, {...state.viewer, a:1, b:2});
+  assert.equal(merged.state.design.instances[0].xMm, 40);
+  assert.deepEqual(store.getRevision(source.id).state, source.state);
 });

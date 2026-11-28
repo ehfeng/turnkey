@@ -49,6 +49,8 @@ Request JSON is limited to 2 MiB. A stale head returns 409 and the current head 
 
 The resolved revision has `id`, `projectId`, `parentRevisionIds`, `components`, `completeness` and `state`. Component IDs are immutable references. Imported `source-only` states remain explicitly incomplete and cannot be silently edited as complete designs. Complete state includes repository, design, boards and viewer components. Read current state before editing and preserve untouched components. Physical geometry is in plan millimeters; the renderer converts to meters/Y-up.
 
+The trusted migration path can hydrate a source-only revision by filling its missing or null components. Hydration preserves every recorded component and identifies retained boards as `supplied-recorded`. Two complete branch heads can merge across a source-only ancestor. If their versions of an unrecorded component differ, the plan reports an add/add conflict for that component.
+
 ## MCP transport
 
 The endpoint implements stateless Streamable HTTP. Send POST with `Content-Type: application/json`, `Accept: application/json, text/event-stream`, and normal host authentication. It supports protocol versions `2025-06-18` and `2025-03-26`; initialize negotiates a supported version. Include the negotiated `MCP-Protocol-Version` on subsequent requests. The compatibility default for missing headers is `2025-03-26`.

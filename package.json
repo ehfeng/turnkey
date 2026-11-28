@@ -57,6 +57,7 @@
     "node": ">=22.12"
   },
   "dependencies": {
+    "image-in-browser": "3.8.0",
     "three": "0.187.0",
     "vite": "8.3.8",
     "ws": "^8.23.0"
