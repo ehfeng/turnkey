@@ -115,6 +115,12 @@ export function modelRelationships(model, records = {}, design = {instances:[]})
     }
   }
   for (const mesh of tables.meshes.values()) {
+    if (mesh.replaces != null) {
+      const baseline = mesh.replaces;
+      if (!['rooms','walls'].includes(baseline.group) || !text(baseline.id) || baseline.record?.id !== baseline.id || baseline.openings!=null&&!Array.isArray(baseline.openings)) {
+        invalid('/model/meshes/'+mesh.id+'/replaces','Identify the original typed floor or wall record and retain its imported values.');
+      }
+    }
     if (mesh.roomId != null) references('meshes',mesh.id,'roomId','rooms',mesh.roomId);
     if (mesh.levelId != null) references('meshes',mesh.id,'levelId','levels',mesh.levelId);
     if ((!text(mesh.roomId) && !text(mesh.levelId)) || !text(mesh.assetRevision) || !Array.isArray(mesh.editableParameters) || !mesh.editableParameters.every(text) || mesh.positionMm!=null&&!point(mesh.positionMm,3) || mesh.yawDeg!=null&&!Number.isFinite(mesh.yawDeg)) invalid('/model/meshes/'+mesh.id,'Identify the retained mesh and its editable parameters and placement.');
