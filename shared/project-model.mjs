@@ -161,8 +161,18 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
   for (const mesh of tables.meshes.values()) {
     if (mesh.replaces != null) {
       const baseline = mesh.replaces;
-      if (!['rooms','walls'].includes(baseline.group) || !text(baseline.id) || baseline.record?.id !== baseline.id || baseline.openings!=null&&!Array.isArray(baseline.openings)) {
-        invalid('/model/meshes/'+mesh.id+'/replaces','Identify the original typed floor or wall record and retain its imported values.');
+      if (!['rooms','walls','openings'].includes(baseline.group) || !text(baseline.id) || baseline.record?.id !== baseline.id || baseline.openings!=null&&!Array.isArray(baseline.openings)) {
+        invalid('/model/meshes/'+mesh.id+'/replaces','Identify the original typed floor, wall or opening and retain its imported values.');
+      }
+      if (baseline.group==='openings') {
+        const frame=baseline.wallFrame;
+        if (!text(baseline.record.wallId) || !point(frame?.startMm) || !point(frame?.endMm) || !positive(frame?.thicknessMm)) {
+          invalid('/model/meshes/'+mesh.id+'/replaces/wallFrame','An opening detail requires its original wall endpoints and thickness in millimeters.');
+        }
+      }
+      if (baseline.finishColor!=null && !/^#[0-9a-f]{6}$/i.test(baseline.finishColor) ||
+          baseline.finishMaterialIds!=null && (!baseline.finishColor || !Array.isArray(baseline.finishMaterialIds) || !baseline.finishMaterialIds.every(text))) {
+        invalid('/model/meshes/'+mesh.id+'/replaces','A retained surface finish binds its imported color and optional source material IDs.');
       }
     }
     if (mesh.roomId != null) references('meshes',mesh.id,'roomId','rooms',mesh.roomId);
