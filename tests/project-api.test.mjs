@@ -202,6 +202,19 @@ test('session returns effective access and a stable issuer-bound editor identity
   }
 });
 
+test('pending writes reject an editor change before reading the request body',async () => {
+  const {service,calls} = fixture();
+  const input = {name:'design',fromRevisionId:'r1',operationId:'id'};
+  const stale = req('branches',input,'editor',{'X-Turnkey-Editor':encodeURIComponent(JSON.stringify([null,'old-editor']))});
+  const denied = await handleProjectRequest(stale,service);
+  assert.equal(denied.status,409);
+  assert.equal((await denied.json()).error.code,'editor_changed');
+  assert.equal(stale.bodyUsed,false);
+  assert.deepEqual(calls,[]);
+  const identity = await (await handleProjectRequest(req('session'),service)).json();
+  assert.equal((await handleProjectRequest(req('branches',input,'editor',{'X-Turnkey-Editor':encodeURIComponent(identity.editorId)}),service)).status,200);
+});
+
 test('HTTP and MCP share the checkpoint, typed edit and branch-sync store contracts', async () => {
   const {handleProjectMcpRequest} = await import('../server/project-mcp.mjs');
   const calls = [];

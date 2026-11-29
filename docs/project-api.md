@@ -78,7 +78,7 @@ All of these project-relative HTTP operations also appear in MCP discovery when 
 
 | HTTP operation | MCP tool | Contract |
 | --- | --- | --- |
-| GET `/session` | `get_project_session` | Returns projectId, a stable opaque editorId when supplied by the identity provider, and canEdit. Clients bind pending writes to this identity. |
+| GET `/session` | `get_project_session` | Returns projectId, a stable opaque editorId when supplied by the identity provider, and canEdit. Clients bind pending writes to this identity with an X-Turnkey-Editor request header containing encodeURIComponent(editorId). A changed login returns 409 editor_changed before the request body is read. |
 | POST `/setup` | `initialize_project` | Initialize a blank project with an uploaded PNG, mapped rooms and its complete initial state. |
 | POST `/checkpoints` | `create_design_checkpoint` | Supply name, revisionId and operationId. The result names the exact version you saw. |
 | GET `/checkpoints` or `/checkpoints/{id}` | `list_design_checkpoints` or `get_design_checkpoint` | Use the checkpoint's immutable revisionId for reads, branching, comparison or restoration. |
@@ -92,3 +92,21 @@ Read `get_model_documentation` with topic `edits` for the installed typed operat
 Persist the branch cursor with the snapshot it represents. On `cursor_expired` (HTTP 410), fetch a fresh snapshot and reconcile pending edits. History and event pagination cursors have different scopes. A checkpoint link always resolves the same revision. On a lost acknowledgement, replay the same operation ID and arguments. On `edit_conflict`, retain the local change and submit the chosen resolution with a new base revision and operation ID.
 
 Scope a board snapshot by appending `roomId` to its explicit branch or revision selector. This filters the response to the matching room's pins, memberships, assets and floor-plan regions. The room selection is part of its ETag. Omitting roomId returns the complete board state for existing clients.
+
+## Optional model jobs and signed webhooks
+
+A deployment can create a project-bound workflow service with `createProjectWorkflows` from `turnkey/project-api`. Supply the same `store`, `sql` and synchronous `transaction` used by the project store. Pass the resulting `workflows` to `createProjectService`. The project database retains the job, original event, provider request, completion identity, proposal revision, image preview and delivery attempts.
+
+Configure subscriptions on the server with a unique `id`, authorized HTTPS `url`, a signing `secret` of at least 32 bytes, an explicit array of event `types` and optional `branch` and `roomId` filters. Supply `send(request)` using the deployment's outbound transport. A scheduled host task calls `workflows.dispatch()` to deliver one page from each subscription, then `workflows.runPending()` to advance pending jobs. Both can be called again after a restart. Failed deliveries retry after five seconds on a subsequent dispatch. The receiver can observe a duplicate after an acknowledgement is lost.
+
+Each POST carries a JSON event plus `Turnkey-Subscription`, `Turnkey-Timestamp` (Unix milliseconds) and `Turnkey-Signature` (lowercase hex). Verify HMAC-SHA256 over UTF-8 `JSON.stringify([subscriptionId,timestampHeader,rawBody])`, reject timestamps outside five minutes and deduplicate the event ID. Configure a subscription for `room.model_update_requested` pointing to the project's `/callbacks/runner` to activate the built-in runner. Other event types can be delivered to separate receivers.
+
+The provider adapter implements `submit({job,revision,idempotencyKey})` and returns `{providerRequestId}`. Repeated submissions with this key must return the original provider request. The host verifies the provider's own callbacks via `verifyCompletion({headers,body})`. The callback body contains `{jobId,providerRequestId,completionId,edits}`. A successful callback stages an immutable image preview, creates an alternative branch with the original revision as its parent, and emits a proposal event. Only explicit user requests start jobs. Completion and delivery IDs are deduplicated independently. A stale source branch produces a terminal stale status. Invalid edits produce a rejected status with field details.
+
+| HTTP operation | MCP tool or authentication | Result |
+| --- | --- | --- |
+| POST `/jobs/model-updates` | `request_room_model_update` (write) | Job, source revision and originating event IDs |
+| GET `/jobs/{jobId}` | `get_project_job` (read) | Status, input revision, proposal and its stored preview when ready |
+| GET `/events/{eventId}/deliveries` | `get_event_deliveries` (read) | Per-subscription status, attempt count, last HTTP status and next retry |
+| POST `/callbacks/runner` | Timestamped subscription signature | Durable runner acceptance |
+| POST `/callbacks/provider` | Provider signature verification | Completion acknowledgement |
