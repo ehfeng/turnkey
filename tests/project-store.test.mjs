@@ -17,6 +17,30 @@ function edit(store,branch,expected,id,change) {const state=store.getRevision(ex
 function branch(store,name){store.createBranch({name,fromRevisionId:'root',operationId:'branch-'+name,actor});}
 function plan(store,s,t){return store.prepareMerge({sourceBranch:'option',targetBranch:'main',expectedSourceHeadRevisionId:s,expectedTargetHeadRevisionId:t,operationId:`plan-${s}-${t}`,actor});}
 
+test('resolving an edit/delete conflict preserves a frozen permit from either merge parent', t=>{
+  const {store,db}=fixture(); t.after(()=>db.close());
+  const permit={id:'survey',status:'draft',scope:'Studio'};
+  const draft=edit(store,'main','root','draft',state=>{state.records={permits:[permit]};});
+  store.createBranch({name:'option',fromRevisionId:draft,operationId:'branch',actor});
+  const frozenRelease={revisionId:draft,artifacts:[{sha256:'1'.repeat(64)}]};
+  const frozen=edit(store,'main',draft,'freeze',state=>{state.records.permits[0].frozenRelease=frozenRelease;});
+  const removed=edit(store,'option',draft,'remove-draft',state=>{state.records.permits=[];});
+  for (const [targetBranch,sourceBranch,target,source] of [['main','option',frozen,removed],['option','main',removed,frozen]]) {
+    const prepared=store.prepareMerge({actor,operationId:'prepare-'+targetBranch,sourceBranch,targetBranch,expectedSourceHeadRevisionId:source,expectedTargetHeadRevisionId:target});
+    assert.equal(prepared.conflicts.length,1);
+    const conflict=prepared.conflicts[0];
+    const resolved=store.resolveMerge({actor,operationId:'delete-'+targetBranch,planId:prepared.id,resolutions:{[conflict.id]:{choice:'delete'}}});
+    assert.equal(resolved.conflicts.length,0);
+    assert.equal(resolved.validation.errors[0].code,'frozen_release_changed');
+    assert.throws(()=>store.commitMerge({actor,operationId:'publish-'+targetBranch,planId:resolved.id}),e=>e.code==='merge_blocked');
+    assert.equal(store.listBranches().find(b=>b.name===targetBranch).headRevisionId,target);
+  }
+  const prepared=plan(store,removed,frozen);
+  const kept=store.resolveMerge({actor,operationId:'keep',planId:prepared.id,resolutions:{[prepared.conflicts[0].id]:{choice:'target'}}});
+  const published=store.commitMerge({actor,operationId:'publish-preserved',planId:kept.id});
+  assert.deepEqual(store.getRevision(published.revisionId).state.records.permits[0].frozenRelease,frozenRelease);
+});
+
 test('immutable components, exact retries and actor/payload reuse checks',()=>{
   const {store}=fixture();const original=store.getRevision('root');
   const input={branch:'main',expectedHeadRevisionId:'root',operationId:'move',actor,message:'Move chair',state:baseState()};input.state.design.instances[0].xMm=100;

@@ -177,6 +177,12 @@ test('permit deliverables and validation receipts pin exact retained inputs and 
   assert.deepEqual(state.records.permits[0],permit);assert.deepEqual(state.records.validations[0],validation);
   state.records.permits[0].frozenRelease.artifacts[0].sha256='a'.repeat(64);
   assert.throws(()=>store.commit({actor,branch:'main',operationId:'replace-frozen',expectedHeadRevisionId:saved.revisionId,state}),e=>e.code==='frozen_release_changed');
+  delete state.records.permits;
+  const releaseWasRemoved=e=>e.code==='frozen_release_changed' && e.details.entityId===permit.id;
+  assert.throws(()=>store.commit({actor,branch:'main',operationId:'remove-frozen',expectedHeadRevisionId:saved.revisionId,state}),releaseWasRemoved);
+  assert.throws(()=>store.revert({actor,branch:'main',operationId:'restore-before-release',expectedHeadRevisionId:saved.revisionId,revisionId:initial.revisionId}),releaseWasRemoved);
+  assert.equal(store.listBranches()[0].headRevisionId,saved.revisionId);
+  assert.equal(store.getRevision(initial.revisionId).state.records.permits,undefined);
   assert.throws(()=>store.applyEdits({...op,baseRevisionId:saved.revisionId,operationId:'no-input',edits:[{type:'record_validation',record:{...validation,id:'other',inputRevisionId:'absent'}}]}),e=>e.code==='not_found');
   const corrected=store.applyEdits({...op,baseRevisionId:saved.revisionId,operationId:'correct',edits:[{type:'record_permit',supersedesId:permit.id,record:{...permit,id:'revised',status:'reviewed'}}]});
   assert.deepEqual(store.getRevision(saved.revisionId).state.records.permits[0],permit);

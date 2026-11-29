@@ -65,15 +65,20 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const current=head(branch);
     if(current!==expected) throw projectError(409,'branch_conflict','The branch moved or is unavailable.',{branch,currentHeadRevisionId:current??null,expectedHeadRevisionId:expected});
   }
-  function validate(state,parent,context={}) {
-    if (state.model) {
-      for (const result of state.records?.validations ?? []) if (result.inputRevisionId) getRevision(result.inputRevisionId,{includeState:false});
-      const previousPermits = new Map((parent?.records?.permits??[]).map(p=>[p.id,p]));
-      for (const permit of state.records?.permits ?? []) {
-        const previous = previousPermits.get(permit.id);
-        if (previous?.frozenRelease && !equal(previous.frozenRelease,permit.frozenRelease??null)) {
+  function validate(state,parent,context={},mergeSource) {
+    const permits = Array.isArray(state.records?.permits) ? state.records.permits : [];
+    const releases = new Map(permits.filter(permit=>permit?.frozenRelease).map(permit=>[permit.id,permit.frozenRelease]));
+    for (const previous of [parent,mergeSource]) {
+      if (!Array.isArray(previous?.records?.permits)) continue;
+      for (const permit of previous.records.permits) {
+        if (permit?.frozenRelease && !equal(permit.frozenRelease,releases.get(permit.id)??null)) {
           throw projectError(409,'frozen_release_changed','A frozen release is immutable. Record a new permit revision that supersedes it.',{entityId:permit.id});
         }
+      }
+    }
+    if (state.model) {
+      for (const result of state.records?.validations ?? []) if (result.inputRevisionId) getRevision(result.inputRevisionId,{includeState:false});
+      for (const permit of permits) {
         if (permit.frozenRelease) getRevision(permit.frozenRelease.revisionId,{includeState:false});
       }
     }
@@ -135,7 +140,8 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
   function publish(input,state,parents,type='project.revision_committed',extra={},allowIncompleteParent=false,eventDetails={}) {
     state=normalizeProjectState(state);
     const parent=getRevision(parents[0]); if(!allowIncompleteParent) assertComplete(parent);
-    validate(state,parent.state,{kind:type,parentRevisionIds:parents,...extra});
+    const mergeSource=parents[1] ? getRevision(parents[1]).state : undefined;
+    validate(state,parent.state,{kind:type,parentRevisionIds:parents,...extra},mergeSource);
     const id=makeId();
     const fields = revisionFields(input);
     const diff = diffProjectStates(parent.state,state);
@@ -350,7 +356,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const merged=mergeProjectStates(baseState,target.state,source.state,resolutions);
     let validation={valid:false,errors:[]};
     if(!merged.conflicts.length) {
-      try {merged.candidate=normalizeProjectState(merged.candidate);validate(merged.candidate,target.state,{kind:'merge-preview',sourceRevisionId:source.id,baseRevisionId:base.id});validation={valid:true,errors:[]};}
+      try {merged.candidate=normalizeProjectState(merged.candidate);validate(merged.candidate,target.state,{kind:'merge-preview',sourceRevisionId:source.id,baseRevisionId:base.id},source.state);validation={valid:true,errors:[]};}
       catch(error) {validation={valid:false,errors:[{code:error.code??'validation_failed',message:error.message,details:error.details??{}}]};}
     }
     const plan={schemaVersion:1,id:makeId(),projectId,createdAt:now(),actor:op.actor,operationId:op.operationId,previousPlanId,...details,
