@@ -130,7 +130,7 @@ test('an exact revision draws its retained mesh even after its catalog alias cha
   const red=await retainMesh(0xff0000),blue=await retainMesh(0x0000ff);
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64');
   const image=await post('/assets',png,'image/png');
-  const room={id:'studio',name:'Studio',levelId:'ground',polygonMm:null};
+  const room={id:'studio',name:'Studio',levelId:'ground',polygonMm:[[-600,-600],[600,-600],[600,600],[-600,600]]};
   const setup=await post('/setup',{branch:'main',operationId:'setup',floorPlan:{id:'plan',assetId:image.id,rooms:[
     {id:room.id,name:room.name,polygon:[[0,0],[1,0],[1,1]]}]},
     state:{viewer:{},design:{schemaVersion:1,geometryRevision:'reference',instances:[]},
@@ -144,8 +144,7 @@ test('an exact revision draws its retained mesh even after its catalog alias cha
     args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1100,height:700}});
-  async function assertColor(selector,channel) {
-    await page.goto(app.url+'/design.html?projectId=studio&'+selector);
+  async function assertColor(channel) {
     await page.waitForFunction(channel=>{
       const surface=document.querySelector('#stage canvas');
       if (!surface || !surface.width || !surface.height) return false;
@@ -157,7 +156,33 @@ test('an exact revision draws its retained mesh even after its catalog alias cha
       return colored>100;
     },channel,{timeout:10000});
   }
-  await assertColor('branch=main',2);
-  await assertColor('revision='+revision.id,0);
+  const entry=app.url+'/design.html?projectId=studio&', requests=[];
+  page.on('request',request=>requests.push(new URL(request.url()).pathname));
+  const resumeMesh=Promise.withResolvers();
+  await page.route(api+'/blobs/'+blue,async route=>{await resumeMesh.promise;await route.continue();});
+  try {
+    await page.goto(entry+'branch=main');
+    await page.getByText(/Loading model details/).waitFor();
+    // The measured floor must actually appear before the exact asset arrives.
+    await page.waitForFunction(()=>{
+      const source=document.querySelector('#stage canvas'), sample=document.createElement('canvas');
+      sample.width=sample.height=32;
+      const ctx=sample.getContext('2d');ctx.drawImage(source,0,0,32,32);
+      const pixels=ctx.getImageData(0,0,32,32).data;
+      const background=pixels.slice(0,3);
+      let visible=0;
+      for(let i=0;i<pixels.length;i+=4)
+        if(background.some((channel,j)=>Math.abs(channel-pixels[i+j])>3)) visible++;
+      return visible>20;
+    });
+    assert.equal(requests.filter(path=>path.endsWith('/branches')).length,1);
+    assert.equal(requests.filter(path=>path.endsWith('/checkpoints')||path.endsWith('/history')).length,0);
+  } finally { resumeMesh.resolve(); }
+  await assertColor(2);
+  await page.getByRole('button',{name:'Versions',exact:true}).click();
+  await page.locator('#history li').first().waitFor({state:'attached'});
+  assert.ok(requests.some(path=>path.endsWith('/checkpoints')));
+  await page.goto(entry+'revision='+revision.id);
+  await assertColor(0);
   assert.match(new URL(page.url()).pathname,/\/viewers\/[a-f0-9]{64}\/design\.html$/);
 });

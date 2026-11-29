@@ -1,4 +1,5 @@
 import {projectError} from '../shared/project.mjs';
+import {matchesEntity, privateCacheHeaders} from './project-api.mjs';
 
 const digest=/^[a-f0-9]{64}$/;
 const pathPattern=/^(?:design\.html|bundle\/[a-zA-Z0-9_.-]+)$/;
@@ -58,10 +59,13 @@ export function createHostedViewer({projectId,sql,transaction,retained,staticAss
       const slash=path.indexOf('/'), build=path.slice(0,slash), name=path.slice(slash+1);
       const hash=slash>0 && digest.test(build) && pathPattern.test(name) && lookup(build,name);
       if (!hash) return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}});
-      const headOnly=request.method==='HEAD', blob=await retained.get(hash,{headOnly});
+      const etag='"'+hash+'"', headers=privateCacheHeaders(etag);
+      const unchanged=matchesEntity(request,etag), headOnly=request.method==='HEAD' || unchanged;
+      const blob=await retained.get(hash,{headOnly});
       if (!blob) throw unavailable();
-      return new Response(headOnly?null:blob.body,{headers:{'Content-Type':blob.mimeType,'Content-Length':String(blob.byteLength),
-        'Cache-Control':'private, no-cache',Vary:'Authorization, Cookie','X-Content-Type-Options':'nosniff'}});
+      if (unchanged) return new Response(null,{status:304,headers});
+      return new Response(headOnly?null:blob.body,{headers:{...headers,'Content-Type':blob.mimeType,
+        'Content-Length':String(blob.byteLength),'X-Content-Type-Options':'nosniff'}});
     },
   };
 }
