@@ -5,8 +5,9 @@ import { projectWebhooks } from './project-webhooks.mjs';
 // a provider with idempotent submit() and independently authenticated completions.
 export function createProjectWorkflows({store,sql,transaction,subscriptions=[],send,provider,preparePreview,now=Date.now,makeId=()=>crypto.randomUUID()}) {
   const {projectId} = store;
-  if (provider && (typeof provider.submit !== 'function' || !subscriptions.some(s=>s.types.includes('room.model_update_requested')))) {
-    throw new TypeError('A room-model runner requires an idempotent provider and an explicit request-event subscription.');
+  const runnerSubscriptions=subscriptions.filter(subscription=>subscription.types?.includes('room.model_update_requested'));
+  if (provider && (typeof provider.submit !== 'function' || typeof provider.verifyCompletion !== 'function' || !runnerSubscriptions.length)) {
+    throw new TypeError('A room-model runner requires idempotent submission, verified callbacks and an explicit request-event subscription.');
   }
   const webhooks = projectWebhooks({store,sql,subscriptions,send,now});
   const first = (q,...args) => Array.from(sql.exec(q,...args))[0];
@@ -35,6 +36,9 @@ export function createProjectWorkflows({store,sql,transaction,subscriptions=[],s
       if (store.listBranches().find(b=>b.name===branch)?.headRevisionId !== expectedHeadRevisionId) throw projectError(409,'branch_conflict','Read the latest branch revision before requesting a model update.');
       const revision = store.getRevision(expectedHeadRevisionId);
       if (!revision.state.model?.rooms?.some(room=>room.id===roomId)) throw projectError(404,'room_not_found','No editable room model exists at that revision.');
+      if (!runnerSubscriptions.some(sub=>(!sub.branch || sub.branch===branch) && (!sub.roomId || sub.roomId===roomId))) {
+        throw projectError(409,'runner_scope','No configured runner subscription accepts requests for this branch and room.');
+      }
       const id=makeId(),eventId=makeId(),createdAt=iso();
       const job={id,projectId,schemaVersion:1,kind:'room.model_update',status:'requested',actor,operationId,branch,
         baseRevisionId:revision.id,roomId,instruction,eventId,createdAt,updatedAt:createdAt};
@@ -69,37 +73,55 @@ export function createProjectWorkflows({store,sql,transaction,subscriptions=[],s
     });
   }
 
+  async function advanceJob(id) {
+    const job=getJob(id);
+    if (job.status === 'preparing') {
+      await complete(JSON.parse(job.completionRequest));
+      return 0;
+    }
+    if (job.status !== 'queued') return 0;
+    const revision=store.getRevision(job.baseRevisionId);
+    if (store.listBranches().find(b=>b.name===job.branch)?.headRevisionId !== revision.id) {
+      transaction(()=>{if (getJob(id).status==='queued') put({...job,status:'stale',updatedAt:iso()});});
+      return 0;
+    }
+    // A process may exit between submit and put. The provider must return the
+    // same request ID for this same project/job key on every retry.
+    const result=await provider.submit({job:copy(job),revision,idempotencyKey:JSON.stringify([projectId,id])});
+    const providerRequestId=required(result?.providerRequestId,'provider request ID');
+    return transaction(()=>{
+      const latest=getJob(id);
+      if (latest.providerRequestId && latest.providerRequestId!==providerRequestId) throw projectError(409,'provider_request_changed','Provider returned a different request ID for the same job.');
+      if (latest.status!=='queued') return 0;
+      const {retryAt,...running}=latest;
+      put({...running,status:'running',providerRequestId,updatedAt:iso()});
+      return 1;
+    });
+  }
+
   async function runPending({limit=20}={}) {
     if (!provider) return {submitted:0};
     if (!Number.isInteger(limit) || limit<1 || limit>100) throw projectError(400,'invalid_limit','Run 1–100 queued jobs at a time.');
-    const rows = Array.from(sql.exec("SELECT id FROM project_jobs WHERE project=? AND json_extract(document,'$.status') IN ('queued','preparing') ORDER BY rowid LIMIT ?",projectId,limit));
-    let submitted=0;
+    const rows = Array.from(sql.exec(`SELECT id FROM project_jobs WHERE project=?
+      AND json_extract(document,'$.status') IN ('queued','preparing') AND COALESCE(json_extract(document,'$.retryAt'),0)<=?
+      ORDER BY COALESCE(json_extract(document,'$.retryAt'),0),rowid LIMIT ?`,projectId,now(),limit));
+    let submitted=0,retrying=0;
     for (const {id} of rows) {
-      const job=getJob(id);
-      if (job.status === 'preparing') {
-        await complete(JSON.parse(job.completionRequest));
-        continue;
+      try {submitted+=await advanceJob(id);}
+      catch {
+        // Provider or storage errors may contain credentials. Persist only the
+        // retry schedule, and let other independent jobs in this page proceed.
+        transaction(()=>{
+          const job=getJob(id);
+          if (job.status!=='queued' && job.status!=='preparing') return;
+          const attempts=(job.retryAttempts??0)+1;
+          const delay=5000*2**Math.min(attempts-1,6);
+          put({...job,retryAttempts:attempts,retryAt:now()+delay,updatedAt:iso()});
+          retrying++;
+        });
       }
-      if (job.status !== 'queued') continue;
-      const revision=store.getRevision(job.baseRevisionId);
-      if (store.listBranches().find(b=>b.name===job.branch)?.headRevisionId !== revision.id) {
-        transaction(()=>{if (getJob(id).status==='queued') put({...job,status:'stale',updatedAt:iso()});});
-        continue;
-      }
-      // A process may exit between submit and put. The provider must return the
-      // same request ID for this same project/job key on every retry.
-      const result=await provider.submit({job:copy(job),revision,idempotencyKey:JSON.stringify([projectId,id])});
-      const providerRequestId=required(result?.providerRequestId,'provider request ID');
-      transaction(()=>{
-        const latest=getJob(id);
-        if (latest.providerRequestId && latest.providerRequestId!==providerRequestId) throw projectError(409,'provider_request_changed','Provider returned a different request ID for the same job.');
-        if (latest.status==='queued') {
-          put({...latest,status:'running',providerRequestId,updatedAt:iso()});
-          submitted++;
-        }
-      });
     }
-    return {submitted};
+    return retrying ? {submitted,retrying} : {submitted};
   }
 
   async function complete(input) {
@@ -142,7 +164,7 @@ export function createProjectWorkflows({store,sql,transaction,subscriptions=[],s
       failure = {code:error.code,message:error.message,details:error.details??{}};
     }
     return transaction(()=>{
-      const {completionRequest,...completed}=getJob(jobId);
+      const {completionRequest,retryAt,...completed}=getJob(jobId);
       if (completed.status !== 'preparing') return completed;
       completed.status=published?'completed':failure.code==='branch_conflict'?'stale':'rejected';
       if (failure) completed.failure = failure;

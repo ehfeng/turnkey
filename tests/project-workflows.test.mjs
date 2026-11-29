@@ -70,8 +70,9 @@ test('signed request, retry, restart and provider completion create a single pin
   const reports=await (await f.api('events/'+eventId+'/deliveries',undefined,'reader')).json();
   assert.equal(reports.deliveries[0].attempts,2);
   assert.equal(reports.deliveries[0].state,'delivered');
-  f.interrupt();await assert.rejects(f.workflows.runPending(),/Lost provider response/);
-  f.restart();assert.deepEqual(await f.workflows.runPending(),{submitted:1});
+  f.interrupt();assert.deepEqual(await f.workflows.runPending(),{submitted:0,retrying:1});
+  f.restart();assert.deepEqual(await f.workflows.runPending(),{submitted:0});
+  f.tick();assert.deepEqual(await f.workflows.runPending(),{submitted:1});
   assert.deepEqual(f.submissions[0],f.submissions[1]);
   const done={jobId,providerRequestId:'provider-'+jobId,completionId:'callback-1',edits:[edit]};
   assert.equal((await f.api('callbacks/provider',done,'none')).status,401);
@@ -136,4 +137,28 @@ test('restart finishes a recorded completion after the proposal commits but its 
   assert.equal(job.preview.revisionId,job.proposal.revisionId);
   assert.equal(f.store.events().events.filter(e=>e.type==='model.proposal_created').length,1);
   assert.equal((await f.complete(callback)).status,202);
+});
+
+test('a temporarily unavailable provider request leaves later independent jobs runnable',async t=>{
+  const f=fixture(t);
+  const first=await (await f.submit('first')).json(),second=await (await f.submit('second')).json();
+  await f.workflows.dispatch();f.tick();await f.workflows.dispatch();
+  f.interrupt();
+  assert.deepEqual(await f.workflows.runPending(),{submitted:1,retrying:1});
+  assert.equal(f.workflows.getJob(first.jobId).status,'queued');
+  assert.equal(f.workflows.getJob(second.jobId).status,'running');
+  assert.doesNotMatch(JSON.stringify(f.workflows.getJob(first.jobId)),/Lost provider/);
+  f.restart();f.tick();
+  assert.deepEqual(await f.workflows.runPending(),{submitted:1});
+  assert.equal(f.workflows.getJob(first.jobId).status,'running');
+  assert.equal(f.submissions[0].idempotencyKey,f.submissions[2].idempotencyKey);
+});
+
+test('a project does not enqueue a room which is outside its runner subscription',async t=>{
+  const f=fixture(t),state=f.store.getRevision('original').state;
+  state.model.rooms.push({...state.model.rooms[0],id:'outbuilding'});
+  const head=f.store.commit({actor:'editor',branch:'main',expectedHeadRevisionId:'original',operationId:'extend',state});
+  const response=await f.api('jobs/model-updates',{branch:'main',expectedHeadRevisionId:head.revisionId,operationId:'excluded',roomId:'outbuilding',instruction:'Revise roof.'});
+  assert.equal(response.status,409);assert.equal((await response.json()).error.code,'runner_scope');
+  assert.equal(f.store.events().events.some(e=>e.type==='room.model_update_requested'),false);
 });
