@@ -22,21 +22,31 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
   const head=name=>first('SELECT head FROM project_branches WHERE project=? AND name=?',projectId,name)?.head;
   sql.exec('CREATE TABLE IF NOT EXISTS project_checkpoints (project TEXT NOT NULL,id TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(project,id))');
   const handlers = new Map(Object.entries({...furnitureEditTypes,...editTypes}));
-  const sync = projectBranchSync({sql, rows, first, projectId, head, getRevision, transaction, retention:changeRetention});
+  const sync = projectBranchSync({sql, rows, first, projectId, head, getRevision, getPatch, transaction, retention:changeRetention});
   function getRevision(id,{includeState=true}={}) {
     required(id,'revision ID');
     const row=first('SELECT document FROM project_revisions WHERE project=? AND id=?',projectId,id);
     if(!row) throw missing('Project revision');
     const rev=JSON.parse(row.document);
-    if(includeState) {
-      rev.state={};
-      for(const [kind,componentId] of Object.entries(rev.components)) {
-        const c=first('SELECT content FROM project_components WHERE project=? AND id=?',projectId,componentId);
-        if(!c) throw projectError(500,'missing_component','A retained revision references a missing component.',{revisionId:id,componentId});
-        rev.state[kind]=JSON.parse(c.content);
-      }
-    }
+    if(includeState) rev.state=readComponents(rev);
     return rev;
+  }
+  function readComponents(revision, skip = {}) {
+    const state = {};
+    for (const [kind,id] of Object.entries(revision.components)) {
+      if (id === skip[kind]) continue;
+      const component = first('SELECT content FROM project_components WHERE project=? AND id=?',projectId,id);
+      if (!component) throw projectError(500,'missing_component','A retained revision references a missing component.',{revisionId:revision.id,componentId:id});
+      state[kind] = JSON.parse(component.content);
+    }
+    return state;
+  }
+  function getPatch({previousRevisionId,revisionId}) {
+    const revision = getRevision(revisionId,{includeState:false});
+    const previous = previousRevisionId ? getRevision(previousRevisionId,{includeState:false}) : null;
+    const before = previous ? readComponents(previous,revision.components) : {};
+    const after = readComponents(revision,previous?.components);
+    return {revision,changes:diffProjectStates(before,after)};
   }
   function storeComponents(state) {
     return Object.fromEntries(Object.entries(state).map(([kind,value])=>{
