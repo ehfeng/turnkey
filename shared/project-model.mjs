@@ -8,6 +8,22 @@ const positive = n => Number.isFinite(n) && n > 0;
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const text = v => typeof v === 'string' && !!v.trim();
 const wallLength = wall => Math.hypot(wall.endMm[0] - wall.startMm[0], wall.endMm[1] - wall.startMm[1]);
+// Compare a declared interval along the wall to its room edge in the same
+// level-local frame. The epsilon covers floating point projection only.
+function boundaryContainsSpan(wall, polygon, attachment) {
+  const {edgeIndex,fromMm,toMm,toleranceMm}=attachment;
+  if (!polygon || edgeIndex>=polygon.length) return false;
+  const length=wallLength(wall), epsilon=1e-7;
+  if (!length || toMm>length+epsilon) return false;
+  const [x,y]=wall.startMm;
+  const ux=(wall.endMm[0]-x)/length, uy=(wall.endMm[1]-y)/length;
+  const project=([px,py])=>[(px-x)*ux+(py-y)*uy,(py-y)*ux-(px-x)*uy];
+  const [a,da]=project(polygon[edgeIndex]);
+  const [b,db]=project(polygon[(edgeIndex+1)%polygon.length]);
+  if (a===b || fromMm<Math.min(a,b)-epsilon || toMm>Math.max(a,b)+epsilon) return false;
+  const lateralAt=t=>Math.abs(da+(db-da)*(t-a)/(b-a));
+  return Math.max(lateralAt(fromMm),lateralAt(toMm))<=toleranceMm+epsilon;
+}
 const ref = (group, id) => ({component: group === 'assets' ? 'catalog' : group === 'instances' ? 'design' : recordGroups.includes(group) ? 'records' : 'model', group, id});
 function invalid(path, message, details = {}) {
   throw new DesignError(400, 'invalid_model', message, {schemaVersion:1, documentationTopic:'model', path, ...details});
@@ -132,6 +148,25 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
     if (new Set([...wall.roomIds.map(id=>tables.rooms.get(id)?.levelId),wall.levelId].filter(Boolean)).size>1) add('incompatible_geometry','A shared wall must connect rooms on the same level.',[ref('walls',wall.id),...wall.roomIds.map(id=>ref('rooms',id))]);
     if (!point(wall.startMm) || !point(wall.endMm) || !positive(wall.heightMm) || !positive(wall.thicknessMm)) invalid('/model/walls/'+wall.id,'Wall endpoints must be finite with positive thickness and height in millimeters.');
     if (!positive(wallLength(wall))) add('incompatible_geometry','Wall endpoints must identify two different positions.',[ref('walls',wall.id)],{field:'endMm'});
+    if (wall.boundaryAttachments!==undefined) {
+      const path='/model/walls/'+wall.id+'/boundaryAttachments';
+      for (const attachment of indexed(wall.boundaryAttachments,path).values()) {
+        const {id,roomId,edgeIndex,fromMm,toMm,toleranceMm,sourceRef,evidenceId}=attachment;
+        if (!text(roomId) || !Number.isSafeInteger(edgeIndex) || edgeIndex<0 || !Number.isFinite(fromMm) || fromMm<0 || !Number.isFinite(toMm) || toMm<=fromMm || !Number.isFinite(toleranceMm) || toleranceMm<0 || !text(sourceRef)) {
+          invalid(path+'/'+id,'Identify the room polygon edge, a positive wall span, its evidenced tolerance in millimeters and a source reference.');
+        }
+        if (evidenceId!==undefined) {
+          if (!text(evidenceId)) invalid(path+'/'+id+'/evidenceId','Supply a retained evidence record ID.');
+          if (!tables.evidence.has(evidenceId)) add('missing_reference','The cited boundary evidence must identify a retained project evidence record.',
+            [ref('walls',wall.id),ref('evidence',evidenceId)],{field:'boundaryAttachments',attachmentId:id,evidenceId});
+        }
+        const room=tables.rooms.get(roomId);
+        if (!wall.roomIds.includes(roomId) || !boundaryContainsSpan(wall,room?.polygonMm,attachment)) {
+          add('incompatible_geometry','The recorded wall span must face its adjoining room edge within its documented tolerance.',[ref('walls',wall.id),ref('rooms',roomId)],
+            {field:'boundaryAttachments',attachmentId:id,roomId,edgeIndex,fromMm,toMm,toleranceMm,sourceRef});
+        }
+      }
+    }
   }
   for (const group of ['walls','rooms']) for (const row of tables[group].values()) {
     if (row.finishId != null) references(group,row.id,'finishId','finishes',row.finishId);
@@ -251,7 +286,7 @@ function checkFields(edit, allowed) {
   const unsupported = Object.keys(edit).find(key=>!allowed.includes(key));
   if (unsupported) invalid('/operations/'+unsupported,'Unsupported field for '+edit.type+'.');
 }
-const wallFields = ['startMm','endMm','heightMm','thicknessMm'];
+const wallFields = ['startMm','endMm','heightMm','thicknessMm','boundaryAttachments'];
 const openingFields = ['offsetMm','widthMm','sillMm','heightMm'];
 function editFields(state,edit,group,fields) {
   checkFields(edit,['type','id',...fields]);
@@ -446,6 +481,9 @@ export function getModelRoomContext(state,roomId) {
   const relevant=r=>r.roomId===roomId || r.roomIds?.includes(roomId) || [r.objectId,r.featureId,...(r.objectIds??[]),...(r.affectedObjectIds??[])].some(id=>ids.has(id));
   for (const group of recordGroups) records[group]=(state.records?.[group]??[]).filter(relevant);
   const evidenceIds=new Set(Object.values(records).flat().flatMap(r=>r.evidenceIds??[]));
+  for (const wall of walls) for (const attachment of wall.boundaryAttachments??[]) {
+    if (attachment.roomId===roomId && attachment.evidenceId) evidenceIds.add(attachment.evidenceId);
+  }
   records.evidence=(state.records?.evidence??[]).filter(r=>relevant(r)||evidenceIds.has(r.id));
   const importedContext=state.context?.repositoryCommit && state.context.repositoryCommit===state.repository?.commit
     ? state.context.rooms?.[roomId]??null : null;

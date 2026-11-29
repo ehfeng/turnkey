@@ -1,4 +1,5 @@
 import { createProjectStage } from './project-stage.mjs';
+import packageInfo from '../package.json' with { type: 'json' };
 import { createHouseModelDraft } from '../lib/house-model.mjs';
 import { applyModelOperations, getModelRoomContext } from '../shared/project-model.mjs';
 import { mountModelControls } from './model-controls.mjs';
@@ -578,7 +579,7 @@ action(
         openings: [],
       },
       records: {},
-      viewer: { schemaVersion: 1, renderer: 'turnkey', version: '0.4.0' },
+      viewer: { schemaVersion: 1, renderer: 'turnkey', version: packageInfo.version },
       design: { schemaVersion: 1, geometryRevision: 'initial-model', instances: [] },
     };
     await write('/setup', { branch: 'main', state, floorPlan: { id: 'plan', assetId: asset.id, rooms } });
