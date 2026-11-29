@@ -1,5 +1,6 @@
 import { JpegDecoder, WebPDecoder } from 'image-in-browser';
 import { DesignError } from '../shared/design.mjs';
+import { editorIdentity } from './project-api.mjs';
 
 const maxBytes = 32 * 1024 * 1024;
 const maxPixels = 100_000_000;
@@ -105,6 +106,12 @@ export function createProjectAssetService({backend,authorize,projectId}) {
       const origin=request.headers.get('Origin');
       if (origin && origin!==url.origin) throw new DesignError(403,'origin','Use the project origin.');
       if (url.pathname===prefix && request.method==='POST') {
+        if (request.headers.has('X-Turnkey-Editor')) {
+          let expected;
+          try {expected=decodeURIComponent(request.headers.get('X-Turnkey-Editor'));}
+          catch {throw new DesignError(400,'invalid_editor','Invalid editor identity encoding.');}
+          if(expected!==editorIdentity(grant.actor)) throw new DesignError(409,'editor_changed','This upload belongs to a different authenticated editor.');
+        }
         const reader=request.body?.getReader();if(!reader) throw new DesignError(400,'invalid_image','Missing image.');
         const chunks=[];let length=0;
         try { while(true) {const {done,value}=await reader.read();if(done)break;length+=value.length;if(length>maxBytes){await reader.cancel();throw new DesignError(413,'too_large','Image exceeds 32 MiB.');}chunks.push(value);} } finally {reader.releaseLock();}

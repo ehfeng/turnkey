@@ -7,15 +7,75 @@ const safeUrl = (value, base) => {
   catch { return null; }
 };
 
+export function attachFloorPlanMapper({container,fileInput,regionsInput,report}) {
+  const doc=container.ownerDocument;
+  const draw=doc.createElement('div');
+  Object.assign(draw.style,{position:'relative',width:'100%',maxWidth:'36rem'});
+  const fields=doc.createElement('div');
+  function input(label) {
+    const field=doc.createElement('input');
+    field.setAttribute('aria-label',label);field.placeholder=label;fields.append(field);
+    return field;
+  }
+  const roomName=input('Mapped room name'), roomId=input('Mapped room ID');
+  const overlay=doc.createElementNS(svgNS,'svg');
+  Object.assign(overlay.style,{position:'absolute',inset:'0',width:'100%',height:'100%',cursor:'crosshair'});
+  overlay.setAttribute('viewBox','0 0 1 1');overlay.setAttribute('preserveAspectRatio','none');
+  overlay.setAttribute('aria-label','Mark each room corner on the floor plan');
+  const outline=doc.createElementNS(svgNS,'polygon');
+  outline.setAttribute('fill','#0969da40');outline.setAttribute('stroke','#176aa3');
+  outline.setAttribute('stroke-width','2');outline.setAttribute('vector-effect','non-scaling-stroke');overlay.append(outline);
+  let points=[], selection=0;
+  const renderPoints=()=>outline.setAttribute('points',points.map(p=>p.join(',')).join(' '));
+  overlay.addEventListener('click',event=>{
+    const box=overlay.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const clamp=v=>Math.min(1,Math.max(0,v));
+    points.push([clamp((event.clientX-box.left)/box.width),clamp((event.clientY-box.top)/box.height)]);renderPoints();
+  });
+  function showImage(url) {
+    selection++;draw.replaceChildren();points=[];renderPoints();
+    if (!url) return;
+    const image=doc.createElement('img');image.alt='Floor plan for room mapping';image.src=url;
+    Object.assign(image.style,{display:'block',width:'100%',height:'auto'});
+    draw.append(image,overlay);
+  }
+  fileInput.addEventListener('change',()=>{
+    showImage(null);
+    const file=fileInput.files[0], token=selection;
+    if (!file) return;
+    if (file.type && file.type!=='image/png') {report('Floor plans require a PNG.');return;}
+    const reader=new FileReader();
+    reader.addEventListener('load',()=>{if(token===selection)showImage(reader.result);});
+    reader.readAsDataURL(file);
+  });
+  function button(label,fn) {
+    const node=doc.createElement('button');node.type='button';node.textContent=label;
+    node.addEventListener('click',()=>{try {fn();} catch(error) {report(error.message);}});fields.append(node);
+  }
+  button('Undo corner',()=>{points.pop();renderPoints();});
+  button('Add or update mapped room',()=>{
+    if (points.length<3 || !roomName.value.trim() || !roomId.value.trim()) throw new Error('Name the room, supply its stable ID and mark at least three corners.');
+    const mapped=JSON.parse(regionsInput.value || '[]');
+    if (!Array.isArray(mapped)) throw new Error('Room regions must be a JSON array.');
+    const entry={id:roomId.value.trim(),name:roomName.value.trim(),polygon:points};
+    const index=mapped.findIndex(r=>r?.id===entry.id);
+    if(index<0)mapped.push(entry);else mapped[index]=entry;
+    regionsInput.value=JSON.stringify(mapped,null,2);regionsInput.dispatchEvent(new Event('input',{bubbles:true}));
+    points=[];renderPoints();report('Mapped '+entry.name+'.');
+  });
+  container.append(draw,fields);
+  return {showImage};
+}
+
 export function mountProjectBoards({container, projectId, getRevision, getBranch, getRoomId, canEdit,
-  onChange, onRoom, resolveAssetUrl, fetch:fetcher=globalThis.fetch, storage=globalThis.localStorage}) {
+  onChange, onRoom, resolveAssetUrl, editorId, fetch:fetcher=globalThis.fetch, storage=globalThis.sessionStorage}) {
   const doc=container.ownerDocument;
   const root='/api/projects/'+encodeURIComponent(projectId);
-  const key='turnkey:boards:'+projectId;
-  function read(name,fallback) { try { return JSON.parse(storage?.getItem(key+name)) ?? fallback; } catch { return fallback; } }
-  function persist(name,value) { try { storage?.setItem(key+name,JSON.stringify(value)); } catch { /* Storage can be unavailable in a private tab. */ } }
-  const drafts=read(':drafts',{});
-  let pending=read(':pending',null), busy=false, selectedRoom, chosen=new Set(), shown=48, filter='', query='', dragged, disposed=false;
+  let key, drafts={}, pending=null, busy=false, selectedRoom, chosen=new Set(), shown=48, filter='', query='', dragged, disposed=false;
+  const draftKey=()=>editorId && getBranch() && canEdit() ? 'turnkey:board-edits:'+JSON.stringify([projectId,getBranch(),editorId]) : null;
+  function read(name,fallback) { try { return key ? JSON.parse(storage?.getItem(key+name)) ?? fallback : fallback; } catch { return fallback; } }
+  function persist(name,value,scope=key) { try { if(scope) storage?.setItem(scope+name,JSON.stringify(value)); } catch { /* Storage may be disabled. */ } }
   let notice='', renderedKey, openImage;
   const el=(tag,text,attrs={})=>{
     const node=doc.createElement(tag);
@@ -71,7 +131,9 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
     return !busy && !pending && canEdit() && !!getBranch() && getRevision()?.completeness==='complete';
   }
   async function request(path,init) {
-    const response=await fetcher(root+path,{credentials:'same-origin',...init});
+    const headers=new Headers(init?.headers);
+    if(editorId && init?.method==='POST')headers.set('X-Turnkey-Editor',encodeURIComponent(editorId));
+    const response=await fetcher(root+path,{credentials:'same-origin',...init,headers});
     const data=await response.json();
     if (!response.ok) {
       const error=new Error(data.error?.message??data.error??'The project request failed.');
@@ -84,11 +146,13 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
   }
   async function submit(entry) {
     if (busy) return;
+    if (!canEdit() || !getBranch() || entry.body.branch!==getBranch() || getRevision()?.completeness!=='complete') throw new Error('Open the editable branch where this request was created.');
+    const originalKey=key;
     busy=true; pending=entry; persist(':pending',entry); report('Saving…'); refresh(true);
     try {
       const receipt=await request('/tools/'+encodeURIComponent(entry.name),{method:'POST',
         headers:{'Content-Type':'application/json'},body:JSON.stringify(entry.body)});
-      pending=null; persist(':pending',null);
+      persist(':pending',null,originalKey);if(key===originalKey)pending=null;
       const invalid=receipt.results?.filter(r=>r.status==='invalid')??[];
       report(invalid.length ? invalid.map(r=>r.error).join(' ') : 'Saved');
       if (entry.body.branch===getBranch()) await onChange?.(receipt);
@@ -166,38 +230,13 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
     const id=el('input',null,{'aria-label':'Floor plan ID',placeholder:'Stable floor plan ID',value:plans[0]?.id??''});
     const regions=textField('Room regions JSON',getBranch()+':regions',true,JSON.stringify(plans[0]?.rooms??[],null,2));
     const file=el('input',null,{type:'file',accept:'image/png','aria-label':'PNG floor plan'});
-    const draw=el('div',null,{className:'board-plan'}), roomName=el('input',null,{placeholder:'Room name','aria-label':'Mapped room name'}),
-      roomId=el('input',null,{placeholder:'Stable room ID','aria-label':'Mapped room ID'});
-    let points=[], outline;
-    const renderPoints=()=>outline?.setAttribute('points',points.map(p=>p.join(',')).join(' '));
-    function drawOn(url) {
-      draw.replaceChildren(); points=[];
-      if (!url) return;
-      const image=el('img',null,{src:url,alt:'Mark each room corner on the floor plan'});
-      image.addEventListener('load',()=>{draw.style.aspectRatio=image.naturalWidth+' / '+image.naturalHeight;});
-      const overlay=doc.createElementNS(svgNS,'svg');overlay.setAttribute('viewBox','0 0 1 1');overlay.setAttribute('preserveAspectRatio','none');
-      outline=doc.createElementNS(svgNS,'polygon');overlay.append(outline);
-      overlay.addEventListener('click',event=>{const box=overlay.getBoundingClientRect();if(!box.width || !box.height)return;
-        const clamp=v=>Math.min(1,Math.max(0,v));points.push([clamp((event.clientX-box.left)/box.width),clamp((event.clientY-box.top)/box.height)]);renderPoints();});
-      draw.append(image,overlay);
-    }
-    file.addEventListener('change',()=>{if(!file.files[0])return;
-      if(file.files[0].type!=='image/png'){report('Floor plans require a PNG.');return;}
-      const reader=new FileReader();reader.addEventListener('load',()=>drawOn(reader.result));reader.readAsDataURL(file.files[0]);
-    });
+    const mapperContainer=el('div');
+    const mapper=attachFloorPlanMapper({container:mapperContainer,fileInput:file,regionsInput:regions,report});
     form.append(id,regions,file,button('Load saved regions',()=>{
       const plan=plans.find(p=>p.id===id.value);if(!plan)throw new Error('Enter a saved floor plan ID.');
       regions.value=JSON.stringify(plan.rooms,null,2);regions.dispatchEvent(new Event('input'));
-      drawOn(urlFor(boards.assets?.find(a=>a.id===plan.assetId)));
-
-    }),draw,roomName,roomId,button('Undo corner',()=>{points.pop();renderPoints();}),
-    button('Add or update mapped room',()=>{
-      if(points.length<3 || !roomName.value.trim() || !roomId.value.trim())throw new Error('Name the room, supply its stable ID and mark at least three corners.');
-      const mapped=JSON.parse(regions.value || '[]'),entry={id:roomId.value.trim(),name:roomName.value.trim(),polygon:points};
-      const index=mapped.findIndex(r=>r.id===entry.id);
-      if(index<0)mapped.push(entry);else mapped[index]=entry;
-      regions.value=JSON.stringify(mapped,null,2);regions.dispatchEvent(new Event('input'));points=[];renderPoints();
-    }),button('Save mapping',async()=>{
+      mapper.showImage(urlFor(boards.assets?.find(a=>a.id===plan.assetId)));
+    }),mapperContainer,button('Save mapping',async()=>{
       const target=context(),rooms=JSON.parse(regions.value),planId=id.value.trim();
       if (!planId || !Array.isArray(rooms)||!rooms.length) throw new Error('Supply a stable floor plan ID and map at least one room.');
       const assetId=file.files[0]?(await upload(file.files[0])).id:plans.find(p=>p.id===planId)?.assetId;
@@ -250,12 +289,14 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
   let lastHostRoom;
   function refresh(force=false) {
     if(disposed)return;
+    const nextScope=draftKey();
+    if(nextScope!==key){key=nextScope;drafts=read(':drafts',{});pending=read(':pending',null);notice='';}
     const hostRoom=getRoomId?.();if(hostRoom!==lastHostRoom){selectedRoom=hostRoom;chosen.clear();shown=48;lastHostRoom=hostRoom;}
     const rev=getRevision(), roomId=currentRoom(), branch=getBranch();
     const nextKey=JSON.stringify([rev?.id,roomId,branch,canEdit(),busy,pending?.body.operationId]);
     if(!force && nextKey===renderedKey)return;
     renderedKey=nextKey;panel.dataset.roomBoard=roomId;main.replaceChildren();feedback.textContent=notice;
-    if(pending && !busy)main.append(el('p','This edit is pending on '+pending.body.branch+'.'),
+    if(pending && !busy && canEdit() && branch && pending.body.branch===branch)main.append(el('p','This edit is pending on '+pending.body.branch+'.'),
       button('Retry pending edit',()=>submit(pending)),button('Discard pending request',()=>{pending=null;persist(':pending',null);report('');refresh(true);}));
     const boards=rev?.state?.boards;if(!boards)return;
     const pins=boards.pins??[], memberships=boards.memberships??[];
@@ -292,6 +333,10 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
     if(!event.detail?.pinId)return;
     shown=getRevision()?.state?.boards?.pins?.length??48;query='';filter='';refresh(true);
   });
+  const retryOnReconnect=()=>{
+    if (!busy && pending && canEdit() && pending.body.branch===getBranch()) void run(()=>submit(pending));
+  };
+  doc.defaultView?.addEventListener('online',retryOnReconnect);
   refresh();
-  return {panel,refresh,dispose(){disposed=true;openImage?.close();panel.remove();}};
+  return {panel,refresh,dispose(){disposed=true;doc.defaultView?.removeEventListener('online',retryOnReconnect);openImage?.close();panel.remove();}};
 }

@@ -234,6 +234,7 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor} =
   add('initialize_project','Create the first project revision with supplied initial state, a verified PNG floor plan and one or more mapped rooms.',schema({branch:str,operationId:str,state:{type:'object'},floorPlan:floorPlanSchema}),true,input=>{
     return store.initializeProject(input,state=>{
       state.boards??=blank();
+      validateProjectBoards(state.boards);
       // At setup every referenced asset must already be verified by this project.
       for (const asset of state.boards.assets??[]) {
         const uploaded=resolveAsset?.(asset.id);
