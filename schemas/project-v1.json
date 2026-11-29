@@ -228,6 +228,15 @@
     "BranchChange": {
       "type": "object",
       "properties": {
+        "roomIds": {"type":"array","items":{"$ref":"#/$defs/identifier"}},
+        "patch": {
+          "type":"object","required":["revision","changes"],
+          "properties":{
+            "revision":{"$ref":"#/$defs/ProjectRevision"},
+            "changes":{"type":"array","items":{"type":"object","required":["path","before","after","present"],
+              "properties":{"path":{"type":"string"},"before":{},"after":{},"present":{"type":"object","required":["before","after"],"properties":{"before":{"type":"boolean"},"after":{"type":"boolean"}}}}}}
+          }
+        },
         "cursor": {
           "type": "string",
           "description": "Opaque continuation token bound to this project and branch.",

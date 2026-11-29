@@ -265,7 +265,10 @@ export async function handleProjectRequest(request, service) {
     else if (request.method === 'GET' && route.length === 2 && route[0] === 'checkpoints') { tool = 'get_design_checkpoint'; pathArgs.checkpointId = route[1]; }
     else if (request.method === 'GET' && route.length === 3 && route[0] === 'branches') {
       if (route[2] === 'snapshot') tool = 'get_branch_snapshot';
-      if (route[2] === 'changes') tool = 'get_branch_changes';
+      if (route[2] === 'changes') {
+        tool = 'get_branch_changes';
+        if (query.includePatch === 'true' || query.includePatch === 'false') query.includePatch = query.includePatch === 'true';
+      }
       pathArgs.branch = route[1];
     }
     else if (key === 'GET history') tool = 'list_project_history';
