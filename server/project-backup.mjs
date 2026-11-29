@@ -80,15 +80,15 @@ function inventory(db, pruneStaging) {
   function checkComponent(project,kind,data) {
     if (!data) return;
     if (kind==='boards') for(const a of data.assets??[]) requireBlob(project,a.sha256,true);
-    if (kind==='catalog') for(const a of data.assets??[]) if(a.sha256) requireBlob(project,a.sha256);
+    if (kind==='catalog') for(const a of Object.values(data.assets??{})) if(a.sha256) requireBlob(project,a.sha256,true);
     if (kind==='model' || kind==='design') {
       for(const item of (kind==='model'?data.meshes:data.instances)??[]) {
         const match=/^(?:sha256:)([a-f0-9]{64})$/.exec(item.assetRevision);
-        if (match) requireBlob(project,match[1]);
+        if (match) requireBlob(project,match[1],true);
       }
     }
     if (kind==='viewer') {
-      if(data.packageSha256) requireBlob(project,data.packageSha256);
+      if(data.packageSha256) requireBlob(project,data.packageSha256,true);
       if(data.archive?.sha256) requireBlob(project,data.archive.sha256);
       if(data.buildId && !builds.has(JSON.stringify([project,data.buildId]))) throw Error('Missing retained viewer build manifest.');
     }
@@ -100,9 +100,9 @@ function inventory(db, pruneStaging) {
       }
       for(const release of data.releases??[]) {
         if(release.manifestSha256) requireBlob(project,release.manifestSha256);
-        for(const file of release.artifacts??[]) requireBlob(project,file.sha256);
+        for(const file of release.artifacts??[]) requireBlob(project,file.sha256,true);
       }
-      for(const item of data.permits??[]) for(const file of item.frozenRelease?.artifacts??[]) requireBlob(project,file.sha256);
+      for(const item of data.permits??[]) for(const file of item.frozenRelease?.artifacts??[]) requireBlob(project,file.sha256,true);
     }
     if (kind==='importProvenance') {
       for(const ref of [data.meshInventory,data.legacyArchive,data.historyIndex,data.frozenViewer?.index]) if(ref) requireBlob(project,ref.sha256);

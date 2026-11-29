@@ -17,7 +17,7 @@ import { handleProjectMcpRequest } from './project-mcp.mjs';
 import { createProjectUploadRegistry } from './project-uploads.mjs';
 import { modelEditTypes } from '../shared/project-model.mjs';
 import { createProjectAssetService } from './project-assets.mjs';
-import { validatePublishedProject } from './project-coordinator-assets.mjs';
+import { retainedBlobResponse, validatePublishedProject } from './project-coordinator-assets.mjs';
 import { retainLocalViewer } from './local-project-viewer.mjs';
 import { isLocalDesignEditor } from './local-editor-access.mjs';
 import { createBranchSubscriptions, branchSubscriptionRoute } from './branch-subscriptions.mjs';
@@ -230,18 +230,15 @@ export async function startLocalProject({ directory, projectId, port = 4173 }) {
       const asset = await assets(request);
       if (asset) return asset;
       if (path.startsWith(root + '/blobs/') && request.method === 'GET') {
-        const hash = path.slice((root + '/blobs/').length),
-          row = digest.test(hash) && blobInfo(hash);
-        if (!row) return missing();
-        return new Response(Readable.toWeb(createReadStream(join(blobRoot, hash))), {
-          headers: {
-            'Content-Type': row.mime_type,
-            'Content-Length': String(row.byte_length),
-            'X-Content-Type-Options': 'nosniff',
-            'Content-Disposition': inlineTypes.has(row.mime_type) ? 'inline' : 'attachment',
-            'Cache-Control': 'private, no-cache',
-          },
-        });
+        const hash = path.slice((root + '/blobs/').length);
+        if (!digest.test(hash)) return missing();
+        const row = blobInfo(hash);
+        const blob = row ? {
+          body: Readable.toWeb(createReadStream(join(blobRoot, hash))),
+          mimeType: row.mime_type,
+          byteLength: row.byte_length,
+        } : await uploads.get('images/' + hash);
+        return blob ? retainedBlobResponse(blob) : missing();
       }
       if (path.startsWith('/api/')) return handleProjectRequest(request, service);
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });

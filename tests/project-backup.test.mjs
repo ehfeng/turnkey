@@ -50,6 +50,17 @@ test('restore includes immutable releases and attached staged uploads, omitting 
   bad.run('fixture','boards',JSON.stringify({assets:[{...asset,sha256:'f'.repeat(64)}]}));
   await assert.rejects(backupProject(source,join(root,'incomplete')),/Missing retained blob/);
   live.exec("DELETE FROM project_components WHERE content LIKE '%ffffffff%'");
+  const absentDigest='e'.repeat(64);
+  const references=[
+    ['release-manifest','records',{releases:[{manifestSha256:absentDigest,artifacts:[{sha256:digest}]}]}],
+    ['release-drawing','records',{releases:[{manifestSha256:digest,artifacts:[{sha256:absentDigest}]}]}],
+    ['history-index','importProvenance',{historyIndex:{sha256:absentDigest}}],
+  ];
+  for(const [label,kind,reference] of references) {
+    const row=bad.run('fixture',kind,JSON.stringify(reference));
+    await assert.rejects(backupProject(source,join(root,label)),/Missing retained blob/);
+    live.prepare('DELETE FROM project_components WHERE rowid=?').run(row.lastInsertRowid);
+  }
   await writeFile(join(target,'blobs',generation),'corrupt');
   await assert.rejects(verifyProjectBackup(target),/differs/);
   await assert.rejects(backupProject(source,target),/already exists/);
