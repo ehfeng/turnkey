@@ -51,8 +51,8 @@ const floorPlanSchema = {type:'object',properties:{id:str,name:str,assetId:str,
   rooms:{type:'array',items:{type:'object',properties:{id:str,name:str,polygon:{type:'array',items:{
     type:'array',items:{type:'number',minimum:0,maximum:1}}}},required:['id','name','polygon']}}},
   required:['id','assetId','rooms'],additionalProperties:false};
-const roomLinkFor = ({projectId,revisionId,roomId}) => '?' + new URLSearchParams({
-  project:projectId, projectRevision:revisionId, designVersion:revisionId, scope:'room/'+roomId
+const roomLinkFor = ({projectId,revisionId,roomId}) => '/design.html?' + new URLSearchParams({
+  projectId,revision:revisionId,room:roomId
 });
 
 function verifiedAsset(boards, assetId, resolveAsset) {

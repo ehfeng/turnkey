@@ -64,7 +64,7 @@ test('initialize with an uploaded plan, save exact photos through HTTP, reopen a
     const request={branch,roomId:room.id,baseRevisionId:head,operationId:id,items:[item]};
     const receipt=await f.call('save_pins',request);
     assert.equal(receipt.results[0].status,'created');
-    assert.equal(new URL(receipt.roomLink,'https://example.test').searchParams.get('projectRevision'),receipt.revisionId);
+    assert.equal(new URL(receipt.roomLink,'https://example.test').searchParams.get('revision'),receipt.revisionId);
     head=receipt.revisionId; retry.push({request,receipt});
   }
   const third=await f.call('save_pins',{branch,roomId:room.id,baseRevisionId:head,operationId:'third',items:[{title:'Link only',role:'inspiration',sourceUrl:'https://shop.example/link'}]});
