@@ -57,6 +57,11 @@ export const projectTools = tools.map(([name, description, inputSchema, mutates]
 export const roomContextTool = { name: 'get_room_context', description: 'Read revision-pinned room geometry, images, measurements, uncertainty, evidence, decisions, permits and validation supported by the project adapter.', inputSchema: input({ revisionId, roomId: id('Stable room ID.') }), mutates: false, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } };
 
 const editTools = [
+  ['AddWall','Add a wall with stable ID, room IDs, level-local endpoints, thickness and height in millimeters.'],
+  ['SetRoomFootprint','Set a room boundary in level-local millimeters. Optional originMm and yawDeg set the local furniture frame. Existing placements must remain valid.'],
+  ['AddEvidence','Attach a versioned evidence record to rooms or objects. Preserve the immutable asset, digest, source path or original source URL.'],
+  ['AddMeasurement','Record a measured, reported, inferred or assumed dimension. Preserve original units, evidence and uncertainty alongside normalized millimeters or null for an unknown value.'],
+  ['RecordDecision','Record the choice and status of an owner decision under a stable question ID. A superseding decision preserves the earlier choice.'],
   ['AddWindow', 'Add a window to a wall at offsetMm from its start, sillMm above the floor. Width, height and offset are measured in millimeters.'],
   ['ResizeWall', 'Change the endpoints, height or thickness of a wall in plan millimeters. Dependent openings must still fit.'],
   ['EditOpening', 'Change the position or size of an existing door or window. Supply only the dimensions to change in millimeters.'],
