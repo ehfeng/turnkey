@@ -165,3 +165,26 @@ test('semantic comparison groups changed fields by stable object and room, inclu
   assert.deepEqual(event.roomIds,['bathroom','kitchen','study']);
   assert(event.affectedObjectIds.includes('faucet/1'));
 });
+
+test('a completed job creates its proposal, receipt and event atomically at the exact source revision',t=>{
+  const {store,root,write} = fixture(t);
+  const input={actor,branch:'main',expectedHeadRevisionId:root,proposalBranch:'study-option',operationId:'job-completion',
+    jobId:'job-1',roomId:'study',originEventId:'event-1',edits:[move('a',88)]};
+  assert.throws(()=>store.createProposal({...input,edits:[move('unknown',5)]}),hasCode('unknown_instance'));
+  assert.equal(store.listBranches().length,1);
+  assert.throws(()=>store.receipt(input.operationId),hasCode('not_found'));
+  const result=store.createProposal(input);
+  const revision=store.getRevision(result.revisionId);
+  assert.equal(revision.state.design.instances[0].xMm,88);
+  assert.equal(revision.jobId,'job-1');
+  assert.deepEqual(revision.parentRevisionIds,[root]);
+  assert.equal(store.branchSnapshot({branch:'main'}).revisionId,root);
+  write('advance',[move('b',10)]);
+  assert.deepEqual(store.createProposal(input),result);
+  const events=store.events().events.filter(event=>event.operationId===input.operationId);
+  assert.deepEqual(events.map(e=>e.type),['branch.created','model.proposal_created']);
+  assert.equal(events[1].originEventId,'event-1');
+  assert.deepEqual(events[1].roomIds,['study']);
+  assert.throws(()=>store.createProposal({...input,proposalBranch:'stale',operationId:'new'}),hasCode('branch_conflict'));
+  assert.equal(store.listBranches().length,2);
+});
