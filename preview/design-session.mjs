@@ -3,6 +3,12 @@
 const poseFields = ['id', 'roomId', 'assetRevision', 'xMm', 'yMm', 'zMm', 'yawDeg'];
 const uid = () => crypto.randomUUID();
 const copy = value => structuredClone(value);
+const sameJSON = (left, right) => {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object' || Array.isArray(left) !== Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) && sameJSON(left[key], right[key]));
+};
 const errorMessage = reason => reason instanceof Error ? reason.message : String(reason);
 const equalPose = (left, right) => left == null || right == null ? left == null && right == null :
   poseFields.every(field => left[field] === right[field]);
@@ -350,6 +356,58 @@ export function createDesignSession({ projectId, branch, head, snapshot, getHead
         if (!ready) throw new Error('Wait for the shared draft to synchronize.');
         if (link && !isCoordinator()) return remoteRequest('edit', { change });
         return Promise.resolve(coordinateEdit(uid(), copy(change)));
+      } catch (error) { return Promise.reject(error); }
+    },
+    // Accept an explicitly reviewed local preview in one journal update. This does
+    // not save or broadcast; the ordinary guarded Save remains a separate action.
+    applyBatch(changes, { expectedState, expectedSnapshot, beforeApply } = {}) {
+      try {
+        const expected = copy(expectedState), token = generation;
+        function guard() {
+          if (historical || link || !ready || saving || record.pendingSave || record.edits.length)
+            throw new Error('Stage a preview only in a clean, ready personal draft.');
+          const current = state();
+          if (!expected || token !== generation || expected.dirty || expected.saving || expected.collaborating || !expected.ready ||
+              !['projectId', 'branch', 'head', 'sessionId', 'sequence'].every(field => current[field] === expected[field]) ||
+              !sameJSON(current.snapshot, expected.snapshot))
+            throw new Error('The underlying draft changed. Start a new preview.');
+        }
+        guard();
+        if (!Array.isArray(changes) || !changes.length || changes.length > 10000) throw new Error('Supply a nonempty furniture edit batch.');
+        let candidate = copy(working);
+        const edits = copy(changes).map((change, index) => {
+          candidate = applyChange(candidate, change);
+          // Existing gesture validation is synchronous. Never treat a pending or
+          // explicitly rejected validation result as permission to stage a batch.
+          const result = validateChange?.(copy(change), copy(candidate));
+          if (result?.then) {
+            Promise.resolve(result).catch(() => {});
+            throw new Error('Batch placement validation must finish synchronously.');
+          }
+          if (result === false || result?.valid === false) throw new Error('The furniture edit batch failed placement validation.');
+          return { id: uid(), sequence: expected.sequence + index + 1, change };
+        });
+        if (expectedSnapshot !== undefined && !sameJSON(candidate, expectedSnapshot)) throw new Error('The edit batch does not match the reviewed preview.');
+        guard();
+        if (beforeApply) {
+          const result = beforeApply();
+          if (result?.then) {
+            Promise.resolve(result).catch(() => {});
+            throw new Error('The preview handoff must finish synchronously.');
+          }
+          guard();
+        }
+        install({ ...record, edits });
+        const result = { sequence: end(record), count: edits.length, snapshot: copy(working) };
+        const accepted = state(), observerErrors = [];
+        // A view failure cannot undo an already accepted journal. Notify the
+        // remaining views and report the accepted state plus observer failures.
+        for (const listener of listeners) {
+          try { listener(accepted); } catch (error) { observerErrors.push(errorMessage(error)); }
+        }
+        if (observerErrors.length) result.observerErrors = observerErrors;
+        if (storageProblem) result.recoveryError = storageProblem;
+        return Promise.resolve(result);
       } catch (error) { return Promise.reject(error); }
     },
     save(options = {}) {

@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createProjectAssetService,describeProjectImage} from '../server/project-assets.mjs';
+const bytes=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64'));
+test('stored asset digest and PNG dimensions come from bytes, unauthorized reads never hit storage',async()=>{
+  const asset=await describeProjectImage(bytes);assert.equal(asset.width,1);assert.equal(asset.height,1);
+  const data=new Map();let reads=0;
+  const serve=createProjectAssetService({projectId:'fixture',authorize:r=>r.headers.get('Authorization')==='Bearer test',backend:{put:(a,b)=>data.set(a.storageKey,{body:b,mimeType:a.mimeType}),get:k=>{reads++;return data.get(k)}}});
+  const base='https://example.com/api/projects/fixture/assets';
+  assert.equal((await serve(new Request(base+'/'+asset.sha256))).status,403);assert.equal(reads,0);
+  const response=await serve(new Request(base,{method:'POST',headers:{Authorization:'Bearer test'},body:bytes}));assert.equal(response.status,201);
+  const result=await serve(new Request(base+'/'+asset.sha256,{headers:{Authorization:'Bearer test'}}));assert.equal(result.status,200);assert.deepEqual(new Uint8Array(await result.arrayBuffer()),bytes);
+});
+
+test('truncated PNG and tampered chunk contents fail before storing',async()=>{
+  await assert.rejects(()=>describeProjectImage(bytes.slice(0,24)),/incomplete|truncated/);
+  const bad=bytes.slice();bad[20]^=1;await assert.rejects(()=>describeProjectImage(bad),/checksum/);
+});
+
+test('indexed PNG without a palette and unknown critical chunks are rejected',async()=>{
+  const checksum=data=>{let n=0xffffffff;for(const b of data){n^=b;for(let i=0;i<8;i++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;}return (n^0xffffffff)>>>0;};
+  const indexed=bytes.slice();indexed[25]=3;new DataView(indexed.buffer).setUint32(29,checksum(indexed.subarray(12,29)));
+  await assert.rejects(()=>describeProjectImage(indexed),/palette/);
+  const chunk=new Uint8Array(12);chunk.set(new TextEncoder().encode('ABCD'),4);new DataView(chunk.buffer).setUint32(8,checksum(chunk.subarray(4,8)));
+  const unknown=new Uint8Array(bytes.length+chunk.length);unknown.set(bytes.subarray(0,33));unknown.set(chunk,33);unknown.set(bytes.subarray(33),45);
+  await assert.rejects(()=>describeProjectImage(unknown),/critical chunk/);
+});
+
+// Independently encoded 3 × 2 fixtures (baseline JPEG, lossy, lossless and animated WebP).
+const samples = [
+  ['image/jpeg', '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAACAAMDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABgf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCCAI0Zf//Z'],
+  ['image/webp', 'UklGRjgAAABXRUJQVlA4ICwAAACQAQCdASoDAAIAAgA0JaACdLoAA5gA/u8pR8TxdvIb/6MP/xpH/GkfDmAAAA=='],
+  ['image/webp', 'UklGRhwAAABXRUJQVlA4TBAAAAAvAkAAAAdQwChg/wMR0f8A'],
+  ['image/webp', 'UklGRr4AAABXRUJQVlA4WAoAAAACAAAAAgAAAQAAQU5JTQYAAAD/////AABBTk1GRAAAAAAAAAAAAAIAAAEAAGQAAAJWUDggLAAAAJABAJ0BKgMAAgACADQloAJ0ugADmAD+7ylHxPF28hv/ow//Gkf8aR8OYAAAQU5NRkYAAAAAAAAAAAACAAABAABkAAAAVlA4IC4AAADUAQCdASoDAAIAAAA0JaACdLoB+AADsAD+9Q5f/wZ34M78Gd/3R/+B/WK0qAAA'],
+];
+
+test('decoded JPEG and WebP assets report their original dimensions', async () => {
+  for (const [mimeType, data] of samples) {
+    const asset = await describeProjectImage(Buffer.from(data,'base64'));
+    assert.deepEqual([asset.mimeType, asset.width, asset.height], [mimeType, 3, 2]);
+  }
+});
+
+test('invalid JPEG and WebP images are rejected before storage', async () => {
+  const serve = createProjectAssetService({projectId:'fixture', authorize:() => true,
+    backend:{put:() => assert.fail('Invalid image reached storage')}});
+  const jpeg = Buffer.from(samples[0][1], 'base64');
+  const webp = Buffer.from(samples[1][1], 'base64');
+  const animation = Buffer.from(samples[3][1], 'base64');
+  // Preserve the outer container while removing the image or corrupting a later frame.
+  const missingScan = Buffer.concat([jpeg.subarray(0, jpeg.indexOf(Buffer.from([255,218]))), jpeg.subarray(-2)]);
+  const noBitstream = Buffer.from(webp);
+  noBitstream.write('JUNK',12);
+  const invalidFrame = Buffer.from(animation);
+  invalidFrame[invalidFrame.lastIndexOf('VP8 ') + 11] = 0;
+  for (const body of [missingScan, noBitstream, invalidFrame, webp.subarray(0,-1)]) {
+    const response = await serve(new Request('https://example.com/api/projects/fixture/assets', {method:'POST', body}));
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).code, 'invalid_image');
+  }
+});
