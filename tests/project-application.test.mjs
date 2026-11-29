@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { backupProject, restoreProject, verifyProjectBackup } from '../server/project-backup.mjs';
 import { startLocalProject } from '../server/local-project.mjs';
 
 const plan = Buffer.from(
@@ -131,4 +132,24 @@ test('installed editor serves an independent house database, immutable files and
   assert.equal((await call('/revisions/' + first.revisionId)).state.model.openings.length, 0);
   const blob = await fetch(root + '/assets/' + asset.sha256);
   assert.deepEqual(Buffer.from(await blob.arrayBuffer()), plan);
+  const permit = {
+    id: 'window-permit', scope: 'Window placement', status: 'submitted', roomId: 'library',
+    frozenRelease: { revisionId: revision.id, artifacts: [{ sha256: asset.sha256, mimeType: 'image/png' }] },
+  };
+  const frozenPermit = await call('/tools/record_permit', {
+    branch: 'main', baseRevisionId: revision.id, operationId: 'submit-window', record: permit,
+  });
+  const snapshot = join(directory, 'backup'), recovered = join(directory, 'recovered');
+  const manifest = await backupProject(directory, snapshot);
+  assert.deepEqual(await verifyProjectBackup(snapshot), manifest);
+  assert.deepEqual(await restoreProject(snapshot, recovered), manifest);
+  const reopened = await startLocalProject({directory: recovered, projectId: 'atrium', port: 0});
+  t.after(()=>reopened.close());
+  const restoredRoot = reopened.url + '/api/projects/atrium';
+  const history = await (await fetch(restoredRoot + '/rooms/library/context?revisionId=' + frozenPermit.revisionId)).json();
+  assert.deepEqual(history.records.permits, [permit]);
+  const artifact = await fetch(restoredRoot + '/blobs/' + permit.frozenRelease.artifacts[0].sha256);
+  assert.equal(artifact.status, 200);
+  assert.equal(artifact.headers.get('Content-Type'), 'image/png');
+  assert.deepEqual(Buffer.from(await artifact.arrayBuffer()), plan);
 });
