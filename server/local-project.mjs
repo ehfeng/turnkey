@@ -99,9 +99,9 @@ export async function startLocalProject({ directory, projectId, port = 4173 }) {
       editTypes: modelEditTypes,
       validateState(state, parent, context) {
         if (
-          state.viewer?.buildId &&
-          state.viewer.buildId !== parent?.viewer?.buildId &&
-          !viewer.lookup(state.viewer.buildId, 'design.html')
+          (state.viewer?.buildId && state.viewer.buildId !== parent?.viewer?.buildId &&
+            !viewer.lookup(state.viewer.buildId, 'design.html')) ||
+          (parent?.viewer?.buildId && !state.viewer?.buildId && context.kind !== 'project.reverted')
         ) {
           throw Object.assign(new Error('The viewer build is unavailable in this project.'), {
             status: 400,

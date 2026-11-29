@@ -18,7 +18,7 @@ export function createRetainedProjectBlobs({projectId,sql,bucket}) {
   }
   async function put({sha256,mimeType,byteLength},bytes,{boardImage=false}={}) {
     if (!digest.test(sha256) || !(bytes instanceof Uint8Array) || bytes.byteLength!==byteLength ||
-        typeof mimeType !== 'string' || !/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/.test(mimeType)) throw new TypeError('Invalid retained blob manifest.');
+        typeof mimeType !== 'string' || !/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+(?:; charset=utf-8)?$/.test(mimeType)) throw new TypeError('Invalid retained blob manifest.');
     const calculated = encodedDigest(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
     if (calculated !== sha256) throw projectError(400,'digest_mismatch','Retained bytes differ from the manifest.');
     const metadata = boardImage ? await describeProjectImage(bytes) : null;
@@ -36,10 +36,10 @@ export function createRetainedProjectBlobs({projectId,sql,bucket}) {
     const row = first('SELECT metadata FROM project_retained_images WHERE project=? AND id=?',projectId,id);
     return row && JSON.parse(row.metadata);
   }
-  async function get(hash) {
+  async function get(hash,{headOnly=false}={}) {
     const row = info(hash);
     if (!row) return null;
-    const object = await bucket.get(key(hash));
+    const object = headOnly && bucket.head ? await bucket.head(key(hash)) : await bucket.get(key(hash));
     if (!object || object.size !== row.byteLength) throw projectError(503,'missing_blob','The registered archive object is unavailable.');
     return {body:object.body,...row};
   }

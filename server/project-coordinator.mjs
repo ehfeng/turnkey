@@ -7,6 +7,9 @@ import { branchSubscriptionRoute, createBranchSubscriptions } from './branch-sub
 import { createRetainedProjectBlobs, retainedBlobResponse, validatePublishedProject } from './project-coordinator-assets.mjs';
 export { createRetainedProjectBlobs, validatePublishedAssets, validatePublishedProject } from './project-coordinator-assets.mjs';
 
+export {createHostedViewer} from './project-hosted-viewer.mjs';
+import {createHostedViewer} from './project-hosted-viewer.mjs';
+
 const missing = () => jsonResponse({code:'not_found',error:'Project route was not found.'},404);
 function selection(request) {
   const match = /^\/api\/projects\/([^/]+)(?:\/(.*))?$/.exec(new URL(request.url).pathname);
@@ -28,7 +31,7 @@ function failure(error) {
 }
 
 export function createProjectCoordinator({authorize,validateState,createWorkflows,
-  namespace=env=>env.PROJECTS,bucket=env=>env.PROJECT_ASSETS,workflowIntervalMs=60_000}={}) {
+  namespace=env=>env.PROJECTS,bucket=env=>env.PROJECT_ASSETS,viewerAssets=env=>env.ASSETS,workflowIntervalMs=60_000}={}) {
   if (typeof authorize !== 'function') throw new TypeError('Supply a project membership authorizer.');
   if (!Number.isSafeInteger(workflowIntervalMs) || workflowIntervalMs<1000) throw new TypeError('Invalid workflow alarm interval.');
   return class ProjectCoordinator {
@@ -60,6 +63,9 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
         // Establish the dispatcher before an authenticated write can commit. An
         // unauthenticated request must never start a recurring project alarm.
         if (grant && (workflows?.subscriptionsEnabled || workflows?.runnerEnabled)) await this.schedule(Date.now()+workflowIntervalMs);
+        if (grant?.actor!=null && context.tool==='initialize_project' && !store.listBranches().length) {
+          initialViewer.buildId=await viewer.ensureCurrent();
+        }
         return grant;
       };
       function uploadKey(key) {
@@ -70,6 +76,8 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
         return key;
       }
       const retained=createRetainedProjectBlobs({sql,projectId,bucket:objects});
+      const viewer=createHostedViewer({projectId,sql,transaction,retained,staticAssets:viewerAssets(env)});
+      const initialViewer={schemaVersion:1,renderer:'turnkey'};
       const uploads=createProjectUploadRegistry({sql,transaction,projectId,scheduleSweep:deadline=>this.schedule(deadline),objects:{
         put:(key,bytes,asset)=>objects.put(uploadKey(key),bytes,{sha256:asset.sha256,httpMetadata:{contentType:asset.mimeType}}),
         async get(key,asset) {
@@ -80,12 +88,18 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       }});
       const resolveAsset=id=>uploads.resolveAsset(id) ?? retained.resolveAsset(id);
       const store=createProjectStore({sql,transaction,projectId,
-        validateState:(state,parent,context)=>validatePublishedProject(state,parent,context,{store,resolveAsset,info:retained.info,
-          validateState:validateState && ((s,p,c)=>validateState(s,p,{...c,projectId,env}))}),
+        validateState(state,parent,context) {
+          const build=state.viewer?.buildId, old=parent?.viewer?.buildId;
+          if ((build && build!==old && !viewer.has(build)) || (old && !build && context.kind!=='project.reverted')) {
+            throw Object.assign(new Error('The viewer build must be retained by this project.'),{status:400,code:'unverified_viewer'});
+          }
+          return validatePublishedProject(state,parent,context,{store,resolveAsset,info:retained.info,
+            validateState:validateState && ((s,p,c)=>validateState(s,p,{...c,projectId,env}))});
+        },
         onBranchAdvance:event=>hub.notify(event)});
       const workflows=createWorkflows?.({env,store,sql,transaction,projectId});
       const roomLink=({revisionId,roomId})=>'/design.html?'+new URLSearchParams({projectId,revision:revisionId,room:roomId});
-      const service=createProjectService({store,authorize:auth,workflows,boardTools:{resolveAsset,roomLink}});
+      const service=createProjectService({store,authorize:auth,workflows,boardTools:{resolveAsset,roomLink,initialViewer}});
       const hub=createBranchSubscriptions(async (request,branch,cursor,limit,includePatch=false)=>{
         await service.authenticate(request,'read','get_branch_changes');
         return store.branchChanges({branch,cursor,limit,includePatch});
@@ -103,7 +117,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       // project selection, never the user credential presented to a socket.
       sql.exec('CREATE TABLE IF NOT EXISTS project_coordinator_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), project TEXT NOT NULL)');
       sql.exec('INSERT OR IGNORE INTO project_coordinator_identity VALUES(1,?)',projectId);
-      this.runtime={store,service,assets,retained,uploads,hub,workflows};
+      this.runtime={store,service,assets,retained,uploads,hub,workflows,viewer};
       return this.runtime;
     }
 
@@ -126,6 +140,11 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
           server.accept();
           attach(server);
           return new Response(null,{status:101,webSocket:client});
+        }
+        if (target.path.startsWith('viewers/')) {
+          await service.authenticate(request,'read','get_project_viewer');
+          if (request.method!=='GET' && request.method!=='HEAD') return jsonResponse({code:'method_not_allowed'},405);
+          return await runtime.viewer.serve(request,target.path.slice('viewers/'.length));
         }
         if (target.path==='mcp') return await handleProjectMcpRequest(request,service);
         if (target.path==='assets' || target.path.startsWith('assets/')) return await assets(request) ?? missing();
