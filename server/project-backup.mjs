@@ -98,10 +98,14 @@ function inventory(db, pruneStaging) {
         const image=/^image:([a-f0-9]{64})$/.exec(e.assetId);
         if(image) requireBlob(project,image[1],true);
       }
+      for(const release of data.releases??[]) {
+        if(release.manifestSha256) requireBlob(project,release.manifestSha256);
+        for(const file of release.artifacts??[]) requireBlob(project,file.sha256);
+      }
       for(const item of data.permits??[]) for(const file of item.frozenRelease?.artifacts??[]) requireBlob(project,file.sha256);
     }
     if (kind==='importProvenance') {
-      for(const ref of [data.meshInventory,data.legacyArchive,data.frozenViewer?.index]) if(ref) requireBlob(project,ref.sha256);
+      for(const ref of [data.meshInventory,data.legacyArchive,data.historyIndex,data.frozenViewer?.index]) if(ref) requireBlob(project,ref.sha256);
       if(data.frozenViewer?.index) frozen.push({project,sha256:data.frozenViewer.index.sha256,fileCount:data.frozenViewer.fileCount});
     }
   }
