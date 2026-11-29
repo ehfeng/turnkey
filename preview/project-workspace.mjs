@@ -40,6 +40,7 @@ let boards,
   controls,
   walkthrough,
   exactViewerAvailable = true;
+let pendingDisplays = 0;
 let renderTail = Promise.resolve(),
   historyGeneration = 0;
 const metaRequests = new Map();
@@ -100,17 +101,17 @@ function action(id, fn, event = 'click') {
   });
 }
 function showModel(state, fit = false) {
+  pendingDisplays++;
   renderTail = renderTail
     .catch(() => {})
     .then(async () => {
       if (!stage && state?.model) stage = createProjectStage(el('stage'), { assetBase: root + '/blobs/' });
       if (stage && state?.model) {
-        const info = await stage.update(state, roomId);
-        const missing = info?.unavailableAssetIds?.length;
-        if (missing) el('model-info').textContent = missing + ' asset(s) unavailable at this revision.';
+        await stage.update(state, roomId);
+        updateModelInfo(state);
         if (fit) stage.fit(roomId);
       }
-    });
+    }).finally(() => { pendingDisplays--; });
   renderTail.catch((error) => {
     el('model-info').textContent = 'Model display unavailable. ' + error.message;
   });
@@ -150,11 +151,17 @@ function updateForm(state) {
     el('wall-edit').elements.x.value = wall.endMm[0];
     el('wall-edit').elements.y.value = wall.endMm[1];
   }
-  el('model-info').textContent = state.model
-    ? rooms.length + ' rooms · ' + walls.length + ' walls in view'
-    : 'This revision uses the retained historical viewer.';
+  updateModelInfo(state);
 }
-const currentState = () => modelDraft?.snapshot().state ?? revision?.state;
+function updateModelInfo(state) {
+  const walls = state.model?.walls.filter(w => !roomId || w.roomIds.includes(roomId)) ?? [];
+  const missing = stage?.isDisplaying(state, roomId) ? stage.status() : null;
+  const parts = state.model ? [state.model.rooms.length + ' rooms', walls.length + ' walls in view'] : ['This revision uses the retained historical viewer.'];
+  if (missing?.unavailableAssetIds.length) parts.push(missing.unavailableAssetIds.length + ' asset(s) unavailable at this revision');
+  if (missing?.unmeasuredRoomIds.length) parts.push(missing.unmeasuredRoomIds.length + ' unmeasured room(s)');
+  el('model-info').textContent = parts.join(' · ');
+}
+const currentState = () => modelDraft?.readOnlyState() ?? revision?.state;
 function refreshButtons() {
   el('editing').hidden = historical || !auth?.canEdit || !revision?.state?.model || Boolean(plan);
   el('merging').hidden = historical || !auth?.canEdit || branches.length < 2;
@@ -240,13 +247,15 @@ function displayRevision({ revision: next, pending: queue = [] }) {
         state,
         baseRevisionId: next.id,
         branch,
+        immutableRenderer: true,
+        isDisplayed: (state) => !pendingDisplays && stage?.canCapture(state, roomId),
         render: (state) => showModel(state),
         waitForFrame: () => new Promise((resolve) => requestAnimationFrame(resolve)),
         capture: () => stage?.capture(),
       })
     : null;
   updateForm(state);
-  void showModel(state, !oldId);
+  void showModel(currentState(), !oldId);
   if (oldId && oldId !== next.id) void readHistory().catch((e) => notice(e.message));
   refreshButtons();
 }
@@ -256,9 +265,10 @@ async function trial(operations) {
   changingDraft = true;
   refreshButtons();
   try {
-    await modelDraft.apply(operations);
+    await modelDraft.apply(operations, { receiptOnly: true });
     dirty = true;
-    updateForm(currentState());
+    if (operations.every(op => op.type === 'move_furniture' && !('roomId' in op.pose))) controls?.refresh();
+    else updateForm(currentState());
     notice('Previewing unsaved edits.');
   } finally {
     changingDraft = false;
@@ -433,8 +443,8 @@ async function undoTrial() {
   if (!dirty || changingDraft || saving) throw new Error('No available edit to undo.');
   changingDraft = true;
   try {
-    await modelDraft.undo();
-    dirty = Boolean(modelDraft.snapshot().operations.length);
+    const receipt = await modelDraft.undo({ receiptOnly: true });
+    dirty = receipt.canUndo;
   } finally {
     changingDraft = false;
     refreshButtons();
@@ -451,7 +461,7 @@ action('save', async () => {
   saving = true;
   refreshButtons();
   try {
-    const snapshot = modelDraft.snapshot();
+    const snapshot = modelDraft.snapshot({ includeState: false });
     const acknowledgement = correcting
       ? session.replace(correcting, snapshot.operations, { baseRevisionId: snapshot.baseRevisionId })
       : session.submit(snapshot.operations, 'Save model edits', { baseRevisionId: snapshot.baseRevisionId });
@@ -601,7 +611,7 @@ function registerSiteTools() {
           !modelDraft ||
           changingDraft ||
           baseRevisionId !== draftBase ||
-          expectedDraftRevision !== modelDraft.snapshot().revision
+          expectedDraftRevision !== modelDraft.status().revision
         )
           throw new Error('Inspect the current draft again.');
         if (!exactViewerAvailable) throw new Error('The original viewer is unavailable for this revision.');
@@ -609,7 +619,7 @@ function registerSiteTools() {
         const capture = await current.capture();
         if (modelDraft !== current || capture.revision !== expectedDraftRevision)
           throw new Error('The draft changed before capture.');
-        return capture;
+        return { ...capture, ...stage.status() };
       },
     },
   ];
@@ -618,21 +628,22 @@ function registerSiteTools() {
       {
         name: 'edit_design_preview',
         description:
-          'Preview typed model or furniture edits against the active draft. A separate Save edits action publishes them.',
+          'Preview typed edits. Set includeState to false for a compact revision receipt. A separate Save edits action publishes them.',
         inputSchema: {
           type: 'object',
           properties: {
             baseRevisionId: { type: 'string' },
             expectedDraftRevision: { type: 'integer' },
             operations: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object' } },
+            includeState: { type: 'boolean', default: true },
           },
           required: ['baseRevisionId', 'expectedDraftRevision', 'operations'],
         },
-        execute: async ({ baseRevisionId, expectedDraftRevision, operations }) => {
-          if (baseRevisionId !== draftBase || expectedDraftRevision !== modelDraft?.snapshot().revision)
+        execute: async ({ baseRevisionId, expectedDraftRevision, operations, includeState = true }) => {
+          if (baseRevisionId !== draftBase || expectedDraftRevision !== modelDraft?.status().revision)
             throw new Error('The draft base changed. Inspect the design again.');
           await trial(operations);
-          return modelDraft.snapshot();
+          return { ...(includeState ? modelDraft.snapshot() : modelDraft.status()), ...stage.status() };
         },
       },
       {
@@ -640,14 +651,14 @@ function registerSiteTools() {
         description: 'Undo the last local preview batch.',
         inputSchema: {
           type: 'object',
-          properties: { baseRevisionId: { type: 'string' }, expectedDraftRevision: { type: 'integer' } },
+          properties: { baseRevisionId: { type: 'string' }, expectedDraftRevision: { type: 'integer' }, includeState: { type: 'boolean', default: true } },
           required: ['baseRevisionId', 'expectedDraftRevision'],
         },
-        execute: async ({ baseRevisionId, expectedDraftRevision }) => {
-          if (baseRevisionId !== draftBase || expectedDraftRevision !== modelDraft?.snapshot().revision)
+        execute: async ({ baseRevisionId, expectedDraftRevision, includeState = true }) => {
+          if (baseRevisionId !== draftBase || expectedDraftRevision !== modelDraft?.status().revision)
             throw new Error('Inspect the current draft again.');
           await undoTrial();
-          return modelDraft.snapshot();
+          return { ...(includeState ? modelDraft.snapshot() : modelDraft.status()), ...stage.status() };
         },
       },
     );

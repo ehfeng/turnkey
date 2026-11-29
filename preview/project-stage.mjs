@@ -47,6 +47,12 @@ export function createProjectStage(container, options = {}) {
   });
   scene.add(model.root);
   const frames = new Set();
+  let displayedState, displayedRoom;
+  function status() {
+    const unavailableAssetIds = [...(model.root.userData.unavailableAssetIds ?? [])];
+    const unmeasuredRoomIds = [...(model.root.userData.unmeasuredRoomIds ?? [])];
+    return { complete: !unavailableAssetIds.length && !unmeasuredRoomIds.length, unavailableAssetIds, unmeasuredRoomIds };
+  }
   const render = () => {
     renderer.render(scene, camera);
     for (const listener of frames) listener();
@@ -77,6 +83,14 @@ export function createProjectStage(container, options = {}) {
     render();
   }
   return {
+    isDisplaying: (state, roomId) => state === displayedState && roomId === displayedRoom,
+    canCapture(state, roomId) {
+      return this.isDisplaying(state, roomId) && !(model.root.userData.unavailableAssetIds ?? []).some(id => {
+        const hash = aliases.get(id) ?? assetHash(id);
+        return hash && (misses.get(hash) ?? 0) <= Date.now();
+      });
+    },
+    status,
     readPose() {
       return { position: camera.position.toArray(), target: controls.target.toArray(), zoom: camera.zoom };
     },
@@ -129,8 +143,10 @@ export function createProjectStage(container, options = {}) {
       );
       await Promise.all([...new Set([...ids].map((id) => aliases.get(id) ?? assetHash(id)))].map(loadAsset));
       if (state.model)
-        model.update(state.model, { design: state.design, records: state.records, roomId: roomId || null });
+        model.update(state.model, { design: state.design, records: state.records, roomId: roomId || null, validatedState: state });
       render();
+      displayedState = state;
+      displayedRoom = roomId;
       return model.root.userData;
     },
     fit(roomId) {
@@ -142,7 +158,8 @@ export function createProjectStage(container, options = {}) {
       fit(room ?? model.root);
     },
     capture() {
-      render();
+      // The stage preserves its drawing buffer. Read the last displayed pixels,
+      // including intervening camera changes, without submitting another frame.
       const output = document.createElement('canvas');
       output.width = 640;
       output.height = 480;

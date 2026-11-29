@@ -1,5 +1,7 @@
 # Local furniture previews and browser tools
 
+In the database-backed design editor, `inspect_design_preview` returns the complete draft state. Pass `includeState: false` to `edit_design_preview` or `undo_design_preview` for a compact receipt containing the branch, pinned base, draft revision and undo status. The default response includes the state and queued operations. Capture the displayed 640 × 480 PNG with `capture_design_preview` using the receipt’s exact base and draft revision. Edit and capture receipts report `complete`, `unavailableAssetIds` and `unmeasuredRoomIds` so the caller can identify missing visual evidence.
+
 `turnkey/local-preview-session` exposes a reusable, in-memory draft session.
 `turnkey/webmcp-preview` exposes an optional WebMCP registration adapter. Neither
 module imports browser globals at module initialization, sends requests, changes
