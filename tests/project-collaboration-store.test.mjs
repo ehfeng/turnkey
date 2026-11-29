@@ -58,6 +58,7 @@ test('typed edits rebase onto the current head, reject divergent ancestry and va
   assert.deepEqual(store.getRevision(second.revisionId).parentRevisionIds,[first.revisionId]);
   assert.deepEqual(store.getRevision(second.revisionId).state.design.instances.map(row=>row.xMm),[10,20]);
   assert.deepEqual(write('two',[move('b',20)]),second);
+  assert.throws(()=>write('explicit-old-value',[move('a',0)]),hasCode('edit_conflict'));
   assert.throws(()=>write('conflict',[move('a',55)]),error=>error.code==='edit_conflict'&&error.details.conflicts[0].id==='/design/instances/@a/xMm');
   store.createBranch({actor,operationId:'alt',name:'alt',fromRevisionId:root});
   const alternative = write('alt-move',[move('a',40)],{branch:'alt'});
@@ -203,4 +204,27 @@ test('catch-up optionally returns exact changed values and metadata without rese
   assert.deepEqual(add.patch.changes,store.compare({from:root,to:added.revisionId}).changes);
   assert.deepEqual(moveEntry.patch.changes,[{path:'/design/instances/@new~1id/xMm',before:0,after:123,present:{before:true,after:true}}]);
   assert.equal(detail.nextCursor,standard.nextCursor);
+});
+
+test('window edits honor their wall dependency and validate the complete multi-edit batch',t=>{
+  const {store,root} = fixture(t);
+  const state = store.getRevision(root).state;
+  state.model = {schemaVersion:1,levels:[{id:'lower',name:'Lower',elevationMm:0}],
+    rooms:[{id:'study',name:'Study',levelId:'lower',polygonMm:[[0,0],[3000,0],[3000,3000],[0,3000]]}],
+    walls:[{id:'south',roomIds:['study'],startMm:[0,0],endMm:[3000,0],heightMm:2400,thicknessMm:100}],
+    openings:[{id:'door',kind:'door',wallId:'south',offsetMm:2100,widthMm:800,sillMm:0,heightMm:2000}]};
+  const base = store.commit({actor,branch:'main',expectedHeadRevisionId:root,operationId:'install-model',state});
+  const remoteState = store.getRevision(base.revisionId).state;
+  remoteState.viewer.version=2;
+  store.commit({actor:peer,branch:'main',expectedHeadRevisionId:base.revisionId,operationId:'viewer',state:remoteState});
+  const apply = (id,edits,baseRevisionId=base.revisionId) => store.applyEdits({actor,operationId:id,branch:'main',baseRevisionId,edits});
+  const batch=apply('resize',[
+    {type:'resize_wall',id:'south',endMm:[2000,0]},
+    {type:'edit_opening',id:'door',offsetMm:1000},
+  ]);
+  assert.equal(store.getRevision(batch.revisionId).state.viewer.version,2);
+  apply('delete-wall',[{type:'remove_wall',id:'south'}],batch.revisionId);
+  assert.throws(()=>apply('delayed-window',[{type:'add_window',id:'new-window',wallId:'south',offsetMm:200,widthMm:300,heightMm:600,sillMm:800}],batch.revisionId),
+    error=>error.code==='edit_conflict' && error.details.conflicts[0].kind==='dependency');
+  assert.throws(()=>store.receipt('delayed-window'),hasCode('not_found'));
 });

@@ -36,7 +36,7 @@ export function projectChangeGroups(before, after, changes) {
     const key = pointer(path);
     if (!groups.has(key)) {
       const collection = parts[index-1];
-      const kind = kinds[collection] ?? collection ?? parts[0];
+      const kind = kinds[collection] ?? collection ?? (parts.at(-1)==='$order' ? parts.at(-2) : parts[0]);
       const previous = locate(before,path), current = locate(after,path);
       const roomIds = new Set();
       for (const [row,state] of [[previous,before],[current,after]]) {
@@ -48,8 +48,7 @@ export function projectChangeGroups(before, after, changes) {
         }
         if (collection==='pins') for (const id of pinRooms.get(objectId) ?? []) roomIds.add(id);
       }
-      const action = previous === undefined ? 'Added' : current === undefined ? 'Removed' :
-        parts.at(-1)==='$order' ? 'Reordered' : 'Updated';
+      const action = parts.at(-1)==='$order' ? 'Reordered' : previous === undefined ? 'Added' : current === undefined ? 'Removed' : 'Updated';
       const label = current?.name ?? current?.title ?? previous?.name ?? previous?.title ?? objectId;
       groups.set(key,{path:key,objectId,kind,roomIds:[...roomIds].sort(),summary:[action,kind,label].filter(Boolean).join(' '),changes:[]});
     }
