@@ -98,3 +98,66 @@ test('map a new room and recover a pending reference only for its editor and bra
   assert.equal(restored.id,saved.id);assert.equal(restored.state.boards.pins.length,1);
   assert.deepEqual(errors,[]);
 });
+
+test('an exact revision draws its retained mesh even after its catalog alias changes on main', {
+  skip:!process.env.PLAYWRIGHT_MODULE,
+}, async t=>{
+  const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
+  const {startLocalProject}=await import('../server/local-project.mjs');
+  const {DatabaseSync}=await import('node:sqlite');
+  const {writeFile}=await import('node:fs/promises');
+  const {createHash}=await import('node:crypto');
+  const THREE=await import('three');
+  const directory=await mkdtemp(join(tmpdir(),'turnkey-exact-mesh-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const app=await startLocalProject({directory,projectId:'studio',port:0});
+  t.after(()=>app.close());
+  const db=new DatabaseSync(join(directory,'project.sqlite'));
+  t.after(()=>db.close());
+  async function retainMesh(color) {
+    const mesh=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color}));
+    const data=Buffer.from(JSON.stringify(mesh.toJSON()));
+    const hash=createHash('sha256').update(data).digest('hex');
+    await writeFile(join(directory,'blobs',hash),data);
+    db.prepare('INSERT INTO project_retained_blobs(project,sha256,mime_type,byte_length) VALUES (?,?,?,?)').run('studio',hash,'application/json',data.length);
+    return hash;
+  }
+  const api=app.url+'/api/projects/studio';
+  async function post(path,body,type='application/json') {
+    const response=await fetch(api+path,{method:'POST',headers:{'Content-Type':type},body:type==='application/json'?JSON.stringify(body):body});
+    const result=await response.json();assert.ok(response.ok,JSON.stringify(result));return result;
+  }
+  const red=await retainMesh(0xff0000),blue=await retainMesh(0x0000ff);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64');
+  const image=await post('/assets',png,'image/png');
+  const room={id:'studio',name:'Studio',levelId:'ground',polygonMm:null};
+  const setup=await post('/setup',{branch:'main',operationId:'setup',floorPlan:{id:'plan',assetId:image.id,rooms:[
+    {id:room.id,name:room.name,polygon:[[0,0],[1,0],[1,1]]}]},
+    state:{viewer:{},design:{schemaVersion:1,geometryRevision:'reference',instances:[]},
+      model:{schemaVersion:1,levels:[{id:'ground',name:'Ground',elevationMm:0}],rooms:[room],walls:[],openings:[],
+        meshes:[{id:'shell',roomId:'studio',assetRevision:'catalog-mesh',editableParameters:[]}]},
+      catalog:{assets:[{id:'catalog-mesh',sha256:red}]}}});
+  const revision=await (await fetch(api+'/revisions/'+setup.revisionId)).json();
+  const changed=structuredClone(revision.state);changed.catalog.assets[0].sha256=blue;
+  await post('/commits',{branch:'main',operationId:'update-catalog',expectedHeadRevisionId:revision.id,state:changed});
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1100,height:700}});
+  async function assertColor(selector,channel) {
+    await page.goto(app.url+'/design.html?projectId=studio&'+selector);
+    await page.waitForFunction(channel=>{
+      const surface=document.querySelector('#stage canvas');
+      if (!surface || !surface.width || !surface.height) return false;
+      const sample=document.createElement('canvas');sample.width=64;sample.height=64;
+      const ctx=sample.getContext('2d');ctx.drawImage(surface,0,0,64,64);
+      const pixels=ctx.getImageData(0,0,64,64).data;
+      let colored=0;
+      for (let i=0;i<pixels.length;i+=4) if (pixels[i+channel]>200 && pixels[i+1]<50 && pixels[i+2-channel]<50) colored++;
+      return colored>100;
+    },channel,{timeout:10000});
+  }
+  await assertColor('branch=main',2);
+  await assertColor('revision='+revision.id,0);
+  assert.match(new URL(page.url()).pathname,/\/viewers\/[a-f0-9]{64}\/design\.html$/);
+});
