@@ -235,6 +235,7 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,in
     return store.initializeProject(input,state=>{
       if (initialViewer) state.viewer=structuredClone(initialViewer);
       state.boards??=blank();
+      validateProjectBoards(state.boards);
       // At setup every referenced asset must already be verified by this project.
       for (const asset of state.boards.assets??[]) {
         const uploaded=resolveAsset?.(asset.id);

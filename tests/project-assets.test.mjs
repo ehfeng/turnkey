@@ -59,3 +59,21 @@ test('invalid JPEG and WebP images are rejected before storage', async () => {
     assert.equal((await response.json()).code, 'invalid_image');
   }
 });
+
+test('a changed account cannot upload an image for the previous editor', async () => {
+  const stored=[];
+  const serve=createProjectAssetService({projectId:'sample',authorize:()=>({actor:{id:'bob',issuer:'test'}}),
+    backend:{put:asset=>stored.push(asset)}});
+  function upload(editor) {
+    return serve(new Request('https://example.com/api/projects/sample/assets',{
+      method:'POST',body:Buffer.from(samples[1][1],'base64'),headers:{'X-Turnkey-Editor':editor}
+    }));
+  }
+  const request=await upload(encodeURIComponent(JSON.stringify(['test','alice'])));
+  assert.equal(request.status,409);
+  assert.equal((await request.json()).code,'editor_changed');
+  assert.equal((await upload('%')).status,400);
+  assert.equal(stored.length,0);
+  assert.equal((await upload(encodeURIComponent(JSON.stringify(['test','bob'])))).status,201);
+  assert.equal(stored.length,1);
+});
