@@ -66,6 +66,17 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     if(current!==expected) throw projectError(409,'branch_conflict','The branch moved or is unavailable.',{branch,currentHeadRevisionId:current??null,expectedHeadRevisionId:expected});
   }
   function validate(state,parent,context={}) {
+    if (state.model) {
+      for (const result of state.records?.validations ?? []) if (result.inputRevisionId) getRevision(result.inputRevisionId,{includeState:false});
+      const previousPermits = new Map((parent?.records?.permits??[]).map(p=>[p.id,p]));
+      for (const permit of state.records?.permits ?? []) {
+        const previous = previousPermits.get(permit.id);
+        if (previous?.frozenRelease && !equal(previous.frozenRelease,permit.frozenRelease??null)) {
+          throw projectError(409,'frozen_release_changed','A frozen release is immutable. Record a new permit revision that supersedes it.',{entityId:permit.id});
+        }
+        if (permit.frozenRelease) getRevision(permit.frozenRelease.revisionId,{includeState:false});
+      }
+    }
     if(parent && !validateState && (!equal(state.repository ?? null,parent.repository ?? null)||(!state.model && state.design.geometryRevision!==parent.design.geometryRevision))) {
       throw projectError(409,'geometry_validation_required','Repository or geometry changes require project validation.');
     }

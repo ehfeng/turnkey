@@ -1,0 +1,163 @@
+// All controls edit the same private trial used by the stage and site tools.
+// The outer editor owns permissions, frame acknowledgement, undo and publication.
+export function mountModelControls({container,getState,getRoomId,apply,onError,onStatus}) {
+  const doc=container.ownerDocument;
+  const root=doc.createElement('section');
+  container.append(root);
+  const noop=()=>{};
+  const feedback=doc.createElement('p'); feedback.setAttribute('role','status');
+  const report=error=>{feedback.textContent=error.message;(onError??noop)(error);};
+  function element(tag,text) {
+    const node=doc.createElement(tag);
+    if (text!==undefined) node.textContent=text;
+    return node;
+  }
+  function section(name) {
+    const details=element('details');details.append(element('summary',name));root.append(details);
+    return details;
+  }
+  function form(parent,name) {
+    const f=element('form');f.setAttribute('aria-label',name);parent.append(f);return f;
+  }
+  function field(parent,label,name,kind='text',required=true) {
+    const wrap=element('label',label),node=element(kind==='select'?'select':kind==='textarea'?'textarea':'input');
+    node.name=name;node.required=required;
+    if(node.tagName==='INPUT'){node.type=kind;if(kind==='number')node.step='any';}
+    wrap.append(node);parent.append(wrap);return node;
+  }
+  function choices(node,rows) {
+    const options=rows.map(row=>[row.id,row.name??row.id]);
+    const signature=JSON.stringify(options);
+    if(node.dataset.signature===signature)return;
+    const value=node.value;
+    node.replaceChildren(...options.map(([id,label])=>{const option=element('option',label);option.value=id;return option;}));
+    if(options.some(([id])=>id===value)) node.value=value;
+    node.dataset.signature=signature;
+  }
+  let busy=false;
+  async function run(edit) {
+    if(busy)return;
+    busy=true;
+    try {
+      await apply([edit()]);feedback.textContent='Preview updated.';(onStatus??noop)('Previewing unsaved edits.');refresh();
+    } catch(error){report(error);} finally{busy=false;}
+  }
+  function submit(f,label,edit) {
+    const button=element('button',label);button.type='submit';f.append(button);
+    f.addEventListener('submit',event=>{event.preventDefault();void run(edit);});
+    return button;
+  }
+  function removeButton(f,label,edit) {
+    const button=element('button',label);button.type='button';f.append(button);
+    button.addEventListener('click',()=>void run(edit));
+  }
+  function numbers(node,keys) {
+    return Object.fromEntries(keys.map(key=>[key,node.elements.namedItem(key).valueAsNumber]));
+  }
+  const openingSection=section('Existing openings'),openingForm=form(openingSection,'Edit opening');
+  const openingSelect=field(openingForm,'Opening','opening','select');
+  const openingFields=['offsetMm','widthMm','sillMm','heightMm'];
+  for(const [i,label] of ['Offset (mm)','Width (mm)','Sill (mm)','Height (mm)'].entries())field(openingForm,label,openingFields[i],'number');
+  submit(openingForm,'Preview opening change',()=>({type:'edit_opening',id:openingSelect.value,...numbers(openingForm,openingFields)}));
+  removeButton(openingForm,'Remove opening from preview',()=>({type:'remove_opening',id:openingSelect.value}));
+
+  const furnitureSection=section('Furniture placement');
+  const poseFields=['xMm','yMm','zMm','yawDeg'];
+  function poseForm(name) {
+    const f=form(furnitureSection,name);
+    const target=field(f,name.startsWith('Place')?'Catalog asset':'Placed item','target','select');
+    const room=field(f,'Destination room','room','select');
+    for(const [i,label] of ['X (mm)','Y (mm)','Z (mm)','Rotation (degrees)'].entries())field(f,label,poseFields[i],'number').value='0';
+    return {f,target,room};
+  }
+  const place=poseForm('Place furniture');
+  submit(place.f,'Place furniture in preview',()=>({type:'place_furniture',instance:{id:'furniture-'+crypto.randomUUID(),assetRevision:place.target.value,roomId:place.room.value,...numbers(place.f,poseFields)}}));
+  const move=poseForm('Move or rotate furniture');
+  submit(move.f,'Preview furniture pose',()=>({type:'move_furniture',id:move.target.value,pose:{roomId:move.room.value,...numbers(move.f,poseFields)}}));
+  removeButton(move.f,'Remove furniture from preview',()=>({type:'remove_furniture',id:move.target.value}));
+
+  const recordsSection=section('Add evidence and project records');
+  const common=form(recordsSection,'Add project record');
+  const kind=field(common,'Record type','kind','select');
+  choices(kind,[{id:'add_evidence',name:'Source evidence'},{id:'add_measurement',name:'Measurement'},{id:'record_decision',name:'Design decision'},
+    {id:'record_permit',name:'Permit record'},{id:'record_validation',name:'Validation result'}]);
+  const room=field(common,'Room','room','select'), prior=field(common,'Record this corrects (optional)','supersedesId','text',false);
+  const dataPanel=element('div');common.append(dataPanel);
+  function recordFields() {
+    dataPanel.replaceChildren();
+    const add=(label,id,type='text',required=true)=>field(dataPanel,label,id,type,required);
+    const select=(label,id,values)=>{const node=add(label,id,'select');choices(node,values.map(id=>({id})));};
+    switch(kind.value){
+      case 'add_evidence':
+        add('Original source URL or path','source');add('Source annotation (optional)','annotation','textarea',false);break;
+      case 'add_measurement':
+        add('Original reading','value');add('Original units','units');add('Normalized millimeters (blank if unknown)','normalizedMm','number',false);
+        select('Classification','classification',['measured','reported','inferred','assumed']);add('Measurement method','method');break;
+      case 'record_decision':
+        add('Question ID','questionId');add('Choice','choice');select('Status','status',['proposed','accepted']);
+        add('Rationale','rationale','textarea');break;
+      case 'record_permit':
+        add('Scope of work','scope','textarea');add('Submission or review status','status');add('Frozen revision ID (optional)','releaseRevision','text',false);
+        add('Deliverable SHA-256 digests (one per line)','artifacts','textarea',false);break;
+      case 'record_validation':
+        add('Rule revision','ruleRevision');add('Checked design revision','inputRevisionId');select('Result','result',['passed','failed']);
+        add('Result details','details','textarea');break;
+    }
+    add('Supporting evidence IDs (one per line)','evidenceIds','textarea',false);
+  }
+  kind.addEventListener('change',recordFields);recordFields();
+  submit(common,'Preview record',()=>{
+    const data=new FormData(common);
+    const value=key=>String(data.get(key)??'').trim();
+    const lines=key=>value(key).split(/\r?\n/).filter(Boolean);
+    const type=kind.value;
+    const row={id:crypto.randomUUID(),roomId:room.value,evidenceIds:lines('evidenceIds')};
+    if (type==='add_evidence'){
+      const source=value('source');row[/^https?:\/\//i.test(source)?'sourceUrl':'sourcePath']=source;
+      if (value('annotation')) row.annotation=value('annotation');
+    } else if (type==='add_measurement') {
+      row.original={value:value('value'),units:value('units')};
+      row.normalizedMm=value('normalizedMm')===''?null:Number(value('normalizedMm'));
+      row.classification=value('classification');row.method=value('method');
+    } else if (type==='record_decision') {
+      Object.assign(row,{questionId:value('questionId'),choice:value('choice'),status:value('status'),rationale:value('rationale')});
+    } else if (type==='record_permit') {
+      Object.assign(row,{scope:value('scope'),status:value('status')});
+      if (value('releaseRevision')||lines('artifacts').length) row.frozenRelease={revisionId:value('releaseRevision'),artifacts:lines('artifacts').map(sha256=>({sha256}))};
+    } else {
+      Object.assign(row,{ruleRevision:value('ruleRevision'),inputRevisionId:value('inputRevisionId'),valid:value('result')==='passed',details:value('details')});
+    }
+    return {type,record:row,...(prior.value.trim()?{supersedesId:prior.value.trim()}:{})};
+  });
+  root.append(feedback);
+  let lastOpening='',lastFurniture='',selectedRoom;
+  function loadPose(force=false) {
+    const s=getState();if(!s?.model)return;
+    const o=s.model.openings.find(o=>o.id===openingSelect.value);
+    if (o && (force||lastOpening!==JSON.stringify(o))) {
+      for(const key of openingFields) openingForm.elements.namedItem(key).value=String(o[key]);
+      lastOpening=JSON.stringify(o);
+    }
+    const item=s.design.instances.find(i=>i.id===move.target.value);
+    if(item && (force||lastFurniture!==JSON.stringify(item))) {
+      for(const key of poseFields) move.f.elements.namedItem(key).value=String(item[key]);
+      move.room.value=item.roomId;lastFurniture=JSON.stringify(item);
+    }
+  }
+  openingSelect.addEventListener('change',()=>loadPose(true));move.target.addEventListener('change',()=>loadPose(true));
+  function refresh() {
+    const s=getState();if(!s?.model){root.hidden=true;return;}
+    root.hidden=false;const view=getRoomId?.(), model=s.model;
+    const walls=new Set(model.walls.filter(w=>!view||w.roomIds.includes(view)).map(w=>w.id));
+    const openings=model.openings.filter(o=>walls.has(o.wallId));choices(openingSelect,openings);
+    openingSection.hidden=!openings.length;
+    const instances=s.design.instances.filter(i=>!view||i.roomId===view);
+    const assets=s.catalog?.assets??[];
+    choices(place.target,assets);choices(move.target,instances);choices(move.room,model.rooms);choices(place.room,model.rooms);choices(room,model.rooms);
+    if (view && selectedRoom!==view) {place.room.value=view;room.value=view;}
+    selectedRoom=view;
+    place.f.hidden=!assets.length;move.f.hidden=!instances.length;furnitureSection.hidden=!assets.length&&!instances.length;
+    loadPose();
+  }
+  refresh();return {refresh,dispose(){root.remove();}};
+}
