@@ -5,7 +5,7 @@ import {mkdtemp,mkdir,rm,writeFile,access} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
-import {backupProject,verifyProjectBackup} from '../server/project-backup.mjs';
+import {backupProject,verifyProjectBackup,restoreProject} from '../server/project-backup.mjs';
 
 test('restore includes immutable releases and attached staged uploads, omitting unreferenced uploads', async t => {
   const root = await mkdtemp(join(tmpdir(),'project-backup-'));
@@ -23,12 +23,12 @@ test('restore includes immutable releases and attached staged uploads, omitting 
     CREATE TABLE project_branches(project TEXT, name TEXT, head TEXT);
     INSERT INTO project_branches VALUES('fixture','main','r2');
     CREATE TABLE project_retained_blobs(project TEXT,sha256 TEXT,mime_type TEXT,byte_length INTEGER);
-    CREATE TABLE project_components(project TEXT,content TEXT);
+    CREATE TABLE project_components(project TEXT,kind TEXT,content TEXT);
     CREATE TABLE project_uploads(project TEXT, physical_key TEXT,id TEXT,metadata TEXT,status TEXT,expires INTEGER);
     CREATE TABLE project_checkpoints(id TEXT, revision TEXT);
     INSERT INTO project_checkpoints VALUES('milestone','r1');`);
   live.prepare('INSERT INTO project_retained_blobs VALUES(?,?,?,?)').run('fixture',digest,'text/plain',bytes.length);
-  live.prepare('INSERT INTO project_components VALUES(?,?)').run('fixture',JSON.stringify({pins:[{id:'p',assetId:asset.id}]}));
+  live.prepare('INSERT INTO project_components VALUES(?,?,?)').run('fixture','boards',JSON.stringify({assets:[asset],pins:[{id:'p',assetId:asset.id}]}));
   const add=live.prepare('INSERT INTO project_uploads VALUES(?,?,?,?,?,?)');
   add.run('fixture',generation,asset.id,JSON.stringify(asset),'ready',123);
   add.run('fixture','uploads/fixture/'+crypto.randomUUID(),'unused','{}','writing',123);
@@ -41,6 +41,15 @@ test('restore includes immutable releases and attached staged uploads, omitting 
   assert.equal(restored.prepare('SELECT COUNT(*) AS n FROM project_uploads').get().n,1);
   assert.equal(restored.prepare('SELECT expires FROM project_uploads').get().expires,null);
   restored.close();
+  const work=join(root,'work');
+  assert.deepEqual(await restoreProject(target,work),manifest);
+  const writable=new DatabaseSync(join(work,'project.sqlite'));
+  writable.exec("UPDATE project_branches SET head='r3'");writable.close();
+  assert.deepEqual(await verifyProjectBackup(target),manifest);
+  const bad=live.prepare('INSERT INTO project_components VALUES(?,?,?)');
+  bad.run('fixture','boards',JSON.stringify({assets:[{...asset,sha256:'f'.repeat(64)}]}));
+  await assert.rejects(backupProject(source,join(root,'incomplete')),/Missing retained blob/);
+  live.exec("DELETE FROM project_components WHERE content LIKE '%ffffffff%'");
   await writeFile(join(target,'blobs',generation),'corrupt');
   await assert.rejects(verifyProjectBackup(target),/differs/);
   await assert.rejects(backupProject(source,target),/already exists/);
