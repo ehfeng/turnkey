@@ -182,3 +182,23 @@ test('permit deliverables and validation receipts pin exact retained inputs and 
   assert.deepEqual(store.getRevision(saved.revisionId).state.records.permits[0],permit);
   assert.equal(store.getRevision(corrected.revisionId).state.records.permits[1].supersedesId,permit.id);
 });
+test('first records on parallel branches merge by identity and reach semantic decision review',()=>{
+  const base=fixture();delete base.records;
+  const row={id:'afternoon',questionId:'screen',choice:'retain',status:'accepted'};
+  const target=applyModelOperations(base,[{type:'record_decision',record:row}]);
+  const source=applyModelOperations(base,[{type:'record_decision',record:{...row,id:'evening',choice:'replace'}}]);
+  const result=mergeProjectStates(base,target,source);
+  assert.deepEqual(result.conflicts.map(c=>c.kind),['contradictory_decisions']);
+  source.records.decisions[0].status='proposed';
+  assert.equal(mergeProjectStates(base,target,source).candidate.records.decisions.length,2);
+});
+test('independent endpoint edits which collapse a wall produce a resolvable conflict',()=>{
+  const base=fixture();
+  const target=applyModelOperations(base,[{type:'resize_wall',id:'west',startMm:[0,1200]}]);
+  const source=applyModelOperations(base,[{type:'resize_wall',id:'west',endMm:[0,1200]}]);
+  const plan=mergeProjectStates(base,target,source);
+  assert.equal(plan.conflicts[0].kind,'incompatible_geometry');
+  assert.equal(plan.conflicts[0].entityId,'west');
+  const resolved=mergeProjectStates(base,target,source,{[plan.conflicts[0].id]:{choice:'source'}});
+  assert.deepEqual(resolved.candidate.model.walls,source.model.walls);
+});
