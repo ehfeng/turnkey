@@ -74,11 +74,13 @@ test('offline causal chains include acknowledged local changes and exclude unsee
   write('place',[{type:'place_furniture',instance:chair('c')}]);
   write('move-local',[move('c',20)],{dependsOnOperationIds:['place']});
   const result = write('rotate',[{type:'move_furniture',id:'c',pose:{yawDeg:60}}],{dependsOnOperationIds:['move-local']});
+  const continued=write('observed-dependency',[move('c',22)],{baseRevisionId:result.revisionId,dependsOnOperationIds:['move-local']});
+  assert.equal(store.getRevision(continued.revisionId).state.design.instances.at(-1).xMm,22);
   assert.deepEqual(store.getRevision(result.revisionId).state.design.instances.at(-1),{...chair('c'),xMm:20,yawDeg:60});
   assert.throws(()=>write('touch-peer',[move('a',90)],{dependsOnOperationIds:['place']}),hasCode('edit_conflict'));
   assert.throws(()=>write('unknown',[move('c',30)],{dependsOnOperationIds:['missing']}),hasCode('edit_conflict'));
   assert.throws(()=>write('wrong-actor',[move('a',90)],{dependsOnOperationIds:['peer']}),hasCode('edit_conflict'));
-  write('remove-c',[{type:'remove_furniture',id:'c'}],{baseRevisionId:result.revisionId,actor:peer});
+  write('remove-c',[{type:'remove_furniture',id:'c'}],{baseRevisionId:continued.revisionId,actor:peer});
   assert.throws(()=>write('touch-c',[move('c',30)],{dependsOnOperationIds:['move-local']}),hasCode('edit_conflict'));
   assert.equal(store.getRevision(root).state.design.instances.length,2);
 });
@@ -159,4 +161,7 @@ test('semantic comparison groups changed fields by stable object and room, inclu
   assert.deepEqual(groups.find(g=>g.objectId==='a').roomIds,['study']);
   assert(changes.some(change=>change.path==='/boards/pins/@faucet~11'));
   assert(store.getRevision(result.revisionId).affectedObjectIds.includes('faucet/1'));
+  const event=store.events().events.at(-1);
+  assert.deepEqual(event.roomIds,['bathroom','kitchen','study']);
+  assert(event.affectedObjectIds.includes('faucet/1'));
 });
