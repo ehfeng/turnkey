@@ -167,6 +167,18 @@ test('semantic comparison groups changed fields by stable object and room, inclu
   assert(event.affectedObjectIds.includes('faucet/1'));
 });
 
+test('legacy board shapes remain readable and writable through the historical project API',t=>{
+  const {store,root} = fixture(t);
+  const state = store.getRevision(root).state;
+  state.boards.memberships = {legacyVersion:1};
+  const old = store.commit({actor,branch:'main',expectedHeadRevisionId:root,operationId:'legacy-boards',state});
+  state.boards.memberships = [null,{pinId:'not-assigned'}];
+  const next = store.commit({actor,branch:'main',expectedHeadRevisionId:old.revisionId,operationId:'update-legacy',state});
+  assert.deepEqual(store.getRevision(old.revisionId).state.boards.memberships,{legacyVersion:1});
+  const {groups} = store.compare({from:old.revisionId,to:next.revisionId});
+  assert(groups.some(group=>group.path==='/boards/memberships'));
+});
+
 test('a completed job creates its proposal, receipt and event atomically at the exact source revision',t=>{
   const {store,root,write} = fixture(t);
   const input={actor,branch:'main',expectedHeadRevisionId:root,proposalBranch:'study-option',operationId:'job-completion',
