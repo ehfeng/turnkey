@@ -28,6 +28,9 @@ function inventory(db, pruneStaging) {
   const checks = db.prepare('PRAGMA integrity_check').all();
   if (checks.length !== 1 || checks[0].integrity_check !== 'ok') throw Error('Project database failed its integrity check.');
   const projects = db.prepare('SELECT DISTINCT project FROM project_branches ORDER BY project').all().map(r=>r.project);
+  const metadata=db.prepare('SELECT project,sha256,byte_length,mime_type FROM project_retained_blobs').all();
+  const known=new Map(metadata.map(row=>[JSON.stringify([row.project,row.sha256]),row]));
+  const uploads=new Set();
   const files = db.prepare('SELECT DISTINCT sha256 AS key,sha256,byte_length FROM project_retained_blobs ORDER BY sha256').all();
   const hasTable = table => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
   if (hasTable('project_uploads')) {
@@ -45,16 +48,85 @@ function inventory(db, pruneStaging) {
       const key = row.physical_key;
       if (!key.startsWith(prefix) || !/^[a-f0-9-]{36}$/i.test(key.slice(prefix.length)) || ['.','..'].includes(row.project)) throw Error('Invalid upload generation key.');
       if (pruneStaging) db.prepare('UPDATE project_uploads SET expires=NULL WHERE project=? AND physical_key=?').run(row.project,key);
+      uploads.add(JSON.stringify([row.project,metadata.sha256]));
       files.push({key,sha256:metadata.sha256,byte_length:null});
     }
   }
-  return {projects,files};
+  const frozen=[];
+  const builds=new Set();
+  function requireBlob(project,sha,allowUpload=false) {
+    const key=JSON.stringify([project,sha]);
+    if(!known.has(key) && !(allowUpload && uploads.has(key))) throw Error('Missing retained blob metadata for '+String(sha)+' in '+project);
+  }
+  if(hasTable('project_viewer_files')) {
+    const groups=new Map();
+    for (const row of db.prepare('SELECT * FROM project_viewer_files').all()) {
+      requireBlob(row.project,row.sha256);
+      const blob=known.get(JSON.stringify([row.project,row.sha256])), key=JSON.stringify([row.project,row.build]);
+      if (!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push({path:row.path,sha256:row.sha256,byteLength:blob.byte_length,mimeType:blob.mime_type});
+    }
+    for(const [key,entries] of groups) {
+      // The viewer build ID covers every path and digest, including deletion
+      // of a registry row whose bytes might still be used by another build.
+      entries.sort((a,b)=>a.path==='design.html'?-1:b.path==='design.html'?1:a.path<b.path?-1:1);
+      if (entries[0].path !== 'design.html' || createHash('sha256').update(JSON.stringify(entries)).digest('hex')!==JSON.parse(key)[1]) throw Error('Incomplete retained viewer build manifest.');
+      builds.add(key);
+    }
+  }
+  if(hasTable('project_source_entries')) {
+    for(const row of db.prepare('SELECT DISTINCT project,sha256 FROM project_source_entries WHERE sha256 IS NOT NULL').all()) requireBlob(row.project,row.sha256);
+  }
+  function checkComponent(project,kind,data) {
+    if (!data) return;
+    if (kind==='boards') for(const a of data.assets??[]) requireBlob(project,a.sha256,true);
+    if (kind==='catalog') for(const a of data.assets??[]) if(a.sha256) requireBlob(project,a.sha256);
+    if (kind==='model' || kind==='design') {
+      for(const item of (kind==='model'?data.meshes:data.instances)??[]) {
+        const match=/^(?:sha256:)([a-f0-9]{64})$/.exec(item.assetRevision);
+        if (match) requireBlob(project,match[1]);
+      }
+    }
+    if (kind==='viewer') {
+      if(data.packageSha256) requireBlob(project,data.packageSha256);
+      if(data.archive?.sha256) requireBlob(project,data.archive.sha256);
+      if(data.buildId && !builds.has(JSON.stringify([project,data.buildId]))) throw Error('Missing retained viewer build manifest.');
+    }
+    if (kind==='records') {
+      for(const e of data.evidence??[]) {
+        if(e.sha256) requireBlob(project,e.sha256,true);
+        const image=/^image:([a-f0-9]{64})$/.exec(e.assetId);
+        if(image) requireBlob(project,image[1],true);
+      }
+      for(const item of data.permits??[]) for(const file of item.frozenRelease?.artifacts??[]) requireBlob(project,file.sha256);
+    }
+    if (kind==='importProvenance') {
+      for(const ref of [data.meshInventory,data.legacyArchive,data.frozenViewer?.index]) if(ref) requireBlob(project,ref.sha256);
+      if(data.frozenViewer?.index) frozen.push({project,sha256:data.frozenViewer.index.sha256,fileCount:data.frozenViewer.fileCount});
+    }
+  }
+  if(hasTable('project_components')) {
+    for(const row of db.prepare('SELECT project,kind,content FROM project_components').iterate()) checkComponent(row.project,row.kind,JSON.parse(row.content));
+  }
+  if(hasTable('project_merge_plans')) {
+    for(const row of db.prepare('SELECT project,document FROM project_merge_plans').iterate()) {
+      const candidate=JSON.parse(row.document).candidate??{};
+      for(const [kind,content] of Object.entries(candidate)) checkComponent(row.project,kind,content);
+    }
+  }
+  return {projects,files,frozen,requireBlob};
 }
 
-async function verifyFiles(snapshot, blobRoot, dest) {
-  const db = new DatabaseSync(snapshot,{readOnly:!dest});
+async function verifyFiles(snapshot, blobRoot, dest, pruneStaging = false) {
+  const db = new DatabaseSync(snapshot,{readOnly:!pruneStaging});
   let list;
-  try {list=inventory(db,Boolean(dest));} finally {db.close();}
+  try {list=inventory(db,pruneStaging);} finally {db.close();}
+  for(const ref of list.frozen) {
+    const index=JSON.parse(await readFile(join(blobRoot,ref.sha256),'utf8'));
+    const files=Object.values(index.files??{});
+    if(!index.files?.['index.html'] || files.length!==ref.fileCount) throw Error('Incomplete frozen viewer file index.');
+    for(const file of files) list.requireBlob(ref.project,file.sha256);
+  }
   let bytes = 0;
   for (const entry of list.files) {
     if (!/^[a-f0-9]{64}$/.test(entry.sha256)) throw Error('Invalid retained file digest.');
@@ -80,7 +152,7 @@ export async function backupProject(source, output) {
     try {db.prepare('VACUUM INTO ?').run(join(temporary,'project.sqlite'));}
     finally {db.close();}
     await mkdir(join(temporary,'blobs'),{mode:0o700});
-    const summary = await verifyFiles(join(temporary,'project.sqlite'),join(original,'blobs'),join(temporary,'blobs'));
+    const summary = await verifyFiles(join(temporary,'project.sqlite'),join(original,'blobs'),join(temporary,'blobs'),true);
     const database = await hashFile(join(temporary,'project.sqlite'));
     const manifest = {schemaVersion:1,...summary,database};
     await writeFile(join(temporary,'backup.json'),JSON.stringify(manifest,null,2)+'\n',{mode:0o600,flag:'wx'});
@@ -96,6 +168,27 @@ export async function verifyProjectBackup(directory) {
   const summary = await verifyFiles(join(directory,'project.sqlite'),join(directory,'blobs'));
   if (summary.bytes !== manifest.bytes || summary.files !== manifest.files || JSON.stringify(summary.projects)!==JSON.stringify(manifest.projects)) throw Error('Retained file inventory differs from its backup manifest.');
   return manifest;
+}
+
+// Verify the copied bytes and snapshot database against the original manifest.
+// The backup is opened read-only and remains independently verifiable.
+export async function restoreProject(source,output) {
+  const original=resolve(source),target=resolve(output);
+  try {await access(target);throw Error('Restore destination already exists.');}
+  catch(error) {if(error.code!=='ENOENT') throw error;}
+  const manifest=JSON.parse(await readFile(join(original,'backup.json'),'utf8'));
+  await mkdir(dirname(target),{recursive:true});
+  const temporary=await mkdtemp(join(dirname(target),'.turnkey-restore-'));
+  try {
+    const snapshot=join(temporary,'project.sqlite');
+    const actual=await hashFile(join(original,'project.sqlite'),snapshot);
+    if(manifest.schemaVersion!==1 || actual.sha256!==manifest.database?.sha256 || actual.size!==manifest.database?.size) throw Error('Project database differs from its backup manifest.');
+    await mkdir(join(temporary,'blobs'),{mode:0o700});
+    const summary=await verifyFiles(snapshot,join(original,'blobs'),join(temporary,'blobs'));
+    if(summary.files!==manifest.files || summary.bytes!==manifest.bytes || JSON.stringify(summary.projects)!==JSON.stringify(manifest.projects)) throw Error('Retained file inventory differs from its backup manifest.');
+    await rename(temporary,target);
+    return manifest;
+  } finally {await rm(temporary,{recursive:true,force:true});}
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
