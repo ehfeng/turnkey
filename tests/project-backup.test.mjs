@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtemp,mkdir,rm,writeFile,access} from 'node:fs/promises';
+import {mkdtemp,mkdir,rm,writeFile,readFile,access} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
+import {createProjectStore} from '../server/project-store.mjs';
 import {backupProject,verifyProjectBackup,restoreProject} from '../server/project-backup.mjs';
 
 test('restore includes immutable releases and attached staged uploads, omitting unreferenced uploads', async t => {
@@ -70,4 +71,52 @@ test('restore includes immutable releases and attached staged uploads, omitting 
   const failed=join(root,'failed');
   await assert.rejects(backupProject(source,failed),{code:'ENOENT'});
   await assert.rejects(access(failed),{code:'ENOENT'});
+});
+
+
+test('restoring a pre-submission checkpoint preserves the later permit and artifact through portable backup',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'permit-checkpoint-'));
+  t.after(()=>rm(root,{force:true,recursive:true}));
+  const live=join(root,'live'), saved=join(root,'backup'), recovered=join(root,'recovered');
+  await mkdir(join(live,'blobs'),{recursive:true});
+  const bytes=Buffer.from('frozen submission drawings'), sha256=createHash('sha256').update(bytes).digest('hex');
+  await writeFile(join(live,'blobs',sha256),bytes);
+  const open=directory=>{
+    const db=new DatabaseSync(join(directory,'project.sqlite'));
+    const store=createProjectStore({projectId:'house',sql:{exec:(query,...args)=>db.prepare(query).all(...args)},transaction(fn){
+      db.exec('BEGIN IMMEDIATE');
+      try {const value=fn();db.exec('COMMIT');return value;}
+      catch(error){db.exec('ROLLBACK');throw error;}
+    }});
+    return {db,store};
+  };
+  const {db,store}=open(live);
+  const actor='project-editor', branch='main', commit='a'.repeat(40);
+  let baseline,checkpoint,submission,restored;
+  try {
+    db.exec('CREATE TABLE project_retained_blobs(project TEXT,sha256 TEXT,mime_type TEXT,byte_length INTEGER,PRIMARY KEY(project,sha256))');
+    db.prepare('INSERT INTO project_retained_blobs VALUES(?,?,?,?)').run('house',sha256,'text/plain',bytes.length);
+    baseline=store.initializeProject({actor,operationId:'setup',state:{repository:{commit},viewer:{},boards:{},records:{},
+      design:{schemaVersion:1,geometryRevision:commit,instances:[]}}}).revisionId;
+    checkpoint=store.createCheckpoint({actor,operationId:'milestone',name:'Before submission',revisionId:baseline});
+    const state=store.getRevision(baseline).state;
+    state.records.permits=[{id:'application',frozenRelease:{revisionId:baseline,artifacts:[{sha256}]}}];
+    submission=store.commit({actor,branch,operationId:'freeze',expectedHeadRevisionId:baseline,state}).revisionId;
+    restored=store.revert({actor,branch,operationId:'restore',expectedHeadRevisionId:submission,revisionId:checkpoint.revisionId}).revisionId;
+  } finally {db.close();}
+  await backupProject(live,saved);
+  await restoreProject(saved,recovered);
+  const copy=open(recovered);
+  try {
+    assert.equal(copy.store.getCheckpoint(checkpoint.id).revisionId,baseline);
+    assert.deepEqual(copy.store.getRevision(restored).state,copy.store.getRevision(baseline).state);
+    const history=copy.store.history({head:copy.store.listBranches()[0].headRevisionId});
+    const original=history.revisions.find(row=>row.id===submission);
+    assert(original);
+    const permit=copy.store.getRevision(original.id).state.records.permits[0];
+    const [file]=permit.frozenRelease.artifacts;
+    assert.equal(permit.frozenRelease.revisionId,baseline);
+    assert.equal(file.sha256,sha256);
+    assert.deepEqual(await readFile(join(recovered,'blobs',file.sha256)),bytes);
+  } finally {copy.db.close();}
 });
