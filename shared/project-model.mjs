@@ -8,7 +8,7 @@ const positive = n => Number.isFinite(n) && n > 0;
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const text = v => typeof v === 'string' && !!v.trim();
 const wallLength = wall => Math.hypot(wall.endMm[0] - wall.startMm[0], wall.endMm[1] - wall.startMm[1]);
-const ref = (group, id) => ({component: group === 'instances' ? 'design' : recordGroups.includes(group) ? 'records' : 'model', group, id});
+const ref = (group, id) => ({component: group === 'assets' ? 'catalog' : group === 'instances' ? 'design' : recordGroups.includes(group) ? 'records' : 'model', group, id});
 function invalid(path, message, details = {}) {
   throw new DesignError(400, 'invalid_model', message, {schemaVersion:1, documentationTopic:'model', path, ...details});
 }
@@ -51,6 +51,45 @@ export function roomToLevel(room, x, y) {
   return [ox+x*Math.cos(angle)-y*Math.sin(angle),oy+x*Math.sin(angle)+y*Math.cos(angle)];
 }
 
+// Rotate the room into the furniture frame. Besides checking its corners,
+// exclude room edges crossing the rectangle (a concave alcove can cut through
+// an item even when all four corners lie inside the surrounding polygon).
+function footprintFits(room, instance, asset) {
+  const [x,y] = roomToLevel(room,instance.xMm,instance.yMm);
+  const radians = (instance.yawDeg + (room.yawDeg??0))*Math.PI/180;
+  const cos = Math.cos(radians), sin = Math.sin(radians);
+  const [ox,oy] = asset.offsetMm ?? [0,0];
+  const polygon = room.polygonMm.map(([px,py])=>[(px-x)*cos+(py-y)*sin-ox,-(px-x)*sin+(py-y)*cos-oy]);
+  const radii = [asset.widthMm/2,asset.depthMm/2];
+  for (const cx of [-radii[0],radii[0]]) for (const cy of [-radii[1],radii[1]]) {
+    if (!insideRoom([cx,cy],polygon)) return false;
+  }
+  return !polygon.some((a,i)=>{
+    const b=polygon[(i+1)%polygon.length];
+    let lo=0, hi=1;
+    for (let axis=0;axis<2;axis++) {
+      const radius=radii[axis]-1e-7, delta=b[axis]-a[axis];
+      if (Math.abs(delta)<1e-9) {
+        if (Math.abs(a[axis])>=radius) return false;
+      } else {
+        const first=(-radius-a[axis])/delta, second=(radius-a[axis])/delta;
+        lo=Math.max(lo,Math.min(first,second)); hi=Math.min(hi,Math.max(first,second));
+      }
+    }
+    return lo < hi;
+  });
+}
+
+export function requirePlacementFrame(state,instance) {
+  if (!state.model) return;
+  const room=findRecord(state.model,'rooms',instance.roomId);
+  if (!room.polygonMm) invalid('/model/rooms/'+room.id+'/polygonMm','A measured room footprint is required to validate this placement.');
+  if (state.catalog) {
+    const asset=state.catalog.assets?.find(a=>a.id===instance.assetRevision);
+    if (!asset || !positive(asset.widthMm)||!positive(asset.depthMm)) invalid('/catalog/assets','A measured asset footprint is required to validate this placement.',{assetRevision:instance.assetRevision});
+  }
+}
+
 export function calibratedPlanPoint(calibration, u, v) {
   if (!Number.isFinite(u) || !Number.isFinite(v) || u<0 || u>1 || v<0 || v>1) invalid('/model/calibrations','Normalized PNG coordinates must be within [0,1].');
   const [a,b,c,d,e,f] = calibration.matrix;
@@ -59,12 +98,16 @@ export function calibratedPlanPoint(calibration, u, v) {
 
 // Each relational problem identifies all records that must agree. Merge review uses the
 // same checks as publication, so a resolution can retain or restore a dependency.
-export function modelRelationships(model, records = {}, design = {instances:[]}) {
+export function modelRelationships(model, records = {}, design = {instances:[]}, catalog) {
   if (!record(model) || model.schemaVersion !== 1) invalid('/model/schemaVersion','Expected model schema version 1.');
   if (!record(records)) invalid('/records','Expected a records object.');
   const tables = {};
   for (const group of groups) tables[group] = indexed(model[group] ?? (['finishes','meshes','calibrations'].includes(group) ? [] : null), '/model/'+group);
   for (const group of recordGroups) tables[group] = indexed(records[group] ?? [], '/records/'+group);
+  const assets = indexed(catalog?.assets ?? [], '/catalog/assets');
+  for (const asset of assets.values()) {
+    if (asset.widthMm!=null&&!positive(asset.widthMm) || asset.depthMm!=null&&!positive(asset.depthMm) || asset.offsetMm!=null&&!point(asset.offsetMm)) invalid('/catalog/assets/'+asset.id,'Asset footprint dimensions must be positive millimeters, with optional center offset.');
+  }
   const problems = [];
   const add = (kind,message,entities,details={}) => problems.push({kind,message,entities,...details});
   function references(group, id, field, destination, value) {
@@ -132,7 +175,25 @@ export function modelRelationships(model, records = {}, design = {instances:[]})
   for (const instance of design.instances) {
     const room = tables.rooms.get(instance.roomId);
     references('instances',instance.id,'roomId','rooms',instance.roomId);
-    if (room?.polygonMm && !insideRoom(roomToLevel(room,instance.xMm,instance.yMm),room.polygonMm)) add('placement_bounds','Furniture origin is outside the room polygon.',[ref('instances',instance.id),ref('rooms',room.id)],{field:'roomId'});
+    const asset = assets.get(instance.assetRevision);
+    if (catalog && !asset) add('missing_reference','Furniture must identify a retained catalog asset.',[ref('instances',instance.id),ref('assets',instance.assetRevision)]);
+    if (room?.polygonMm && asset?.widthMm && asset.depthMm) {
+      if (!footprintFits(room,instance,asset)) add('placement_bounds','The furniture footprint extends outside the room.',[ref('instances',instance.id),ref('rooms',room.id),ref('assets',asset.id)],{field:'roomId'});
+    } else if (room?.polygonMm && !insideRoom(roomToLevel(room,instance.xMm,instance.yMm),room.polygonMm)) add('placement_bounds','Furniture origin is outside the room polygon.',[ref('instances',instance.id),ref('rooms',room.id)],{field:'roomId'});
+  }
+  for (const group of recordGroups) for (const row of tables[group].values()) {
+    for (const field of ['objectIds','affectedObjectIds']) if (row[field]!=null && (!Array.isArray(row[field]) || !row[field].every(text))) invalid('/records/'+group+'/'+row.id+'/'+field,'Expected stable record IDs.');
+    if (row.roomId!=null) references(group,row.id,'roomId','rooms',row.roomId);
+    for (const [field,destination] of [['roomIds','rooms'],['evidenceIds','evidence']]) {
+      if (row[field]==null) continue;
+      if (!Array.isArray(row[field]) || !row[field].every(text)) invalid('/records/'+group+'/'+row.id+'/'+field,'Expected stable record IDs.');
+      for (const id of row[field]) references(group,row.id,field,destination,id);
+    }
+    for (const field of ['supersedesId','supersededById']) if (row[field]!=null) {
+      references(group,row.id,field,group,row[field]);
+      const linked=tables[group].get(row[field]), inverse=field==='supersedesId'?'supersededById':'supersedesId';
+      if (linked && (linked[inverse]!==row.id || linked.id===row.id)) add('incompatible_supersession','The correction and preceding record must refer to each other.',[ref(group,row.id),ref(group,linked.id)],{field});
+    }
   }
   const answers = new Map();
   for (const decision of tables.decisions.values()) {
@@ -151,8 +212,8 @@ export function modelRelationships(model, records = {}, design = {instances:[]})
   return problems;
 }
 
-export function validateProjectModel(model, records, design) {
-  const issue = modelRelationships(model,records,design)[0];
+export function validateProjectModel(model, records, design, catalog) {
+  const issue = modelRelationships(model,records,design,catalog)[0];
   if (issue) {
     const [{component,group,id}] = issue.entities;
     invalid('/'+component+'/'+group+'/@'+id+(issue.field?'/'+issue.field:''),issue.message,{...issue,documentationTopic:group==='openings'?'wall_openings':'model'});
@@ -194,7 +255,55 @@ export function furnitureDependencies(state, roomId) {
   const room = state.model?.rooms.find(row=>row.id===roomId);
   return room ? {levelId:room.levelId,originMm:room.originMm??[0,0],yawDeg:room.yawDeg??0,polygonMm:room.polygonMm} : null;
 }
+function appendRecord(group) {
+  return {
+    dependencies:(state,edit)=>edit.supersedesId ? state.records?.[group]?.find(row=>row.id===edit.supersedesId)??null : null,
+    apply(state,edit,context={}) {
+      requireModel(state);
+      checkFields(edit,['type','record','supersedesId']);
+      if (!record(edit.record) || !text(edit.record.id)) invalid('/operations/record','A new record requires a stable ID.');
+      const row=structuredClone(edit.record);
+      if (row.supersedesId!==undefined || row.supersededById!==undefined) invalid('/operations/record','Identify the previous record with the operation supersedesId.');
+      state.records??={};
+      const rows=state.records[group]??=[];
+      if (rows.some(item=>item.id===row.id)) invalid('/operations/record/id','A correction must have a new stable ID.');
+      if (group==='evidence' && ![row.assetId,row.sha256,row.sourcePath,row.sourceUrl].some(text)) invalid('/operations/record','Retain the original evidence file, immutable asset reference or source.');
+      if (group==='measurements' && !Object.hasOwn(row,'normalizedMm')) invalid('/operations/record/normalizedMm','Supply millimeters or explicit null.');
+      if (context.actor!==undefined && group==='decisions') row.actor=structuredClone(context.actor);
+      if (edit.supersedesId !== undefined) {
+        const previous=findRecord(state.records,group,edit.supersedesId);
+        if (previous.supersededById) invalid('/operations/supersedesId','The previous record has already been superseded.');
+        if (group==='decisions') {
+          if (previous.questionId!==row.questionId) invalid('/operations/record/questionId','A superseding decision must answer the same question.');
+          if (previous.status==='accepted' && row.status!=='accepted') invalid('/operations/record/status','A proposal alone cannot supersede an accepted decision.');
+          previous.status='superseded';
+        }
+        previous.supersededById=row.id;row.supersedesId=previous.id;
+      }
+      rows.push(row);
+      return [row.id,...(edit.supersedesId?[edit.supersedesId]:[])];
+    },
+  };
+}
 export const modelEditTypes = {
+  add_evidence:appendRecord('evidence'),
+  add_measurement:appendRecord('measurements'),
+  record_decision:appendRecord('decisions'),
+  add_wall:{
+    apply(state,edit) {
+      checkFields(edit,['type','id','name','roomIds','levelId','finishId',...wallFields]);
+      const model=requireModel(state),{type,...wall}=edit;
+      if (model.walls.some(w=>w.id===edit.id)) invalid('/operations/id','Wall ID already exists.');
+      model.walls.push(structuredClone(wall));
+      return [wall.id,...(wall.roomIds??[])];
+    },
+  },
+  set_room_footprint:{
+    apply(state,edit) {
+      if (!Array.isArray(edit.polygonMm)) invalid('/operations/polygonMm','Supply a measured polygon in level-local millimeters.');
+      return editFields(state,edit,'rooms',['polygonMm','originMm','yawDeg']);
+    },
+  },
   add_window: {
     apply(state,edit) {
       checkFields(edit,['type','id','wallId',...openingFields]);
@@ -254,8 +363,7 @@ function editFurniture(state,edit) {
     Object.assign(instance,edit.pose);
   }
   const id=edit.type==='place_furniture'?edit.instance.id:edit.id;
-  const room=findRecord(state.model,'rooms',instances.find(row=>row.id===id).roomId);
-  if (!room.polygonMm) invalid('/model/rooms/'+room.id+'/polygonMm','A measured room footprint is required to validate this placement.');
+  requirePlacementFrame(state,instances.find(row=>row.id===id));
 }
 
 export function applyModelOperations(state,operations) {
@@ -269,7 +377,7 @@ export function applyModelOperations(state,operations) {
     else invalid('/operations/type','Unsupported model edit: '+edit.type);
   }
   next.design=normalizeDesignSnapshot(next.design);
-  validateProjectModel(next.model,next.records,next.design);
+  validateProjectModel(next.model,next.records,next.design,next.catalog);
   return next;
 }
 
@@ -282,11 +390,14 @@ export function getModelRoomContext(state,roomId) {
   const ids=new Set([roomId,...walls.concat(openings,meshes,furniture).map(o=>o.id)]);
   const finishIds=new Set([room.finishId,...walls.map(w=>w.finishId)]);
   const records={};
-  for (const group of recordGroups) {
-    records[group]=(state.records?.[group]??[]).filter(r=>r.roomId===roomId || r.roomIds?.includes(roomId) || [r.objectId,...(r.objectIds??[]),...(r.affectedObjectIds??[])].some(id=>ids.has(id)));
-  }
+  const relevant=r=>r.roomId===roomId || r.roomIds?.includes(roomId) || [r.objectId,r.featureId,...(r.objectIds??[]),...(r.affectedObjectIds??[])].some(id=>ids.has(id));
+  for (const group of recordGroups) records[group]=(state.records?.[group]??[]).filter(relevant);
+  const evidenceIds=new Set(Object.values(records).flat().flatMap(r=>r.evidenceIds??[]));
+  records.evidence=(state.records?.evidence??[]).filter(r=>relevant(r)||evidenceIds.has(r.id));
+  const importedContext=state.context?.repositoryCommit && state.context.repositoryCommit===state.repository?.commit
+    ? state.context.rooms?.[roomId]??null : null;
   const memberships=(state.boards?.memberships??[]).filter(m=>m.roomId===roomId);
   const pinIds=new Set(memberships.map(m=>m.pinId));
   const pins=(state.boards?.pins??[]).filter(p=>pinIds.has(p.id)||ids.has(p.objectId));
-  return structuredClone({room,level,walls,openings,meshes,finishes:(model.finishes??[]).filter(f=>finishIds.has(f.id)),calibrations:(model.calibrations??[]).filter(c=>c.levelId===room.levelId),furniture,records,references:{memberships,pins},units:'millimeters',validation:{valid:modelRelationships(model,state.records,state.design).length===0}});
+  return structuredClone({room,level,walls,openings,meshes,finishes:(model.finishes??[]).filter(f=>finishIds.has(f.id)),calibrations:(model.calibrations??[]).filter(c=>c.levelId===room.levelId),furniture,records,importedContext,references:{memberships,pins},units:'millimeters',validation:{valid:modelRelationships(model,state.records,state.design,state.catalog).length===0}});
 }

@@ -119,3 +119,42 @@ test('retained custom wall detail follows its imported wall and opening versions
   scene.update(state.model);assert.ok(scene.root.getObjectByName('mesh:survey-wall'));
   scene.dispose();
 });
+
+test('measured room setup and a new shared wall validate in one batch',()=>{
+  const base=fixture();base.model.walls=[];base.model.rooms[0].polygonMm=null;
+  const operations=[
+    {type:'set_room_footprint',id:'study',polygonMm:[[0,0],[0,2500],[3000,2500],[3000,0]]},
+    {type:'add_wall',id:'west',roomIds:['study'],startMm:[0,0],endMm:[0,2500],heightMm:3000,thicknessMm:180},
+    add,
+  ];
+  const next=applyModelOperations(base,operations);assert.equal(next.model.openings.length,1);
+  assert.equal(base.model.rooms[0].polygonMm,null);
+  assert.throws(()=>applyModelOperations(base,[...operations,operations[1]]),/already exists/);
+});
+test('evidence, measured originals, and decisions remain linked when a correction supersedes a reading',()=>{
+  const base=fixture();
+  const evidence={id:'survey',sourcePath:'survey.pdf',page:2};
+  const first={id:'ceiling',original:{value:9,unit:'ft'},normalizedMm:2743.2,classification:'reported',roomId:'study',evidenceIds:['survey']};
+  const second={...first,id:'checked',original:{value:2689,unit:'mm'},normalizedMm:2689,classification:'measured'};
+  const ops=[{type:'add_evidence',record:evidence},{type:'add_measurement',record:first},{type:'add_measurement',record:second,supersedesId:'ceiling'}];
+  const next=applyModelOperations(base,ops),context=getModelRoomContext(next,'study');
+  assert.deepEqual(context.records.evidence,[evidence]);
+  assert.equal(context.records.measurements.find(r=>r.id==='ceiling').supersededById,'checked');
+  assert.deepEqual(context.records.measurements.find(r=>r.id==='ceiling').original,{value:9,unit:'ft'});
+  assert.throws(()=>applyModelOperations(next,[{type:'add_measurement',record:{...second,id:'recheck'},supersedesId:'ceiling'}]),/already been superseded/);
+  const choice={id:'finish-oak',roomId:'study',status:'accepted',questionId:'floor',choice:'oak',rationale:'Survey'};
+  const accepted=applyModelOperations(next,[{type:'record_decision',record:choice}]);
+  const changed=applyModelOperations(accepted,[{type:'record_decision',supersedesId:choice.id,record:{...choice,id:'finish-maple',choice:'maple'}}]);
+  assert.deepEqual(changed.records.decisions.map(d=>[d.id,d.status]),[['finish-oak','superseded'],['finish-maple','accepted']]);
+  assert.deepEqual(accepted.records.decisions,[choice]);
+});
+test('rotated full catalog footprints must fit the physical room, including concave indentations',()=>{
+  const state=fixture();
+  const item={id:'table',roomId:'study',assetRevision:'oak',xMm:1000,yMm:250,zMm:0,yawDeg:0};
+  state.catalog={assets:[{id:'oak',widthMm:1500,depthMm:400}]};
+  const placed=applyModelOperations(state,[{type:'place_furniture',instance:item}]);
+  assert.throws(()=>applyModelOperations(placed,[{type:'move_furniture',id:item.id,pose:{yawDeg:90}}]),e=>e.details.kind==='placement_bounds');
+  const indented=[[0,0],[400,0],[400,300],[500,300],[500,0],[4000,0],[4000,3000],[0,3000]];
+  assert.throws(()=>applyModelOperations(placed,[{type:'set_room_footprint',id:'study',polygonMm:indented}]),e=>e.details.kind==='placement_bounds');
+  assert.throws(()=>applyModelOperations(state,[{type:'place_furniture',instance:{...item,assetRevision:'unknown'}}]),/measured asset footprint/);
+});

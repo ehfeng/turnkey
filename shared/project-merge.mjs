@@ -74,7 +74,7 @@ export function mergeProjectStates(base, target, source, resolutions = {}, {chec
   const candidate = copy(merge(base,target,source,[]));
   if (candidate.model && checkRelationships) {
     const groups = [];
-    for (const issue of modelRelationships(candidate.model,candidate.records,candidate.design)) {
+    for (const issue of modelRelationships(candidate.model,candidate.records,candidate.design,candidate.catalog)) {
       const entities = new Map(issue.entities.map(entity=>[canonical(entity),entity]));
       const group = {entities, issues:[issue]};
       for (let i=groups.length-1;i>=0;i--) {
