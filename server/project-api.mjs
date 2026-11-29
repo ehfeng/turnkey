@@ -107,7 +107,7 @@ export async function readJsonRequest(request, maxBytes = 2 * 1024 * 1024) {
   catch { fail(400, 'invalid_json', 'Send one valid JSON object.'); }
 }
 
-function editorIdentity(actor) {
+export function editorIdentity(actor) {
   const subject = typeof actor === 'string' ? actor : actor?.id ?? actor?.subject;
   return typeof subject === 'string' ? JSON.stringify([actor?.issuer ?? actor?.iss ?? null,subject]) : null;
 }
