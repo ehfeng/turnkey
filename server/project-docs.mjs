@@ -62,6 +62,8 @@ const editTools = [
   ['AddEvidence','Attach a versioned evidence record to rooms or objects. Preserve the immutable asset, digest, source path or original source URL.'],
   ['AddMeasurement','Record a measured, reported, inferred or assumed dimension. Preserve original units, evidence and uncertainty alongside normalized millimeters or null for an unknown value.'],
   ['RecordDecision','Record the choice and status of an owner decision under a stable question ID. A superseding decision preserves the earlier choice.'],
+  ['RecordPermit','Record the permit scope, jurisdiction-specific status and optional frozen release revision with artifact digests.'],
+  ['RecordValidation','Record the rule revision, input revision and outcome of a validation. Link the affected objects and their evidence.'],
   ['AddWindow', 'Add a window to a wall at offsetMm from its start, sillMm above the floor. Width, height and offset are measured in millimeters.'],
   ['ResizeWall', 'Change the endpoints, height or thickness of a wall in plan millimeters. Dependent openings must still fit.'],
   ['EditOpening', 'Change the position or size of an existing door or window. Supply only the dimensions to change in millimeters.'],
