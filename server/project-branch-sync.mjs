@@ -12,10 +12,10 @@ export function projectBranchSync({sql, rows, first, projectId, head, getRevisio
     if (!id) throw projectError(404,'not_found','Project branch was not found.');
     return id;
   }
-  function append(branch, previousRevisionId, revisionId, operationId, affectedObjectIds) {
+  function append(branch, previousRevisionId, revisionId, operationId, affectedObjectIds, roomIds = []) {
     const sequence = last(branch) + 1;
     const cursor = cursorFor(branch, sequence, revisionId);
-    const change = {projectId,branch,cursor,previousRevisionId,revisionId,operationId,affectedObjectIds};
+    const change = {projectId,branch,cursor,previousRevisionId,revisionId,operationId,affectedObjectIds,roomIds};
     sql.exec('INSERT INTO project_branch_changes VALUES (?,?,?,?)',projectId,branch,sequence,JSON.stringify(change));
     if (sequence > retention) sql.exec('DELETE FROM project_branch_changes WHERE project=? AND branch=? AND sequence<=?',projectId,branch,sequence-retention);
   }

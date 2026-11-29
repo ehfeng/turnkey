@@ -117,14 +117,14 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const id=makeId();
     const fields = revisionFields(input);
     const diff = diffProjectStates(parent.state,state);
-    for (const group of projectChangeGroups(parent.state,state,diff)) {
-      if (group.objectId && !fields.affectedObjectIds.includes(group.objectId)) fields.affectedObjectIds.push(group.objectId);
-    }
+    const groups = projectChangeGroups(parent.state,state,diff);
+    fields.affectedObjectIds = [...new Set([...fields.affectedObjectIds,...groups.map(group=>group.objectId).filter(Boolean)])];
+    const roomIds = [...new Set(groups.flatMap(group=>group.roomIds))].sort();
     const rev={schemaVersion:1,id,projectId,parentRevisionIds:parents,createdAt:now(),actor:input.actor,...fields,operationId:input.operationId,completeness:'complete',components:storeComponents(state),...extra};
     sql.exec('INSERT INTO project_revisions(project,id,document) VALUES(?,?,?)',projectId,id,canonical(rev));
     sql.exec('UPDATE project_branches SET head=? WHERE project=? AND name=? AND head=?',id,projectId,input.branch,parents[0]);
-    sync.append(input.branch,parents[0],id,input.operationId,rev.affectedObjectIds);
-    emit(type,input.operationId,input.actor,input.branch,parents[0],id,{affectedObjectIds:rev.affectedObjectIds});
+    sync.append(input.branch,parents[0],id,input.operationId,rev.affectedObjectIds,roomIds);
+    emit(type,input.operationId,input.actor,input.branch,parents[0],id,{affectedObjectIds:rev.affectedObjectIds,roomIds});
     return {projectId,branch:input.branch,headRevisionId:id,revisionId:id};
   }
   function listBranches() {return rows('SELECT name,head AS headRevisionId FROM project_branches WHERE project=? ORDER BY name',projectId).map(row=>({...row}));}
@@ -193,14 +193,21 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
   function receiptBase(op,base,live) {
     const ids = op.dependsOnOperationIds ?? [];
     if (!Array.isArray(ids) || ids.length>100 || new Set(ids).size !== ids.length) throw projectError(400,'invalid_dependencies','Supply up to 100 distinct prerequisite operation IDs.');
-    const pending = [...ids], prerequisites = new Map();
+    const pending = [...ids], prerequisites = new Map(), visited = new Set();
+    let includedInBase;
     while (pending.length) {
       const id = required(pending.pop(),'prerequisite operation ID');
-      if (prerequisites.has(id)) continue;
-      const row = first('SELECT rowid,request FROM project_operations WHERE project=? AND id=?',projectId,id);
+      if (visited.has(id)) continue;
+      visited.add(id);
+      const row = first('SELECT rowid,request,result FROM project_operations WHERE project=? AND id=?',projectId,id);
       const saved = row && JSON.parse(row.request);
-      if (saved?.kind !== 'apply_edits' || saved.input.branch !== op.branch || saved.input.baseRevisionId !== base.id || !equal(saved.input.actor,op.actor)) {
+      if (saved?.kind !== 'apply_edits' || saved.input.branch !== op.branch || !equal(saved.input.actor,op.actor)) {
         throw editConflict(op,live.id,[{kind:'prerequisite_unavailable',operationId:id}]);
+      }
+      if (saved.input.baseRevisionId !== base.id) {
+        includedInBase ??= ancestors(base.id);
+        if (includedInBase.has(JSON.parse(row.result).revisionId)) continue;
+        throw editConflict(op,live.id,[{kind:'prerequisite_base_mismatch',operationId:id}]);
       }
       prerequisites.set(id,{order:row.rowid,op:saved.input});
       pending.push(...(saved.input.dependsOnOperationIds ?? []));
