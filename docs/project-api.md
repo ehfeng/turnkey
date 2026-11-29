@@ -110,3 +110,9 @@ The provider adapter implements `submit({job,revision,idempotencyKey})` and retu
 | GET `/events/{eventId}/deliveries` | `get_event_deliveries` (read) | Per-subscription status, attempt count, last HTTP status and next retry |
 | POST `/callbacks/runner` | Timestamped subscription signature | Durable runner acceptance |
 | POST `/callbacks/provider` | Provider signature verification | Completion acknowledgement |
+
+## Retained surface and opening geometry
+
+An imported room floor or wall in `model.meshes` can use `replaces` to associate its immutable asset with the original typed record. For an editable finish, store the imported `finishColor` and the IDs of the source Three.js materials that carry that finish in `finishMaterialIds`. An edit to that color retains the captured geometry and textures and updates the bound materials. If the binding is absent or incomplete, a changed color uses the typed floor or wall geometry.
+
+Capture an independently identifiable door leaf, frame or glazing assembly as its own mesh with `replaces.group` set to `openings`. Include the original opening's `id` and `record`, and a `wallFrame` containing its wall's original `startMm`, `endMm` and `thicknessMm`. A change to a sibling opening keeps this separate assembly. A change to its own opening or wall frame uses the editable cutout. Older captures containing a single inseparable wall assembly keep their original substitution behavior. Recapturing those parts separately enables independent edits.
