@@ -59,7 +59,7 @@ function fixture(t) {
 test('a reader can discover a blank project and reopen an editor’s measured, evidenced design at a named checkpoint',async t=>{
   const {store,assets,http,mcp,call}=fixture(t);
   const listed=await mcp('tools/list',{},'reader');
-  for(const name of ['initialize_project','add_evidence','add_measurement','record_decision']) {
+  for(const name of ['initialize_project','add_evidence','add_measurement','record_decision','record_permit','record_validation']) {
     const tool=listed.tools.find(tool=>tool.name===name);
     assert.equal(tool.inputSchema.properties.projectId.const,projectId);
   }
@@ -90,13 +90,20 @@ test('a reader can discover a blank project and reopen an editor’s measured, e
   const denied=await mcp('tools/call',{name:'record_decision',arguments:{projectId,...args}},'reader',403);
   assert.equal(denied.data.code,'forbidden');
   const chosen=await call('record_decision',args);
-  const checkpoint=await http('checkpoints',{name:'Survey accepted',operationId:'checkpoint',revisionId:chosen.revisionId});
+  const permit={id:'survey-release',roomId,status:'submitted',scope:'Survey plan',
+    frozenRelease:{revisionId:chosen.revisionId,artifacts:[{sha256:image.sha256}]}};
+  const release=await call('record_permit',{branch,operationId:'permit',baseRevisionId:chosen.revisionId,record:permit});
+  const validation={id:'review',roomId,valid:true,ruleRevision:'survey-review-v1',inputRevisionId:chosen.revisionId,evidenceIds:[photo.id]};
+  const validated=await http('tools/record_validation',{branch,operationId:'validate',baseRevisionId:release.revisionId,record:validation});
+  const checkpoint=await http('checkpoints',{name:'Survey accepted',operationId:'checkpoint',revisionId:validated.revisionId});
   const selected=await call('get_design_checkpoint',{checkpointId:checkpoint.id},'reader');
   const room=await http('rooms/'+roomId+'/context?revisionId='+selected.revisionId,undefined,'reader');
   assert.deepEqual(room.records.evidence,[photo]);
   assert.deepEqual(room.records.measurements.find(r=>r.id===reading.id),{...reading,supersededById:corrected.id});
   assert.deepEqual(room.records.measurements.find(r=>r.id===corrected.id),{...corrected,supersedesId:reading.id});
   assert.deepEqual(room.records.decisions,[{...decision,actor:editor}]);
+  assert.deepEqual(room.records.permits,[permit]);
+  assert.deepEqual(room.records.validations,[validation]);
   const historical=await call('get_room_context',{roomId,revisionId:measured.revisionId},'reader');
   assert.deepEqual(historical.records.measurements,[reading]);
   assert.deepEqual(historical.records.decisions,[]);
