@@ -399,9 +399,7 @@
           "items": {
             "$ref": "#/$defs/identifier"
           },
-          "uniqueItems": true,
-          "minItems": 1,
-          "maxItems": 2
+          "uniqueItems": true
         },
         "startMm": {
           "type": "array",
@@ -427,6 +425,9 @@
         },
         "finishId": {
           "$ref": "#/$defs/identifier"
+        },
+        "name": {
+          "type": "string"
         }
       },
       "required": [
@@ -528,6 +529,28 @@
           },
           "required": [
             "id"
+          ],
+          "anyOf": [
+            {
+              "required": [
+                "assetId"
+              ]
+            },
+            {
+              "required": [
+                "sha256"
+              ]
+            },
+            {
+              "required": [
+                "sourcePath"
+              ]
+            },
+            {
+              "required": [
+                "sourceUrl"
+              ]
+            }
           ]
         },
         "supersedesId": {
@@ -609,7 +632,8 @@
           },
           "required": [
             "id",
-            "classification"
+            "classification",
+            "normalizedMm"
           ]
         },
         "supersedesId": {
@@ -692,6 +716,189 @@
             "questionId",
             "status",
             "choice"
+          ]
+        },
+        "supersedesId": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "type",
+        "record"
+      ],
+      "additionalProperties": false
+    },
+    "RecordPermit": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "record_permit"
+        },
+        "record": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/identifier"
+            },
+            "roomId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "roomIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "objectId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "objectIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "sourcePath": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sourceUrl": {
+              "$ref": "#/$defs/identifier"
+            },
+            "assetId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sha256": {
+              "$ref": "#/$defs/identifier"
+            },
+            "evidenceIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "scope": {
+              "$ref": "#/$defs/identifier"
+            },
+            "status": {
+              "$ref": "#/$defs/identifier"
+            },
+            "frozenRelease": {
+              "type": "object",
+              "properties": {
+                "revisionId": {
+                  "$ref": "#/$defs/identifier"
+                },
+                "artifacts": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "sha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      }
+                    },
+                    "required": [
+                      "sha256"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "revisionId",
+                "artifacts"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "scope",
+            "status"
+          ]
+        },
+        "supersedesId": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "type",
+        "record"
+      ],
+      "additionalProperties": false
+    },
+    "RecordValidation": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "record_validation"
+        },
+        "record": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/identifier"
+            },
+            "roomId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "roomIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "objectId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "objectIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "sourcePath": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sourceUrl": {
+              "$ref": "#/$defs/identifier"
+            },
+            "assetId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sha256": {
+              "$ref": "#/$defs/identifier"
+            },
+            "evidenceIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "ruleRevision": {
+              "$ref": "#/$defs/identifier"
+            },
+            "inputRevisionId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "valid": {
+              "type": "boolean"
+            },
+            "errors": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "id",
+            "ruleRevision",
+            "inputRevisionId",
+            "valid"
           ]
         },
         "supersedesId": {
