@@ -147,13 +147,23 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
   async function submit(entry) {
     if (busy) return;
     if (!canEdit() || !getBranch() || entry.body.branch!==getBranch() || getRevision()?.completeness!=='complete') throw new Error('Open the editable branch where this request was created.');
-    const originalKey=key;
+    const originalKey=key, originalDrafts=drafts;
     busy=true; pending=entry; persist(':pending',entry); report('Saving…'); refresh(true);
     try {
       const receipt=await request('/tools/'+encodeURIComponent(entry.name),{method:'POST',
         headers:{'Content-Type':'application/json'},body:JSON.stringify(entry.body)});
       persist(':pending',null,originalKey);if(key===originalKey)pending=null;
       const invalid=receipt.results?.filter(r=>r.status==='invalid')??[];
+      if (!invalid.length) {
+        if (entry.name==='save_pins') {
+          const prefix=entry.body.branch+':'+entry.body.roomId+':new:';
+          for (const field of Object.keys(originalDrafts)) if (field.startsWith(prefix)) delete originalDrafts[field];
+        } else if (entry.name==='edit_pin_notes') {
+          const field=entry.body.branch+':note:'+entry.body.pinId;
+          delete originalDrafts[field];delete originalDrafts[field+':base'];
+        }
+        persist(':drafts',originalDrafts,originalKey);
+      }
       report(invalid.length ? invalid.map(r=>r.error).join(' ') : 'Saved');
       if (entry.body.branch===getBranch()) await onChange?.(receipt);
       return receipt;
@@ -220,8 +230,7 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
       if (item.role==='generated_concept') {item.prompt=prompt.value.trim();item.inputImageIds=[...inputImages.selectedOptions].map(o=>o.value);}
       if (!file.files[0] && !item.sourceUrl) throw new Error('Supply an image or product link.');
       if (file.files[0]) item.assetId=(await upload(file.files[0])).id;
-      const result=await save('save_pins',{roomId,items:[item]},target);
-      if (result?.results[0].status!=='invalid') { for (const k of Object.keys(drafts)) if (k.startsWith(prefix)) delete drafts[k];persist(':drafts',drafts);refresh(true); }
+      await save('save_pins',{roomId,items:[item]},target);
     }));main.append(form);
   }
   function mappingForm(boards) {
@@ -282,8 +291,7 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
     if(conflicting)edit.append(el('p','The saved note changed. Compare it with your draft before replacing it.'));
     edit.append(note,button(conflicting?'Replace saved note':'Save notes',async()=>{
       const target=context();if (!conflicting && drafts[noteBase])target.baseRevisionId=drafts[noteBase].revisionId;
-      const receipt=await save('edit_pin_notes',{roomId,pinId:pin.id,notes:note.value},target);
-      if(receipt){delete drafts[noteKey];delete drafts[noteBase];persist(':drafts',drafts);refresh(true);}
+      await save('edit_pin_notes',{roomId,pinId:pin.id,notes:note.value},target);
     }));card.append(edit);return card;
   }
   let lastHostRoom;
