@@ -26,6 +26,48 @@ function fixture() {
 }
 const add={type:'add_window',id:'view',wallId:'west',offsetMm:200,widthMm:1000,heightMm:900,sillMm:800};
 
+test('warm trials isolate shared state and capture only the acknowledged visible draft',async()=>{
+  const input=fixture();input.context={history:[{original:'retained'}]};
+  let displayed,renders=0,frames=0;
+  const draft=createHouseModelDraft({state:input,baseRevisionId:'base',branch:'main',immutableRenderer:true,
+    render(state){displayed=state;renders++;},waitForFrame(){frames++;},
+    isDisplayed:state=>state===displayed,capture:()=>({height:displayed.model.walls[0].heightMm})});
+  const base=draft.readOnlyState();
+  input.context.history[0].original='outside mutation';
+  assert.equal(base.context.history[0].original,'retained');
+  const edit={type:'resize_wall',id:'west',heightMm:2500};
+  const result=await draft.apply([edit],{receiptOnly:true});
+  assert.equal(result.revision,1);assert.equal(result.state,undefined);
+  const changed=draft.readOnlyState();
+  assert.equal(changed.context,base.context);assert.equal(changed.records,base.records);
+  assert.notEqual(changed.model,base.model);
+  assert.throws(()=>{changed.context.history[0].original='unsafe';},TypeError);
+  const detached=draft.snapshot();detached.state.model.walls[0].heightMm=0;detached.operations[0].heightMm=0;
+  assert.equal((await draft.capture()).image.height,2500);
+  assert.equal(renders,1);assert.equal(frames,1);
+  displayed=undefined;
+  assert.equal((await draft.capture()).image.height,2500);
+  assert.equal(renders,2);assert.equal(frames,2);
+  assert.deepEqual(draft.snapshot({includeState:false}).operations,[edit]);
+  assert.equal((await draft.undo({receiptOnly:true})).canUndo,false);
+  assert.equal((await draft.capture()).image.height,2700);
+  assert.equal(renders,3);assert.equal(frames,3);
+});
+
+test('warm furniture moves preserve the retained object hierarchy and replace changed source assets',()=>{
+  const state=fixture(); let source=new THREE.Group();
+  source.add(new THREE.Object3D());
+  const scene=createHouseModelScene({THREE,resolveAsset:()=>source});
+  const instance={id:'chair',roomId:'study',assetRevision:'catalog-chair',xMm:100,yMm:200,zMm:0,yawDeg:0};
+  function update(){scene.update(state.model,{design:{...state.design,instances:[instance]}});return scene.root.getObjectByName('furniture:chair');}
+  const placed=update(),geometry=placed.children[0];
+  instance.xMm=500;instance.yawDeg=90;
+  assert.equal(update().children[0],geometry);
+  assert.equal(placed.position.x,0.5);assert.equal(placed.rotation.y,Math.PI/2);
+  source=new THREE.Group();assert.notEqual(update().children[0],geometry);
+  scene.dispose();
+});
+
 test('native data loads without a repository and validates opening dimensions and source frames',()=>{
   const state=normalizeProjectState(fixture());
   const next=applyModelOperations(state,[add]);

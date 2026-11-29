@@ -274,6 +274,7 @@ export function furnitureDependencies(state, roomId) {
 }
 function appendRecord(group) {
   return {
+    component:'records',
     dependencies:(state,edit)=>edit.supersedesId ? state.records?.[group]?.find(row=>row.id===edit.supersedesId)??null : null,
     apply(state,edit,context={}) {
       requireModel(state);
@@ -387,19 +388,50 @@ function editFurniture(state,edit) {
   requirePlacementFrame(state,instances.find(row=>row.id===id));
 }
 
-export function applyModelOperations(state,operations) {
+const immutableStates=new WeakSet();
+export const isImmutableModelState=state=>immutableStates.has(state);
+
+function freezeTree(value) {
+  if (value && typeof value==='object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) freezeTree(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+function retainState(state) {
+  freezeTree(state);
+  immutableStates.add(state);
+  return state;
+}
+export function createImmutableModelState(state) {
+  const isolated=structuredClone(state);
+  validateProjectModel(isolated.model,isolated.records,isolated.design,isolated.catalog);
+  return retainState(isolated);
+}
+
+function applyOperations(state,operations,immutable) {
   requireModel(state);
   if (!Array.isArray(operations) || !operations.length || operations.length>100) invalid('/operations','Supply 1–100 typed edits.');
-  const next=structuredClone(state);
+  const next=immutable ? {...state} : structuredClone(state);
   for (const edit of operations) {
     if (!record(edit) || !text(edit.type)) invalid('/operations','Supply typed edit objects.');
-    if (Object.hasOwn(modelEditTypes,edit.type)) modelEditTypes[edit.type].apply(next,edit);
-    else if (['place_furniture','move_furniture','remove_furniture'].includes(edit.type)) editFurniture(next,edit);
-    else invalid('/operations/type','Unsupported model edit: '+edit.type);
+    const descriptor=Object.hasOwn(modelEditTypes,edit.type) ? modelEditTypes[edit.type] : null;
+    const component=descriptor ? descriptor.component??'model' : 'design';
+    if (!descriptor && !['place_furniture','move_furniture','remove_furniture'].includes(edit.type)) invalid('/operations/type','Unsupported model edit: '+edit.type);
+    if (immutable && next[component]===state[component]) next[component]=structuredClone(state[component]);
+    if (descriptor) descriptor.apply(next,edit);
+    else editFurniture(next,edit);
   }
   next.design=normalizeDesignSnapshot(next.design);
   validateProjectModel(next.model,next.records,next.design,next.catalog);
-  return next;
+  return immutable ? retainState(next) : next;
+}
+export function applyImmutableModelOperations(state,operations) {
+  if (!immutableStates.has(state)) throw new TypeError('An isolated, validated model state is required.');
+  return applyOperations(state,operations,true);
+}
+export function applyModelOperations(state,operations) {
+  return applyOperations(state,operations,false);
 }
 
 export function getModelRoomContext(state,roomId) {
