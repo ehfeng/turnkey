@@ -1,0 +1,59 @@
+// Keep machine-readable field changes alongside summaries for a reviewer.
+// Multiple memberships and shared walls can place one change in several rooms.
+const kinds = {instances:'furniture',rooms:'room',levels:'level',walls:'wall',openings:'opening',pins:'pin',
+  memberships:'board membership',floorPlans:'floor plan',measurements:'measurement',decisions:'decision',
+  finishes:'finish',assets:'asset',evidence:'evidence',permits:'permit'};
+const pointer = parts => '/' + parts.map(key=>key.replaceAll('~','~0').replaceAll('/','~1')).join('/');
+
+export function projectChangeGroups(before, after, changes) {
+  const indexed = new WeakMap(), groups = new Map(), pinRooms = new Map();
+  function byId(rows,id) {
+    if (!Array.isArray(rows)) return undefined;
+    if (!indexed.has(rows)) indexed.set(rows,new Map(rows.map(row=>[row?.id,row])));
+    return indexed.get(rows).get(id);
+  }
+  function locate(state,parts) {
+    let value = state;
+    for (const part of parts) value = Array.isArray(value) ? byId(value,part.slice(1)) : value?.[part];
+    return value;
+  }
+  for (const state of [before,after]) for (const row of state.boards?.memberships ?? []) {
+    if (!pinRooms.has(row.pinId)) pinRooms.set(row.pinId,new Set());
+    pinRooms.get(row.pinId).add(row.roomId);
+  }
+  for (const change of changes) {
+    const parts = change.path.slice(1).split('/').map(key=>key.replaceAll('~1','/').replaceAll('~0','~'));
+    // An addition or deletion also emits an order diff. Surface a separate
+    // collection summary only when the surviving records actually changed order.
+    if (parts.at(-1)==='$order' && Array.isArray(change.before) && Array.isArray(change.after)) {
+      const oldIds = new Set(change.before), newIds = new Set(change.after);
+      const oldOrder = change.before.filter(id=>newIds.has(id));
+      if (change.after.filter(id=>oldIds.has(id)).every((id,i)=>id===oldOrder[i])) continue;
+    }
+    const index = parts.findLastIndex(key=>key.startsWith('@'));
+    const objectId = index < 0 ? null : parts[index].slice(1);
+    const path = index < 0 ? parts : parts.slice(0,index+1);
+    const key = pointer(path);
+    if (!groups.has(key)) {
+      const collection = parts[index-1];
+      const kind = kinds[collection] ?? collection ?? parts[0];
+      const previous = locate(before,path), current = locate(after,path);
+      const roomIds = new Set();
+      for (const [row,state] of [[previous,before],[current,after]]) {
+        if (row?.roomId) roomIds.add(row.roomId);
+        if (collection==='rooms' && objectId) roomIds.add(objectId);
+        for (const id of (Array.isArray(row?.roomIds) ? row.roomIds : [])) roomIds.add(id);
+        if (collection==='openings' && row?.wallId) {
+          for (const id of byId(state.model?.walls,row.wallId)?.roomIds ?? []) roomIds.add(id);
+        }
+        if (collection==='pins') for (const id of pinRooms.get(objectId) ?? []) roomIds.add(id);
+      }
+      const action = previous === undefined ? 'Added' : current === undefined ? 'Removed' :
+        parts.at(-1)==='$order' ? 'Reordered' : 'Updated';
+      const label = current?.name ?? current?.title ?? previous?.name ?? previous?.title ?? objectId;
+      groups.set(key,{path:key,objectId,kind,roomIds:[...roomIds].sort(),summary:[action,kind,label].filter(Boolean).join(' '),changes:[]});
+    }
+    groups.get(key).changes.push(change);
+  }
+  return [...groups.values()];
+}
