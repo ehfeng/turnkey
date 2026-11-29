@@ -130,7 +130,8 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
     for (const id of wall.roomIds) references('walls',wall.id,'roomIds','rooms',id);
     if (wall.levelId != null) references('walls',wall.id,'levelId','levels',wall.levelId);
     if (new Set([...wall.roomIds.map(id=>tables.rooms.get(id)?.levelId),wall.levelId].filter(Boolean)).size>1) add('incompatible_geometry','A shared wall must connect rooms on the same level.',[ref('walls',wall.id),...wall.roomIds.map(id=>ref('rooms',id))]);
-    if (!point(wall.startMm) || !point(wall.endMm) || !positive(wallLength(wall)) || !positive(wall.heightMm) || !positive(wall.thicknessMm)) invalid('/model/walls/'+wall.id,'Wall endpoints must be distinct with positive thickness and height in millimeters.');
+    if (!point(wall.startMm) || !point(wall.endMm) || !positive(wall.heightMm) || !positive(wall.thicknessMm)) invalid('/model/walls/'+wall.id,'Wall endpoints must be finite with positive thickness and height in millimeters.');
+    if (!positive(wallLength(wall))) add('incompatible_geometry','Wall endpoints must identify two different positions.',[ref('walls',wall.id)],{field:'endMm'});
   }
   for (const group of ['walls','rooms']) for (const row of tables[group].values()) {
     if (row.finishId != null) references(group,row.id,'finishId','finishes',row.finishId);

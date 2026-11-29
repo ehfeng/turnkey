@@ -9,6 +9,10 @@ const pointer = parts => '/' + parts.map(x => x.replaceAll('~','~0').replaceAll(
 export function mergeProjectStates(base, target, source, resolutions = {}, {checkRelationships = true} = {}) {
   const conflicts = [], used = new Set();
   function merge(b,t,s,path) {
+    // Version 1 permits omitting empty record tables. Two branches can add their
+    // first records independently even when the imported ancestor omitted them.
+    if (b===absent && path.length===1 && path[0]==='records' && base.model && object(t) && object(s)) b={};
+    if (b===absent && path.length===2 && path[0]==='records' && base.model && idList(t) && idList(s)) b=[];
     if (same(t,s)) return t;
     if (same(b,t)) return s;
     if (same(b,s)) return t;
