@@ -382,6 +382,328 @@
       ],
       "additionalProperties": false
     },
+    "AddWall": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "add_wall"
+        },
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "levelId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "roomIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/identifier"
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "startMm": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          }
+        },
+        "endMm": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          }
+        },
+        "heightMm": {
+          "type": "number"
+        },
+        "thicknessMm": {
+          "type": "number"
+        },
+        "finishId": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "roomIds",
+        "startMm",
+        "endMm",
+        "heightMm",
+        "thicknessMm"
+      ],
+      "additionalProperties": false
+    },
+    "SetRoomFootprint": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "set_room_footprint"
+        },
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "polygonMm": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          },
+          "minItems": 3,
+          "maxItems": 1000
+        },
+        "originMm": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          }
+        },
+        "yawDeg": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "polygonMm"
+      ],
+      "additionalProperties": false
+    },
+    "AddEvidence": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "add_evidence"
+        },
+        "record": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/identifier"
+            },
+            "roomId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "roomIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "objectId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "objectIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "sourcePath": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sourceUrl": {
+              "$ref": "#/$defs/identifier"
+            },
+            "assetId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sha256": {
+              "$ref": "#/$defs/identifier"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "supersedesId": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "type",
+        "record"
+      ],
+      "additionalProperties": false
+    },
+    "AddMeasurement": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "add_measurement"
+        },
+        "record": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/identifier"
+            },
+            "roomId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "roomIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "objectId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "objectIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "sourcePath": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sourceUrl": {
+              "$ref": "#/$defs/identifier"
+            },
+            "assetId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sha256": {
+              "$ref": "#/$defs/identifier"
+            },
+            "classification": {
+              "enum": [
+                "measured",
+                "reported",
+                "inferred",
+                "assumed"
+              ]
+            },
+            "normalizedMm": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "evidenceIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "original": {}
+          },
+          "required": [
+            "id",
+            "classification"
+          ]
+        },
+        "supersedesId": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "type",
+        "record"
+      ],
+      "additionalProperties": false
+    },
+    "RecordDecision": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "record_decision"
+        },
+        "record": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/identifier"
+            },
+            "roomId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "roomIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "objectId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "objectIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            },
+            "sourcePath": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sourceUrl": {
+              "$ref": "#/$defs/identifier"
+            },
+            "assetId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "sha256": {
+              "$ref": "#/$defs/identifier"
+            },
+            "questionId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "status": {
+              "enum": [
+                "accepted",
+                "proposed",
+                "superseded"
+              ]
+            },
+            "choice": {
+              "$ref": "#/$defs/identifier"
+            },
+            "evidenceIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identifier"
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "id",
+            "questionId",
+            "status",
+            "choice"
+          ]
+        },
+        "supersedesId": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "type",
+        "record"
+      ],
+      "additionalProperties": false
+    },
     "AddWindow": {
       "type": "object",
       "properties": {
