@@ -21,6 +21,7 @@ export function createBranchSession({
     if (cached?.revision?.projectId === projectId && cached.cursor) Object.assign(local, cached);
   } catch { /* Fetch a consistent snapshot when next online. */ }
   const receipts = new Map();
+  let announced = false;
   let stopped = false, socket, busy = Promise.resolve(), pushing = false, nextConnect = 0, attempts = 0;
   const presenceListeners = new Set();
   let presence = null;
@@ -44,6 +45,7 @@ export function createBranchSession({
       catch { storage?.removeItem(key + ':snapshot'); }
     }
     local = next;
+    announced = true;
     onChange(state());
   };
   function schedule(action) {
@@ -53,7 +55,7 @@ export function createBranchSession({
   }
   async function http(path, body) {
     const response = await fetcher(new URL(path, root).href, {method:body ? 'POST' : 'GET', credentials:'same-origin',
-      headers:body ? {'Content-Type':'application/json'} : {}, body:body && JSON.stringify(body)});
+      headers:body ? {'Content-Type':'application/json','X-Turnkey-Editor':encodeURIComponent(editorId)} : {}, body:body && JSON.stringify(body)});
     const result = await response.json();
     if (!response.ok) throw Object.assign(new Error(result.error?.message ?? result.error ?? 'Project request failed.'),
       {status:response.status, code:result.error?.code ?? result.code, details:result.error?.details ?? {}});
@@ -116,6 +118,16 @@ export function createBranchSession({
     }
     return last;
   }
+  async function deliver(operationId) {
+    try {
+      if (!receipts.get(operationId)) { await catchUp(); await flush(); }
+    } catch (error) {
+      if (!receipts.get(operationId)) throw error;
+    }
+    const result = receipts.get(operationId);
+    if (!result) throw new Error('Submission remains pending behind an unresolved edit.');
+    return result;
+  }
   function connect() {
     if (!Socket || stopped || socket || !local.cursor || Date.now() < nextConnect) return;
     const url = new URL(route + 'subscribe', root);
@@ -149,6 +161,19 @@ export function createBranchSession({
       nextConnect = Date.now() + Math.min(30_000, 1000 * 2 ** Math.min(attempts++, 5));
     };
   }
+  // Replacing a rejected request must never send its old dependent drafts on a
+  // new base automatically. Preserve each for an explicit review and correction.
+  function changePending(operationId, replacement) {
+    const affected = new Set([operationId]);
+    return local.pending.flatMap(item => {
+      if (item.request.operationId === operationId) return replacement ? [{request:replacement}] : [];
+      if (!item.request.dependsOnOperationIds?.some(id => affected.has(id))) return [item];
+      affected.add(item.request.operationId);
+      return [{...item, conflict:{code:'dependency_changed',
+        message:'A preceding submission changed. Review this edit against the current revision.',
+        details:{operationId}}}];
+    });
+  }
   return {
     state,
     get pushing() { return pushing; },
@@ -166,6 +191,7 @@ export function createBranchSession({
       return schedule(async () => {
         if (force || !pushing || local.pending.length) await catchUp();
         if (stopped) return;
+        if (!announced && local.revision) { announced = true; onChange(state()); }
         connect();
         return flush();
       }).catch(error => {
@@ -182,23 +208,29 @@ export function createBranchSession({
       update({pending:[...local.pending,{request}]});
       receipts.set(request.operationId, null);
       return schedule(async () => {
-        try {
-          if (!receipts.get(request.operationId)) { await catchUp(); await flush(); }
-          const result = receipts.get(request.operationId);
-          if (!result) throw new Error('Submission remains pending behind an unresolved edit.');
-          return result;
-        } finally { receipts.delete(request.operationId); }
+        try { return await deliver(request.operationId); }
+        finally { receipts.delete(request.operationId); }
+      });
+    },
+    replace(operationId, edits, {baseRevisionId = local.revision?.id} = {}) {
+      if (!baseRevisionId || !Array.isArray(edits) || !edits.length) throw new Error('Supply corrected edits and their reviewed base revision.');
+      const corrected = structuredClone(edits);
+      return schedule(async () => {
+        const item = local.pending[0];
+        if (!item?.conflict || item.request.operationId !== operationId) throw new Error('Review the first unresolved edit before replacing it.');
+        const request = {branch, baseRevisionId, operationId:makeId(), edits:corrected, message:item.request.message};
+        update({pending:changePending(operationId,request)});
+        // This operation can only be the first queued item. Later independent
+        // submissions may also complete, so retain the receipt for this one.
+        receipts.set(request.operationId,null);
+        try { return await deliver(request.operationId); }
+        finally { receipts.delete(request.operationId); }
       });
     },
     discard(operationId) {
-      // Dependent submissions retain their original payloads and need review
-      // together. Never silently rewrite another immutable request.
       return schedule(() => {
-        const ids = new Set([operationId]);
-        for (const item of local.pending) {
-          if (item.request.dependsOnOperationIds?.some(id => ids.has(id))) ids.add(item.request.operationId);
-        }
-        update({pending:local.pending.filter(item => !ids.has(item.request.operationId))});
+        if (!local.pending.some(item => item.request.operationId === operationId)) return;
+        update({pending:changePending(operationId,null)});
       });
     },
     pause() {
