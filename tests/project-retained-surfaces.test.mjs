@@ -24,14 +24,18 @@ function fixture() {
     sources.set(id,object);
     return {id,levelId:'up',assetRevision:id,editableParameters:[],replaces:structuredClone(baseline)};
   }
+  const doorAssembly=new THREE.Group();
+  const handle=new THREE.Mesh(new THREE.SphereGeometry(.05),trim);handle.name='door-handle';doorAssembly.add(handle);
+  const bookcase={id:'bookcase',roomId:'landing',objectSlug:'bookcase',assetRevision:'cabinet-source',xMm:1000,yMm:300,zMm:0,yawDeg:0};
+  sources.set(bookcase.assetRevision,new THREE.Group());
   const meshes=[
     retained('wall-capture',panel,{group:'walls',id:wall.id,record:wall,openings:[door,window],finishColor:ivory,finishMaterialIds:[paint.uuid]}),
     {...retained('floor-capture',floor,{group:'rooms',id:room.id,record:room,finishColor:ivory,finishMaterialIds:[paint.uuid]}),roomId:room.id},
-    retained('door-leaves',new THREE.Group(),{group:'openings',id:door.id,record:door,wallFrame:frame}),
+    retained('door-leaves',doorAssembly,{group:'openings',id:door.id,record:door,wallFrame:frame}),
     retained('window-frame',new THREE.Group(),{group:'openings',id:window.id,record:window,wallFrame:frame}),
   ];
   const state={model:{schemaVersion:1,levels:[{id:'up',name:'Upper',elevationMm:2700}],rooms:[room,hall],walls:[wall],openings:[door,window],finishes:[finish],meshes},
-    design:{schemaVersion:1,geometryRevision:'survey',instances:[]},boards:{},viewer:{}};
+    design:{schemaVersion:1,geometryRevision:'survey',instances:[bookcase]},boards:{},viewer:{}};
   return {state,scene:createHouseModelScene({THREE,resolveAsset:id=>sources.get(id)}),paint,trim,fixtureMaterial,panel};
 }
 
@@ -65,17 +69,21 @@ test('an independently edited window preserves the surveyed door on both sides o
     const assets=viewAssetRevisions(state.model,state.design,roomId);
     assert(assets.has('door-leaves'));assert(assets.has('window-frame'));
   }
-  scene.update(state.model,{roomId:'landing'});
+  const scope={roomId:'landing',design:state.design};
+  scene.update(state.model,scope);
   const originalDoor=scene.root.getObjectByName('mesh:door-leaves');assert(originalDoor);
-  assert(scene.root.getObjectByName('mesh:window-frame'));
+  const handle=scene.root.getObjectByName('door-handle'),furniture=scene.root.getObjectByName('furniture:bookcase');
+  assert(handle && furniture);assert(scene.root.getObjectByName('mesh:window-frame'));
   const edited=applyModelOperations(state,[{type:'edit_opening',id:'light',widthMm:1000}]);
-  scene.update(edited.model,{roomId:'landing'});
+  scene.update(edited.model,scope);
   assert.equal(scene.root.getObjectByName('mesh:door-leaves'),originalDoor);
+  assert.equal(scene.root.getObjectByName('door-handle'),handle);
+  assert.equal(scene.root.getObjectByName('furniture:bookcase'),furniture);
   assert.equal(scene.root.getObjectByName('mesh:window-frame'),undefined);
   assert.equal(scene.root.getObjectByName('mesh:wall-capture'),undefined);
   assert(scene.root.getObjectByName('wall:south'));
   const removed=applyModelOperations(edited,[{type:'remove_opening',id:'passage'}]);
-  scene.update(removed.model,{roomId:'landing'});
+  scene.update(removed.model,scope);
   assert.equal(scene.root.getObjectByName('mesh:door-leaves'),undefined);
   const moved=applyModelOperations(state,[{type:'resize_wall',id:'south',thicknessMm:220}]);
   scene.update(moved.model);
