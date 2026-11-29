@@ -1,13 +1,18 @@
 import { canonical, copy, projectError } from './project.mjs';
+import { modelRelationships } from './project-model.mjs';
 const absent = Symbol('absent');
 const same = (a,b) => a === absent || b === absent ? a === b : canonical(a) === canonical(b);
 const object = v => v && v !== absent && typeof v === 'object' && !Array.isArray(v);
 const idList = v => Array.isArray(v) && v.every(x => object(x) && typeof x.id === 'string');
 const pointer = parts => '/' + parts.map(x => x.replaceAll('~','~0').replaceAll('/','~1')).join('/');
 
-export function mergeProjectStates(base, target, source, resolutions = {}) {
+export function mergeProjectStates(base, target, source, resolutions = {}, {checkRelationships = true} = {}) {
   const conflicts = [], used = new Set();
   function merge(b,t,s,path) {
+    // Version 1 permits omitting empty record tables. Two branches can add their
+    // first records independently even when the imported ancestor omitted them.
+    if (b===absent && path.length===1 && path[0]==='records' && base.model && object(t) && object(s)) b={};
+    if (b===absent && path.length===2 && path[0]==='records' && base.model && idList(t) && idList(s)) b=[];
     if (same(t,s)) return t;
     if (same(b,t)) return s;
     if (same(b,s)) return t;
@@ -67,7 +72,49 @@ export function mergeProjectStates(base, target, source, resolutions = {}) {
       present:{base:b!==absent,target:t!==absent,source:s!==absent},choices:['base','target','source','value','delete']});
     return t;
   }
-  const candidate = merge(base,target,source,[]);
+  // A structural merge may combine individually valid branches into a broken
+  // relationship. Present connected records together so choosing either side
+  // can restore, remove, or reconcile both endpoints atomically.
+  const candidate = copy(merge(base,target,source,[]));
+  if (candidate.model && checkRelationships) {
+    const groups = [];
+    for (const issue of modelRelationships(candidate.model,candidate.records,candidate.design,candidate.catalog)) {
+      const entities = new Map(issue.entities.map(entity=>[canonical(entity),entity]));
+      const group = {entities, issues:[issue]};
+      for (let i=groups.length-1;i>=0;i--) {
+        if ([...groups[i].entities.keys()].some(key=>entities.has(key))) {
+          for (const [key,entity] of groups[i].entities) entities.set(key,entity);
+          group.issues.push(...groups[i].issues);
+          groups.splice(i,1);
+        }
+      }
+      groups.push(group);
+    }
+    for (const {entities, issues} of groups) {
+      const refs = [...entities].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([,r])=>r);
+      const id = pointer(['$relationships',...refs.map(r=>canonical([r.component,r.group,r.id]))]);
+      const snapshot = state => refs.map(({component,group,id}) => state[component]?.[group]?.find(row=>row.id===id) ?? null);
+      const values = {base:snapshot(base),target:snapshot(target),source:snapshot(source)};
+      const resolution = resolutions[id];
+      if (!resolution) {
+        conflicts.push({id,path:id,kind:issues[0].kind,entityId:issues[0].entities[0].id,
+          entities:refs,issues,...values,present:{base:true,target:true,source:true},choices:['base','target','source','value']});
+        continue;
+      }
+      used.add(id);
+      const rows = resolution.choice === 'value' ? resolution.value : Object.hasOwn(values,resolution.choice) ? values[resolution.choice] : null;
+      if (!Array.isArray(rows) || rows.length!==refs.length || rows.some((row,i)=>row!==null&&(!object(row)||row.id!==refs[i].id))) {
+        throw projectError(400,'invalid_resolution','Resolve each linked record by its corresponding ID, using null to remove it.',{path:id,entities:refs});
+      }
+      refs.forEach(({component,group,id},i)=>{
+        const row=rows[i],list=candidate[component]?.[group];
+        const index=list?.findIndex(item=>item.id===id)??-1;
+        if (row===null) { if (index>=0) list.splice(index,1); }
+        else if (index>=0) list[index]=copy(row);
+        else { candidate[component]??={}; candidate[component][group]??=[]; candidate[component][group].push(copy(row)); }
+      });
+    }
+  }
   for (const id of Object.keys(resolutions)) if (!used.has(id)) throw projectError(400,'unknown_conflict','Resolution does not identify a conflict.',{path:id});
   return {candidate,conflicts};
 }

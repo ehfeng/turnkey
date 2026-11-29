@@ -188,3 +188,125 @@ test('snapshot selectors are explicit, branch resolution happens once, and exact
   assert.equal((await handleProjectRequest(req('board-snapshot?branch=missing'),service)).status,404);
   assert.equal((await handleProjectRequest(req('board-snapshot?revisionId=missing',undefined,'reader',{'If-None-Match':'*'}),service)).status,404);
 });
+
+test('session returns effective access and a stable issuer-bound editor identity', async () => {
+  const readers = new Set(['eve']);
+  const service = createProjectService({store:{projectId:'synthetic-cabin'},authorize(request,{action}){
+    const subject = request.headers.get('Authorization').slice(7);
+    if (action === 'write' && readers.has(subject)) throw new DesignError(403,'read_only','Reader');
+    return {actor:{id:subject,issuer:'example'},extra:'private'};
+  }});
+  for (const subject of ['ada','eve']) {
+    const result = await handleProjectRequest(req('session',undefined,subject),service);
+    assert.deepEqual(await result.json(),{projectId:'synthetic-cabin',editorId:JSON.stringify(['example',subject]),canEdit:!readers.has(subject)});
+  }
+});
+
+test('pending writes reject an editor change before reading the request body',async () => {
+  const {service,calls} = fixture();
+  const input = {name:'design',fromRevisionId:'r1',operationId:'id'};
+  const stale = req('branches',input,'editor',{'X-Turnkey-Editor':encodeURIComponent(JSON.stringify([null,'old-editor']))});
+  const denied = await handleProjectRequest(stale,service);
+  assert.equal(denied.status,409);
+  assert.equal((await denied.json()).error.code,'editor_changed');
+  assert.equal(stale.bodyUsed,false);
+  assert.deepEqual(calls,[]);
+  const identity = await (await handleProjectRequest(req('session'),service)).json();
+  assert.equal((await handleProjectRequest(req('branches',input,'editor',{'X-Turnkey-Editor':encodeURIComponent(identity.editorId)}),service)).status,200);
+});
+
+test('HTTP and MCP share the checkpoint, typed edit and branch-sync store contracts', async () => {
+  const {handleProjectMcpRequest} = await import('../server/project-mcp.mjs');
+  const calls = [];
+  const store = {projectId:'synthetic-cabin',supportedEditTypes:['add_window']};
+  for (const method of ['createCheckpoint','listCheckpoints','getCheckpoint','applyEdits','branchSnapshot','branchChanges']) {
+    store[method] = input => {
+      calls.push({method,input});
+      return method === 'listCheckpoints' ? [] : {id:'demo'};
+    };
+  }
+  const {service} = fixture({store});
+  const edit = {branch:'design',baseRevisionId:'rev1',operationId:'w1'};
+  const window = {id:'w',wallId:'south',offsetMm:110,widthMm:300,sillMm:900,heightMm:1100};
+  const routes = [
+    ['POST','checkpoints','create_design_checkpoint',{name:'Kitchen',revisionId:'rev1',operationId:'saved'},{}],
+    ['GET','checkpoints','list_design_checkpoints',{},{}],
+    ['GET','checkpoints/c1','get_design_checkpoint',{}, {checkpointId:'c1'}],
+    ['GET','branches/design/snapshot','get_branch_snapshot',{}, {branch:'design'}],
+    ['GET','branches/design/changes?cursor=opaque&limit=2&includePatch=true','get_branch_changes',{}, {branch:'design',cursor:'opaque',limit:2,includePatch:true}],
+    ['POST','edits','apply_project_edits',{...edit,edits:[{type:'add_window',...window}]},{}],
+    ['POST','tools/add_window','add_window',{...edit,...window},{}],
+  ];
+  for (const [method,path,name,body,params] of routes) {
+    const read = method === 'GET';
+    const http = await handleProjectRequest(req(path,read?undefined:body,read?'reader':'editor'),service);
+    const httpCall = calls.at(-1);
+    assert.equal(http.status,200,path);
+    const rpc = await handleProjectMcpRequest(new Request(origin+'/mcp',{method:'POST',headers:{
+      'Content-Type':'application/json',Authorization:'Bearer '+(read?'reader':'editor'),Accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:{projectId:store.projectId,...body,...params}}})}),service);
+    const payload = await rpc.json();
+    assert.deepEqual(payload.result.structuredContent,await http.json(),name);
+    assert.deepEqual(calls.at(-1),httpCall,name);
+    if (!read) assert.equal((await handleProjectRequest(req(path,body,'reader'),service)).status,403);
+  }
+  assert.equal((await handleProjectRequest(req('branches/design/changes?cursor=x&includePatch=maybe',undefined,'reader'),service)).status,400);
+  assert.equal((await handleProjectRequest(req('branches/design/changes?cursor='+ 'x'.repeat(2048),undefined,'reader'),service)).status,200);
+  assert.deepEqual(calls.findLast(call => call.method === 'applyEdits').input,{...edit,actor:'verified-user',edits:[{type:'add_window',...window}]});
+  assert.deepEqual((await (await handleProjectRequest(req('documentation?topic=edits'),service)).json()).editTypes,['add_window']);
+  assert.equal((await handleProjectRequest(req('edits',{...edit,edits:[]}),service)).status,400);
+});
+
+test('room preview returns a revision-pinned PNG and a window changes the rendered wall', async () => {
+  const {renderRoomPlan} = await import('../server/room-preview.mjs');
+  const {decodePng} = await import('image-in-browser');
+  const room = {id:'studio',polygonMm:[[0,0],[4000,0],[4000,3000],[0,3000]]};
+  const wall = {id:'south',roomIds:['studio'],startMm:[0,0],endMm:[4000,0],thicknessMm:160};
+  const model = {rooms:[room],walls:[wall],openings:[]};
+  const revision = {id:'before',state:{model}};
+  const old = renderRoomPlan({revision,roomId:'studio'});
+  const newer = structuredClone(revision);
+  newer.state.model.openings.push({id:'w',kind:'window',wallId:'south',offsetMm:1600,widthMm:800});
+  const updated = renderRoomPlan({revision:newer,roomId:'studio'});
+  assert.notEqual(updated.data,old.data);
+  const png = decodePng({data:Buffer.from(updated.data,'base64')});
+  assert.deepEqual([png.width,png.height],[640,480]);
+  const {service} = fixture({store:{projectId:'synthetic-cabin',supportedEditTypes:['add_window'],getRevision:() => revision}});
+  const response = await handleProjectRequest(req('rooms/studio/preview?revisionId=before',undefined,'reader'),service);
+  assert.equal(response.status,200);
+  const actual = await response.json();
+  assert.equal(actual.revisionId,'before');
+  assert.equal(actual.data,old.data);
+  const {handleProjectMcpRequest} = await import('../server/project-mcp.mjs');
+  const rpc = new Request(origin+'/mcp',{method:'POST',headers:{Authorization:'Bearer reader','Content-Type':'application/json',Accept:'application/json, text/event-stream'},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'render_room',arguments:{projectId:'synthetic-cabin',revisionId:'before',roomId:'studio'}}})});
+  const mcp = await (await handleProjectMcpRequest(rpc,service)).json();
+  assert.deepEqual(mcp.result.content[1],{type:'image',mimeType:'image/png',data:old.data});
+  assert.deepEqual(mcp.result.structuredContent,actual);
+});
+
+test('conditional branch changes recheck membership, selector, page cursor and available continuation',async()=>{
+  let nextCursor='base',hasMore=false;
+  const store={projectId:'synthetic-cabin',branchChanges:({branch,cursor})=>{
+    if (cursor==='expired') throw new DesignError(410,'cursor_expired','Read a fresh snapshot.');
+    return {projectId:store.projectId,branch,changes:[],nextCursor,hasMore};
+  }};
+  const {service}=fixture({store});
+  function read(path,etag,token='reader') {
+    const request=req('branches/main/changes?'+path,undefined,token);
+    if(etag)request.headers.set('If-None-Match',etag);
+    return handleProjectRequest(request,service);
+  }
+  const initial=await read('cursor=base'),etag=initial.headers.get('ETag');
+  assert.equal(initial.status,200);assert.match(etag,/^"[a-f0-9]{64}"$/);
+  const unchanged=await read('cursor=base','W/'+etag);
+  assert.equal(unchanged.status,304);assert.equal(await unchanged.text(),'');
+  assert.match(unchanged.headers.get('Vary'),/Authorization/);
+  assert.equal((await read('cursor=base',etag,'denied')).status,401);
+  assert.equal((await read('cursor=expired','*')).status,410);
+  for(const extras of ['&limit=2','&includePatch=true']) assert.equal((await read('cursor=base'+extras,etag)).status,200);
+  hasMore=true;
+  assert.equal((await read('cursor=base',etag)).status,200);
+  nextCursor='new-head';hasMore=false;
+  assert.equal((await read('cursor=base',etag)).status,200);
+});

@@ -1,0 +1,181 @@
+// The Worker routes every project capability to one SQLite-backed Durable Object.
+import { createProjectService, handleProjectRequest, jsonResponse, projectError, projectErrorHeaders } from './project-api.mjs';
+import { createProjectStore } from './project-store.mjs';
+import { createProjectAssetService, createProjectUploadRegistry } from './project-assets.mjs';
+import { handleProjectMcpRequest } from './project-mcp.mjs';
+import { branchSubscriptionRoute, createBranchSubscriptions } from './branch-subscriptions.mjs';
+import { createRetainedProjectBlobs, retainedBlobResponse, validatePublishedProject } from './project-coordinator-assets.mjs';
+export { createRetainedProjectBlobs, validatePublishedAssets, validatePublishedProject } from './project-coordinator-assets.mjs';
+
+export {createHostedViewer} from './project-hosted-viewer.mjs';
+import {createHostedViewer} from './project-hosted-viewer.mjs';
+
+const missing = () => jsonResponse({code:'not_found',error:'Project route was not found.'},404);
+function selection(request) {
+  const match = /^\/api\/projects\/([^/]+)(?:\/(.*))?$/.exec(new URL(request.url).pathname);
+  if (!match) return null;
+  let id;
+  try { id=decodeURIComponent(match[1]); } catch { return null; }
+  if (!id.trim() || id.length>1024 || /[/\\\u0000-\u001f\u007f]/.test(id)) return null;
+  return {id,path:match[2] ?? ''};
+}
+
+export function routeProjectRequest(request,namespace) {
+  const target = selection(request);
+  if (!target) return missing();
+  return namespace.get(namespace.idFromName(target.id)).fetch(request);
+}
+function failure(error) {
+  const {status,error:body} = projectError(error);
+  return jsonResponse({error:body},status,projectErrorHeaders(error));
+}
+
+export function createProjectCoordinator({authorize,validateState,createWorkflows,
+  namespace=env=>env.PROJECTS,bucket=env=>env.PROJECT_ASSETS,viewerAssets=env=>env.ASSETS,workflowIntervalMs=60_000}={}) {
+  if (typeof authorize !== 'function') throw new TypeError('Supply a project membership authorizer.');
+  if (!Number.isSafeInteger(workflowIntervalMs) || workflowIntervalMs<1000) throw new TypeError('Invalid workflow alarm interval.');
+  return class ProjectCoordinator {
+    constructor(ctx,env) {
+      this.ctx=ctx;
+      this.env=env;
+      this.arm=Promise.resolve();
+    }
+
+    // Serialize getAlarm/setAlarm pairs. An upload racing with a workflow tick
+    // may need an earlier deadline than the alarm that the other task observed.
+    schedule(deadline) {
+      if (deadline==null) return Promise.resolve();
+      const task=this.arm.then(async ()=>{
+        const next=await this.ctx.storage.getAlarm();
+        if (next===null || next>deadline) await this.ctx.storage.setAlarm(deadline);
+      });
+      this.arm=task.catch(()=>{});
+      return task;
+    }
+
+    open(projectId) {
+      if (!namespace(this.env).idFromName(projectId).equals(this.ctx.id)) return null;
+      if (this.runtime) return this.runtime;
+      const {storage} = this.ctx, {sql} = storage, env=this.env, objects=bucket(env);
+      const transaction=fn=>storage.transactionSync(fn);
+      const auth=async (request,context)=>{
+        const grant=await authorize(request,{...context,env});
+        // Establish the dispatcher before an authenticated write can commit. An
+        // unauthenticated request must never start a recurring project alarm.
+        if (grant && (workflows?.subscriptionsEnabled || workflows?.runnerEnabled)) await this.schedule(Date.now()+workflowIntervalMs);
+        if (grant?.actor!=null && context.tool==='initialize_project' && !store.listBranches().length) {
+          initialViewer.buildId=await viewer.ensureCurrent();
+        }
+        return grant;
+      };
+      function uploadKey(key) {
+        const prefix='uploads/'+encodeURIComponent(projectId)+'/';
+        if (typeof key!=='string' || !key.startsWith(prefix) || !/^[0-9a-f-]{36}$/.test(key.slice(prefix.length))) {
+          throw new Error('Invalid project upload generation.');
+        }
+        return key;
+      }
+      const retained=createRetainedProjectBlobs({sql,projectId,bucket:objects});
+      const viewer=createHostedViewer({projectId,sql,transaction,retained,staticAssets:viewerAssets(env)});
+      const initialViewer={schemaVersion:1,renderer:'turnkey'};
+      const uploads=createProjectUploadRegistry({sql,transaction,projectId,scheduleSweep:deadline=>this.schedule(deadline),objects:{
+        put:(key,bytes,asset)=>objects.put(uploadKey(key),bytes,{sha256:asset.sha256,httpMetadata:{contentType:asset.mimeType}}),
+        async get(key,asset) {
+          const value=await objects.get(uploadKey(key));
+          return value && {body:value.body,mimeType:asset.mimeType,byteLength:value.size};
+        },
+        delete:key=>objects.delete(uploadKey(key)),
+      }});
+      const resolveAsset=id=>uploads.resolveAsset(id) ?? retained.resolveAsset(id);
+      const store=createProjectStore({sql,transaction,projectId,
+        validateState(state,parent,context) {
+          const build=state.viewer?.buildId, old=parent?.viewer?.buildId;
+          if ((build && build!==old && !viewer.has(build)) || (old && !build && context.kind!=='project.reverted')) {
+            throw Object.assign(new Error('The viewer build must be retained by this project.'),{status:400,code:'unverified_viewer'});
+          }
+          return validatePublishedProject(state,parent,context,{store,resolveAsset,info:retained.info,
+            validateState:validateState && ((s,p,c)=>validateState(s,p,{...c,projectId,env}))});
+        },
+        onBranchAdvance:event=>hub.notify(event)});
+      const workflows=createWorkflows?.({env,store,sql,transaction,projectId});
+      const roomLink=({revisionId,roomId})=>'/design.html?'+new URLSearchParams({projectId,revision:revisionId,room:roomId});
+      const service=createProjectService({store,authorize:auth,workflows,boardTools:{resolveAsset,roomLink,initialViewer}});
+      const hub=createBranchSubscriptions(async (request,branch,cursor,limit,includePatch=false)=>{
+        await service.authenticate(request,'read','get_branch_changes');
+        return store.branchChanges({branch,cursor,limit,includePatch});
+      });
+      const assets=createProjectAssetService({projectId,authorize:(req,{action,tool})=>service.authenticate(req,action,tool),backend:{
+        put:uploads.put,
+        async get(key) {
+          const uploaded=await uploads.get(key);
+          if (uploaded) return uploaded;
+          const hash=key.slice('images/'.length);
+          return retained.resolveAsset('image:'+hash) ? retained.get(hash) : null;
+        },
+      }});
+      // Alarms can start a fresh isolate with no request URL. Persist only its
+      // project selection, never the user credential presented to a socket.
+      sql.exec('CREATE TABLE IF NOT EXISTS project_coordinator_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), project TEXT NOT NULL)');
+      sql.exec('INSERT OR IGNORE INTO project_coordinator_identity VALUES(1,?)',projectId);
+      this.runtime={store,service,assets,retained,uploads,hub,workflows,viewer};
+      return this.runtime;
+    }
+
+    async fetch(request) {
+      try {
+        const target=selection(request);
+        if (!target) return missing();
+        const runtime=this.open(target.id);
+        if (!runtime) return missing();
+        const {service,assets,retained,uploads,hub}=runtime;
+        if (target.path.endsWith('/subscribe')) {
+          await service.authenticate(request,'read','get_branch_changes');
+          const selector=branchSubscriptionRoute(request,target.id);
+          if (!selector) return missing();
+          if (request.method!=='GET' || request.headers.get('Upgrade')?.toLowerCase()!=='websocket') {
+            return jsonResponse({code:'upgrade_required',error:'Use a WebSocket upgrade.'},426);
+          }
+          const attach=await hub.prepare(request,selector.branch,selector.cursor);
+          const [client,server]=Object.values(new WebSocketPair());
+          server.accept();
+          attach(server);
+          return new Response(null,{status:101,webSocket:client});
+        }
+        if (target.path.startsWith('viewers/')) {
+          await service.authenticate(request,'read','get_project_viewer');
+          if (request.method!=='GET' && request.method!=='HEAD') return jsonResponse({code:'method_not_allowed'},405);
+          return await runtime.viewer.serve(request,target.path.slice('viewers/'.length));
+        }
+        if (target.path==='mcp') return await handleProjectMcpRequest(request,service);
+        if (target.path==='assets' || target.path.startsWith('assets/')) return await assets(request) ?? missing();
+        if (target.path.startsWith('blobs/')) {
+          await service.authenticate(request,'read','get_project_blob');
+          if (request.method!=='GET' && request.method!=='HEAD') return jsonResponse({code:'method_not_allowed'},405);
+          const hash=target.path.slice(6);
+          if (!/^[a-f0-9]{64}$/.test(hash)) return missing();
+          const blob=await retained.get(hash) ?? await uploads.get('images/'+hash);
+          return blob ? retainedBlobResponse(blob,request.method==='HEAD') : missing();
+        }
+        return await handleProjectRequest(request,service);
+      } catch (error) {return failure(error);}
+    }
+
+    async alarm() {
+      const {sql}=this.ctx.storage;
+      const row=Array.from(sql.exec('SELECT project FROM project_coordinator_identity WHERE singleton=1'))[0];
+      if (!row) return;
+      const {uploads,workflows}=this.open(row.project);
+      try {
+        await uploads.sweep();
+        if (workflows?.subscriptionsEnabled || workflows?.runnerEnabled) {
+          await workflows.dispatch();
+          await workflows.runPending();
+        }
+      } finally {
+        const expiry=uploads.nextExpiry();
+        if (expiry!==null) await this.schedule(Math.max(Date.now()+1000,expiry));
+        if (workflows?.subscriptionsEnabled || workflows?.runnerEnabled) await this.schedule(Date.now()+workflowIntervalMs);
+      }
+    }
+  };
+}

@@ -1,6 +1,6 @@
 {
   "name": "turnkey",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Local viewer and validation tools for versioned house projects",
   "type": "module",
@@ -30,12 +30,24 @@
     "./project-api": "./server/project-api.mjs",
     "./project-mcp": "./server/project-mcp.mjs",
     "./project-docs": "./server/project-docs.mjs",
+    "./project-room-boards": "./preview/project-room-boards.mjs",
     "./project-board": "./shared/project-board.mjs",
     "./project-assets": "./server/project-assets.mjs",
     "./project-board-tools": "./server/project-board-tools.mjs",
     "./local-preview-session": "./preview/local-preview-session.mjs",
     "./webmcp-preview": "./preview/webmcp-preview.mjs",
-    "./design-session": "./preview/design-session.mjs"
+    "./design-session": "./preview/design-session.mjs",
+    "./project-model": "./shared/project-model.mjs",
+    "./house-model": "./lib/house-model.mjs",
+    "./branch-session": "./preview/branch-session.mjs",
+    "./walkthrough-presence": "./preview/walkthrough-presence.mjs",
+    "./board-presence": "./preview/board-presence.mjs",
+    "./branch-subscriptions": "./server/branch-subscriptions.mjs",
+    "./branch-subscriptions-node": "./server/branch-subscriptions-node.mjs",
+    "./local-editor-access": "./server/local-editor-access.mjs",
+    "./project-coordinator": "./server/project-coordinator.mjs",
+    "./project-backup": "./server/project-backup.mjs",
+    "./project-viewer-plugin": "./server/project-viewer-plugin.mjs"
   },
   "files": [
     "bin",
@@ -45,6 +57,7 @@
     "templates",
     "preview",
     "index.html",
+    "design.html",
     "schemas",
     "docs"
   ],

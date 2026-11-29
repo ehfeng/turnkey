@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Project design · Turnkey</title>
+    <link rel="stylesheet" href="/@turnkey/project-workspace.css" />
+    <script type="module" src="/@turnkey/project-workspace.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <strong>Turnkey</strong>
+      <h1 id="title">Project design</h1>
+      <label
+        >Branch
+        <select id="branches" disabled></select
+      ></label>
+    </header>
+    <p id="status" role="status" aria-live="polite">Opening project…</p>
+    <main id="workspace" hidden>
+      <section aria-label="House model" class="drawing">
+        <div class="view-bar">
+          <label
+            >View
+            <select id="room">
+              <option value="">Whole house</option>
+            </select></label
+          ><button id="fit">Fit view</button>
+        </div>
+        <details id="walkthrough" hidden>
+          <summary>Live walkthrough</summary>
+          <div class="actions">
+            <label>Your display name<input id="presence-name" maxlength="60" autocomplete="nickname" /></label
+            ><span id="walkthrough-controls"></span>
+          </div>
+        </details>
+        <div id="stage" aria-label="3D house design"></div>
+        <p id="model-info"></p>
+      </section>
+      <aside>
+        <nav aria-label="Project tools" class="tabs">
+          <button data-pane="model-pane" aria-pressed="true">Model</button>
+          <button data-pane="reference-pane" aria-pressed="false">References</button>
+          <button data-pane="version-pane" aria-pressed="false">Versions</button>
+        </nav>
+        <div id="reference-pane" hidden><section id="room-boards"></section></div>
+        <div id="model-pane">
+          <section id="editing">
+            <h2>Model edits</h2>
+            <details>
+              <summary>Set measured room geometry</summary>
+              <form id="footprint">
+                <label>Room<select name="id" required></select></label
+                ><label
+                  >Physical polygon (millimeters)<textarea
+                    name="polygon"
+                    required
+                    placeholder="[[0,0],[3500,0],[3500,2000],[0,2000]]"
+                  ></textarea></label
+                ><button>Preview footprint</button>
+              </form>
+              <form id="add-wall">
+                <h3>Add a wall</h3>
+                <label>Room<select name="room" required></select></label>
+                <div class="dimensions">
+                  <label>Start X (mm)<input name="x1" type="number" step="any" required /></label
+                  ><label>Start Y (mm)<input name="y1" type="number" step="any" required /></label>
+                  <label>End X (mm)<input name="x2" type="number" step="any" required /></label
+                  ><label>End Y (mm)<input name="y2" type="number" step="any" required /></label>
+                  <label
+                    >Thickness (mm)<input
+                      name="thicknessMm"
+                      type="number"
+                      min="1"
+                      step="any"
+                      required /></label
+                  ><label
+                    >Height (mm)<input name="heightMm" type="number" min="1" step="any" required
+                  /></label>
+                </div>
+                <button>Preview new wall</button>
+              </form>
+            </details>
+            <form id="wall-edit">
+              <label
+                >Wall
+                <select name="id" required></select
+              ></label>
+              <div class="dimensions">
+                <label>End X (mm)<input name="x" type="number" step="any" required /></label
+                ><label>End Y (mm)<input name="y" type="number" step="any" required /></label>
+              </div>
+              <button>Preview wall change</button>
+            </form>
+            <form id="window-edit">
+              <h3>Add a window</h3>
+              <label
+                >Wall
+                <select name="wallId" required></select
+              ></label>
+              <div class="dimensions">
+                <label>Offset (mm)<input name="offsetMm" type="number" min="0" step="any" required /></label
+                ><label>Width (mm)<input name="widthMm" type="number" min="1" step="any" required /></label>
+                <label>Sill (mm)<input name="sillMm" type="number" min="0" step="any" required /></label
+                ><label>Height (mm)<input name="heightMm" type="number" min="1" step="any" required /></label>
+              </div>
+              <button>Preview window</button>
+            </form>
+            <div id="model-controls"></div>
+            <div class="actions">
+              <button id="undo">Undo edit</button><button id="save" class="primary">Save edits</button>
+            </div>
+            <section id="pending" hidden>
+              <h3>Submitted edits</h3>
+              <ul></ul>
+              <button id="retry">Retry saves</button>
+            </section>
+          </section>
+          <details id="project-records">
+            <summary>Room evidence and decisions</summary>
+            <div id="record-list"></div>
+          </details>
+        </div>
+        <div id="version-pane" hidden>
+          <section>
+            <h2>Design versions</h2>
+            <p id="revision"></p>
+            <form id="checkpoint">
+              <label>Checkpoint name<input name="name" required maxlength="128" /></label
+              ><button>Save checkpoint</button>
+            </form>
+            <ul id="checkpoints"></ul>
+            <form id="branch">
+              <label>New branch name<input name="name" required maxlength="128" /></label
+              ><button>Create branch from this version</button>
+            </form>
+            <details>
+              <summary>Revision history</summary>
+              <ul id="history"></ul>
+              <button id="more" hidden>Older versions</button>
+            </details>
+            <form id="restore" hidden>
+              <label
+                >Restore this version onto
+                <select name="target" required></select></label
+              ><button>Restore as a new revision</button>
+            </form>
+          </section>
+          <section id="merging">
+            <h2>Merge a branch</h2>
+            <form id="merge">
+              <label
+                >Source branch
+                <select name="source" required></select></label
+              ><button>Compare with this branch</button>
+            </form>
+            <div id="plan" hidden>
+              <button id="cancel-plan">Back to branch</button>
+              <p id="plan-summary"></p>
+              <ul id="diff"></ul>
+              <div id="conflicts"></div>
+              <button id="resolve">Apply resolutions</button
+              ><button id="publish" class="primary">Merge into this branch</button>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </main>
+    <section id="setup" hidden>
+      <h2>Set up the floor plan</h2>
+      <form id="setup-form">
+        <label>Floor plan (PNG)<input name="plan" type="file" accept="image/png" required /></label>
+        <label
+          >Room mapping (JSON)<textarea
+            name="rooms"
+            rows="6"
+            required
+            placeholder='[{"id":"kitchen","name":"Kitchen","polygon":[[0,0],[1,0],[1,1]]}]'
+          ></textarea></label
+        ><button>Create project</button>
+      </form>
+    </section>
+  </body>
+</html>

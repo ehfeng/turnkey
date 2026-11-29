@@ -36,7 +36,7 @@ export async function handleProjectMcpRequest(request, service) {
         return jsonResponse(rpcResult(id, {
           protocolVersion: supportedMcpVersions.includes(params.protocolVersion) ? params.protocolVersion : supportedMcpVersions[0],
           capabilities: { tools: {} }, serverInfo: { name: 'turnkey-projects', version: '1.0.0' },
-          instructions: 'Start with get_model_documentation. Read exact revisions and use explicit branches and expected heads for writes. Check capability limits; unsupported geometry edits require a project adapter.',
+          instructions: 'Start with get_model_documentation. Read exact revisions and specify the branch. Typed edits carry a base revision. Exact-state commits and merges require expected heads. Check capability limits; unsupported geometry edits require a project adapter.',
         }));
       }
       case 'ping': return jsonResponse(rpcResult(id, {}));
@@ -47,7 +47,14 @@ export async function handleProjectMcpRequest(request, service) {
         if (typeof params.name !== 'string' || (params.arguments !== undefined && (!params.arguments || typeof params.arguments !== 'object' || Array.isArray(params.arguments)))) return jsonResponse(rpcError(id, -32602, 'tools/call requires a tool name and object arguments.'));
         try {
           const result = await service.execute(params.name, params.arguments ?? {}, request);
-          return jsonResponse(rpcResult(id, { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result && typeof result === 'object' && !Array.isArray(result) ? result : { result }, isError: false }));
+          let content;
+          if (params.name === 'render_room' && typeof result?.data === 'string' && result.mimeType?.startsWith('image/')) {
+            const {data,...metadata} = result;
+            content = [{type:'text',text:JSON.stringify(metadata)},{type:'image',mimeType:result.mimeType,data}];
+          } else {
+            content = [{type:'text',text:JSON.stringify(result)}];
+          }
+          return jsonResponse(rpcResult(id, { content, structuredContent: result && typeof result === 'object' && !Array.isArray(result) ? result : { result }, isError: false }));
         } catch (error) {
           const result = projectError(error);
           // Authentication failure remains an HTTP challenge, not a successful

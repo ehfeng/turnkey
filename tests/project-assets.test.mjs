@@ -10,6 +10,12 @@ test('stored asset digest and PNG dimensions come from bytes, unauthorized reads
   assert.equal((await serve(new Request(base+'/'+asset.sha256))).status,403);assert.equal(reads,0);
   const response=await serve(new Request(base,{method:'POST',headers:{Authorization:'Bearer test'},body:bytes}));assert.equal(response.status,201);
   const result=await serve(new Request(base+'/'+asset.sha256,{headers:{Authorization:'Bearer test'}}));assert.equal(result.status,200);assert.deepEqual(new Uint8Array(await result.arrayBuffer()),bytes);
+  const conditional={'If-None-Match':result.headers.get('etag')};
+  assert.equal(result.headers.get('Cache-Control'),'private, no-cache');
+  assert.equal((await serve(new Request(base+'/'+asset.sha256,{headers:{Authorization:'Bearer test',...conditional}}))).status,304);
+  assert.equal((await serve(new Request(base+'/'+asset.sha256,{headers:conditional}))).status,403);
+  assert.equal(reads,2);
+
 });
 
 test('truncated PNG and tampered chunk contents fail before storing',async()=>{
@@ -58,4 +64,22 @@ test('invalid JPEG and WebP images are rejected before storage', async () => {
     assert.equal(response.status, 400);
     assert.equal((await response.json()).code, 'invalid_image');
   }
+});
+
+test('a changed account cannot upload an image for the previous editor', async () => {
+  const stored=[];
+  const serve=createProjectAssetService({projectId:'sample',authorize:()=>({actor:{id:'bob',issuer:'test'}}),
+    backend:{put:asset=>stored.push(asset)}});
+  function upload(editor) {
+    return serve(new Request('https://example.com/api/projects/sample/assets',{
+      method:'POST',body:Buffer.from(samples[1][1],'base64'),headers:{'X-Turnkey-Editor':editor}
+    }));
+  }
+  const request=await upload(encodeURIComponent(JSON.stringify(['test','alice'])));
+  assert.equal(request.status,409);
+  assert.equal((await request.json()).code,'editor_changed');
+  assert.equal((await upload('%')).status,400);
+  assert.equal(stored.length,0);
+  assert.equal((await upload(encodeURIComponent(JSON.stringify(['test','bob'])))).status,201);
+  assert.equal(stored.length,1);
 });

@@ -2,6 +2,28 @@
 
 Turnkey opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. A project owns its source material, design choices, room and level geometry, custom checks, and publishing configuration. The public helper modules keep project builders independent of the viewer implementation.
 
+## Work on a database-backed project
+
+Use Node 22.12 or newer. For a new local project, create its directory and run the editor. A restored project uses the same command with its existing project ID.
+
+```sh
+mkdir my-house
+turnkey project --project my-house --project-id my-house
+```
+
+Open the printed loopback URL. Upload the PNG floor plan and draw the room boundaries, or supply normalized room polygons as JSON. Add measured geometry in the Model tab. Try an edit in the 3D view and click **Save edits** to publish it to the selected branch. Other editors and agents on that branch can receive saved changes. The local command grants access to the user of this machine. Hosted deployments supply project membership and per-user authorization. [Project API and MCP](docs/project-api.md) · [Cloudflare coordinator setup](docs/project-coordinator.md)
+
+Open **Versions** to name the revision on screen, create an alternative, compare and resolve changes, or merge. Opening a checkpoint shows its saved state. Restoring a checkpoint creates a revision and retains the intervening history. Reference images, source evidence, catalog geometry and historical viewer files are retained with the project. A source-only historical revision identifies the records available from its import. [Project design](docs/project-spec.md)
+
+Use distinct working and backup directories. The backup captures a consistent SQLite snapshot and checks its referenced files. Restore into a new directory to keep the backup available for another recovery.
+
+```sh
+turnkey backup --project my-house --output saved-house
+turnkey verify-backup --project saved-house
+turnkey restore --project saved-house --output recovered-house
+turnkey project --project recovered-house --project-id my-house
+```
+
 ## Work on the viewer
 
 Use Node.js 22.12 or later. From this checkout:

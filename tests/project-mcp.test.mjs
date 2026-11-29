@@ -34,10 +34,13 @@ test('real stateless MCP handshake, notifications, tool discovery and documentat
   assert.equal((await handleProjectMcpRequest(rpc('notifications/initialized', {}, { id: false }), service)).status, 202);
   const list = await (await handleProjectMcpRequest(rpc('tools/list'), service)).json();
   const names = list.result.tools.map(tool => tool.name);
+  const documentationTool = list.result.tools.find(tool=>tool.name==='get_model_documentation');
+  const discoveredProject = documentationTool.inputSchema.properties.projectId.const;
+  assert.equal(discoveredProject,'cabin');
   for (const name of ['get_model_documentation', 'list_branches', 'get_project_revision', 'prepare_merge', 'resolve_merge_conflicts', 'commit_merge', 'revert_revision']) assert.ok(names.includes(name));
   assert.ok(!names.includes('import_history'));
   assert.ok(!names.includes('add_window'));
-  const documentation = await (await handleProjectMcpRequest(rpc('tools/call', { name: 'get_model_documentation', arguments: { projectId: 'cabin', topic: 'coordinates' } }), service)).json();
+  const documentation = await (await handleProjectMcpRequest(rpc('tools/call', { name: 'get_model_documentation', arguments: { projectId: discoveredProject, topic: 'coordinates' } }), service)).json();
   assert.equal(documentation.result.isError, false);
   assert.match(documentation.result.structuredContent.text, /millimeters/);
   assert.deepEqual(JSON.parse(documentation.result.content[0].text), documentation.result.structuredContent);

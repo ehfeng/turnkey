@@ -2,7 +2,7 @@
 
 The initial migration rehearsal used Turnkey `22b995340f013795af05f5d218d3f2766ac54263` and Dayst `92972e4e8a65ddc3901320a4d7b0cb4d25832fb9`. [Target spec](project-spec.md)
 
-The current house reference is Dayst `647daabebd7d825b92bf85d1ac309f9ab384c2b2`. It includes the repaired living-room bay, the entry cabinet fitted to the finished wall, and the corresponding lamp placement. Use this revision for current-house comparisons and keep the earlier revision for historical reads. The house sources and the walkthrough publication rule are carried in the Dayst migration PR. [Living-room changes](https://github.com/ehfeng/dayst/pull/83) · [Dayst migration and verification](https://github.com/ehfeng/dayst/pull/82)
+The earlier living-room reference is Dayst `647daabebd7d825b92bf85d1ac309f9ab384c2b2`. It includes the repaired living-room bay, the entry cabinet fitted to the finished wall, and the corresponding lamp placement. Retain this revision and the earlier baseline for historical reads. The first native conversion rehearsal used Dayst main at `63a3135`. The staged host integration includes subsequent owner changes through `422b3a1`. Each rehearsal records the source revision it compared. [Living-room changes](https://github.com/ehfeng/dayst/pull/83) · [Native host integration](https://github.com/ehfeng/dayst/pull/86) · [Production migration](https://github.com/ehfeng/dayst/pull/82)
 
 ## Phase gates
 
@@ -16,7 +16,7 @@ Each phase uses implementation and independent review, followed by fixes and an 
 
 ## Status
 
-- Phases 1–3 implemented with independent review, synthetic tests, and packed-release verification.
-- Phase 4 implemented and rehearsed on a local database copy. The original house sources, 95 resolved scene cases, and 12 browser render/control comparisons match. History import preserves recorded ancestry and missing associations explicitly. Production-only layout history is not available to this rehearsal.
-- Phase 5 remains gated on a consistent production database and stored-asset export, hosted configuration, final dry run and rollback verification. No production writes or deployment performed.
-- Dayst records detailed evidence and remaining product acceptance gaps in `docs/migration-verification.md`. This migration foundation is not a claim that the entire long-term board/presence/semantic-model-tool specification is shipped.
+- The reusable application has immutable revisions, named checkpoints, typed edits, semantic branch merge, a per-project SQLite coordinator, browser and agent interfaces, local recovery and private asset retention. [Versioning foundation](https://github.com/ehfeng/turnkey/pull/8) · [Editor and coordinator](https://github.com/ehfeng/turnkey/pull/9)
+- The original import rehearsal compared 95 legacy scene cases and 12 legacy viewer/control cases against the source. The native conversion now retains editable room and wall data, original evidence, catalog assets and custom geometry. The verified export restores into a separate installation without a project source checkout. The private migration records the input revision, artifact hashes, native coverage and differences in behavior.
+- Production cutover requires a consistent export of the live database and assets, a final comparison with the hosted house, and a successful rollback rehearsal for that deployment. The actual hosted layout history and hosting costs have yet to be verified. Keep the current deployment available until these checks pass.
+- Track product acceptance and evidence from the browser, service and hosting environments in [issue #7](https://github.com/ehfeng/turnkey/issues/7). Track remaining database conversion and cutover work in [issue #5](https://github.com/ehfeng/turnkey/issues/5).

@@ -17,9 +17,14 @@ export function projectChangeGroups(before, after, changes) {
     for (const part of parts) value = Array.isArray(value) ? byId(value,part.slice(1)) : value?.[part];
     return value;
   }
-  for (const state of [before,after]) for (const row of state.boards?.memberships ?? []) {
-    if (!pinRooms.has(row.pinId)) pinRooms.set(row.pinId,new Set());
-    pinRooms.get(row.pinId).add(row.roomId);
+  for (const state of [before,after]) {
+    const memberships = state.boards?.memberships;
+    if (!Array.isArray(memberships)) continue;
+    for (const row of memberships) {
+      if (typeof row?.pinId !== 'string' || typeof row.roomId !== 'string') continue;
+      if (!pinRooms.has(row.pinId)) pinRooms.set(row.pinId,new Set());
+      pinRooms.get(row.pinId).add(row.roomId);
+    }
   }
   for (const change of changes) {
     const parts = change.path.slice(1).split('/').map(key=>key.replaceAll('~1','/').replaceAll('~0','~'));
@@ -36,21 +41,20 @@ export function projectChangeGroups(before, after, changes) {
     const key = pointer(path);
     if (!groups.has(key)) {
       const collection = parts[index-1];
-      const kind = kinds[collection] ?? collection ?? parts[0];
+      const kind = kinds[collection] ?? collection ?? (parts.at(-1)==='$order' ? parts.at(-2) : parts[0]);
       const previous = locate(before,path), current = locate(after,path);
       const roomIds = new Set();
       for (const [row,state] of [[previous,before],[current,after]]) {
-        if (row?.roomId) roomIds.add(row.roomId);
+        if (typeof row?.roomId === 'string') roomIds.add(row.roomId);
         if (collection==='rooms' && objectId) roomIds.add(objectId);
-        for (const id of (Array.isArray(row?.roomIds) ? row.roomIds : [])) roomIds.add(id);
+        for (const id of (Array.isArray(row?.roomIds) ? row.roomIds : [])) if (typeof id === 'string') roomIds.add(id);
         if (collection==='openings' && row?.wallId) {
           for (const id of byId(state.model?.walls,row.wallId)?.roomIds ?? []) roomIds.add(id);
         }
         if (collection==='pins') for (const id of pinRooms.get(objectId) ?? []) roomIds.add(id);
       }
-      const action = previous === undefined ? 'Added' : current === undefined ? 'Removed' :
-        parts.at(-1)==='$order' ? 'Reordered' : 'Updated';
-      const label = current?.name ?? current?.title ?? previous?.name ?? previous?.title ?? objectId;
+      const action = parts.at(-1)==='$order' ? 'Reordered' : previous === undefined ? 'Added' : current === undefined ? 'Removed' : 'Updated';
+      const label = [current?.name,current?.title,previous?.name,previous?.title,objectId].find(value=>typeof value==='string');
       groups.set(key,{path:key,objectId,kind,roomIds:[...roomIds].sort(),summary:[action,kind,label].filter(Boolean).join(' '),changes:[]});
     }
     groups.get(key).changes.push(change);

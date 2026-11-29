@@ -58,6 +58,7 @@ test('typed edits rebase onto the current head, reject divergent ancestry and va
   assert.deepEqual(store.getRevision(second.revisionId).parentRevisionIds,[first.revisionId]);
   assert.deepEqual(store.getRevision(second.revisionId).state.design.instances.map(row=>row.xMm),[10,20]);
   assert.deepEqual(write('two',[move('b',20)]),second);
+  assert.throws(()=>write('explicit-old-value',[move('a',0)]),hasCode('edit_conflict'));
   assert.throws(()=>write('conflict',[move('a',55)]),error=>error.code==='edit_conflict'&&error.details.conflicts[0].id==='/design/instances/@a/xMm');
   store.createBranch({actor,operationId:'alt',name:'alt',fromRevisionId:root});
   const alternative = write('alt-move',[move('a',40)],{branch:'alt'});
@@ -166,6 +167,18 @@ test('semantic comparison groups changed fields by stable object and room, inclu
   assert(event.affectedObjectIds.includes('faucet/1'));
 });
 
+test('legacy board shapes remain readable and writable through the historical project API',t=>{
+  const {store,root} = fixture(t);
+  const state = store.getRevision(root).state;
+  state.boards.memberships = {legacyVersion:1};
+  const old = store.commit({actor,branch:'main',expectedHeadRevisionId:root,operationId:'legacy-boards',state});
+  state.boards.memberships = [null,{pinId:'not-assigned'}];
+  const next = store.commit({actor,branch:'main',expectedHeadRevisionId:old.revisionId,operationId:'update-legacy',state});
+  assert.deepEqual(store.getRevision(old.revisionId).state.boards.memberships,{legacyVersion:1});
+  const {groups} = store.compare({from:old.revisionId,to:next.revisionId});
+  assert(groups.some(group=>group.path==='/boards/memberships'));
+});
+
 test('a completed job creates its proposal, receipt and event atomically at the exact source revision',t=>{
   const {store,root,write} = fixture(t);
   const input={actor,branch:'main',expectedHeadRevisionId:root,proposalBranch:'study-option',operationId:'job-completion',
@@ -187,4 +200,43 @@ test('a completed job creates its proposal, receipt and event atomically at the 
   assert.deepEqual(events[1].roomIds,['study']);
   assert.throws(()=>store.createProposal({...input,proposalBranch:'stale',operationId:'new'}),hasCode('branch_conflict'));
   assert.equal(store.listBranches().length,2);
+});
+
+test('catch-up optionally returns exact changed values and metadata without resending untouched components',t=>{
+  const {store,root,write} = fixture(t);
+  const before = store.branchSnapshot({branch:'main'});
+  const added=write('add',[{type:'place_furniture',instance:chair('new/id')}]);
+  write('move',[move('new/id',123)],{baseRevisionId:added.revisionId});
+  const standard=store.branchChanges({branch:'main',cursor:before.cursor});
+  assert(standard.changes.every(entry=>!Object.hasOwn(entry,'patch')));
+  const detail=store.branchChanges({branch:'main',cursor:before.cursor,includePatch:true});
+  const [add,moveEntry]=detail.changes;
+  assert.equal(add.patch.revision.id,added.revisionId);
+  assert.equal(add.patch.revision.state,undefined);
+  assert.deepEqual(add.patch.changes,store.compare({from:root,to:added.revisionId}).changes);
+  assert.deepEqual(moveEntry.patch.changes,[{path:'/design/instances/@new~1id/xMm',before:0,after:123,present:{before:true,after:true}}]);
+  assert.equal(detail.nextCursor,standard.nextCursor);
+});
+
+test('window edits honor their wall dependency and validate the complete multi-edit batch',t=>{
+  const {store,root} = fixture(t);
+  const state = store.getRevision(root).state;
+  state.model = {schemaVersion:1,levels:[{id:'lower',name:'Lower',elevationMm:0}],
+    rooms:[{id:'study',name:'Study',levelId:'lower',polygonMm:[[0,0],[3000,0],[3000,3000],[0,3000]]}],
+    walls:[{id:'south',roomIds:['study'],startMm:[0,0],endMm:[3000,0],heightMm:2400,thicknessMm:100}],
+    openings:[{id:'door',kind:'door',wallId:'south',offsetMm:2100,widthMm:800,sillMm:0,heightMm:2000}]};
+  const base = store.commit({actor,branch:'main',expectedHeadRevisionId:root,operationId:'install-model',state});
+  const remoteState = store.getRevision(base.revisionId).state;
+  remoteState.viewer.version=2;
+  store.commit({actor:peer,branch:'main',expectedHeadRevisionId:base.revisionId,operationId:'viewer',state:remoteState});
+  const apply = (id,edits,baseRevisionId=base.revisionId) => store.applyEdits({actor,operationId:id,branch:'main',baseRevisionId,edits});
+  const batch=apply('resize',[
+    {type:'resize_wall',id:'south',endMm:[2000,0]},
+    {type:'edit_opening',id:'door',offsetMm:1000},
+  ]);
+  assert.equal(store.getRevision(batch.revisionId).state.viewer.version,2);
+  apply('delete-wall',[{type:'remove_wall',id:'south'}],batch.revisionId);
+  assert.throws(()=>apply('delayed-window',[{type:'add_window',id:'new-window',wallId:'south',offsetMm:200,widthMm:300,heightMm:600,sillMm:800}],batch.revisionId),
+    error=>error.code==='edit_conflict' && error.details.conflicts[0].kind==='dependency');
+  assert.throws(()=>store.receipt('delayed-window'),hasCode('not_found'));
 });

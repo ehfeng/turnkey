@@ -6,14 +6,33 @@ import { createProjectConfig } from '../lib/project-config.mjs';
 
 async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-    project: { type: 'string', default: '.' }, port: { type: 'string' }, host: { type: 'string' }, help: { type:'boolean', short:'h' }
+    project: { type: 'string', default: '.' }, 'project-id': {type:'string'}, output: {type:'string'}, port: { type: 'string' }, host: { type: 'string' }, help: { type:'boolean', short:'h' }
   }});
-  const usage = 'Usage: turnkey <dev|build|serve-build|validate> [--project PATH] [--host HOST] [--port PORT]';
+  const usage = 'Usage: turnkey <dev|build|serve-build|validate|project|backup|verify-backup|restore> [--project PATH] [--host HOST] [--port PORT] [--project-id ID] [--output PATH]';
   if (values.help) { console.log(usage); return; }
-  if (positionals.length !== 1 || !['dev','build','serve-build','validate'].includes(positionals[0])) throw new Error(usage);
+  if (positionals.length !== 1 || !['dev','build','serve-build','validate','project','backup','verify-backup','restore'].includes(positionals[0])) throw new Error(usage);
   const root = resolve(values.project);
   if (!(await stat(root)).isDirectory()) throw new Error('Expected a project directory: ' + root);
   const command = positionals[0];
+  if (['backup','verify-backup','restore'].includes(command)) {
+    const {backupProject,verifyProjectBackup,restoreProject} = await import('../server/project-backup.mjs');
+    if (command !== 'verify-backup' && !values.output) throw new Error('Supply --output with a new backup directory.');
+    const manifest = command === 'verify-backup' ? await verifyProjectBackup(root) :
+      await (command==='backup' ? backupProject : restoreProject)(root,resolve(values.output));
+    console.log(JSON.stringify(manifest));
+    return;
+  }
+  if (command === 'project') {
+    if (values.host && values.host !== '127.0.0.1') throw new Error('The local project editor binds to 127.0.0.1.');
+    const port = values.port === undefined ? 4173 : Number(values.port);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port.');
+    const { startLocalProject } = await import('../server/local-project.mjs');
+    const server = await startLocalProject({directory:root,projectId:values['project-id'],port});
+    console.log(server.url + '/design.html?' + new URLSearchParams({projectId:values['project-id']}));
+    process.once('SIGINT', () => { void server.close(); });
+    process.once('SIGTERM', () => { void server.close(); });
+    return;
+  }
   if (command === 'validate') {
     const { validateProject } = await import('../lib/validate.mjs');
     const report = await validateProject(root);

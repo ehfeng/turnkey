@@ -1,6 +1,7 @@
 import { normalizeDesignSnapshot } from '../shared/design.mjs';
-import { copy, equal, projectError, required } from '../shared/project.mjs';
-import { mergeProjectStates } from '../shared/project-merge.mjs';
+import { furnitureDependencies as roomFrame, requirePlacementFrame } from '../shared/project-model.mjs';
+import { copy, equal, normalizeProjectState, projectError, required } from '../shared/project.mjs';
+import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
 
 function fields(object, allowed) {
   if (!object || typeof object !== 'object' || Array.isArray(object) ||
@@ -27,7 +28,7 @@ function furnitureDependencies(state, edit) {
     geometryRevision: state.design.geometryRevision,
     assetRevision: instance?.assetRevision ?? null,
     roomId: instance?.roomId ?? null,
-    rooms: [...rooms].map(id => state.model?.rooms?.find(room => room.id === id) ?? null),
+    rooms: [...rooms].map(id => roomFrame(state,id)),
   };
 }
 
@@ -42,7 +43,9 @@ export const furnitureEditTypes = {
         if (field === 'roomId') required(value,'room ID');
         else if (!Number.isFinite(value)) throw projectError(400,'invalid_edit','Pose coordinates must be finite.',{field});
       }
-      Object.assign(state.design.instances[furnitureIndex(state, edit.id)], edit.pose);
+      const instance=state.design.instances[furnitureIndex(state, edit.id)];
+      Object.assign(instance, edit.pose);
+      requirePlacementFrame(state,instance);
       return [edit.id];
     },
   },
@@ -56,6 +59,7 @@ export const furnitureEditTypes = {
         throw projectError(400, 'duplicate_instance', 'Furniture ID already exists.', { id });
       }
       const checked = normalizeDesignSnapshot({...state.design,instances:[edit.instance]});
+      requirePlacementFrame(state,checked.instances[0]);
       state.design.instances.push(checked.instances[0]);
       return [id];
     },
@@ -95,18 +99,42 @@ export function applyTypedBatch(types, observedState, headState, op, currentHead
     ids.forEach(id => affected.add(required(id, 'affected object ID')));
     // Replay of acknowledged local prerequisites reconstructs the editor's own
     // working copy, deliberately excluding unrelated peer edits present at receipt time.
-    if (candidate !== null) {
+    if (candidate !== null && (candidate === observed || equal(observed,candidate))) {
+      candidate = next;
+    } else if (candidate !== null) {
       if (handler.dependencies) {
         const before = handler.dependencies(observed, edit), current = handler.dependencies(candidate, edit);
         if (!equal(before, current)) {
           throw editConflict(op, currentHeadRevisionId, [{ type: edit.type, kind:'dependency', base:before, current }], ids);
         }
       }
-      const merged = mergeProjectStates(observed, candidate, next);
+      const merged = mergeProjectStates(observed, candidate, next, {}, {checkRelationships:false});
       if (merged.conflicts.length) throw editConflict(op, currentHeadRevisionId, merged.conflicts, ids);
+      // An explicit assignment may have been a no-op on the author's base.
+      // Three-way diff alone cannot distinguish it from a field the author never
+      // touched. Check the command's actual effect against the reconciled value.
+      const replay = copy(candidate);
+      try { handler.apply(replay,edit,context); }
+      catch (error) {
+        if (!Number.isInteger(error.status) || error.status >= 500) throw error;
+        throw editConflict(op,currentHeadRevisionId,[{type:edit.type,kind:'dependency',message:error.message}],ids);
+      }
+      if (!equal(replay,merged.candidate)) {
+        throw editConflict(op,currentHeadRevisionId,[{type:edit.type,kind:'incompatible_edit',
+          changes:diffProjectStates(merged.candidate,replay)}],ids);
+      }
       candidate = merged.candidate;
     }
     observed = next;
   }
-  return { state: candidate ?? observed, affectedObjectIds: [...affected] };
+  // The submitted batch must make sense on its observed base in its own right.
+  // A draft may temporarily break a relationship between two edits in the batch.
+  const authored = normalizeProjectState(observed);
+  if (candidate === null || candidate === observed) return {state:authored,affectedObjectIds:[...affected]};
+  try {
+    return {state:normalizeProjectState(candidate),affectedObjectIds:[...affected]};
+  } catch (error) {
+    if (error.status !== 400) throw error;
+    throw editConflict(op,currentHeadRevisionId,[{kind:'validation',code:error.code,message:error.message,details:error.details}], [...affected]);
+  }
 }

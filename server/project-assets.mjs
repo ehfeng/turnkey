@@ -1,5 +1,6 @@
 import { JpegDecoder, WebPDecoder } from 'image-in-browser';
 import { DesignError } from '../shared/design.mjs';
+import { editorIdentity } from './project-api.mjs';
 
 const maxBytes = 32 * 1024 * 1024;
 const maxPixels = 100_000_000;
@@ -105,6 +106,12 @@ export function createProjectAssetService({backend,authorize,projectId}) {
       const origin=request.headers.get('Origin');
       if (origin && origin!==url.origin) throw new DesignError(403,'origin','Use the project origin.');
       if (url.pathname===prefix && request.method==='POST') {
+        if (request.headers.has('X-Turnkey-Editor')) {
+          let expected;
+          try {expected=decodeURIComponent(request.headers.get('X-Turnkey-Editor'));}
+          catch {throw new DesignError(400,'invalid_editor','Invalid editor identity encoding.');}
+          if(expected!==editorIdentity(grant.actor)) throw new DesignError(409,'editor_changed','This upload belongs to a different authenticated editor.');
+        }
         const reader=request.body?.getReader();if(!reader) throw new DesignError(400,'invalid_image','Missing image.');
         const chunks=[];let length=0;
         try { while(true) {const {done,value}=await reader.read();if(done)break;length+=value.length;if(length>maxBytes){await reader.cancel();throw new DesignError(413,'too_large','Image exceeds 32 MiB.');}chunks.push(value);} } finally {reader.releaseLock();}
@@ -117,10 +124,19 @@ export function createProjectAssetService({backend,authorize,projectId}) {
       if(!/^[a-f0-9]{64}$/.test(id)) throw new DesignError(404,'not_found','Unknown image.');
       const value=await backend.get('images/'+id);
       if(!value) throw new DesignError(404,'not_found','Unknown image.');
-      return new Response(value.body,{headers:{'Content-Type':value.mimeType,'Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff'}});
+      // Recheck access before a browser reuses material from a previous sign-in.
+      const etag='"'+id+'"',headers={'Content-Type':value.mimeType,'Cache-Control':'private, no-cache',
+        'ETag':etag,'Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff'};
+      if (request.headers.get('If-None-Match')?.split(',').some(v=>[etag,'W/'+etag,'*'].includes(v.trim()))) {
+        await value.body?.cancel?.();
+        return new Response(null,{status:304,headers});
+      }
+      return new Response(value.body,{headers});
     } catch(error) {
       if(!(error instanceof DesignError)) throw error;
       return Response.json({code:error.code,error:error.message},{status:error.status,headers:{'Cache-Control':'no-store'}});
     }
   };
 }
+
+export { createProjectUploadRegistry } from './project-uploads.mjs';

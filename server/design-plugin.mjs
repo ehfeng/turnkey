@@ -23,7 +23,7 @@ export function nodeDesignStorage(db) {
 
 export function designServicePlugin({ projectRoot, projectId, seedSnapshot, validateSnapshot,
   capabilities = { writable: true, authRequired: false }, databasePath = join(projectRoot, '.turnkey', 'designs.sqlite'),
-  handlesRequest = isDesignRoute, beforeRequest }) {
+  handlesRequest = isDesignRoute, beforeRequest, configureProjectServer }) {
   function attach(server) {
     let db, opening, storage;
     async function openStore() {
@@ -43,6 +43,7 @@ export function designServicePlugin({ projectRoot, projectId, seedSnapshot, vali
         throw error;
       }
     }
+    configureProjectServer?.(server);
     server.httpServer?.once('close', () => { db?.close(); });
     server.middlewares.use(async (req, res, next) => {
       if (!handlesRequest((req.url || '').split('?')[0])) return next();

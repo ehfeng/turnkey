@@ -1,75 +1,248 @@
 import { DesignError } from '../shared/design.mjs';
 import { canonical } from '../shared/project.mjs';
-import { validateProjectBoards } from '../shared/project-board.mjs';
+import { firstRoomRank, requireProjectFloorPlan, validateProjectBoards } from '../shared/project-board.mjs';
 
-const str={type:'string',minLength:1,maxLength:1024};
-const read={revisionId:{...str,description:'Exact project revision to read.'}};
-const write={branch:str,expectedHeadRevisionId:str,operationId:{...str,description:'Retry identical requests using this same ID.'}};
-const schema=(fields,required=Object.keys(fields))=>({type:'object',properties:{projectId:str,...fields},required:['projectId',...required],additionalProperties:false});
-const pinIdentity=pin=>canonical(Object.fromEntries(['assetId','imageUrl','sourceUrl','role','projectRevisionId','prompt','inputImageIds'].map(key=>[key,pin[key]??null])));
-const blank=()=>({floorPlans:[],pins:[],memberships:[],assets:[]});
-const fail=(message)=>{throw new DesignError(400,'invalid_pin',message);};
+const str = {type:'string', minLength:1, maxLength:1024};
+const read = {revisionId:{...str, description:'Exact project revision to read.'}};
+const write = {branch:str, baseRevisionId:{...str, description:'Observed branch revision for a typed edit.'},
+  expectedHeadRevisionId:{...str, description:'Legacy strict expected head. Supply this or baseRevisionId.'},
+  operationId:{...str, description:'Retry identical requests using this same ID.'}};
+const schema = (fields,required=Object.keys(fields)) => ({
+  type:'object', properties:{projectId:str,...fields}, required:['projectId',...required], additionalProperties:false
+});
+const writeSchema = fields => ({
+  ...schema({...write,...fields},['branch','operationId',...Object.keys(fields)]),
+  oneOf:[{required:['baseRevisionId']},{required:['expectedHeadRevisionId']}]
+});
+const identityFields = ['assetId','imageUrl','sourceUrl','role','projectRevisionId','prompt','inputImageIds'];
+const pinIdentity = pin => canonical(Object.fromEntries(identityFields.map(key=>[key,pin[key]??null])));
+const blank = () => ({schemaVersion:1,floorPlans:[],pins:[],memberships:[],assets:[]});
+const fail = message => { throw new DesignError(400,'invalid_pin',message); };
+const itemSchema = {type:'object',properties:{
+  title:str,role:{enum:['current_photo','model_render','inspiration','generated_concept']},
+  assetId:{...str,description:'Verified project asset ID from an image upload.'}, imageUrl:str,sourceUrl:str,
+  notes:{type:'string'}, rationale:{type:'string'}, price:{type:'number',minimum:0},
+  currency:{...str,description:'ISO 4217 currency code for the listed price.'},
+  dimensions:{type:'array',items:{type:'object',properties:{name:str,value:{type:'number',minimum:0},unit:str},required:['name','value','unit']}},
+  dateChecked:{...str,description:'Date the product listing was checked (YYYY-MM-DD).'},
+  assistant:{...str,description:'Assistant used for this research.'},conversationUrl:str,
+  projectRevisionId:str,prompt:{type:'string'},inputImageIds:{type:'array',items:str}
+}};
+// A malformed member gets its own result alongside the rest of the batch.
+const batchItemSchema = {anyOf:[itemSchema, {not:itemSchema,description:'Invalid item reported in the receipt.'}]};
+function validateResearch(item) {
+  for (const field of ['rationale','notes','assistant','conversationUrl','dateChecked','currency']) {
+    if (item[field] != null && typeof item[field] !== 'string') fail(field + ' must be text.');
+  }
+  if (item.price != null && (!Number.isFinite(item.price) || item.price < 0)) fail('Price must be a nonnegative number.');
+  if (item.currency != null && !/^[A-Z]{3}$/.test(item.currency)) fail('Supply a three-letter currency code.');
+  if (item.dateChecked != null) {
+    const date = new Date(item.dateChecked);
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0,10)!==item.dateChecked) fail('Supply a valid YYYY-MM-DD date checked.');
+  }
+  if (item.conversationUrl != null && !/^https?:$/.test(URL.parse(item.conversationUrl)?.protocol ?? '')) fail('Supply an HTTP or HTTPS conversation link.');
+  if (item.dimensions != null && (!Array.isArray(item.dimensions) || item.dimensions.some(d => !d ||
+      typeof d.name!=='string' || !d.name.trim() || !Number.isFinite(d.value) || d.value<0 || typeof d.unit!=='string' || !d.unit.trim()))) {
+    fail('Dimensions require a name, a nonnegative value and units.');
+  }
+}
 
-// Semantic operations build state from the named immutable base, so retries derive
-// exactly the same commit request even after the live branch has advanced.
-export function projectBoardTools(store) {
-  const tools=[];
-  const add=(name,description,inputSchema,mutates,execute)=>tools.push({name,description,inputSchema,mutates,execute,
+const floorPlanSchema = {type:'object',properties:{id:str,name:str,assetId:str,
+  rooms:{type:'array',items:{type:'object',properties:{id:str,name:str,polygon:{type:'array',items:{
+    type:'array',items:{type:'number',minimum:0,maximum:1}}}},required:['id','name','polygon']}}},
+  required:['id','assetId','rooms'],additionalProperties:false};
+const roomLinkFor = ({projectId,revisionId,roomId}) => '/design.html?' + new URLSearchParams({
+  projectId,revision:revisionId,room:roomId
+});
+
+function verifiedAsset(boards, assetId, resolveAsset) {
+  if (!assetId) return null;
+  const asset = boards.assets?.find(a => a.id === assetId) ?? resolveAsset?.(assetId);
+  if (!asset || asset.id !== assetId) fail('Unknown image asset.');
+  return asset;
+}
+
+// Validate the candidate before attaching bytes to a revision. An invalid item
+// must leave both the staged upload and every other item in the batch alone.
+function saveItem(boards, input, index, createdAt, resolveAsset) {
+  const item = input.items[index];
+  if (!item || typeof item !== 'object' || Array.isArray(item)) fail('Expected a reference object.');
+  validateResearch(item);
+  const asset = verifiedAsset(boards,item.assetId,resolveAsset);
+  const assets = boards.assets ?? [];
+  const nextAssets = asset && !assets.some(a => a.id === asset.id) ? [...assets,asset] : assets;
+  const pins = boards.pins ?? [], memberships = boards.memberships ?? [];
+  const identity = pinIdentity(item), existing = pins.find(p => pinIdentity(p) === identity);
+  const newId = 'pin:'+input.operationId+':'+index;
+  const candidatePin = {...item,id:newId,savedBy:input.actor,createdAt,createdInOperationId:input.operationId};
+  validateProjectBoards({...boards,assets:nextAssets,pins:[...pins,candidatePin]});
+  if (existing && (input.roomId === 'inbox' || memberships.some(m => m.roomId===input.roomId && m.pinId===existing.id))) {
+    return {index,pinId:existing.id,status:'existing'};
+  }
+  const pinId = existing?.id ?? newId;
+  const member = {id:'membership:'+input.operationId+':'+index,roomId:input.roomId,pinId,
+    status:'Idea',rank:firstRoomRank(memberships,input.roomId)};
+  const candidate = {...boards,assets:nextAssets,pins:existing ? pins : [...pins,candidatePin],
+    memberships:input.roomId === 'inbox' ? memberships : [...memberships,member]};
+  validateProjectBoards(candidate);
+  Object.assign(boards,candidate);
+  return {index,pinId,status:'created'};
+}
+
+function updateFloorPlan(boards, floorPlan, resolveAsset) {
+  const asset = verifiedAsset(boards,floorPlan.assetId,resolveAsset);
+  if (asset?.mimeType !== 'image/png') fail('Floor plans require an uploaded PNG.');
+  const plan = {...floorPlan,width:asset.width,height:asset.height};
+  boards.floorPlans ??= [];
+  boards.assets ??= [];
+  if (!boards.assets.some(a => a.id===asset.id)) boards.assets.push(asset);
+  const index = boards.floorPlans.findIndex(p=>p.id===plan.id);
+  if (index < 0) boards.floorPlans.push(plan);
+  else boards.floorPlans[index] = plan;
+  requireProjectFloorPlan(boards);
+}
+
+export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,initialViewer} = {}) {
+  const tools = [];
+  const add = (name,description,inputSchema,mutates,execute) => tools.push({name,description,inputSchema,mutates,execute,
     annotations:{readOnlyHint:!mutates,destructiveHint:mutates,idempotentHint:true,openWorldHint:false}});
-  const boards=id=>store.getRevision(id).state.boards??blank();
-  const save=(tool,input,change)=>{
-    const base=store.getRevision(input.expectedHeadRevisionId),state=structuredClone(base.state);
-    state.boards??=blank();
-    const result=change(state.boards);
-    validateProjectBoards(state.boards);
-    const receipt=store.commit({branch:input.branch,expectedHeadRevisionId:input.expectedHeadRevisionId,operationId:input.operationId,actor:input.actor,
-      message:'Update room references',state,semanticOperation:{tool,input}});
-    return {...receipt,...result};
-  };
+  const boards = id => store.getRevision(id).state.boards ?? blank();
+  function save(tool,input,change) {
+    const {branch,operationId,actor,baseRevisionId,expectedHeadRevisionId,...args} = input;
+    if (Boolean(baseRevisionId) === Boolean(expectedHeadRevisionId)) fail('Supply exactly one baseRevisionId or expectedHeadRevisionId.');
+    const selector = baseRevisionId ? {baseRevisionId} : {expectedHeadRevisionId};
+    function apply(state,createdAt,lookup) {
+      const result = change(state.boards,createdAt,lookup);
+      validateProjectBoards(state.boards);
+      return result;
+    }
+    const receipt = store.updateBoards({branch,operationId,actor,tool,arguments:args,...selector},
+      (state,createdAt) => apply(state,createdAt,resolveAsset),
+      original => {
+        const base = store.getRevision(expectedHeadRevisionId);
+        const {createdAt} = store.getRevision(original.revisionId,{includeState:false});
+        // The old tool only accepted assets already attached to its base.
+        return {...original,...apply(base.state,createdAt,undefined).result};
+      });
+    return input.roomId ? {...receipt,roomLink:roomLink({projectId:store.projectId,revisionId:receipt.revisionId,roomId:input.roomId})} : receipt;
+  }
   add('list_boards','List mapped rooms and room reference boards at an exact revision.',schema(read),false,input=>{
     const state=boards(input.revisionId),rooms=new Map();
     for(const plan of state.floorPlans??[])for(const room of plan.rooms)rooms.set(room.id,{id:room.id,name:room.name,floorPlanId:plan.id});
     for(const member of state.memberships??[])if(!rooms.has(member.roomId))rooms.set(member.roomId,{id:member.roomId,name:member.roomId});
     return {revisionId:input.revisionId,boards:[{id:'inbox',name:'Inbox'},...rooms.values()]};
   });
-  add('search_pins','Search room references by title, notes or source URL. Returns a bounded page in saved manual order.',schema({...read,roomId:str,query:{type:'string'},status:{type:'string',enum:['Idea','Shortlist','Chosen']},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:100}},['revisionId','roomId']),false,input=>{
+  add('search_pins','Search title, notes or source URL in saved room order.',schema({...read,roomId:str,query:{type:'string'},status:{enum:['Idea','Shortlist','Chosen']},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:100}},['revisionId','roomId']),false,input=>{
     const b=boards(input.revisionId),pins=new Map((b.pins??[]).map(p=>[p.id,p])),q=(input.query??'').toLowerCase();
-    let rows=(b.memberships??[]).filter(m=>m.roomId===input.roomId&&(!input.status||m.status===input.status)).sort((a,b)=>a.rank-b.rank||a.id.localeCompare(b.id)).map(m=>({pin:pins.get(m.pinId),membership:m}));
-    if(input.roomId==='inbox')rows=[...pins.values()].filter(p=>!(b.memberships??[]).some(m=>m.pinId===p.id)).map(pin=>({pin}));
+    let rows;
+    if (input.roomId==='inbox') {
+      const assigned = new Set((b.memberships??[]).map(m=>m.pinId));
+      rows = input.status ? [] : [...pins.values()].filter(p=>!assigned.has(p.id)).reverse().map(pin=>({pin}));
+    } else {
+      rows=(b.memberships??[]).filter(m=>m.roomId===input.roomId&&(!input.status||m.status===input.status))
+        .sort((a,b)=>a.rank-b.rank||a.pinId.localeCompare(b.pinId)).map(m=>({pin:pins.get(m.pinId),membership:m}));
+    }
     rows=rows.filter(r=>r.pin&&[r.pin.title,r.pin.notes,r.pin.sourceUrl].some(v=>String(v??'').toLowerCase().includes(q)));
     const start=input.offset??0,end=start+(input.limit??50);
     return {revisionId:input.revisionId,items:rows.slice(start,end),nextOffset:end<rows.length?end:null};
   });
-  add('get_pin','Read an image reference with its roles, provenance and room-specific memberships.',schema({...read,pinId:str}),false,input=>{
-    const b=boards(input.revisionId),pin=b.pins?.find(p=>p.id===input.pinId);if(!pin)throw new DesignError(404,'not_found','Pin was not found.');
+  add('get_pin','Read an image reference, provenance and all room memberships.',schema({...read,pinId:str}),false,input=>{
+    const b=boards(input.revisionId),pin=b.pins?.find(p=>p.id===input.pinId);
+    if(!pin) throw new DesignError(404,'not_found','Pin was not found.');
     return {revisionId:input.revisionId,pin,memberships:b.memberships?.filter(m=>m.pinId===pin.id)??[]};
   });
-  add('save_pins','Save up to 20 image or product references to an explicit room board. Supply previously uploaded asset IDs; preserve source URLs. Each item returns created, existing, or invalid. Different photos from one product page remain distinct.',schema({...write,roomId:str,items:{type:'array',maxItems:20,items:{type:'object'}}}),true,input=>save('save_pins',input,b=>{
-    if(!input.items.length)fail('Supply at least one reference.');
-    b.pins??=[];b.memberships??=[];const results=[];
-    for(const [i,item] of input.items.entries()){
-      if(!item || typeof item!=='object' || Array.isArray(item)){results.push({index:i,status:'invalid',error:'Expected a reference object.'});continue;}
-      const identity=pinIdentity(item);
-      const existing=b.pins.find(p=>pinIdentity(p)===identity);
-      // Validate supplied provenance even when an identical image is already saved.
-      try{validateProjectBoards({...b,pins:[...b.pins,{...item,id:'candidate:'+input.operationId+':'+i}]});}catch(error){results.push({index:i,status:'invalid',error:error.message});continue;}
-      if(existing&&(input.roomId==='inbox'||b.memberships.some(m=>m.roomId===input.roomId&&m.pinId===existing.id))){results.push({index:i,pinId:existing.id,status:'existing'});continue;}
-      const pin=existing??{...item,id:'pin:'+input.operationId+':'+i,savedBy:input.actor,createdInOperationId:input.operationId};
-      const membership={id:'membership:'+input.operationId+':'+i,roomId:input.roomId,pinId:pin.id,status:'Idea',rank:Math.max(-1,...b.memberships.filter(m=>m.roomId===input.roomId).map(m=>m.rank))+1};
-      const candidate={...b,pins:existing?b.pins:[...b.pins,pin],memberships:input.roomId==='inbox'?b.memberships:[...b.memberships,membership]};
-      try{validateProjectBoards(candidate);}catch(error){results.push({index:i,status:'invalid',error:error.message});continue;}
-      b.pins=candidate.pins;b.memberships=candidate.memberships;results.push({index:i,pinId:pin.id,status:'created'});
+  add('save_pins','Save 1–20 references to a room or Inbox. Supply verified upload IDs for exact images. Preserve original URLs and variant parameters. Omit unknown research fields. Results report created, existing or invalid per item.',writeSchema({roomId:str,items:{type:'array',maxItems:20,items:batchItemSchema}}),true,input=>save('save_pins',input,(b,createdAt,lookup)=>{
+    if (!input.items.length || input.items.length > 20) fail('Supply 1–20 references.');
+    const results = input.items.map((_,index) => {
+      try { return saveItem(b,input,index,createdAt,lookup); }
+      catch (error) {
+        if (!(error instanceof DesignError) || error.status !== 400) throw error;
+        return {index,status:'invalid',error:error.message};
+      }
+    });
+    const created = results.filter(r=>r.status==='created').map(r=>r.pinId);
+    return {changed:created.length>0, affectedObjectIds:[...new Set([input.roomId,...created])],result:{roomId:input.roomId,results}};
+  }));
+  add('attach_pin_image','Attach the uploaded exact photo to an existing link card, preserving its ID, source URL, notes and room memberships.',writeSchema({roomId:str,pinId:str,assetId:str}),true,input=>save('attach_pin_image',input,(b,_createdAt,lookup)=>{
+    const pin=b.pins?.find(p=>p.id===input.pinId);
+    if (!pin) fail('Unknown pin.');
+    const memberships=(b.memberships??[]).filter(m=>m.pinId===pin.id);
+    if (!(memberships.length ? memberships.some(m=>m.roomId===input.roomId) : input.roomId==='inbox')) fail('Pin is not on this board.');
+    const asset=verifiedAsset(b,input.assetId,lookup);
+    b.assets??=[];
+    if (!b.assets.some(a=>a.id===asset.id)) b.assets.push(asset);
+    const changed=pin.assetId!==asset.id;
+    pin.assetId=asset.id;
+    return {changed,result:{pinId:pin.id,roomId:input.roomId},affectedObjectIds:[...new Set([input.roomId,pin.id,...memberships.map(m=>m.roomId)])]};
+  }));
+  add('set_pin_status','Change one room-specific status.',writeSchema({roomId:str,pinId:str,status:{enum:['Idea','Shortlist','Chosen']}}),true,input=>save('set_pin_status',input,b=>{
+    const member=b.memberships?.find(m=>m.roomId===input.roomId&&m.pinId===input.pinId);
+    if (!member) fail('Pin is not in that room.');
+    const changed=member.status!==input.status;
+    member.status=input.status;
+    return {changed,result:{pinId:input.pinId,roomId:input.roomId},affectedObjectIds:[input.roomId,input.pinId]};
+  }));
+  add('assign_pin_room','Attach an existing pin to another room while preserving its other memberships.',writeSchema({roomId:str,pinId:str}),true,input=>save('assign_pin_room',input,b=>{
+    if (input.roomId==='inbox') fail('Inbox contains unassigned pins.');
+    if (!b.pins?.some(p=>p.id===input.pinId)) fail('Unknown pin.');
+    b.memberships??=[];
+    const changed=!b.memberships.some(m=>m.roomId===input.roomId&&m.pinId===input.pinId);
+    if (changed) b.memberships.push({id:'membership:'+input.operationId,roomId:input.roomId,pinId:input.pinId,status:'Idea',rank:firstRoomRank(b.memberships,input.roomId)});
+    return {changed,result:{pinId:input.pinId,roomId:input.roomId},affectedObjectIds:[input.roomId,input.pinId]};
+  }));
+  add('edit_pin_notes','Save shared pin notes.',writeSchema({pinId:str,roomId:str,notes:{type:'string'}}),true,input=>save('edit_pin_notes',input,b=>{
+    const pin=b.pins?.find(p=>p.id===input.pinId);
+    if (!pin) fail('Unknown pin.');
+    const rooms=(b.memberships??[]).filter(m=>m.pinId===pin.id).map(m=>m.roomId);
+    if (!(rooms.length ? rooms.includes(input.roomId) : input.roomId==='inbox')) fail('Pin is not on this board.');
+    const changed=(pin.notes??'')!==input.notes;
+    pin.notes=input.notes;
+    return {changed,result:{pinId:pin.id,roomId:input.roomId},affectedObjectIds:[...new Set([pin.id,input.roomId,...rooms])]};
+  }));
+  add('reorder_pin','Move a pin before another pin in this room. Use an empty beforePinId to move it to the end.',writeSchema({roomId:str,pinId:str,beforePinId:{type:'string'}}),true,input=>save('reorder_pin',input,b=>{
+    const order=(b.memberships??[]).filter(m=>m.roomId===input.roomId).sort((a,b)=>a.rank-b.rank||a.pinId.localeCompare(b.pinId));
+    const from=order.findIndex(m=>m.pinId===input.pinId);
+    if (from<0) fail('Pin is not on this board.');
+    if (input.pinId===input.beforePinId) fail('Choose a different destination.');
+    const [moved]=order.splice(from,1);
+    const to=input.beforePinId ? order.findIndex(m=>m.pinId===input.beforePinId) : order.length;
+    if (to<0) fail('Destination pin is not on this board.');
+    order.splice(to,0,moved);
+    if (to!==from) order.forEach((m,i)=>{m.rank=i;});
+    return {changed:to!==from,result:{roomId:input.roomId,pinId:input.pinId},affectedObjectIds:[input.roomId,...order.slice(Math.min(from,to),Math.max(from,to)+1).map(m=>m.pinId)]};
+  }));
+  add('assign_board_pins','Move or copy selected references together. Moving to Inbox removes only the current membership.',writeSchema({roomId:str,destinationRoomId:str,pinIds:{type:'array',items:str,maxItems:1000},mode:{enum:['move','copy']}}),true,input=>save('assign_board_pins',input,b=>{
+    const {roomId,destinationRoomId,pinIds,mode}=input;
+    if (!pinIds.length || new Set(pinIds).size!==pinIds.length || destinationRoomId===roomId || (destinationRoomId==='inbox' && mode==='copy')) fail('Choose distinct pins and a valid destination.');
+    b.memberships??=[];
+    for (const [index,pinId] of pinIds.entries()) {
+      const assigned=b.memberships.filter(m=>m.pinId===pinId);
+      if (!b.pins?.some(p=>p.id===pinId) || (roomId==='inbox' ? assigned.length>0 : !assigned.some(m=>m.roomId===roomId))) fail('A selected pin is not on this board.');
+      if (destinationRoomId!=='inbox' && !assigned.some(m=>m.roomId===destinationRoomId)) {
+        b.memberships.push({id:'membership:'+input.operationId+':'+index,pinId,roomId:destinationRoomId,status:'Idea',rank:firstRoomRank(b.memberships,destinationRoomId)});
+      }
+      if (mode==='move' && roomId!=='inbox') b.memberships=b.memberships.filter(m=>m.roomId!==roomId||m.pinId!==pinId);
     }
-    return {roomId:input.roomId,results};
+    return {changed:true,result:{roomId,destinationRoomId,pinIds},affectedObjectIds:[...new Set([roomId,destinationRoomId,...pinIds])]};
   }));
-  add('set_pin_status','Set one room membership to Idea, Shortlist or Chosen without changing its other rooms.',schema({...write,roomId:str,pinId:str,status:{type:'string',enum:['Idea','Shortlist','Chosen']}}),true,input=>save('set_pin_status',input,b=>{
-    const m=b.memberships?.find(m=>m.roomId===input.roomId&&m.pinId===input.pinId);if(!m)fail('Pin is not in that room.');m.status=input.status;return {pinId:input.pinId,roomId:input.roomId};
+  add('set_floor_plan','Map or update a verified PNG with normalized room polygons. Keep stable room IDs when changing names or boundaries.',writeSchema({floorPlan:floorPlanSchema}),true,input=>save('set_floor_plan',input,(b,_createdAt,lookup)=>{
+    const previous = b.floorPlans?.find(p=>p.id===input.floorPlan.id);
+    updateFloorPlan(b,input.floorPlan,lookup);
+    const plan=b.floorPlans.find(p=>p.id===input.floorPlan.id);
+    return {changed:!previous || canonical(plan)!==canonical(previous),result:{floorPlanId:plan.id},affectedObjectIds:[...new Set([plan.id,...(previous?.rooms??[]).map(r=>r.id),...plan.rooms.map(r=>r.id)])]};
   }));
-  add('assign_pin_room','Attach an existing pin to another room; keep all existing memberships.',schema({...write,roomId:str,pinId:str}),true,input=>save('assign_pin_room',input,b=>{
-    if(input.roomId==='inbox')fail('Inbox contains unassigned pins; it is not a room membership.');
-    if(!b.pins?.some(p=>p.id===input.pinId))fail('Unknown pin.');b.memberships??=[];
-    if(!b.memberships.some(m=>m.roomId===input.roomId&&m.pinId===input.pinId))b.memberships.push({id:'membership:'+input.operationId,roomId:input.roomId,pinId:input.pinId,status:'Idea',rank:Math.max(-1,...b.memberships.filter(m=>m.roomId===input.roomId).map(m=>m.rank))+1});
-    return {pinId:input.pinId,roomId:input.roomId};
-  }));
+  add('initialize_project','Create the first project revision with supplied initial state, a verified PNG floor plan and one or more mapped rooms.',schema({branch:str,operationId:str,state:{type:'object'},floorPlan:floorPlanSchema}),true,input=>{
+    return store.initializeProject(input,state=>{
+      if (initialViewer) state.viewer=structuredClone(initialViewer);
+      state.boards??=blank();
+      validateProjectBoards(state.boards);
+      // At setup every referenced asset must already be verified by this project.
+      for (const asset of state.boards.assets??[]) {
+        const uploaded=resolveAsset?.(asset.id);
+        if (!uploaded || canonical(asset)!==canonical(uploaded)) fail('Project setup requires verified uploaded assets.');
+      }
+      updateFloorPlan(state.boards,input.floorPlan,resolveAsset);
+    });
+  });
   return tools;
 }

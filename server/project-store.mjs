@@ -1,6 +1,7 @@
 import { canonical, copy, equal, normalizeProjectState, projectError, required } from '../shared/project.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
 
+import { modelEditTypes } from '../shared/project-model.mjs';
 import { applyTypedBatch, editConflict, furnitureEditTypes } from './project-edits.mjs';
 import { projectChangeGroups } from './project-change-groups.mjs';
 import { projectBranchSync } from './project-branch-sync.mjs';
@@ -21,22 +22,32 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
   const missing=what=>projectError(404,'not_found',what+' was not found.');
   const head=name=>first('SELECT head FROM project_branches WHERE project=? AND name=?',projectId,name)?.head;
   sql.exec('CREATE TABLE IF NOT EXISTS project_checkpoints (project TEXT NOT NULL,id TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(project,id))');
-  const handlers = new Map(Object.entries({...furnitureEditTypes,...editTypes}));
-  const sync = projectBranchSync({sql, rows, first, projectId, head, getRevision, transaction, retention:changeRetention});
+  const handlers = new Map(Object.entries({...modelEditTypes,...furnitureEditTypes,...editTypes}));
+  const sync = projectBranchSync({sql, rows, first, projectId, head, getRevision, getPatch, transaction, retention:changeRetention});
   function getRevision(id,{includeState=true}={}) {
     required(id,'revision ID');
     const row=first('SELECT document FROM project_revisions WHERE project=? AND id=?',projectId,id);
     if(!row) throw missing('Project revision');
     const rev=JSON.parse(row.document);
-    if(includeState) {
-      rev.state={};
-      for(const [kind,componentId] of Object.entries(rev.components)) {
-        const c=first('SELECT content FROM project_components WHERE project=? AND id=?',projectId,componentId);
-        if(!c) throw projectError(500,'missing_component','A retained revision references a missing component.',{revisionId:id,componentId});
-        rev.state[kind]=JSON.parse(c.content);
-      }
-    }
+    if(includeState) rev.state=readComponents(rev);
     return rev;
+  }
+  function readComponents(revision, skip = {}) {
+    const state = {};
+    for (const [kind,id] of Object.entries(revision.components)) {
+      if (id === skip[kind]) continue;
+      const component = first('SELECT content FROM project_components WHERE project=? AND id=?',projectId,id);
+      if (!component) throw projectError(500,'missing_component','A retained revision references a missing component.',{revisionId:revision.id,componentId:id});
+      state[kind] = JSON.parse(component.content);
+    }
+    return state;
+  }
+  function getPatch({previousRevisionId,revisionId}) {
+    const revision = getRevision(revisionId,{includeState:false});
+    const previous = previousRevisionId ? getRevision(previousRevisionId,{includeState:false}) : null;
+    const before = previous ? readComponents(previous,revision.components) : {};
+    const after = readComponents(revision,previous?.components);
+    return {revision,changes:diffProjectStates(before,after)};
   }
   function storeComponents(state) {
     return Object.fromEntries(Object.entries(state).map(([kind,value])=>{
@@ -54,7 +65,39 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const current=head(branch);
     if(current!==expected) throw projectError(409,'branch_conflict','The branch moved or is unavailable.',{branch,currentHeadRevisionId:current??null,expectedHeadRevisionId:expected});
   }
-  function validate(state,parent,context={}) {
+  function validate(state,parent,context={},mergeSource) {
+    const permits = Array.isArray(state.records?.permits) ? state.records.permits : [];
+    const releases = new Map(permits.filter(permit=>permit?.frozenRelease).map(permit=>[permit.id,permit.frozenRelease]));
+    // Only revert() sources the complete candidate from an immutable revision.
+    // A release absent from that historical design survives on the parent.
+    const parentsToPreserve = context.kind==='project.reverted' ? [] : [parent,mergeSource];
+    const inherited = new Set();
+    for (const previous of parentsToPreserve) {
+      if (!Array.isArray(previous?.records?.permits)) continue;
+      for (const permit of previous.records.permits) {
+        if (!permit?.frozenRelease) continue;
+        inherited.add(permit.id);
+        if (!equal(permit.frozenRelease,releases.get(permit.id)??null)) {
+          throw projectError(409,'frozen_release_changed','A frozen release is immutable. Record a new permit revision that supersedes it.',{entityId:permit.id});
+        }
+      }
+    }
+    // A restore or a fork from an older revision may precede the original
+    // submission. Never let a new freeze reuse that ID for different bytes.
+    for (const [id,release] of releases) {
+      if (context.kind==='project.reverted' || inherited.has(id)) continue;
+      const different=first(`SELECT 1 FROM project_components c,json_each(c.content,'$.permits') p
+        WHERE c.project=? AND c.kind='records' AND p.type='object' AND json_extract(p.value,'$.id')=?
+          AND json_type(p.value,'$.frozenRelease')='object' AND json_extract(p.value,'$.frozenRelease')<>? LIMIT 1`,
+        projectId,id,canonical(release));
+      if (different) throw projectError(409,'frozen_release_changed','This ID already belongs to a retained frozen release. Use a new permit ID.',{entityId:id});
+    }
+    if (state.model) {
+      for (const result of state.records?.validations ?? []) if (result.inputRevisionId) getRevision(result.inputRevisionId,{includeState:false});
+      for (const permit of permits) {
+        if (permit.frozenRelease) getRevision(permit.frozenRelease.revisionId,{includeState:false});
+      }
+    }
     if(parent && !validateState && (!equal(state.repository ?? null,parent.repository ?? null)||(!state.model && state.design.geometryRevision!==parent.design.geometryRevision))) {
       throw projectError(409,'geometry_validation_required','Repository or geometry changes require project validation.');
     }
@@ -113,7 +156,8 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
   function publish(input,state,parents,type='project.revision_committed',extra={},allowIncompleteParent=false,eventDetails={}) {
     state=normalizeProjectState(state);
     const parent=getRevision(parents[0]); if(!allowIncompleteParent) assertComplete(parent);
-    validate(state,parent.state,{kind:type,parentRevisionIds:parents,...extra});
+    const mergeSource=parents[1] ? getRevision(parents[1]).state : undefined;
+    validate(state,parent.state,{...extra,kind:type,parentRevisionIds:parents},mergeSource);
     const id=makeId();
     const fields = revisionFields(input);
     const diff = diffProjectStates(parent.state,state);
@@ -328,7 +372,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const merged=mergeProjectStates(baseState,target.state,source.state,resolutions);
     let validation={valid:false,errors:[]};
     if(!merged.conflicts.length) {
-      try {merged.candidate=normalizeProjectState(merged.candidate);validate(merged.candidate,target.state,{kind:'merge-preview',sourceRevisionId:source.id,baseRevisionId:base.id});validation={valid:true,errors:[]};}
+      try {merged.candidate=normalizeProjectState(merged.candidate);validate(merged.candidate,target.state,{kind:'merge-preview',sourceRevisionId:source.id,baseRevisionId:base.id},source.state);validation={valid:true,errors:[]};}
       catch(error) {validation={valid:false,errors:[{code:error.code??'validation_failed',message:error.message,details:error.details??{}}]};}
     }
     const plan={schemaVersion:1,id:makeId(),projectId,createdAt:now(),actor:op.actor,operationId:op.operationId,previousPlanId,...details,

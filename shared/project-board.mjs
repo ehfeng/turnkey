@@ -98,3 +98,28 @@ export function validateProjectBoards(value) {
   }
   return value;
 }
+
+// Existing imports can have unmapped rooms. Apply the setup gate only when
+// creating a project; ordinary edits continue to validate retained mappings.
+export function requireProjectFloorPlan(boards) {
+  validateProjectBoards(boards);
+  if (!boards.floorPlans?.length) fail('/floorPlans','Upload a PNG and map at least one room to finish setup.');
+}
+
+export function projectBoardSnapshot(boards, roomId) {
+  if (boards == null) return null;
+  const memberships = (boards.memberships ?? []).filter(m => m.roomId === roomId);
+  const assigned = new Set((roomId === 'inbox' ? boards.memberships ?? [] : memberships).map(m => m.pinId));
+  const pins = (boards.pins ?? []).filter(pin => roomId === 'inbox' ? !assigned.has(pin.id) : assigned.has(pin.id));
+  const floorPlans = (boards.floorPlans ?? []).flatMap(plan => {
+    const rooms = plan.rooms.filter(room => room.id === roomId);
+    return rooms.length ? [{...plan, rooms}] : [];
+  });
+  const used = new Set([...pins, ...floorPlans].map(record => record.assetId));
+  return {schemaVersion: boards.schemaVersion ?? 1, pins, memberships, floorPlans,
+    assets: (boards.assets ?? []).filter(asset => used.has(asset.id))};
+}
+
+export function firstRoomRank(memberships, roomId) {
+  return memberships.reduce((rank, item) => item.roomId === roomId ? Math.min(rank, item.rank) : rank, 0) - 1;
+}
