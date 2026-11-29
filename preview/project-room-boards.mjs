@@ -166,9 +166,37 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
     const id=el('input',null,{'aria-label':'Floor plan ID',placeholder:'Stable floor plan ID',value:plans[0]?.id??''});
     const regions=textField('Room regions JSON',getBranch()+':regions',true,JSON.stringify(plans[0]?.rooms??[],null,2));
     const file=el('input',null,{type:'file',accept:'image/png','aria-label':'PNG floor plan'});
+    const draw=el('div',null,{className:'board-plan'}), roomName=el('input',null,{placeholder:'Room name','aria-label':'Mapped room name'}),
+      roomId=el('input',null,{placeholder:'Stable room ID','aria-label':'Mapped room ID'});
+    let points=[], outline;
+    const renderPoints=()=>outline?.setAttribute('points',points.map(p=>p.join(',')).join(' '));
+    function drawOn(url) {
+      draw.replaceChildren(); points=[];
+      if (!url) return;
+      const image=el('img',null,{src:url,alt:'Mark each room corner on the floor plan'});
+      image.addEventListener('load',()=>{draw.style.aspectRatio=image.naturalWidth+' / '+image.naturalHeight;});
+      const overlay=doc.createElementNS(svgNS,'svg');overlay.setAttribute('viewBox','0 0 1 1');overlay.setAttribute('preserveAspectRatio','none');
+      outline=doc.createElementNS(svgNS,'polygon');overlay.append(outline);
+      overlay.addEventListener('click',event=>{const box=overlay.getBoundingClientRect();if(!box.width || !box.height)return;
+        const clamp=v=>Math.min(1,Math.max(0,v));points.push([clamp((event.clientX-box.left)/box.width),clamp((event.clientY-box.top)/box.height)]);renderPoints();});
+      draw.append(image,overlay);
+    }
+    file.addEventListener('change',()=>{if(!file.files[0])return;
+      if(file.files[0].type!=='image/png'){report('Floor plans require a PNG.');return;}
+      const reader=new FileReader();reader.addEventListener('load',()=>drawOn(reader.result));reader.readAsDataURL(file.files[0]);
+    });
     form.append(id,regions,file,button('Load saved regions',()=>{
       const plan=plans.find(p=>p.id===id.value);if(!plan)throw new Error('Enter a saved floor plan ID.');
       regions.value=JSON.stringify(plan.rooms,null,2);regions.dispatchEvent(new Event('input'));
+      drawOn(urlFor(boards.assets?.find(a=>a.id===plan.assetId)));
+
+    }),draw,roomName,roomId,button('Undo corner',()=>{points.pop();renderPoints();}),
+    button('Add or update mapped room',()=>{
+      if(points.length<3 || !roomName.value.trim() || !roomId.value.trim())throw new Error('Name the room, supply its stable ID and mark at least three corners.');
+      const mapped=JSON.parse(regions.value || '[]'),entry={id:roomId.value.trim(),name:roomName.value.trim(),polygon:points};
+      const index=mapped.findIndex(r=>r.id===entry.id);
+      if(index<0)mapped.push(entry);else mapped[index]=entry;
+      regions.value=JSON.stringify(mapped,null,2);regions.dispatchEvent(new Event('input'));points=[];renderPoints();
     }),button('Save mapping',async()=>{
       const target=context(),rooms=JSON.parse(regions.value),planId=id.value.trim();
       if (!planId || !Array.isArray(rooms)||!rooms.length) throw new Error('Supply a stable floor plan ID and map at least one room.');
