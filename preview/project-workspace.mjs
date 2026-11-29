@@ -3,6 +3,7 @@ import { createHouseModelDraft } from '../lib/house-model.mjs';
 import { applyModelOperations, getModelRoomContext } from '../shared/project-model.mjs';
 import { mountModelControls } from './model-controls.mjs';
 import { mountProjectBoards, attachFloorPlanMapper } from './project-room-boards.mjs';
+import { attachWalkthroughPresence } from './walkthrough-presence.mjs';
 import { attachBoardPresence } from './board-presence.mjs';
 import { createBranchSession } from './branch-session.mjs';
 
@@ -133,6 +134,7 @@ function updateForm(state) {
     ? JSON.stringify(hostRoom.polygonMm)
     : '[[0,0],[3500,0],[3500,2000],[0,2000]]';
   renderRecords(state);
+  walkthrough?.refresh();
   controls?.refresh();
   const walls = (state.model?.walls ?? []).filter((w) => !roomId || w.roomIds.includes(roomId));
   for (const form of ['wall-edit', 'window-edit']) {
@@ -307,6 +309,7 @@ async function readHistory(more = false) {
 }
 async function showPlan(next) {
   plan = next;
+  walkthrough?.refresh();
   refreshButtons();
   el('plan').hidden = false;
   el('plan-summary').textContent =
@@ -601,6 +604,7 @@ function registerSiteTools() {
           expectedDraftRevision !== modelDraft.snapshot().revision
         )
           throw new Error('Inspect the current draft again.');
+        if (!exactViewerAvailable) throw new Error('The original viewer is unavailable for this revision.');
         const current = modelDraft;
         const capture = await current.capture();
         if (modelDraft !== current || capture.revision !== expectedDraftRevision)
@@ -760,13 +764,40 @@ async function start() {
     },
   });
   if (session) await renderTail.catch(() => {});
+  const iceServers = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+    ? []
+    : [{ urls: 'stun:stun.cloudflare.com:3478' }];
+  const nameKey = 'turnkey:display-name:' + JSON.stringify([projectId, auth.editorId]);
+  const name = el('presence-name');
+  const getName = () => name.value.trim() || 'Editor';
+  if (session) {
+    name.value = sessionStorage.getItem(nameKey) || auth.displayName || '';
+    name.onchange = () => {
+      sessionStorage.setItem(nameKey, name.value.trim());
+      presence?.refresh();
+      walkthrough?.refresh();
+    };
+  }
+  if (session && stage) {
+    el('walkthrough').hidden = false;
+    walkthrough = attachWalkthroughPresence({
+      element: el('stage'),
+      controlsElement: el('walkthrough-controls'),
+      stage,
+      getSession: () => session,
+      getScope: () => (plan ? null : { roomId: roomId ? 'room/' + roomId : 'house' }),
+      getName,
+      iceServers,
+    });
+  }
   if (session)
     presence = attachBoardPresence({
       element: boards.panel,
       getScope: () =>
         el('reference-pane').hidden ? null : { roomId: boards.panel.dataset.roomBoard || roomId || 'inbox' },
       getSession: () => session,
-      getName: () => auth.displayName || 'Editor',
+      getName,
+      iceServers,
     });
   addEventListener(
     'pagehide',
@@ -774,6 +805,7 @@ async function start() {
       boards.dispose();
       presence?.dispose();
       controls?.dispose();
+      walkthrough?.dispose();
     },
     { once: true },
   );
