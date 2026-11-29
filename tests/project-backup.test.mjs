@@ -54,6 +54,8 @@ test('restore includes immutable releases and attached staged uploads, omitting 
   const references=[
     ['release-manifest','records',{releases:[{manifestSha256:absentDigest,artifacts:[{sha256:digest}]}]}],
     ['release-drawing','records',{releases:[{manifestSha256:digest,artifacts:[{sha256:absentDigest}]}]}],
+    ['native-mesh','model',{meshes:[{assetRevision:absentDigest}]}],
+    ['furniture-revision','design',{instances:[{assetRevision:'sha256:'+absentDigest}]}],
     ['history-index','importProvenance',{historyIndex:{sha256:absentDigest}}],
   ];
   for(const [label,kind,reference] of references) {

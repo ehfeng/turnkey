@@ -83,7 +83,7 @@ function inventory(db, pruneStaging) {
     if (kind==='catalog') for(const a of Object.values(data.assets??{})) if(a.sha256) requireBlob(project,a.sha256,true);
     if (kind==='model' || kind==='design') {
       for(const item of (kind==='model'?data.meshes:data.instances)??[]) {
-        const match=/^(?:sha256:)([a-f0-9]{64})$/.exec(item.assetRevision);
+        const match=/^(?:sha256:)?([a-f0-9]{64})$/.exec(item.assetRevision);
         if (match) requireBlob(project,match[1],true);
       }
     }
