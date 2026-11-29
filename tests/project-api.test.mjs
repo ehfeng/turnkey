@@ -188,3 +188,84 @@ test('snapshot selectors are explicit, branch resolution happens once, and exact
   assert.equal((await handleProjectRequest(req('board-snapshot?branch=missing'),service)).status,404);
   assert.equal((await handleProjectRequest(req('board-snapshot?revisionId=missing',undefined,'reader',{'If-None-Match':'*'}),service)).status,404);
 });
+
+test('session returns effective access and a stable issuer-bound editor identity', async () => {
+  const readers = new Set(['eve']);
+  const service = createProjectService({store:{projectId:'synthetic-cabin'},authorize(request,{action}){
+    const subject = request.headers.get('Authorization').slice(7);
+    if (action === 'write' && readers.has(subject)) throw new DesignError(403,'read_only','Reader');
+    return {actor:{id:subject,issuer:'example'},extra:'private'};
+  }});
+  for (const subject of ['ada','eve']) {
+    const result = await handleProjectRequest(req('session',undefined,subject),service);
+    assert.deepEqual(await result.json(),{projectId:'synthetic-cabin',editorId:JSON.stringify(['example',subject]),canEdit:!readers.has(subject)});
+  }
+});
+
+test('HTTP and MCP share the checkpoint, typed edit and branch-sync store contracts', async () => {
+  const {handleProjectMcpRequest} = await import('../server/project-mcp.mjs');
+  const calls = [];
+  const store = {projectId:'synthetic-cabin',supportedEditTypes:['add_window']};
+  for (const method of ['createCheckpoint','listCheckpoints','getCheckpoint','applyEdits','branchSnapshot','branchChanges']) {
+    store[method] = input => {
+      calls.push({method,input});
+      return method === 'listCheckpoints' ? [] : {id:'demo'};
+    };
+  }
+  const {service} = fixture({store});
+  const edit = {branch:'design',baseRevisionId:'rev1',operationId:'w1'};
+  const window = {id:'w',wallId:'south',offsetMm:110,widthMm:300,sillMm:900,heightMm:1100};
+  const routes = [
+    ['POST','checkpoints','create_design_checkpoint',{name:'Kitchen',revisionId:'rev1',operationId:'saved'},{}],
+    ['GET','checkpoints','list_design_checkpoints',{},{}],
+    ['GET','checkpoints/c1','get_design_checkpoint',{}, {checkpointId:'c1'}],
+    ['GET','branches/design/snapshot','get_branch_snapshot',{}, {branch:'design'}],
+    ['GET','branches/design/changes?cursor=opaque&limit=2','get_branch_changes',{}, {branch:'design',cursor:'opaque',limit:2}],
+    ['POST','edits','apply_project_edits',{...edit,edits:[{type:'add_window',...window}]},{}],
+    ['POST','tools/add_window','add_window',{...edit,...window},{}],
+  ];
+  for (const [method,path,name,body,params] of routes) {
+    const read = method === 'GET';
+    const http = await handleProjectRequest(req(path,read?undefined:body,read?'reader':'editor'),service);
+    const httpCall = calls.at(-1);
+    assert.equal(http.status,200,path);
+    const rpc = await handleProjectMcpRequest(new Request(origin+'/mcp',{method:'POST',headers:{
+      'Content-Type':'application/json',Authorization:'Bearer '+(read?'reader':'editor'),Accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:{projectId:store.projectId,...body,...params}}})}),service);
+    const payload = await rpc.json();
+    assert.deepEqual(payload.result.structuredContent,await http.json(),name);
+    assert.deepEqual(calls.at(-1),httpCall,name);
+    if (!read) assert.equal((await handleProjectRequest(req(path,body,'reader'),service)).status,403);
+  }
+  assert.deepEqual(calls.at(-1).input,{...edit,actor:'verified-user',edits:[{type:'add_window',...window}]});
+  assert.deepEqual((await (await handleProjectRequest(req('documentation?topic=edits'),service)).json()).editTypes,['add_window']);
+  assert.equal((await handleProjectRequest(req('edits',{...edit,edits:[]}),service)).status,400);
+});
+
+test('room preview returns a revision-pinned PNG and a window changes the rendered wall', async () => {
+  const {renderRoomPlan} = await import('../server/room-preview.mjs');
+  const {decodePng} = await import('image-in-browser');
+  const room = {id:'studio',polygonMm:[[0,0],[4000,0],[4000,3000],[0,3000]]};
+  const wall = {id:'south',roomIds:['studio'],startMm:[0,0],endMm:[4000,0],thicknessMm:160};
+  const model = {rooms:[room],walls:[wall],openings:[]};
+  const revision = {id:'before',state:{model}};
+  const old = renderRoomPlan({revision,roomId:'studio'});
+  const newer = structuredClone(revision);
+  newer.state.model.openings.push({id:'w',kind:'window',wallId:'south',offsetMm:1600,widthMm:800});
+  const updated = renderRoomPlan({revision:newer,roomId:'studio'});
+  assert.notEqual(updated.data,old.data);
+  const png = decodePng({data:Buffer.from(updated.data,'base64')});
+  assert.deepEqual([png.width,png.height],[640,480]);
+  const {service} = fixture({store:{projectId:'synthetic-cabin',supportedEditTypes:['add_window'],getRevision:() => revision}});
+  const response = await handleProjectRequest(req('rooms/studio/preview?revisionId=before',undefined,'reader'),service);
+  assert.equal(response.status,200);
+  const actual = await response.json();
+  assert.equal(actual.revisionId,'before');
+  assert.equal(actual.data,old.data);
+  const {handleProjectMcpRequest} = await import('../server/project-mcp.mjs');
+  const rpc = new Request(origin+'/mcp',{method:'POST',headers:{Authorization:'Bearer reader','Content-Type':'application/json',Accept:'application/json, text/event-stream'},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'render_room',arguments:{projectId:'synthetic-cabin',revisionId:'before',roomId:'studio'}}})});
+  const mcp = await (await handleProjectMcpRequest(rpc,service)).json();
+  assert.deepEqual(mcp.result.content[1],{type:'image',mimeType:'image/png',data:old.data});
+  assert.deepEqual(mcp.result.structuredContent,actual);
+});

@@ -8,6 +8,576 @@
       "minLength": 1,
       "maxLength": 1024
     },
+    "EditContext": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "branch": {
+          "$ref": "#/$defs/identifier"
+        },
+        "baseRevisionId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "operationId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "dependsOnOperationIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/identifier"
+          },
+          "maxItems": 100,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "projectId",
+        "branch",
+        "baseRevisionId",
+        "operationId"
+      ]
+    },
+    "ProjectEdit": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "type"
+      ]
+    },
+    "ProjectEditRequest": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "branch": {
+          "$ref": "#/$defs/identifier"
+        },
+        "baseRevisionId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "operationId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "dependsOnOperationIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/identifier"
+          },
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "edits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectEdit"
+          },
+          "minItems": 1,
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "projectId",
+        "branch",
+        "baseRevisionId",
+        "operationId",
+        "edits"
+      ],
+      "additionalProperties": false
+    },
+    "EditReceipt": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "branch": {
+          "$ref": "#/$defs/identifier"
+        },
+        "headRevisionId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "revisionId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "affectedObjectIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/identifier"
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "branch",
+        "headRevisionId",
+        "revisionId",
+        "affectedObjectIds"
+      ]
+    },
+    "DesignCheckpoint": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "projectId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "name": {
+          "$ref": "#/$defs/identifier"
+        },
+        "revisionId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "actor": {},
+        "createdAt": {
+          "type": "string"
+        },
+        "operationId": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "id",
+        "projectId",
+        "name",
+        "revisionId",
+        "actor",
+        "createdAt",
+        "operationId"
+      ]
+    },
+    "CheckpointList": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "checkpoints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DesignCheckpoint"
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "checkpoints"
+      ]
+    },
+    "BranchSnapshot": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "branch": {
+          "$ref": "#/$defs/identifier"
+        },
+        "revisionId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "revision": {
+          "$ref": "#/$defs/ProjectRevision"
+        },
+        "cursor": {
+          "type": "string",
+          "description": "Opaque continuation token bound to this project and branch.",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "branch",
+        "revisionId",
+        "revision",
+        "cursor"
+      ]
+    },
+    "BranchChange": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "type": "string",
+          "description": "Opaque continuation token bound to this project and branch.",
+          "minLength": 1
+        },
+        "operationId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "previousRevisionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revisionId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "affectedObjectIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/identifier"
+          }
+        }
+      },
+      "required": [
+        "cursor",
+        "operationId",
+        "previousRevisionId",
+        "revisionId",
+        "affectedObjectIds"
+      ]
+    },
+    "BranchChanges": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "branch": {
+          "$ref": "#/$defs/identifier"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BranchChange"
+          }
+        },
+        "nextCursor": {
+          "type": "string",
+          "description": "Opaque continuation token bound to this project and branch.",
+          "minLength": 1
+        },
+        "hasMore": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "branch",
+        "changes",
+        "nextCursor",
+        "hasMore"
+      ]
+    },
+    "ComponentReferences": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/identifier"
+      }
+    },
+    "RoomPreview": {
+      "type": "object",
+      "required": ["schemaVersion","projectId","roomId","revisionId","mimeType","data"],
+      "properties": {
+        "schemaVersion": {"const":1},
+        "projectId": {"$ref":"#/$defs/identifier"},
+        "revisionId": {"$ref":"#/$defs/identifier"},
+        "roomId": {"$ref":"#/$defs/identifier"},
+        "mimeType": {"type":"string"},
+        "data": {"type":"string", "contentEncoding":"base64"}
+      }
+    },
+    "RoomContext": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "projectId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "revisionId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "roomId": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "projectId",
+        "revisionId",
+        "roomId"
+      ]
+    },
+    "FurnitureInstance": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "roomId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "assetRevision": {
+          "$ref": "#/$defs/identifier"
+        },
+        "xMm": {
+          "type": "number"
+        },
+        "yMm": {
+          "type": "number"
+        },
+        "zMm": {
+          "type": "number"
+        },
+        "yawDeg": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "roomId",
+        "assetRevision",
+        "xMm",
+        "yMm",
+        "zMm",
+        "yawDeg"
+      ],
+      "additionalProperties": false
+    },
+    "AddWindow": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "add_window"
+        },
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "wallId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "offsetMm": {
+          "type": "number"
+        },
+        "widthMm": {
+          "type": "number"
+        },
+        "sillMm": {
+          "type": "number"
+        },
+        "heightMm": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "wallId",
+        "offsetMm",
+        "widthMm",
+        "sillMm",
+        "heightMm"
+      ],
+      "additionalProperties": false
+    },
+    "ResizeWall": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "resize_wall"
+        },
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "startMm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "endMm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "heightMm": {
+          "type": "number"
+        },
+        "thicknessMm": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "EditOpening": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "edit_opening"
+        },
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "offsetMm": {
+          "type": "number"
+        },
+        "widthMm": {
+          "type": "number"
+        },
+        "sillMm": {
+          "type": "number"
+        },
+        "heightMm": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "RemoveWall": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "remove_wall"
+        },
+        "id": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "RemoveOpening": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "remove_opening"
+        },
+        "id": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "MoveFurniture": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "move_furniture"
+        },
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "pose": {
+          "type": "object",
+          "properties": {
+            "roomId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "xMm": {
+              "type": "number"
+            },
+            "yMm": {
+              "type": "number"
+            },
+            "zMm": {
+              "type": "number"
+            },
+            "yawDeg": {
+              "type": "number"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "pose"
+      ],
+      "additionalProperties": false
+    },
+    "PlaceFurniture": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "place_furniture"
+        },
+        "instance": {
+          "$ref": "#/$defs/FurnitureInstance"
+        }
+      },
+      "required": [
+        "type",
+        "instance"
+      ],
+      "additionalProperties": false
+    },
+    "RemoveFurniture": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "remove_furniture"
+        },
+        "id": {
+          "$ref": "#/$defs/identifier"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false
+    },
     "Branch": {
       "type": "object",
       "required": [
@@ -70,9 +640,7 @@
         },
         "components": {
           "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
+          "$ref": "#/$defs/ComponentReferences"
         },
         "completeness": {
           "enum": [
@@ -91,10 +659,31 @@
         }
       }
     },
+    "HouseModel": {
+      "type":"object",
+      "required":["schemaVersion","levels","rooms","walls","openings"],
+      "properties":{
+        "schemaVersion":{"const":1},
+        "levels":{"type":"array","items":{"type":"object","required":["id","name","elevationMm"]}},
+        "rooms":{"type":"array","items":{"type":"object","required":["id","name","levelId","polygonMm"]}},
+        "walls":{"type":"array","items":{"type":"object","required":["id","roomIds","startMm","endMm","heightMm","thicknessMm"]}},
+        "openings":{"type":"array","items":{"type":"object","required":["id","kind","wallId","offsetMm","widthMm","sillMm","heightMm"]}},
+        "finishes":{"type":"array"}, "meshes":{"type":"array"}, "calibrations":{"type":"array"}
+      }
+    },
+    "ProjectRecords": {
+      "type":"object",
+      "properties":{
+        "decisions":{"type":"array"}, "measurements":{"type":"array"}, "permits":{"type":"array"},
+        "evidence":{"type":"array"}, "validations":{"type":"array"}
+      }
+    },
     "ProjectState": {
       "type": "object",
-      "description": "Immutable resolved component values. Repository-owned geometry is changed only through a supported project adapter. Imported partial records may omit unavailable components.",
+      "description": "Immutable resolved component values. The model and project records are stored as versioned database components. A legacy repository reference identifies historical source. Imported partial records may omit unavailable components.",
       "properties": {
+        "model": {"$ref":"#/$defs/HouseModel"},
+        "records": {"$ref":"#/$defs/ProjectRecords"},
         "repository": {
           "type": [
             "object",
@@ -276,7 +865,7 @@
         "choices"
       ]
     },
-    "BoardSnapshot":{"type":"object","required":["projectId","branch","revisionId","boards"],"additionalProperties":false,"properties":{"projectId":{"$ref":"#/$defs/identifier"},"branch":{"type":["string","null"]},"revisionId":{"$ref":"#/$defs/identifier"},"boards":{"type":["object","null"],"description":"Exact revision board state; null denotes unknown historical state."}}},
+    "BoardSnapshot":{"type":"object","required":["projectId","branch","revisionId","boards"],"additionalProperties":false,"properties":{"projectId":{"$ref":"#/$defs/identifier"},"branch":{"type":["string","null"]},"revisionId":{"$ref":"#/$defs/identifier"},"roomId":{"$ref":"#/$defs/identifier"},"boards":{"type":["object","null"],"description":"Exact revision board state; null denotes unknown historical state."}}},
     "Error": {
       "type": "object",
       "required": [
