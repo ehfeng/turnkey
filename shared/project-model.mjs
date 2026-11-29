@@ -195,6 +195,12 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
       if (linked && (linked[inverse]!==row.id || linked.id===row.id)) add('incompatible_supersession','The correction and preceding record must refer to each other.',[ref(group,row.id),ref(group,linked.id)],{field});
     }
   }
+  for (const permit of tables.permits.values()) {
+    const release=permit.frozenRelease;
+    if (release!=null && (!text(release.revisionId) || !Array.isArray(release.artifacts) || !release.artifacts.length || release.artifacts.some(file=>!record(file)||!/^[a-f0-9]{64}$/.test(file.sha256)))) {
+      invalid('/records/permits/'+permit.id+'/frozenRelease','A frozen release pins an exact design revision and the SHA-256 digest of each deliverable.');
+    }
+  }
   const answers = new Map();
   for (const decision of tables.decisions.values()) {
     if (!text(decision.questionId) || !['accepted','proposed','superseded'].includes(decision.status) || !text(decision.choice)) invalid('/records/decisions/'+decision.id,'A decision requires a stable questionId, status, and choice.');
@@ -269,6 +275,8 @@ function appendRecord(group) {
       if (rows.some(item=>item.id===row.id)) invalid('/operations/record/id','A correction must have a new stable ID.');
       if (group==='evidence' && ![row.assetId,row.sha256,row.sourcePath,row.sourceUrl].some(text)) invalid('/operations/record','Retain the original evidence file, immutable asset reference or source.');
       if (group==='measurements' && !Object.hasOwn(row,'normalizedMm')) invalid('/operations/record/normalizedMm','Supply millimeters or explicit null.');
+      if (group==='permits' && (!text(row.status)||!text(row.scope))) invalid('/operations/record','Record the permit scope and its submission or review status.');
+      if (group==='validations' && (!text(row.ruleRevision)||!text(row.inputRevisionId)||typeof row.valid!=='boolean')) invalid('/operations/record','Identify the exact input revision, rule revision and validation result.');
       if (context.actor!==undefined && group==='decisions') row.actor=structuredClone(context.actor);
       if (edit.supersedesId !== undefined) {
         const previous=findRecord(state.records,group,edit.supersedesId);
@@ -289,6 +297,8 @@ export const modelEditTypes = {
   add_evidence:appendRecord('evidence'),
   add_measurement:appendRecord('measurements'),
   record_decision:appendRecord('decisions'),
+  record_permit:appendRecord('permits'),
+  record_validation:appendRecord('validations'),
   add_wall:{
     apply(state,edit) {
       checkFields(edit,['type','id','name','roomIds','levelId','finishId',...wallFields]);

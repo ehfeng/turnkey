@@ -158,3 +158,27 @@ test('rotated full catalog footprints must fit the physical room, including conc
   assert.throws(()=>applyModelOperations(placed,[{type:'set_room_footprint',id:'study',polygonMm:indented}]),e=>e.details.kind==='placement_bounds');
   assert.throws(()=>applyModelOperations(state,[{type:'place_furniture',instance:{...item,assetRevision:'unknown'}}]),/measured asset footprint/);
 });
+test('permit deliverables and validation receipts pin exact retained inputs and preserve frozen versions',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {createProjectStore}=await import('../server/project-store.mjs');
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const sql={exec:(query,...args)=>db.prepare(query).all(...args)};
+  const transaction=fn=>{db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r;}catch(error){db.exec('ROLLBACK');throw error;}};
+  const actor={id:'project-editor'};
+  const store=createProjectStore({sql,transaction,projectId:'synthetic'});
+  const initial=store.initializeProject({actor,operationId:'setup',state:fixture()});
+  const frozenRelease={revisionId:initial.revisionId,artifacts:[{sha256:'2'.repeat(64),label:'Survey drawing'}]};
+  const permit={id:'survey-release',roomId:'study',scope:'New study window',status:'submitted',frozenRelease};
+  const validation={id:'bounds',ruleRevision:'wall-rules-v1',inputRevisionId:initial.revisionId,valid:true};
+  const edits=[{type:'record_permit',record:permit},{type:'record_validation',record:validation}];
+  const op={actor,branch:'main',operationId:'release',baseRevisionId:initial.revisionId,edits};
+  const saved=store.applyEdits(op);assert.deepEqual(store.applyEdits(op),saved);
+  const state=store.getRevision(saved.revisionId).state;
+  assert.deepEqual(state.records.permits[0],permit);assert.deepEqual(state.records.validations[0],validation);
+  state.records.permits[0].frozenRelease.artifacts[0].sha256='a'.repeat(64);
+  assert.throws(()=>store.commit({actor,branch:'main',operationId:'replace-frozen',expectedHeadRevisionId:saved.revisionId,state}),e=>e.code==='frozen_release_changed');
+  assert.throws(()=>store.applyEdits({...op,baseRevisionId:saved.revisionId,operationId:'no-input',edits:[{type:'record_validation',record:{...validation,id:'other',inputRevisionId:'absent'}}]}),e=>e.code==='not_found');
+  const corrected=store.applyEdits({...op,baseRevisionId:saved.revisionId,operationId:'correct',edits:[{type:'record_permit',supersedesId:permit.id,record:{...permit,id:'revised',status:'reviewed'}}]});
+  assert.deepEqual(store.getRevision(saved.revisionId).state.records.permits[0],permit);
+  assert.equal(store.getRevision(corrected.revisionId).state.records.permits[1].supersedesId,permit.id);
+});
