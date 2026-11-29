@@ -53,6 +53,6 @@ export function normalizeProjectState(value, { completeness = 'complete' } = {})
     } else if (v && typeof v === 'object') for (const [key, child] of Object.entries(v)) ids(child, path + '/' + key);
   }
   ids(state, '');
-  if (state.model) validateProjectModel(state.model,state.records,state.design??undefined);
+  if (state.model) validateProjectModel(state.model,state.records,state.design??undefined,state.catalog);
   return state;
 }

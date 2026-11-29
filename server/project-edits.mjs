@@ -1,5 +1,5 @@
 import { normalizeDesignSnapshot } from '../shared/design.mjs';
-import { furnitureDependencies as roomFrame } from '../shared/project-model.mjs';
+import { furnitureDependencies as roomFrame, requirePlacementFrame } from '../shared/project-model.mjs';
 import { copy, equal, normalizeProjectState, projectError, required } from '../shared/project.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
 
@@ -43,7 +43,9 @@ export const furnitureEditTypes = {
         if (field === 'roomId') required(value,'room ID');
         else if (!Number.isFinite(value)) throw projectError(400,'invalid_edit','Pose coordinates must be finite.',{field});
       }
-      Object.assign(state.design.instances[furnitureIndex(state, edit.id)], edit.pose);
+      const instance=state.design.instances[furnitureIndex(state, edit.id)];
+      Object.assign(instance, edit.pose);
+      requirePlacementFrame(state,instance);
       return [edit.id];
     },
   },
@@ -57,6 +59,7 @@ export const furnitureEditTypes = {
         throw projectError(400, 'duplicate_instance', 'Furniture ID already exists.', { id });
       }
       const checked = normalizeDesignSnapshot({...state.design,instances:[edit.instance]});
+      requirePlacementFrame(state,checked.instances[0]);
       state.design.instances.push(checked.instances[0]);
       return [id];
     },
