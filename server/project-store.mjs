@@ -68,13 +68,29 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
   function validate(state,parent,context={},mergeSource) {
     const permits = Array.isArray(state.records?.permits) ? state.records.permits : [];
     const releases = new Map(permits.filter(permit=>permit?.frozenRelease).map(permit=>[permit.id,permit.frozenRelease]));
-    for (const previous of [parent,mergeSource]) {
+    // Only revert() sources the complete candidate from an immutable revision.
+    // A release absent from that historical design survives on the parent.
+    const parentsToPreserve = context.kind==='project.reverted' ? [] : [parent,mergeSource];
+    const inherited = new Set();
+    for (const previous of parentsToPreserve) {
       if (!Array.isArray(previous?.records?.permits)) continue;
       for (const permit of previous.records.permits) {
-        if (permit?.frozenRelease && !equal(permit.frozenRelease,releases.get(permit.id)??null)) {
+        if (!permit?.frozenRelease) continue;
+        inherited.add(permit.id);
+        if (!equal(permit.frozenRelease,releases.get(permit.id)??null)) {
           throw projectError(409,'frozen_release_changed','A frozen release is immutable. Record a new permit revision that supersedes it.',{entityId:permit.id});
         }
       }
+    }
+    // A restore or a fork from an older revision may precede the original
+    // submission. Never let a new freeze reuse that ID for different bytes.
+    for (const [id,release] of releases) {
+      if (context.kind==='project.reverted' || inherited.has(id)) continue;
+      const different=first(`SELECT 1 FROM project_components c,json_each(c.content,'$.permits') p
+        WHERE c.project=? AND c.kind='records' AND p.type='object' AND json_extract(p.value,'$.id')=?
+          AND json_type(p.value,'$.frozenRelease')='object' AND json_extract(p.value,'$.frozenRelease')<>? LIMIT 1`,
+        projectId,id,canonical(release));
+      if (different) throw projectError(409,'frozen_release_changed','This ID already belongs to a retained frozen release. Use a new permit ID.',{entityId:id});
     }
     if (state.model) {
       for (const result of state.records?.validations ?? []) if (result.inputRevisionId) getRevision(result.inputRevisionId,{includeState:false});
@@ -141,7 +157,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     state=normalizeProjectState(state);
     const parent=getRevision(parents[0]); if(!allowIncompleteParent) assertComplete(parent);
     const mergeSource=parents[1] ? getRevision(parents[1]).state : undefined;
-    validate(state,parent.state,{kind:type,parentRevisionIds:parents,...extra},mergeSource);
+    validate(state,parent.state,{...extra,kind:type,parentRevisionIds:parents},mergeSource);
     const id=makeId();
     const fields = revisionFields(input);
     const diff = diffProjectStates(parent.state,state);

@@ -68,7 +68,7 @@ Start with `get_model_documentation`. Tool discovery exposes only implemented ca
 5. Resolve conflicts using `{[conflictId]:{choice:"source"}}`, or explicit `base`, `target`, `value` with a JSON `value`, or `delete`. Null is a value, not deletion. Resolution returns a new plan ID; the old plan remains unchanged.
 6. Commit the reviewed plan using a new operation ID. Both heads must still match. If either moved, prepare a new merge and review it again.
 7. Retry the exact same successful commit request using the same operation ID after a lost response. Reusing that ID with different data or a different actor fails.
-8. To restore `revision-a`, use `revert_revision` against the current head. This appends a revision and preserves all intervening history.
+8. To restore `revision-a`, use `revert_revision` against the current head. This appends the exact selected state as a child of the current head. A restore to a date before a permit submission returns the design to its earlier permit state. To inspect the later frozen submission, follow `list_project_history` from the new head, read its submission revision with `get_project_revision`, and open each retained file at `GET /api/projects/{id}/blobs/{sha256}` using the digests in `records.permits[].frozenRelease.artifacts`.
 
 Repository history import runs through trusted migration tooling. New projects can initialize a design through the scoped setup operation. Import runs through the trusted migration path after validating source provenance and completeness. Webhook subscription/delivery and provider-specific chat resumption are separate later capabilities.
 

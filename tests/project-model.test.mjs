@@ -190,13 +190,23 @@ test('permit deliverables and validation receipts pin exact retained inputs and 
   delete state.records.permits;
   const releaseWasRemoved=e=>e.code==='frozen_release_changed' && e.details.entityId===permit.id;
   assert.throws(()=>store.commit({actor,branch:'main',operationId:'remove-frozen',expectedHeadRevisionId:saved.revisionId,state}),releaseWasRemoved);
-  assert.throws(()=>store.revert({actor,branch:'main',operationId:'restore-before-release',expectedHeadRevisionId:saved.revisionId,revisionId:initial.revisionId}),releaseWasRemoved);
+  assert.throws(()=>store.commit({actor,branch:'main',operationId:'spoof-restore',expectedHeadRevisionId:saved.revisionId,state,
+    kind:'project.reverted',restoredRevisionId:initial.revisionId}),releaseWasRemoved);
   assert.equal(store.listBranches()[0].headRevisionId,saved.revisionId);
   assert.equal(store.getRevision(initial.revisionId).state.records.permits,undefined);
   assert.throws(()=>store.applyEdits({...op,baseRevisionId:saved.revisionId,operationId:'no-input',edits:[{type:'record_validation',record:{...validation,id:'other',inputRevisionId:'absent'}}]}),e=>e.code==='not_found');
   const corrected=store.applyEdits({...op,baseRevisionId:saved.revisionId,operationId:'correct',edits:[{type:'record_permit',supersedesId:permit.id,record:{...permit,id:'revised',status:'reviewed'}}]});
   assert.deepEqual(store.getRevision(saved.revisionId).state.records.permits[0],permit);
   assert.equal(store.getRevision(corrected.revisionId).state.records.permits[1].supersedesId,permit.id);
+  const restore={actor,branch:'main',operationId:'restore-before-release',expectedHeadRevisionId:corrected.revisionId,revisionId:initial.revisionId};
+  const earlier=store.revert(restore);
+  assert.deepEqual(store.revert(restore),earlier);
+  assert.deepEqual(store.getRevision(earlier.revisionId).state,store.getRevision(initial.revisionId).state);
+  assert.deepEqual(store.getRevision(earlier.revisionId).parentRevisionIds,[corrected.revisionId]);
+  const forged=store.getRevision(earlier.revisionId).state;
+  forged.records.permits=[{...permit,frozenRelease:{...frozenRelease,artifacts:[{sha256:'9'.repeat(64)}]}}];
+  assert.throws(()=>store.commit({actor,branch:'main',operationId:'reuse-frozen-id',expectedHeadRevisionId:earlier.revisionId,state:forged}),releaseWasRemoved);
+  assert.deepEqual(store.getRevision(saved.revisionId).state.records.permits[0].frozenRelease,frozenRelease);
 });
 test('first records on parallel branches merge by identity and reach semantic decision review',()=>{
   const base=fixture();delete base.records;
