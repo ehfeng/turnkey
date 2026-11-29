@@ -92,6 +92,8 @@ test('map a new room and recover a pending reference only for its editor and bra
   await page.getByRole('button',{name:'Retry pending edit'}).click();
   assert.deepEqual((await retryRequest).postDataJSON(),originalBody);
   await page.locator('.turnkey-room-board [role=status]').filter({hasText:'Saved'}).waitFor();
+  await page.locator('summary').filter({hasText:'Add reference'}).click();
+  assert.equal(await page.getByRole('textbox',{name:'Title',exact:true}).inputValue(),'');
   const restored=await snapshot();
   assert.equal(restored.id,saved.id);assert.equal(restored.state.boards.pins.length,1);
   assert.deepEqual(errors,[]);

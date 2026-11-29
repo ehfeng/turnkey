@@ -124,7 +124,14 @@ export function createProjectAssetService({backend,authorize,projectId}) {
       if(!/^[a-f0-9]{64}$/.test(id)) throw new DesignError(404,'not_found','Unknown image.');
       const value=await backend.get('images/'+id);
       if(!value) throw new DesignError(404,'not_found','Unknown image.');
-      return new Response(value.body,{headers:{'Content-Type':value.mimeType,'Cache-Control':'private, max-age=3600','X-Content-Type-Options':'nosniff'}});
+      // Recheck access before a browser reuses material from a previous sign-in.
+      const etag='"'+id+'"',headers={'Content-Type':value.mimeType,'Cache-Control':'private, no-cache',
+        'ETag':etag,'Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff'};
+      if (request.headers.get('If-None-Match')?.split(',').some(v=>[etag,'W/'+etag,'*'].includes(v.trim()))) {
+        await value.body?.cancel?.();
+        return new Response(null,{status:304,headers});
+      }
+      return new Response(value.body,{headers});
     } catch(error) {
       if(!(error instanceof DesignError)) throw error;
       return Response.json({code:error.code,error:error.message},{status:error.status,headers:{'Cache-Control':'no-store'}});

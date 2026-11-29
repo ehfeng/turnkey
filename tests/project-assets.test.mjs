@@ -10,6 +10,12 @@ test('stored asset digest and PNG dimensions come from bytes, unauthorized reads
   assert.equal((await serve(new Request(base+'/'+asset.sha256))).status,403);assert.equal(reads,0);
   const response=await serve(new Request(base,{method:'POST',headers:{Authorization:'Bearer test'},body:bytes}));assert.equal(response.status,201);
   const result=await serve(new Request(base+'/'+asset.sha256,{headers:{Authorization:'Bearer test'}}));assert.equal(result.status,200);assert.deepEqual(new Uint8Array(await result.arrayBuffer()),bytes);
+  const conditional={'If-None-Match':result.headers.get('etag')};
+  assert.equal(result.headers.get('Cache-Control'),'private, no-cache');
+  assert.equal((await serve(new Request(base+'/'+asset.sha256,{headers:{Authorization:'Bearer test',...conditional}}))).status,304);
+  assert.equal((await serve(new Request(base+'/'+asset.sha256,{headers:conditional}))).status,403);
+  assert.equal(reads,2);
+
 });
 
 test('truncated PNG and tampered chunk contents fail before storing',async()=>{
