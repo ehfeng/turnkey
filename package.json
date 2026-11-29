@@ -37,7 +37,12 @@
     "./webmcp-preview": "./preview/webmcp-preview.mjs",
     "./design-session": "./preview/design-session.mjs",
     "./project-model": "./shared/project-model.mjs",
-    "./house-model": "./lib/house-model.mjs"
+    "./house-model": "./lib/house-model.mjs",
+    "./branch-session": "./preview/branch-session.mjs",
+    "./board-presence": "./preview/board-presence.mjs",
+    "./branch-subscriptions": "./server/branch-subscriptions.mjs",
+    "./branch-subscriptions-node": "./server/branch-subscriptions-node.mjs",
+    "./local-editor-access": "./server/local-editor-access.mjs"
   },
   "files": [
     "bin",

@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createBranchSession} from '../preview/branch-session.mjs';
+import {createBranchSubscriptions} from '../server/branch-subscriptions.mjs';
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+const memory = () => {
+  const entries = new Map();
+  return {getItem:key=>entries.get(key), setItem:(key,v)=>entries.set(key,v), removeItem:key=>entries.delete(key)};
+};
+function fixture() {
+  const revisions = [{projectId:'p',id:'r0',state:{total:0}}], changes = [], receipts = new Map(), writes = [];
+  let offline = false, lost = false, expire = false;
+  const projectId = 'p', branch = 'main', storage = memory();
+  const page = cursor => ({projectId,branch,changes:changes.slice(+cursor.slice(1)),nextCursor:'c'+changes.length,hasMore:false});
+  const snapshot = () => ({projectId,branch,revisionId:revisions.at(-1).id,revision:revisions.at(-1),cursor:'c'+changes.length});
+  async function fetch(url,opt) {
+    if (offline) throw new Error('Offline');
+    const {pathname,searchParams} = new URL(url);
+    if (pathname.endsWith('/snapshot')) return Response.json(snapshot());
+    if (pathname.endsWith('/changes')) {
+      if (expire) { expire = false; return Response.json({error:{code:'cursor_expired',message:'Expired'}},{status:410}); }
+      return Response.json(page(searchParams.get('cursor')));
+    }
+    if (pathname.includes('/revisions/')) return Response.json(revisions.find(r => r.id===pathname.split('/').at(-1)));
+    assert.ok(pathname.endsWith('/edits'));
+    const input = JSON.parse(opt.body);
+    writes.push(input);
+    if (input.edits[0].conflict) return Response.json({error:{code:'edit_conflict',message:'Expired wall'}},{status:409});
+    if (!receipts.has(input.operationId)) {
+      const previous = revisions.at(-1), id = 'r'+revisions.length;
+      revisions.push({projectId,id,state:{total:previous.state.total+input.edits[0].delta}});
+      changes.push({previousRevisionId:previous.id,revisionId:id,cursor:'c'+changes.length,operationId:input.operationId});
+      receipts.set(input.operationId,{revisionId:id});
+    }
+    if (lost) { lost = false; throw new Error('Lost acknowledgement'); }
+    return Response.json(receipts.get(input.operationId));
+  }
+  let seq = 0;
+  const open = opts => createBranchSession({projectId,branch,editorId:'member',baseUrl:'https://house.test/',storage,
+    makeId:()=>'op'+ ++seq,fetch,WebSocket:null,...opts});
+  return {open,storage,fetch,snapshot,page,writes,changes,revisions,setOffline:v=>{offline=v;},lose:()=>{lost=true;},expire:()=>{expire=true;}};
+}
+
+test('offline edits survive reload, an external write and a lost acknowledgement in causal order', async () => {
+  const f=fixture(); let editor=f.open();
+  await editor.refresh(); f.setOffline(true);
+  await assert.rejects(editor.submit([{delta:2}],'place'),/Offline/);
+  await assert.rejects(editor.submit([{delta:3}],'move'),/Offline/);
+  const original=editor.state().pending.map(p=>p.request);
+  assert.deepEqual(original[1].dependsOnOperationIds,[original[0].operationId]);
+  editor.stop(); f.setOffline(false); editor=f.open();
+  const other=f.open({editorId:'other'}); await other.refresh(); await other.submit([{delta:10}]);
+  f.lose(); await assert.rejects(editor.refresh(),/Lost acknowledgement/);
+  assert.deepEqual(editor.state().pending.map(p=>p.request),original);
+  f.expire(); await editor.refresh();
+  assert.equal(editor.state().revision.state.total,15); assert.deepEqual(editor.state().pending,[]);
+  assert.deepEqual(f.writes.slice(-3),[original[0],original[0],original[1]]);
+});
+
+test('explicit draft base and consecutive save receipts stay bound to their respective operation', async () => {
+  const f=fixture(), session=f.open(); await session.refresh();
+  const a=session.submit([{delta:1}],'one'), b=session.submit([{delta:2}],'two');
+  assert.deepEqual(await Promise.all([a,b]),[{revisionId:'r1'},{revisionId:'r2'}]);
+  await assert.rejects(session.submit([{conflict:true}],'deleted wall',{baseRevisionId:'r0'}),/Expired wall/);
+  assert.equal(session.state().pending[0].request.baseRevisionId,'r0');
+  assert.equal(session.state().pending[0].conflict.code,'edit_conflict');
+});
+
+test('large recoverable snapshots do not prevent small offline writes from being persisted',async()=>{
+  const f=fixture(), backing=memory();
+  const storage={...backing,setItem(key,value){if(key.endsWith(':snapshot'))throw Error('Quota exceeded');backing.setItem(key,value);}};
+  const s=f.open({storage});await s.refresh(); f.setOffline(true);
+  await assert.rejects(s.submit([{delta:1}]),/Offline/);
+  assert.equal(f.open({storage}).state().pending.length,1);
+});
+
+test('subscription catches the handshake race and stops sending after membership revocation', async () => {
+  let access=true; const entries=[];
+  const hub=createBranchSubscriptions(async (_request,branch,cursor) => {
+    if (!access) throw Object.assign(new Error('revoked'),{status:403});
+    return {projectId:'p',branch,changes:entries.slice(+cursor),nextCursor:String(entries.length),hasMore:false};
+  });
+  const attach=await hub.prepare({},'main','0');
+  entries.push({revisionId:'first'});
+  class Socket extends EventTarget {
+    sent=[]; send(v){this.sent.push(JSON.parse(v));}
+    close(code){this.code=code;this.dispatchEvent(new Event('close'));}
+  }
+  const socket=new Socket(); attach(socket); await tick();
+  assert.deepEqual(socket.sent[0].changes,[{revisionId:'first'}]);
+  access=false; entries.push({revisionId:'private'});hub.notify({branch:'main'});await tick();
+  assert.equal(socket.code,1008);assert.equal(socket.sent.length,1);
+});
+
+test('project change patches reconstruct record order, nested edits and escaped object IDs', async()=>{
+  const {applyProjectPatch}=await import('../shared/project-patch.mjs');
+  const {diffProjectStates}=await import('../shared/project-merge.mjs');
+  const initial={pins:[{id:'a/b~',notes:{'$order':'old'}},{id:'b',price:4}],room:'r'};
+  const next={pins:[{id:'c',notes:'new'},{id:'a/b~',notes:{'$order':'new'}}],source:null};
+  assert.deepEqual(applyProjectPatch(initial,diffProjectStates(initial,next)),next);
+  assert.equal(initial.pins.length,2); assert.equal(initial.pins[0].notes.$order,'old');
+});
