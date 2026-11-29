@@ -156,11 +156,16 @@ summary {
 }
 @media (max-width: 760px) {
   main {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   aside {
+    min-width: 0;
     border-left: 0;
     border-top: 1px solid var(--line);
+  }
+  .view-bar label,
+  header select {
+    max-width: 100%;
   }
   #stage {
     height: 52vh;
