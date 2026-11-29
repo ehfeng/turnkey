@@ -1,7 +1,7 @@
 import schema from '../schemas/project-v1.json' with { type: 'json' };
 
 export const projectSchema = schema;
-const id = description => ({ type: 'string', minLength: 1, maxLength: 1024, description });
+const id = description => ({ ...schema.$defs.identifier, description });
 const operationId = id('Client-generated retry ID. Retry identical requests with the same ID; use a new ID when the payload changes.');
 const expectedHeadRevisionId = id('Exact project branch head read before editing; stale writes fail without overwriting changes.');
 const branch = id('Explicit project branch name. This is not a Git commit or furniture commit ID.');
@@ -9,12 +9,38 @@ const revisionId = id('Immutable project revision ID, not an unqualified latest 
 const message = { type: 'string', maxLength: 4096, description: 'Human-readable reason for the change.' };
 const input = (properties, required = Object.keys(properties)) => ({ type: 'object', properties: { projectId: id('Project membership scope.'), ...properties }, required: ['projectId', ...required], additionalProperties: false });
 const pagination = { cursor: { type: 'string', maxLength: 4096 }, limit: { type: 'integer', minimum: 1, maximum: 200 } };
+// MCP tool schemas are standalone documents. Expand our acyclic local references
+// so clients can validate inputs without resolving authenticated project URLs.
+function standalone(value) {
+  if (Array.isArray(value)) return value.map(standalone);
+  if (!value || typeof value !== 'object') return value;
+  if (value.$ref) return standalone(schema.$defs[value.$ref.split('/').at(-1)]);
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, standalone(item)]));
+}
+
+const editContext = standalone(schema.$defs.EditContext);
+const checkpointId = id('Stable design checkpoint ID. Resolves to one exact revision.');
+export const storeToolMethods = {
+  create_design_checkpoint: 'createCheckpoint',
+  list_design_checkpoints: 'listCheckpoints',
+  get_design_checkpoint: 'getCheckpoint',
+  apply_project_edits: 'applyEdits',
+  get_branch_snapshot: 'branchSnapshot',
+  get_branch_changes: 'branchChanges',
+};
 const tools = [
+  ['get_project_session', 'Read the authenticated editor identity and effective write access for this project. Used to isolate pending drafts across sessions.', input({}), false],
   ['get_model_documentation', 'Read versioned project documentation, capability limits, coordinate conventions and complete workflow examples. Omit topic for an index.', input({ topic: { type: 'string' } }, []), false],
   ['get_project_revision', 'Read an immutable whole-project revision with its pinned component state, source provenance and completeness.', input({ revisionId }), false],
   ['list_project_history', 'Browse ancestry from an explicit project revision. Continue using the returned cursor; imported incomplete states remain marked.', input({ head: revisionId, ...pagination }, ['head']), false],
   ['list_branches', 'List project alternatives and their exact head revision IDs.', input({}), false],
   ['create_branch', 'Create a named alternative from a retained project revision. Does not alter its source branch.', input({ name: branch, fromRevisionId: revisionId, operationId }), true],
+  ['create_design_checkpoint', 'Name an acknowledged immutable design revision. Returns a checkpoint and records a retry receipt.', input({revisionId, name:id('Human-readable design name.'), operationId}), true],
+  ['list_design_checkpoints', 'List the saved names, checkpoint IDs and exact project revision IDs.', input({}), false],
+  ['get_design_checkpoint', 'Resolve a stable checkpoint link to the exact design revision to open, branch or restore.', input({checkpointId}), false],
+  ['apply_project_edits', 'Apply an atomic batch of supported typed edits to the selected branch. Supply the observed base and operation ID. Returns the resulting revision and affected object IDs. See edits for installed edit types.', standalone(schema.$defs.ProjectEditRequest), true],
+  ['get_branch_snapshot', 'Read the branch head, complete revision and its opaque sync cursor at one committed point.', input({branch}), false],
+  ['get_branch_changes', 'Catch up from a cursor issued for this project and branch. Fetch each exact resulting revision, and take a new snapshot on cursor_expired.', input({branch,cursor:id('Opaque branch sync cursor.'),limit:pagination.limit},['branch','cursor']), false],
   ['compare_revisions', 'Compare two project states using stable entity IDs. Returns a semantic diff; does not write.', input({ from: revisionId, to: revisionId }), false],
   ['commit_changes', 'Save a complete supported project state against the explicit branch head. Preserve untouched components. Repository geometry changes require the project adapter and validation.', input({ branch, expectedHeadRevisionId, operationId, message, state: { type: 'object', description: 'Complete resolved state returned by get_project_revision, with supported edits applied.' } }, ['branch', 'expectedHeadRevisionId', 'operationId', 'state']), true],
   ['prepare_merge', 'Prepare a three-way merge pinned to both heads. Returns conflicts and validation without publishing the candidate.', input({ sourceBranch: branch, targetBranch: branch, expectedSourceHeadRevisionId: revisionId, expectedTargetHeadRevisionId: revisionId, operationId }), true],
@@ -30,13 +56,60 @@ export const projectTools = tools.map(([name, description, inputSchema, mutates]
   annotations: { readOnlyHint: !mutates, destructiveHint: mutates, idempotentHint: true, openWorldHint: false } }));
 export const roomContextTool = { name: 'get_room_context', description: 'Read revision-pinned room geometry, images, measurements, uncertainty, evidence, decisions, permits and validation supported by the project adapter.', inputSchema: input({ revisionId, roomId: id('Stable room ID.') }), mutates: false, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } };
 
+const editTools = [
+  ['AddWindow', 'Add a window to a wall at offsetMm from its start, sillMm above the floor. Width, height and offset are measured in millimeters.'],
+  ['ResizeWall', 'Change the endpoints, height or thickness of a wall in plan millimeters. Dependent openings must still fit.'],
+  ['EditOpening', 'Change the position or size of an existing door or window. Supply only the dimensions to change in millimeters.'],
+  ['RemoveWall', 'Remove a wall by its stable ID, subject to validation of dependent geometry.'],
+  ['RemoveOpening', 'Remove an opening by its stable ID.'],
+  ['PlaceFurniture', 'Place a catalog asset revision at a millimeter position and yaw in degrees in a named room.'],
+  ['MoveFurniture', 'Update only the supplied pose fields of a furniture instance. Position is in millimeters and yaw is in degrees.'],
+  ['RemoveFurniture', 'Remove one instance from the furniture layout by its stable ID.'],
+];
+
+export function semanticEditTools(store) {
+  const supported = new Set(store.supportedEditTypes ?? []);
+  return editTools.flatMap(([definition, description]) => {
+    const operation = standalone(schema.$defs[definition]);
+    const {type, ...fields} = operation.properties;
+    const name = type.const;
+    if (!supported.has(name)) return [];
+    return [{
+      name, description: description + ' Uses the observed branch revision and returns the resulting revision and affected IDs.',
+      mutates: true, annotations: {readOnlyHint:false, destructiveHint:true, idempotentHint:true, openWorldHint:false},
+      inputSchema: {
+        type:'object', additionalProperties:false, properties:{...editContext.properties,...fields},
+        required:[...editContext.required,...operation.required.filter(key => key !== 'type')],
+      },
+      execute({branch,baseRevisionId,operationId,actor,dependsOnOperationIds,message,...parameters}) {
+        const request = {branch,baseRevisionId,operationId,actor,edits:[{type:name,...parameters}]};
+        if (message !== undefined) request.message = message;
+        if (dependsOnOperationIds !== undefined) request.dependsOnOperationIds = dependsOnOperationIds;
+        return store.applyEdits(request);
+      },
+    }];
+  });
+}
+
 const topics = {
+  setup: 'On a new project, upload an immutable PNG and use initialize_project with the initial project state and floorPlan. Each room has a stable ID, name and normalized polygon. An existing project can use set_floor_plan.',
+  model: 'The house model stores levels, stable room boundaries, shared walls, wall openings, finishes and other retained geometry. Room polygon vertices and wall endpoints use level-local millimeters. Furniture poses use their room frame. Read the geometry and its current revision before editing.',
+  rooms: 'Use get_room_context with a stable room ID and an exact revision. The result identifies the revision and gives available geometry, images, evidence and decisions. Use render_room where listed to inspect a revision-pinned view.',
+  walls: 'Walls have stable IDs shared by the rooms they enclose. Start and end coordinates, height and thickness use millimeters. Review affected openings before resizing a wall.',
+  wall_openings: 'For add_window, select a wall from get_room_context. Offset is measured along the wall from its start. Width and height must fit the span and height of that wall. Use the maximum valid offset and field path in an error to correct a rejected opening.',
+  measurements: 'Record the original value and units, the endpoints measured, acquisition date, source evidence and uncertainty. Keep conflicting readings and their resolution.',
+  decisions: 'A decision is a versioned project record scoped to the objects and room it concerns. Preserve who chose it, its evidence and any superseded choices when reviewing a merge.',
+  proposals: 'To propose an alternative, create_branch from the exact revision, edit the alternative, validate and inspect its preview. Any authorized editor can merge a valid plan while both heads still match.',
+  checkpoints: 'Use create_design_checkpoint with the exact acknowledged revision and a human-readable name. It records a stable checkpoint ID and revision ID. Use get_design_checkpoint to open it and pass its revisionId to create_branch, compare_revisions or revert_revision.',
+  decisions_and_conflicts: 'Review both alternatives and their evidence with prepare_merge, resolve each conflict explicitly, then commit that immutable plan while both branch heads still match.',
+  edits: 'Send apply_project_edits with branch, baseRevisionId, operationId and up to 100 typed edits. Operation IDs in dependsOnOperationIds identify causal predecessors. Independent changes can reconcile. On edit_conflict preserve the draft, inspect the conflicting fields, and submit the chosen resolution against a new base with a new operation ID.',
+  branch_sync: 'Use get_branch_snapshot to obtain the current state and branch cursor together. Subscribe or call get_branch_changes with that cursor and apply each change in order. Persist the cursor with the state it represents. On cursor_expired take a new snapshot and replay pending local operations. A sync cursor belongs to one project and branch. A checkpoint ID names a permanent design, a history cursor pages ancestry at a head, and an event cursor pages the project event log.',
   local_preview: 'Open the project viewer at the intended branch or revision. On a viewer with local preview enabled, inspect its supported edits, change the draft and compare the rendered scene from the same camera. ChatGPT Desktop can discover tools registered by the top-level page when site tools are available. In Claude Cowork’s built-in browser, use the labeled controls on the page. Both interfaces operate on the same in-memory draft. Saving a proposal is a separate action. A remote MCP connection alone cannot access an open tab’s draft.',
   coordinates: 'Physical plan coordinates use millimeters: x right, y up-plan, z up; yaw degrees counterclockwise. Three.js meters/Y-up maps [x,y,z] to [x/1000,z/1000,-y/1000]. PNG region coordinates use 0..1, origin top left, x right and y down. A calibrated transform is required for physical scale.',
-  ownership: 'The repository owns geometry, builders, measurements, evidence, decisions and permits. Application components own furniture, boards and image associations. Read projections never become a second independent geometry authority. Check capabilities before proposing geometric edits.',
+  ownership: 'The database owns versioned model geometry, project records, furniture, boards and image associations. Imports can retain immutable legacy sources and frozen deliverables as evidence. Use the supported typed operations to change model records.',
   revisions: 'Project revisions pin all known component versions. A Git commit or furniture snapshot alone is not the whole project. Check completeness: imported partial history may not support editing or preview. Parent IDs preserve recorded ancestry; import does not invent links based on timestamps.',
   branches: 'Read branches, resolve its head, and create an alternative from that exact project revision. Every save names branch, expectedHeadRevisionId and operationId. A conflict preserves the existing head; fetch the new state and reconcile explicitly. Retries must retain the exact original payload.',
-  merges: 'prepare_merge pins source and target heads and finds a common ancestor. Inspect conflicts and validation. Resolve conflicts into a new immutable plan; then commit that plan. A stale source or target invalidates publication. Merge commits retain both parents; unrelated owner decisions are never implicitly approved.',
+  merges: 'prepare_merge pins source and target heads and finds a common ancestor. Inspect conflicts and validation. Resolve conflicts into a new immutable plan and commit that plan. A stale source or target invalidates publication. Merge commits retain both parents; unrelated owner decisions are never implicitly approved.',
   evidence: 'Retain original source files, measurement units/endpoints, source locations and uncertainty. Unknown values stay null; measured, reported, inferred and assumed values are distinct. Preserve conflicting readings and the rationale for choosing one.',
   permits: 'Existing, demolition and proposed states are distinct from alternatives. Frozen releases retain exact source and artifact references. Validation is not permit approval. Unknown required geometry remains a blocker.',
   images: 'Image roles are current photo, model render, inspiration or generated concept. Renders identify their input revision; generated concepts retain selected inputs and prompt. Generating images does not mutate spatial geometry.',
@@ -47,7 +120,11 @@ const topics = {
 
 export function getProjectDocumentation({ projectId, topic, capabilities = {}, tools = projectTools }) {
   const base = `/api/projects/${encodeURIComponent(projectId)}`;
-  if (topic === 'examples') return { schemaVersion: 1, topic, examples: workflowExamples(projectId) };
+  if (topic === 'examples') {
+    const installed = new Set(tools.map(tool => tool.name));
+    return {schemaVersion:1,topic,examples:workflowExamples(projectId).filter(example => !example.tool || installed.has(example.tool))};
+  }
+  if (topic === 'edits') return {schemaVersion:1,topic,text:topics.edits,editTypes:capabilities.editTypes ?? []};
   if (topic && !Object.hasOwn(topics, topic)) return null;
   return { schemaVersion: 1, schemaUrl: `${base}/schemas/project-v1.json`, ...(topic ? { topic, text: topics[topic] } : {
     introduction: 'Read documentation and capabilities, resolve an exact revision, create an alternative, save supported changes, inspect a merge plan, and publish only after resolving conflicts.',
@@ -58,7 +135,12 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
 
 export function workflowExamples(projectId = 'example-house') {
   return [
+    { tool: 'create_design_checkpoint', arguments: {projectId, revisionId:'revision-a', name:'Kitchen before remodel', operationId:'checkpoint-1'}, result:{schemaVersion:1,id:'checkpoint-kitchen',projectId,name:'Kitchen before remodel',revisionId:'revision-a',actor:{id:'editor'},createdAt:'2026-01-01T12:00:00Z',operationId:'checkpoint-1'} },
+    { tool: 'get_design_checkpoint', arguments:{projectId,checkpointId:'checkpoint-kitchen'} },
     { tool: 'create_branch', arguments: { projectId, name: 'kitchen-option', fromRevisionId: 'revision-a', operationId: 'branch-operation-1' } },
+    { tool:'apply_project_edits', arguments:{projectId,branch:'kitchen-option',baseRevisionId:'revision-a',operationId:'move-chair',edits:[{type:'move_furniture',id:'chair',pose:{xMm:200}}]}, result:{schemaVersion:1,projectId,branch:'kitchen-option',headRevisionId:'revision-b1',revisionId:'revision-b1',affectedObjectIds:['chair']} },
+    { tool:'apply_project_edits', arguments:{projectId,branch:'kitchen-option',baseRevisionId:'revision-a',operationId:'rotate-table',edits:[{type:'move_furniture',id:'table',pose:{yawDeg:90}}]}, result:{schemaVersion:1,projectId,branch:'kitchen-option',headRevisionId:'revision-b',revisionId:'revision-b',affectedObjectIds:['table']}, recovery:'After a lost acknowledgement, retry with exactly these same arguments. The same receipt identifies revision-b.' },
+    { error:{code:'edit_conflict',schemaVersion:1,documentationTopic:'edits'}, recovery:'Keep the pending edit, inspect both values, and resubmit the chosen pose against the current revision under a new operation ID.' },
     { tool: 'prepare_merge', arguments: { projectId, sourceBranch: 'kitchen-option', targetBranch: 'main', expectedSourceHeadRevisionId: 'revision-b', expectedTargetHeadRevisionId: 'revision-a', operationId: 'merge-prepare-1' } },
     { tool: 'get_merge_plan', arguments: { projectId, planId: 'plan-1' } },
     { result: { id: 'plan-conflicting', conflicts: [{ id: 'conflict-lamp-title', entityId: 'lamp', path: '/boards/pins/lamp/title', kind: 'value', base: 'Original lamp', target: 'Brass lamp', source: 'Oak lamp', present: { base: true, target: true, source: true }, choices: ['base', 'target', 'source', 'value', 'delete'] }], validation: { valid: false, errors: [] } } },

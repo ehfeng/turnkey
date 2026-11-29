@@ -1,5 +1,6 @@
 import { DesignError } from '../shared/design.mjs';
-import { projectTools, roomContextTool, getProjectDocumentation, projectSchema } from './project-docs.mjs';
+import { projectBoardTools } from './project-board-tools.mjs';
+import { projectTools, roomContextTool, semanticEditTools, storeToolMethods, getProjectDocumentation, projectSchema } from './project-docs.mjs';
 
 const fail = (status, code, message, details = {}) => { throw new DesignError(status, code, message, details); };
 export const jsonResponse = (value, status = 200, headers = {}) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
@@ -44,18 +45,30 @@ export function createProjectResourceMetadata({ resource, authorizationServers, 
 
 export const projectErrorHeaders = error => error?.status === 401 && typeof error.headers?.['WWW-Authenticate'] === 'string' ? { 'WWW-Authenticate': error.headers['WWW-Authenticate'] } : {};
 
+function topicForError(code) {
+  if (code === 'branch_conflict' || code === 'operation_reused') return 'branches';
+  if (code.includes('cursor')) return 'branch_sync';
+  if (code.includes('opening') || code.includes('window')) return 'wall_openings';
+  if (code.includes('edit') || code.includes('dependency')) return 'edits';
+  if (code.includes('checkpoint')) return 'checkpoints';
+  if (code.includes('merge') || code.includes('conflict')) return 'merges';
+  return 'validation';
+}
+
 export function projectError(error) {
   const known = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599;
   const code = known && typeof error.code === 'string' ? error.code : 'internal_error';
   return { status: known ? error.status : 500, error: { code, message: known ? error.message : 'The project operation failed.',
     details: known ? error.details ?? {} : {}, schemaVersion: 1,
-    documentationTopic: /merge|conflict/.test(code) ? 'merges' : /head|branch|request_reused/.test(code) ? 'branches' : 'validation' } };
+    documentationTopic: known && typeof error.details?.documentationTopic === 'string' && error.details.documentationTopic !== 'project-history'
+      ? error.details.documentationTopic : topicForError(code) } };
 }
 
 // Validate the supported JSON Schema vocabulary used by tool arguments. Domain
 // values (including complete project state) are validated by the project store.
 export function validateToolArguments(value, schema, path = '') {
   const invalid = message => fail(400, 'invalid_arguments', message, { path });
+  if (Object.hasOwn(schema,'const') && value !== schema.const) invalid('Unexpected value.');
   if (schema.enum && !schema.enum.includes(value)) invalid('Expected one of: ' + schema.enum.join(', '));
   if (schema.type === 'object') {
     if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('Expected an object.');
@@ -69,6 +82,8 @@ export function validateToolArguments(value, schema, path = '') {
     }
   } else if (schema.type === 'array') {
     if (!Array.isArray(value)) invalid('Expected an array.');
+    if (schema.minItems !== undefined && value.length < schema.minItems) invalid('Too few items.');
+    if (schema.uniqueItems && new Set(value).size !== value.length) invalid('Items must be unique.');
     if (schema.maxItems !== undefined && value.length > schema.maxItems) invalid('Too many items.');
     value.forEach((item, i) => validateToolArguments(item, schema.items ?? {}, path + '/' + i));
   } else if (schema.type === 'string') {
@@ -92,9 +107,18 @@ export async function readJsonRequest(request, maxBytes = 2 * 1024 * 1024) {
   catch { fail(400, 'invalid_json', 'Send one valid JSON object.'); }
 }
 
-export function createProjectService({ store, authorize, roomContext, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
+export function createProjectService({ store, authorize, roomContext, renderRoom, boardTools = {}, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
-  const descriptors = [...projectTools, ...(roomContext ? [roomContextTool] : []), ...adapters];
+  const editTypes = store.supportedEditTypes ?? [];
+  const nativeModel = editTypes.includes('add_window');
+  const enabled = projectTools.filter(tool => !storeToolMethods[tool.name] || typeof store[storeToolMethods[tool.name]] === 'function');
+  const optional = semanticEditTools(store);
+  if (typeof store.updateBoards === 'function') optional.push(...projectBoardTools(store,boardTools));
+  const adapterNames = new Set(adapters.map(tool => tool.name));
+  if (renderRoom || nativeModel) optional.push({...roomContextTool, name:'render_room',
+    description:'Inspect an image of the room at an exact saved revision. The native floor plan shows real wall openings and furniture positions in a 640 × 480 PNG.'});
+  const descriptors = [...enabled, ...(roomContext || nativeModel ? [roomContextTool] : []),
+    ...optional.filter(tool => !adapterNames.has(tool.name)), ...adapters];
   const names = new Set();
   for (const descriptor of descriptors) {
     if (names.has(descriptor.name)) throw new TypeError('Duplicate project tool: ' + descriptor.name);
@@ -122,8 +146,20 @@ export function createProjectService({ store, authorize, roomContext, capabiliti
     const { projectId: _project, ...input } = args;
     if (descriptor.mutates) input.actor = context.actor;
     switch (name) {
+      case 'get_project_session': {
+        let writeIdentity;
+        try {
+          writeIdentity = await authenticate(request,'write','apply_project_edits');
+        } catch (error) {
+          if (error.status !== 401 && error.status !== 403) throw error;
+        }
+        const actor = writeIdentity?.actor ?? context.actor;
+        const subject = typeof actor === 'string' ? actor : actor?.id ?? actor?.subject;
+        const editorId = typeof subject === 'string' ? JSON.stringify([actor?.issuer ?? actor?.iss ?? null,subject]) : null;
+        return {projectId:store.projectId,editorId,canEdit:Boolean(writeIdentity)};
+      }
       case 'get_model_documentation': {
-        const result = getProjectDocumentation({ projectId: store.projectId, topic: args.topic, capabilities, tools: descriptors });
+        const result = getProjectDocumentation({ projectId: store.projectId, topic: args.topic, capabilities:{...capabilities,editTypes}, tools: descriptors });
         if (!result) fail(404, 'unknown_topic', 'Documentation topic was not found.');
         return result;
       }
@@ -131,6 +167,12 @@ export function createProjectService({ store, authorize, roomContext, capabiliti
       case 'list_project_history': return store.history(input);
       case 'list_branches': return { schemaVersion: 1, projectId: store.projectId, branches: store.listBranches() };
       case 'create_branch': return store.createBranch(input);
+      case 'create_design_checkpoint': return documented(store.createCheckpoint(input),'DesignCheckpoint');
+      case 'list_design_checkpoints': return documented({schemaVersion:1,projectId:store.projectId,checkpoints:store.listCheckpoints()},'CheckpointList');
+      case 'get_design_checkpoint': return documented(store.getCheckpoint(input.checkpointId),'DesignCheckpoint');
+      case 'get_branch_snapshot': return documented({schemaVersion:1,...store.branchSnapshot(input)},'BranchSnapshot');
+      case 'get_branch_changes': return documented({schemaVersion:1,...store.branchChanges(input)},'BranchChanges');
+      case 'apply_project_edits': return documented({schemaVersion:1,...store.applyEdits(input)},'EditReceipt');
       case 'compare_revisions': return store.compare(input);
       case 'commit_changes': return store.commit(input);
       case 'prepare_merge': return documented(store.prepareMerge(input), 'MergePlan');
@@ -140,14 +182,30 @@ export function createProjectService({ store, authorize, roomContext, capabiliti
       case 'revert_revision': return store.revert(input);
       case 'list_project_events': return store.events(input);
       case 'get_operation_receipt': return store.receipt(input.operationId);
-      case 'get_room_context': return roomContext({ revision: store.getRevision(input.revisionId, { includeState: true }), roomId: input.roomId }, context);
-      default: return descriptor.execute(input, context);
+      case 'get_room_context': {
+        const revision = store.getRevision(input.revisionId, {includeState:true});
+        if (roomContext) return roomContext({revision,roomId:input.roomId},context);
+        const {getModelRoomContext} = await import('../shared/project-model.mjs');
+        return documented({...getModelRoomContext(revision.state,input.roomId),schemaVersion:1,projectId:store.projectId,revisionId:revision.id,roomId:input.roomId},'RoomContext');
+      }
+      case 'render_room': {
+        if (descriptor.execute) return descriptor.execute(input,context);
+        const revision = store.getRevision(input.revisionId, {includeState:true});
+        const render = renderRoom ?? (await import('./room-preview.mjs')).renderRoomPlan;
+        const result = await render({revision,roomId:input.roomId},context);
+        return documented({...result,schemaVersion:1,projectId:store.projectId,revisionId:revision.id,roomId:input.roomId},'RoomPreview');
+      }
+      default: {
+        const result = await descriptor.execute(input,context);
+        return editTypes.includes(name) && !adapterNames.has(name)
+          ? documented({schemaVersion:1,...result},'EditReceipt') : result;
+      }
     }
   }
   async function boardSnapshot(request, input) {
     // Authorize before revealing a branch, revision, or even a cache hit.
     await authenticate(request, 'read', 'get_board_snapshot');
-    validateToolArguments(input, {type:'object',properties:{branch:{type:'string',minLength:1,maxLength:1024},revisionId:{type:'string',minLength:1,maxLength:1024}},additionalProperties:false});
+    validateToolArguments(input, {type:'object',properties:{roomId:projectSchema.$defs.identifier,branch:{type:'string',minLength:1,maxLength:1024},revisionId:{type:'string',minLength:1,maxLength:1024}},additionalProperties:false});
     if (Object.hasOwn(input,'branch') === Object.hasOwn(input,'revisionId')) fail(400,'snapshot_selector','Supply exactly one explicit branch or revisionId.');
     let revisionId=input.revisionId;
     const branch=input.branch??null;
@@ -158,12 +216,17 @@ export function createProjectService({ store, authorize, roomContext, capabiliti
       if(!revisionId) fail(404,'not_found','Project branch was not found.');
     }
     store.getRevision(revisionId,{includeState:false});
-    const etag='"board-v1:'+encodeURIComponent(JSON.stringify([store.projectId,branch,revisionId]))+'"';
+    const etag='"board-v1:'+encodeURIComponent(JSON.stringify([store.projectId,branch,revisionId,input.roomId??null]))+'"';
     const headers={ETag:etag,'Cache-Control':'private, no-cache',Vary:'Authorization, Cookie'};
     const conditional=request.headers.get('If-None-Match');
     if(conditional && (conditional.trim()==='*'||conditional.split(',').some(value=>value.trim().replace(/^W\//,'')===etag))) return new Response(null,{status:304,headers});
     const revision=store.getRevision(revisionId,{includeState:true});
-    return jsonResponse({projectId:store.projectId,branch,revisionId,boards:revision.state.boards??null},200,headers);
+    let boards=revision.state.boards??null;
+    if (input.roomId !== undefined) {
+      const {projectBoardSnapshot} = await import('../shared/project-board.mjs');
+      boards = projectBoardSnapshot(boards,input.roomId);
+    }
+    return jsonResponse({projectId:store.projectId,branch,revisionId,...(input.roomId ? {roomId:input.roomId} : {}),boards},200,headers);
   }
   return { projectId: store.projectId, authenticate, execute, boardSnapshot, listTools: publicTools, schema: projectSchema };
 }
@@ -192,8 +255,19 @@ export async function handleProjectRequest(request, service) {
     }
     if (key === 'GET ' || key === 'GET documentation') tool = 'get_model_documentation';
     else if (key === 'GET schemas/project-v1.json') { await service.authenticate(request); return jsonResponse(service.schema); }
+    else if (key === 'GET session') tool = 'get_project_session';
     else if (key === 'GET branches') tool = 'list_branches';
     else if (key === 'POST branches') tool = 'create_branch';
+    else if (key === 'POST setup') tool = 'initialize_project';
+    else if (key === 'POST edits') tool = 'apply_project_edits';
+    else if (key === 'GET checkpoints') tool = 'list_design_checkpoints';
+    else if (key === 'POST checkpoints') tool = 'create_design_checkpoint';
+    else if (request.method === 'GET' && route.length === 2 && route[0] === 'checkpoints') { tool = 'get_design_checkpoint'; pathArgs.checkpointId = route[1]; }
+    else if (request.method === 'GET' && route.length === 3 && route[0] === 'branches') {
+      if (route[2] === 'snapshot') tool = 'get_branch_snapshot';
+      if (route[2] === 'changes') tool = 'get_branch_changes';
+      pathArgs.branch = route[1];
+    }
     else if (key === 'GET history') tool = 'list_project_history';
     else if (key === 'GET diff') tool = 'compare_revisions';
     else if (key === 'GET events') tool = 'list_project_events';
@@ -204,6 +278,7 @@ export async function handleProjectRequest(request, service) {
     else if (request.method === 'GET' && route.length === 2 && route[0] === 'revisions') { tool = 'get_project_revision'; pathArgs.revisionId = route[1]; }
     else if (request.method === 'GET' && route.length === 2 && route[0] === 'operations') { tool = 'get_operation_receipt'; pathArgs.operationId = route[1]; }
     else if (request.method === 'GET' && route.length === 3 && route[0] === 'rooms' && route[2] === 'context') { tool = 'get_room_context'; pathArgs.roomId = route[1]; }
+    else if (request.method === 'GET' && route.length === 3 && route[0] === 'rooms' && route[2] === 'preview') { tool = 'render_room'; pathArgs.roomId = route[1]; }
     else if (route[0] === 'merge-plans' && route[1]) {
       pathArgs.planId = route[1];
       if (request.method === 'GET' && route.length === 2) tool = 'get_merge_plan';

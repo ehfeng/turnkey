@@ -47,7 +47,7 @@ All paths below follow `/api/projects/{projectId}`. Responses are JSON and `Cach
 
 Request JSON is limited to 2 MiB. A stale head returns 409 and the current head ID. Error bodies are `{error:{code,message,details,schemaVersion,documentationTopic}}`. Known project validation failures retain their actionable details; unexpected internal exceptions do not expose stack traces or internal messages. History cursors are opaque strings; event cursors are integers. Branch names and IDs in URL segments must be URL encoded.
 
-The resolved revision has `id`, `projectId`, `parentRevisionIds`, `components`, `completeness` and `state`. Component IDs are immutable references. Imported `source-only` states remain explicitly incomplete and cannot be silently edited as complete designs. Complete state includes repository, design, boards and viewer components. Read current state before editing and preserve untouched components. Physical geometry is in plan millimeters; the renderer converts to meters/Y-up.
+The resolved revision has `id`, `projectId`, `parentRevisionIds`, `components`, `completeness` and `state`. Component IDs are immutable references. Imported `source-only` states remain explicitly incomplete and cannot be silently edited as complete designs. Native state pins the house model, project records, furniture design, boards and viewer. Migrated revisions can additionally retain immutable repository evidence. Read current state before editing and preserve untouched components. Physical geometry is in plan millimeters; the renderer converts to meters/Y-up.
 
 The trusted migration path can hydrate a source-only revision by filling its missing or null components. Hydration preserves every recorded component and identifies retained boards as `supplied-recorded`. Two complete branch heads can merge across a source-only ancestor. If their versions of an unrecorded component differ, the plan reports an add/add conflict for that component.
 
@@ -70,4 +70,25 @@ Start with `get_model_documentation`. Tool discovery exposes only implemented ca
 7. Retry the exact same successful commit request using the same operation ID after a lost response. Reusing that ID with different data or a different actor fails.
 8. To restore `revision-a`, use `revert_revision` against the current head. This appends a revision and preserves all intervening history.
 
-Repository import and initialization are intentionally not remote tools. Import runs through the trusted migration path after validating source provenance and completeness. Webhook subscription/delivery and provider-specific chat resumption are separate later capabilities.
+Repository history import runs through trusted migration tooling. New projects can initialize a design through the scoped setup operation. Import runs through the trusted migration path after validating source provenance and completeness. Webhook subscription/delivery and provider-specific chat resumption are separate later capabilities.
+
+## Checkpoints, typed edits and live branches
+
+All of these project-relative HTTP operations also appear in MCP discovery when supported by the bound store. Read operations accept a read-scoped identity over either transport, including the generic HTTP POST tool route.
+
+| HTTP operation | MCP tool | Contract |
+| --- | --- | --- |
+| GET `/session` | `get_project_session` | Returns projectId, a stable opaque editorId when supplied by the identity provider, and canEdit. Clients bind pending writes to this identity. |
+| POST `/setup` | `initialize_project` | Initialize a blank project with an uploaded PNG, mapped rooms and its complete initial state. |
+| POST `/checkpoints` | `create_design_checkpoint` | Supply name, revisionId and operationId. The result names the exact version you saw. |
+| GET `/checkpoints` or `/checkpoints/{id}` | `list_design_checkpoints` or `get_design_checkpoint` | Use the checkpoint's immutable revisionId for reads, branching, comparison or restoration. |
+| POST `/edits` | `apply_project_edits` | Supply branch, baseRevisionId, operationId, edits, optional dependsOnOperationIds and message. A successful batch returns one revision and its affected IDs. |
+| GET `/branches/{branch}/snapshot` | `get_branch_snapshot` | Read the complete branch revision and its sync cursor together. |
+| GET `/branches/{branch}/changes?cursor=...&limit=100` | `get_branch_changes` | Read ordered accepted changes since this project and branch's cursor. Keep paging from nextCursor while hasMore. |
+| GET `/rooms/{roomId}/preview?revisionId=...` | `render_room` | Read the revision-pinned room image. The built-in renderer draws a 640 × 480 floor plan with windows, doors and furniture positions. MCP returns an image content block. |
+
+Read `get_model_documentation` with topic `edits` for the installed typed operations, or use the individual semantic tools directly. For example, `add_window` takes the normal edit context plus the wall ID, a stable new opening ID, offset along the wall, width, sill height and opening height in millimeters. The receipt identifies the immutable revision to pass to `render_room`. A host can supply a server-side `renderRoom({revision,roomId},context)` that returns base64 image data and its MIME type.
+
+Persist the branch cursor with the snapshot it represents. On `cursor_expired` (HTTP 410), fetch a fresh snapshot and reconcile pending edits. History and event pagination cursors have different scopes. A checkpoint link always resolves the same revision. On a lost acknowledgement, replay the same operation ID and arguments. On `edit_conflict`, retain the local change and submit the chosen resolution with a new base revision and operation ID.
+
+Scope a board snapshot by appending `roomId` to its explicit branch or revision selector. This filters the response to the matching room's pins, memberships, assets and floor-plan regions. The room selection is part of its ETag. Omitting roomId returns the complete board state for existing clients.
