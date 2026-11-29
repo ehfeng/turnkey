@@ -4,7 +4,17 @@ import * as THREE from 'three';
 import { normalizeProjectState } from '../shared/project.mjs';
 import { mergeProjectStates } from '../shared/project-merge.mjs';
 import { applyModelOperations, calibratedPlanPoint, getModelRoomContext, validateProjectModel } from '../shared/project-model.mjs';
-import { createHouseModelDraft, createHouseModelScene, wallSolids } from '../lib/house-model.mjs';
+import { createHouseModelDraft, createHouseModelScene, viewAssetRevisions, wallSolids } from '../lib/house-model.mjs';
+
+test('room views load their furniture and both sides of a shared wall', () => {
+  const model = {walls:[{id:'shared',roomIds:['study','entry']}],meshes:[
+    {roomId:'entry',assetRevision:'wall-model',replaces:{group:'walls',id:'shared'}},
+    {roomId:'entry',assetRevision:'entry-floor'}, {roomId:'study',assetRevision:'study-floor'},
+    {levelId:'upper',assetRevision:'level-model'}]};
+  const design = {instances:[{roomId:'study',assetRevision:'chair'},{roomId:'entry',assetRevision:'lamp'}]};
+  assert.deepEqual([...viewAssetRevisions(model,design,'study')],['wall-model','study-floor','chair']);
+  assert.equal(viewAssetRevisions(model,design,null).size,6);
+});
 
 function fixture() {
   return {model:{schemaVersion:1,levels:[{id:'upper',name:'Upper',elevationMm:2200}],

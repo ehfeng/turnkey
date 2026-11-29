@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { createHouseModelScene } from '../lib/house-model.mjs';
+import { createHouseModelScene, viewAssetRevisions } from '../lib/house-model.mjs';
 
 export function createProjectStage(container, options = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -120,11 +120,7 @@ export function createProjectStage(container, options = {}) {
       return () => frames.delete(listener);
     },
     async update(state, roomId) {
-      const ids = new Set(
-        [...(state.model?.meshes ?? []), ...(state.design?.instances ?? [])]
-          .map((m) => m.assetRevision)
-          .filter(Boolean),
-      );
+      const ids = viewAssetRevisions(state.model, state.design, roomId);
       const entries = state.catalog?.assets ?? [];
       aliases = new Map(
         (Array.isArray(entries) ? entries : Object.entries(entries).map(([id, e]) => ({ ...e, id }))).map(
