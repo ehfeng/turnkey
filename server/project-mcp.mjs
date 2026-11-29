@@ -36,7 +36,7 @@ export async function handleProjectMcpRequest(request, service) {
         return jsonResponse(rpcResult(id, {
           protocolVersion: supportedMcpVersions.includes(params.protocolVersion) ? params.protocolVersion : supportedMcpVersions[0],
           capabilities: { tools: {} }, serverInfo: { name: 'turnkey-projects', version: '1.0.0' },
-          instructions: 'Start with get_model_documentation. Read exact revisions and use explicit branches and expected heads for writes. Check capability limits; unsupported geometry edits require a project adapter.',
+          instructions: 'Start with get_model_documentation. Read exact revisions and specify the branch. Typed edits carry a base revision. Exact-state commits and merges require expected heads. Check capability limits; unsupported geometry edits require a project adapter.',
         }));
       }
       case 'ping': return jsonResponse(rpcResult(id, {}));

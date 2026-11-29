@@ -220,7 +220,7 @@ test('HTTP and MCP share the checkpoint, typed edit and branch-sync store contra
     ['GET','checkpoints','list_design_checkpoints',{},{}],
     ['GET','checkpoints/c1','get_design_checkpoint',{}, {checkpointId:'c1'}],
     ['GET','branches/design/snapshot','get_branch_snapshot',{}, {branch:'design'}],
-    ['GET','branches/design/changes?cursor=opaque&limit=2','get_branch_changes',{}, {branch:'design',cursor:'opaque',limit:2}],
+    ['GET','branches/design/changes?cursor=opaque&limit=2&includePatch=true','get_branch_changes',{}, {branch:'design',cursor:'opaque',limit:2,includePatch:true}],
     ['POST','edits','apply_project_edits',{...edit,edits:[{type:'add_window',...window}]},{}],
     ['POST','tools/add_window','add_window',{...edit,...window},{}],
   ];
@@ -237,7 +237,9 @@ test('HTTP and MCP share the checkpoint, typed edit and branch-sync store contra
     assert.deepEqual(calls.at(-1),httpCall,name);
     if (!read) assert.equal((await handleProjectRequest(req(path,body,'reader'),service)).status,403);
   }
-  assert.deepEqual(calls.at(-1).input,{...edit,actor:'verified-user',edits:[{type:'add_window',...window}]});
+  assert.equal((await handleProjectRequest(req('branches/design/changes?cursor=x&includePatch=maybe',undefined,'reader'),service)).status,400);
+  assert.equal((await handleProjectRequest(req('branches/design/changes?cursor='+ 'x'.repeat(2048),undefined,'reader'),service)).status,200);
+  assert.deepEqual(calls.findLast(call => call.method === 'applyEdits').input,{...edit,actor:'verified-user',edits:[{type:'add_window',...window}]});
   assert.deepEqual((await (await handleProjectRequest(req('documentation?topic=edits'),service)).json()).editTypes,['add_window']);
   assert.equal((await handleProjectRequest(req('edits',{...edit,edits:[]}),service)).status,400);
 });
