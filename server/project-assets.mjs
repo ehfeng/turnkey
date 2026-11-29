@@ -124,3 +124,5 @@ export function createProjectAssetService({backend,authorize,projectId}) {
     }
   };
 }
+
+export { createProjectUploadRegistry } from './project-uploads.mjs';
