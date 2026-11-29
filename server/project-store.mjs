@@ -71,8 +71,15 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     // Only revert() sources the complete candidate from an immutable revision.
     // A release absent from that historical design survives on the parent.
     const parentsToPreserve = context.kind==='project.reverted' ? [] : [parent,mergeSource];
+    const nextWalls = new Map((state.model?.walls??[]).map(wall=>[wall.id,wall]));
     const inherited = new Set();
     for (const previous of parentsToPreserve) {
+      for (const wall of previous?.model?.walls??[]) {
+        const next=nextWalls.get(wall.id);
+        if (wall.boundaryAttachments?.length && next && !Object.hasOwn(next,'boundaryAttachments')) {
+          throw projectError(409,'boundary_attachment_update_required','Keep the wall’s recorded boundary attachments, or explicitly supply a replacement list. Use an empty list to remove them.',{entityId:wall.id});
+        }
+      }
       if (!Array.isArray(previous?.records?.permits)) continue;
       for (const permit of previous.records.permits) {
         if (!permit?.frozenRelease) continue;

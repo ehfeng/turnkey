@@ -382,9 +382,29 @@
       ],
       "additionalProperties": false
     },
+    "WallBoundaryAttachment": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/identifier"},
+        "roomId": {"$ref": "#/$defs/identifier"},
+        "edgeIndex": {"type": "integer", "minimum": 0, "description": "Start vertex in the room polygon. The last edge wraps to vertex zero."},
+        "fromMm": {"type": "number", "minimum": 0},
+        "toMm": {"type": "number", "exclusiveMinimum": 0},
+        "toleranceMm": {"type": "number", "minimum": 0, "description": "Documented maximum lateral distance from the wall centerline in millimeters."},
+        "sourceRef": {"type": "string", "minLength": 1, "description": "Rule or evidence establishing the span and tolerance."},
+        "evidenceId": {"$ref": "#/$defs/identifier"}
+      },
+      "required": ["id", "roomId", "edgeIndex", "fromMm", "toMm", "toleranceMm", "sourceRef"],
+      "additionalProperties": false
+    },
     "AddWall": {
       "type": "object",
       "properties": {
+        "boundaryAttachments": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/WallBoundaryAttachment"},
+          "description": "Recorded spans of wall centerline bound to specific room edges."
+        },
         "type": {
           "const": "add_wall"
         },
@@ -950,6 +970,11 @@
     "ResizeWall": {
       "type": "object",
       "properties": {
+        "boundaryAttachments": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/WallBoundaryAttachment"},
+          "description": "Recorded spans of wall centerline bound to specific room edges."
+        },
         "type": {
           "const": "resize_wall"
         },
