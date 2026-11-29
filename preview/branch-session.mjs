@@ -105,7 +105,7 @@ export function createBranchSession({
       if (item.conflict) break;
       try { last = await http('edits', item.request); }
       catch (error) {
-        if (error.status === 400 || error.status === 409 || error.status === 422) {
+        if (error.code !== 'editor_changed' && [400,409,422].includes(error.status)) {
           update({pending:local.pending.map(p => p === item ? {...p, conflict:{code:error.code,message:error.message,details:error.details}} : p)});
         }
         throw error;
