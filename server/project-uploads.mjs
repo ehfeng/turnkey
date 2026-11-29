@@ -2,7 +2,7 @@
 // Every upload generation uses a different key, so a delayed cleanup cannot delete
 // the bytes of a later upload of the same image.
 export function createProjectUploadRegistry({sql, transaction, projectId, objects, now = Date.now,
-  ttlMs = 24 * 60 * 60 * 1000, isRetained = () => false}) {
+  ttlMs = 24 * 60 * 60 * 1000, isRetained = () => false, scheduleSweep}) {
   if (!projectId || !['put','get','delete'].every(k => typeof objects?.[k]==='function') ||
       !Number.isSafeInteger(ttlMs) || ttlMs <= 0) throw new TypeError('Provide a project, immutable object backend and upload lifetime.');
   sql.exec('CREATE TABLE IF NOT EXISTS project_uploads (project TEXT NOT NULL, physical_key TEXT NOT NULL, id TEXT NOT NULL, metadata TEXT NOT NULL, status TEXT NOT NULL, expires INTEGER, PRIMARY KEY(project,physical_key))');
@@ -54,6 +54,7 @@ export function createProjectUploadRegistry({sql, transaction, projectId, object
     const key = 'uploads/'+encodeURIComponent(projectId)+'/'+crypto.randomUUID();
     sql.exec("INSERT INTO project_uploads VALUES (?,?,?,?,'writing',?)",projectId,key,asset.id,JSON.stringify(asset),now()+ttlMs);
     try {
+      await scheduleSweep?.(now()+ttlMs);
       await objects.put(key,bytes,asset);
       const state = transaction(() => {
         if (!first("SELECT 1 FROM project_uploads WHERE project=? AND physical_key=? AND status='writing'",projectId,key)) return 'expired';
@@ -73,7 +74,10 @@ export function createProjectUploadRegistry({sql, transaction, projectId, object
       throw error;
     }
   }
-  return {put, sweep,
+  function nextExpiry() {
+    return first('SELECT MIN(expires) AS deadline FROM project_uploads WHERE project=?',projectId)?.deadline ?? null;
+  }
+  return {put, sweep, nextExpiry,
     resolveAsset(id) { const row = ready(id); return row ? JSON.parse(row.metadata) : null; },
     async get(key) {
       const digest = /^images\/([a-f0-9]{64})$/.exec(key)?.[1];
