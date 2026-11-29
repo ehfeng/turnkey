@@ -1,0 +1,162 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { createProjectStore } from '../server/project-store.mjs';
+
+const actor = {id:'editor-one'}, peer = {id:'editor-two'};
+const geometryRevision = 'a'.repeat(40);
+const chair = id => ({id,roomId:'study',assetRevision:'oak',xMm:0,yMm:0,zMm:0,yawDeg:0});
+function fixture(t, options = {}) {
+  const db = new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const sql = {exec:(query,...args)=>db.prepare(query).all(...args)};
+  const transaction = fn => {
+    db.exec('BEGIN IMMEDIATE');
+    try {const result=fn();db.exec('COMMIT');return result;}
+    catch (error) {db.exec('ROLLBACK');throw error;}
+  };
+  const store = createProjectStore({projectId:'fixture',sql,transaction,...options});
+  const state = {repository:{commit:geometryRevision},viewer:{version:1},boards:{pins:[],memberships:[]},
+    design:{schemaVersion:1,geometryRevision,instances:[chair('a'),chair('b')]}};
+  const input = {actor,operationId:'init',state};
+  const root = store.initializeProject(input).revisionId;
+  function write(id,edits, extra = {}) {
+    return store.applyEdits({actor,branch:'main',baseRevisionId:root,operationId:id,edits,...extra});
+  }
+  return {db,store,root,input,write};
+}
+const move = (id, xMm) => ({type:'move_furniture',id,pose:{xMm}});
+const hasCode = code => error => error.code === code;
+
+test('initialization, naming an exact checkpoint and restoration leave all retained revisions readable', t=>{
+  const {store,input,root,write} = fixture(t);
+  assert.equal(store.initializeProject(input).revisionId,root);
+  assert.throws(()=>store.initializeProject({...input,operationId:'duplicate'}),hasCode('project_initialized'));
+  const seen = store.branchSnapshot({branch:'main'});
+  const edited = write('move',[move('a',50)]);
+  const renamed = {actor,operationId:'name',revisionId:seen.revisionId,name:'Before moving chair'};
+  const checkpoint = store.createCheckpoint(renamed);
+  assert.equal(checkpoint.revisionId,root);
+  assert.equal(store.branchSnapshot({branch:'main'}).revisionId,edited.revisionId);
+  assert.deepEqual(store.createCheckpoint(renamed),checkpoint);
+  assert.deepEqual(store.getCheckpoint(checkpoint.id),checkpoint);
+  assert.deepEqual(store.listCheckpoints(),[checkpoint]);
+  assert.throws(()=>store.createCheckpoint({...renamed,actor:peer}),hasCode('operation_reused'));
+  assert.equal(store.events().events.filter(e=>e.type==='checkpoint.created').length,1);
+  store.createBranch({actor,operationId:'alt',name:'alternative',fromRevisionId:checkpoint.revisionId});
+  const revert = store.revert({branch:'main',actor,operationId:'restore',expectedHeadRevisionId:edited.revisionId,revisionId:checkpoint.revisionId});
+  assert.deepEqual(store.getRevision(revert.revisionId).parentRevisionIds,[edited.revisionId]);
+  assert.equal(store.getRevision(root).state.design.instances[0].xMm,0);
+  assert.equal(store.getRevision(edited.revisionId).state.design.instances[0].xMm,50);
+  assert.deepEqual(store.branchChanges({branch:'main',cursor:seen.cursor}).changes.map(c=>c.operationId),['move','restore']);
+});
+
+test('typed edits rebase onto the current head, reject divergent ancestry and validate all or none', t=>{
+  const {store,root,write} = fixture(t);
+  const first = write('one',[move('a',10)],{actor:peer});
+  const second = write('two',[move('b',20)]);
+  assert.deepEqual(store.getRevision(second.revisionId).parentRevisionIds,[first.revisionId]);
+  assert.deepEqual(store.getRevision(second.revisionId).state.design.instances.map(row=>row.xMm),[10,20]);
+  assert.deepEqual(write('two',[move('b',20)]),second);
+  assert.throws(()=>write('conflict',[move('a',55)]),error=>error.code==='edit_conflict'&&error.details.conflicts[0].id==='/design/instances/@a/xMm');
+  store.createBranch({actor,operationId:'alt',name:'alt',fromRevisionId:root});
+  const alternative = write('alt-move',[move('a',40)],{branch:'alt'});
+  assert.throws(()=>write('diverged',[move('b',30)],{baseRevisionId:alternative.revisionId}),hasCode('edit_conflict'));
+  const snapshot = store.branchSnapshot({branch:'main'});
+  assert.throws(()=>write('invalid',[move('b',25),{type:'anything'}],{baseRevisionId:snapshot.revisionId}),hasCode('unsupported_edit'));
+  assert.equal(store.branchSnapshot({branch:'main'}).cursor,snapshot.cursor);
+  assert.throws(()=>store.receipt('invalid'),hasCode('not_found'));
+});
+
+test('offline causal chains include acknowledged local changes and exclude unseen peer changes', t=>{
+  const {store,root,write} = fixture(t);
+  write('peer',[move('a',50)],{actor:peer});
+  write('place',[{type:'place_furniture',instance:chair('c')}]);
+  write('move-local',[move('c',20)],{dependsOnOperationIds:['place']});
+  const result = write('rotate',[{type:'move_furniture',id:'c',pose:{yawDeg:60}}],{dependsOnOperationIds:['move-local']});
+  assert.deepEqual(store.getRevision(result.revisionId).state.design.instances.at(-1),{...chair('c'),xMm:20,yawDeg:60});
+  assert.throws(()=>write('touch-peer',[move('a',90)],{dependsOnOperationIds:['place']}),hasCode('edit_conflict'));
+  assert.throws(()=>write('unknown',[move('c',30)],{dependsOnOperationIds:['missing']}),hasCode('edit_conflict'));
+  assert.throws(()=>write('wrong-actor',[move('a',90)],{dependsOnOperationIds:['peer']}),hasCode('edit_conflict'));
+  write('remove-c',[{type:'remove_furniture',id:'c'}],{baseRevisionId:result.revisionId,actor:peer});
+  assert.throws(()=>write('touch-c',[move('c',30)],{dependsOnOperationIds:['move-local']}),hasCode('edit_conflict'));
+  assert.equal(store.getRevision(root).state.design.instances.length,2);
+});
+
+test('sync exposes strictly contiguous branch-local entries, pagination, receipts and cursor expiry', async t=>{
+  const wakes=[];
+  const {store,root,write} = fixture(t,{changeRetention:2,onBranchAdvance:change=>wakes.push(change)});
+  const snapshot = store.branchSnapshot({branch:'main'});
+  store.createBranch({actor,operationId:'fork',name:'side',fromRevisionId:root});
+  assert.throws(()=>store.branchChanges({branch:'side',cursor:snapshot.cursor}),hasCode('invalid_cursor'));
+  const first = write('one',[move('a',5)]);
+  const page = store.branchChanges({branch:'main',cursor:snapshot.cursor,limit:1});
+  assert.equal(page.changes[0].previousRevisionId,root);
+  assert.equal(page.changes[0].revisionId,first.revisionId);
+  const second = write('two',[move('b',10)]);
+  const third = write('three',[move('a',23)],{baseRevisionId:second.revisionId});
+  write('three',[move('a',23)],{baseRevisionId:second.revisionId});
+  assert.throws(()=>store.branchChanges({branch:'main',cursor:snapshot.cursor}),hasCode('cursor_expired'));
+  const resumed = store.branchChanges({branch:'main',cursor:page.nextCursor,limit:1});
+  assert.equal(resumed.hasMore,true);
+  const last = store.branchChanges({branch:'main',cursor:resumed.nextCursor});
+  assert.deepEqual(last.changes.map(c=>c.revisionId),[third.revisionId]);
+  assert.equal(last.hasMore,false);
+  assert.equal(last.nextCursor,store.branchSnapshot({branch:'main'}).cursor);
+  await Promise.resolve();
+  assert.deepEqual(wakes.map(w=>w.revisionId),[root,first.revisionId,second.revisionId,third.revisionId]);
+});
+
+test('a commit from a pre-sync database shares a consistent checkpoint with the next edit',t=>{
+  const {store,db,write,root} = fixture(t);
+  db.exec('DELETE FROM project_branch_changes');
+  const before = store.branchSnapshot({branch:'main'});
+  write('one',[move('a',33)]);
+  const page = store.branchChanges({branch:'main',cursor:before.cursor});
+  assert.equal(page.changes[0].previousRevisionId,root);
+});
+
+test('board operations use stable retries, no-op receipts and protect overlapping changes', t=>{
+  const {store,root} = fixture(t);
+  const update = (op,field,value,extra={}) => store.updateBoards({actor,branch:'main',baseRevisionId:root,operationId:op,tool:'edit-board',arguments:{field,value},...extra},state=>{
+    state.boards[field]=value;
+    return {result:{value},affectedObjectIds:[]};
+  });
+  const first = update('color','color','blue'), next = update('title','title','Office');
+  assert.equal(update('title','title','Office').revisionId,next.revisionId);
+  assert.equal(store.getRevision(next.revisionId).state.boards.color,'blue');
+  const noop = update('noop','color','blue');
+  assert.equal(noop.revisionId,next.revisionId);
+  assert.deepEqual(store.receipt('noop'),noop);
+  assert.throws(()=>update('other','color','red'),hasCode('edit_conflict'));
+  assert.equal(store.getRevision(first.revisionId).state.boards.title,undefined);
+});
+
+test('failed publication leaves no sync entry, revision, event or receipt',t=>{
+  const {store,db,root,write} = fixture(t);
+  const before = store.branchSnapshot({branch:'main'}), count = store.events().events.length;
+  db.exec("CREATE TRIGGER reject_sync BEFORE INSERT ON project_branch_changes BEGIN SELECT RAISE(ABORT, 'fault'); END");
+  assert.throws(()=>write('failed',[move('a',10)]),/fault/);
+  assert.deepEqual(store.branchSnapshot({branch:'main'}),before);
+  assert.equal(store.events().events.length,count);
+  assert.throws(()=>store.receipt('failed'),hasCode('not_found'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM project_revisions').get().n,1);
+  assert.equal(before.revisionId,root);
+});
+
+test('semantic comparison groups changed fields by stable object and room, including multi-room pins',t=>{
+  const {store,root} = fixture(t);
+  const state = store.getRevision(root).state;
+  state.boards.pins.push({id:'faucet/1',title:'Brass faucet'});
+  state.boards.memberships.push({id:'ref',roomId:'bathroom',pinId:'faucet/1'},{id:'ref2',roomId:'kitchen',pinId:'faucet/1'});
+  state.design.instances[0].xMm=12;
+  state.design.instances[0].yawDeg=30;
+  const result=store.commit({actor,branch:'main',expectedHeadRevisionId:root,operationId:'place',state});
+  const {groups,changes}=store.compare({from:root,to:result.revisionId});
+  assert.deepEqual(groups.find(g=>g.objectId==='faucet/1').roomIds,['bathroom','kitchen']);
+  assert.equal(groups.find(g=>g.objectId==='faucet/1').summary,'Added pin Brass faucet');
+  assert.equal(groups.find(g=>g.objectId==='a').changes.length,2);
+  assert.deepEqual(groups.find(g=>g.objectId==='a').roomIds,['study']);
+  assert(changes.some(change=>change.path==='/boards/pins/@faucet~11'));
+  assert(store.getRevision(result.revisionId).affectedObjectIds.includes('faucet/1'));
+});
