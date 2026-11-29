@@ -188,3 +188,19 @@ test('a completed job creates its proposal, receipt and event atomically at the 
   assert.throws(()=>store.createProposal({...input,proposalBranch:'stale',operationId:'new'}),hasCode('branch_conflict'));
   assert.equal(store.listBranches().length,2);
 });
+
+test('catch-up optionally returns exact changed values and metadata without resending untouched components',t=>{
+  const {store,root,write} = fixture(t);
+  const before = store.branchSnapshot({branch:'main'});
+  const added=write('add',[{type:'place_furniture',instance:chair('new/id')}]);
+  write('move',[move('new/id',123)],{baseRevisionId:added.revisionId});
+  const standard=store.branchChanges({branch:'main',cursor:before.cursor});
+  assert(standard.changes.every(entry=>!Object.hasOwn(entry,'patch')));
+  const detail=store.branchChanges({branch:'main',cursor:before.cursor,includePatch:true});
+  const [add,moveEntry]=detail.changes;
+  assert.equal(add.patch.revision.id,added.revisionId);
+  assert.equal(add.patch.revision.state,undefined);
+  assert.deepEqual(add.patch.changes,store.compare({from:root,to:added.revisionId}).changes);
+  assert.deepEqual(moveEntry.patch.changes,[{path:'/design/instances/@new~1id/xMm',before:0,after:123,present:{before:true,after:true}}]);
+  assert.equal(detail.nextCursor,standard.nextCursor);
+});
