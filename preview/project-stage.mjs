@@ -18,19 +18,22 @@ export function createProjectStage(container, options = {}) {
   const cached = new Map();
   const loader = new THREE.ObjectLoader();
   function assetHash(id) { return /^(?:sha256:)?([a-f0-9]{64})$/.exec(id)?.[1]; }
-  async function loadAsset(id) {
-    const hash = assetHash(id);
-    if (!hash || cached.has(id)) return;
+  let aliases = new Map();
+  const misses = new Map();
+  async function loadAsset(hash) {
+    if (!hash || cached.has(hash) || (misses.get(hash) ?? 0) > Date.now()) return;
+    misses.set(hash,Date.now()+30000);
     try {
       const response = await fetch(options.assetBase + hash,{credentials:'same-origin'});
       if (!response.ok) return;
       const document = await response.json();
       // Migrated meshes use self-contained Three.js JSON from this revision.
       if (!document.object || document.images?.some(image=>typeof image.url==='string' && !image.url.startsWith('data:'))) return;
-      cached.set(id,await loader.parseAsync(document));
+      cached.set(hash,await loader.parseAsync(document));
+      misses.delete(hash);
     } catch { /* The scene reports unavailable assets and preserves the record. */ }
   }
-  const model = createHouseModelScene({THREE,resolveAsset:id=>cached.get(id) ?? null});
+  const model = createHouseModelScene({THREE,resolveAsset:id=>cached.get(aliases.get(id) ?? assetHash(id)) ?? null});
   scene.add(model.root);
   const render = () => renderer.render(scene,camera);
   controls.addEventListener('change',render);
@@ -59,8 +62,10 @@ export function createProjectStage(container, options = {}) {
   return {
     async update(state,roomId) {
       const ids = new Set([...(state.model?.meshes ?? []),...(state.design?.instances ?? [])].map(m=>m.assetRevision).filter(Boolean));
-      await Promise.all([...ids].map(loadAsset));
-      if (state.model) model.update(state.model,{design:state.design,roomId:roomId || null});
+      const entries = state.catalog?.assets ?? [];
+      aliases = new Map((Array.isArray(entries)?entries:Object.entries(entries).map(([id,e])=>({...e,id}))).map(item=>[item.id,assetHash(item.sha256)]));
+      await Promise.all([...new Set([...ids].map(id=>aliases.get(id) ?? assetHash(id)))].map(loadAsset));
+      if (state.model) model.update(state.model,{design:state.design,records:state.records,roomId:roomId || null});
       render();
       return model.root.userData;
     },
@@ -69,7 +74,16 @@ export function createProjectStage(container, options = {}) {
       if (roomId) model.root.traverse(node => { if (!room && node.userData.roomId === roomId) room = node; });
       fit(room ?? model.root);
     },
-    capture() { render(); return {mimeType:'image/png',dataUrl:renderer.domElement.toDataURL('image/png')}; },
+    capture() {
+      render();
+      const output = document.createElement('canvas');
+      output.width=640;output.height=480;
+      const ctx = output.getContext('2d'), source = renderer.domElement;
+      const scale=Math.min(640/source.width,480/source.height);
+      ctx.fillStyle='#e8ede7';ctx.fillRect(0,0,640,480);
+      ctx.drawImage(source,(640-source.width*scale)/2,(480-source.height*scale)/2,source.width*scale,source.height*scale);
+      return {width:640,height:480,mimeType:'image/png',dataUrl:output.toDataURL('image/png')};
+    },
     dispose() { observer.disconnect(); controls.dispose();model.dispose();renderer.dispose(); },
   };
 }

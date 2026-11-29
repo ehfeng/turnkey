@@ -1,6 +1,8 @@
 import { createProjectStage } from './project-stage.mjs';
 import { createHouseModelDraft } from '../lib/house-model.mjs';
-import { applyModelOperations } from '../shared/project-model.mjs';
+import { applyModelOperations, getModelRoomContext } from '../shared/project-model.mjs';
+import { mountProjectBoards } from './project-room-boards.mjs';
+import { attachBoardPresence } from './board-presence.mjs';
 import { createBranchSession } from './branch-session.mjs';
 
 const el = id => document.getElementById(id);
@@ -14,9 +16,10 @@ const historical = Boolean(checkpointId || exactId);
 const enc = encodeURIComponent;
 const notice = message => { el('status').textContent = message; };
 const makeId = () => crypto.randomUUID();
-let auth, session, revision, branches = [], pending = [], modelDraft, stage, plan, historyCursor, dirty = false, saving = false;
+let auth, session, revision, branches = [], pending = [], modelDraft, stage, plan, historyCursor, dirty = false, saving = false, changingDraft = false;
+let correcting = null;
 let draftBase, roomId = page.searchParams.get('room') || '';
-let boards;
+let boards, presence;
 let renderTail = Promise.resolve(), historyGeneration = 0;
 const metaRequests = new Map();
 
@@ -29,13 +32,14 @@ async function request(path, options = {}) {
 async function write(path, body) {
   const key = JSON.stringify([path,body]);
   if (!metaRequests.has(key)) metaRequests.set(key,makeId());
-  const result = await request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,operationId:metaRequests.get(key)})});
+  const result = await request(path,{method:'POST',headers:{'Content-Type':'application/json','X-Turnkey-Editor':enc(auth.editorId)},body:JSON.stringify({...body,operationId:metaRequests.get(key)})});
   metaRequests.delete(key);
   return result;
 }
 function href(selector) {
   const url = new URL(location.href);
-  for (const key of ['revision','branch','checkpoint','room']) url.searchParams.delete(key);
+  if (selector.branch) url.pathname='/design.html';
+  for (const key of ['revision','branch','checkpoint']) url.searchParams.delete(key);
   for (const [key,value] of Object.entries(selector)) if (value) url.searchParams.set(key,value);
   return url.href;
 }
@@ -63,13 +67,20 @@ function showModel(state,fit = false) {
       const missing = info?.unavailableAssetIds?.length;
       if (missing) el('model-info').textContent = missing+' asset(s) unavailable at this revision.';
       if (fit) stage.fit(roomId); }
-  }).catch(error => { el('model-info').textContent = 'Model display unavailable. '+error.message; });
+  });
+  renderTail.catch(error => { el('model-info').textContent = 'Model display unavailable. '+error.message; });
   return renderTail;
 }
 function updateForm(state) {
   const rooms = state.model?.rooms ?? [];
-  selectOptions(el('room'),[['Whole house',''],...rooms.map(r=>[r.name,r.id])],roomId);
+  const allRooms = new Map(rooms.map(r=>[r.id,r.name]));
+  for (const floor of state.boards?.floorPlans??[]) for (const r of floor.rooms??[]) if(!allRooms.has(r.id)) allRooms.set(r.id,r.name);
+  selectOptions(el('room'),[['Whole house',''],...[...allRooms].map(([id,name])=>[name,id])],roomId);
   roomId = el('room').value;
+  for (const select of [el('add-wall').elements.room,el('footprint').elements.id]) selectOptions(select,rooms.map(r=>[r.name,r.id]),roomId||undefined);
+  const hostRoom = rooms.find(r=>r.id===el('footprint').elements.id.value);
+  el('footprint').elements.polygon.placeholder=hostRoom?.polygonMm?JSON.stringify(hostRoom.polygonMm):'[[0,0],[3500,0],[3500,2000],[0,2000]]';
+  renderRecords(state);
   const walls = (state.model?.walls ?? []).filter(w=>!roomId||w.roomIds.includes(roomId));
   const furniture = (state.design?.instances ?? []).filter(f=>!roomId||f.roomId===roomId);
   for (const form of ['wall-edit','window-edit']) {
@@ -90,9 +101,10 @@ function refreshButtons() {
   el('editing').hidden = historical || !auth?.canEdit || !revision?.state?.model || Boolean(plan);
   el('merging').hidden = historical || !auth?.canEdit || branches.length<2;
   for (const id of ['checkpoint','branch']) el(id).hidden = !auth?.canEdit;
-  el('save').disabled = !dirty || saving;
+  el('save').textContent = correcting ? 'Submit corrected edits' : 'Save edits';
+  el('save').disabled = !dirty || saving || changingDraft;
   el('undo').disabled = !dirty || saving;
-  el('checkpoint').querySelector('button').disabled = Boolean(pending.length) || dirty;
+  el('checkpoint').querySelector('button').disabled = Boolean(pending.length) || dirty || changingDraft;
   el('branch').querySelector('button').disabled = dirty || Boolean(pending.length);
   el('merge').querySelector('button').disabled = dirty || Boolean(pending.length);
   el('restore').hidden = !historical || !auth?.canEdit;
@@ -106,9 +118,20 @@ function showPending() {
     li.textContent = item.conflict?.message ?? ('Waiting to save '+item.request.edits.length+' edit(s).');
     if (item.conflict) {
       const details=document.createElement('pre'); details.textContent=JSON.stringify(item.request.edits,null,2);
-      const button = document.createElement('button');button.textContent='Discard this submission and its dependent edits';
+      const button = document.createElement('button');button.textContent='Discard this submission';
       button.onclick=async()=>{await session.discard(item.request.operationId);};
-      li.append(details,button);
+      const edits=document.createElement('textarea');edits.value=JSON.stringify(item.request.edits,null,2);
+      edits.setAttribute('aria-label','Corrected edits');edits.rows=4;
+      const revise=document.createElement('button');revise.textContent='Preview correction';
+      revise.onclick=async()=>{
+        try {
+          if (dirty || changingDraft || saving) throw new Error('Finish the current draft first.');
+          const current=session.state();
+          modelDraft=null;displayRevision({...current,pending:[]});pending=current.pending;showPending();
+          await trial(JSON.parse(edits.value));correcting=item.request.operationId;refreshButtons();
+        } catch (error) {notice(error.message);}
+      };
+      li.append(details,edits,revise,button);
     }
     list.append(li);
   }
@@ -118,10 +141,10 @@ function displayRevision({revision:next, pending:queue = []}) {
   if (!next) return;
   const oldId = revision?.id;
   const pendingChanged = JSON.stringify(queue)!==JSON.stringify(pending);
-  revision = next;pending = queue;showPending();
+  revision = next;pending = queue;showPending();boards?.refresh();presence?.refresh?.();
   if (oldId===next.id && !pendingChanged && modelDraft) return;
   el('revision').textContent = (historical?'Viewing saved revision ':'Current branch revision ')+next.id;
-  if ((dirty || saving) && modelDraft) return;
+  if ((dirty || saving || changingDraft) && modelDraft) return;
   if (plan) return;
   let state = next.state;
   if (state.model) {
@@ -139,9 +162,15 @@ function displayRevision({revision:next, pending:queue = []}) {
   refreshButtons();
 }
 async function trial(operations) {
-  if (!modelDraft || saving || plan || historical || !auth.canEdit) throw new Error('Open an editable branch first.');
-  await modelDraft.apply(operations);
-  dirty = true;updateForm(currentState());refreshButtons();notice('Previewing unsaved edits.');
+  if (!modelDraft || saving || changingDraft || plan || historical || !auth.canEdit) throw new Error('Open an editable branch first.');
+  changingDraft=true;refreshButtons();
+  try {
+    await modelDraft.apply(operations);
+    dirty = true;updateForm(currentState());notice('Previewing unsaved edits.');
+  } finally {
+    changingDraft=false;refreshButtons();
+    if (!dirty && session && revision?.id!==draftBase) {modelDraft=null;displayRevision(session.state());}
+  }
 }
 async function refreshLists() {
   const [branchList,checkpointList] = await Promise.all([request('/branches'),request('/checkpoints')]);
@@ -168,7 +197,16 @@ async function readHistory(more=false) {
 async function showPlan(next) {
   plan=next;refreshButtons();el('plan').hidden=false;
   el('plan-summary').textContent='Comparing '+next.sourceBranch+' with '+next.targetBranch+'. '+(next.validation.valid?'Validation passed.':next.conflicts.length+' conflicts. '+next.validation.errors.map(e=>e.message).join(' '));
-  el('diff').replaceChildren(...(next.diff??[]).map(d=>{const li=document.createElement('li');li.textContent=d.path+' · '+(!d.present?.before?'Added':!d.present?.after?'Removed':'Changed');return li;}));
+  el('diff').replaceChildren(...next.groups.map(group=>{
+    const item=document.createElement('li'), details=document.createElement('details'), title=document.createElement('summary');
+    title.textContent=group.summary+(group.roomIds.length?' · '+group.roomIds.join(', '):'');
+    details.append(title);
+    for (const field of group.changes) {
+      const row=document.createElement('p');
+      row.textContent=field.path+' · '+JSON.stringify(field.before)+' → '+JSON.stringify(field.after);details.append(row);
+    }
+    item.append(details);return item;
+  }));
   el('conflicts').replaceChildren(...next.conflicts.map(c=>{
     const label=document.createElement('label'),select=document.createElement('select'); select.dataset.conflict=c.id;
     label.append(c.message??c.path,select);
@@ -176,27 +214,41 @@ async function showPlan(next) {
   }));
   el('resolve').hidden=!next.conflicts.length;
   el('publish').disabled=next.conflicts.length>0||!next.validation.valid;
-  await showModel(next.candidate);
+  try { await showModel(next.validation.valid?next.candidate:revision.state); }
+  catch (error) { notice('Model preview unavailable. '+error.message); }
 }
 
+action('footprint',f=>trial([{type:'set_room_footprint',id:f.elements.id.value,polygonMm:JSON.parse(f.elements.polygon.value)}]),'submit');
+action('add-wall',f=>{
+  const value=key=>f.elements[key].valueAsNumber;
+  return trial([{type:'add_wall',id:'wall-'+makeId(),roomIds:[f.elements.room.value],startMm:[value('x1'),value('y1')],endMm:[value('x2'),value('y2')],heightMm:value('heightMm'),thicknessMm:value('thicknessMm')}]);
+},'submit');
 action('wall-edit',form=>trial([{type:'resize_wall',id:form.elements.id.value,endMm:[form.elements.x.valueAsNumber,form.elements.y.valueAsNumber]}]),'submit');
 action('window-edit',form=>trial([{type:'add_window',id:'window-'+makeId(),wallId:form.elements.wallId.value,
   ...Object.fromEntries(['offsetMm','widthMm','sillMm','heightMm'].map(key=>[key,form.elements[key].valueAsNumber]))}]),'submit');
 action('furniture-edit',form=>trial([{type:'move_furniture',id:form.elements.id.value,pose:{xMm:form.elements.xMm.valueAsNumber,yMm:form.elements.yMm.valueAsNumber}}]),'submit');
 action('fit',()=>stage?.fit(roomId));
-action('room',select=>{roomId=select.value;updateForm(currentState());void showModel(currentState(),true);},'change');
+action('room',select=>{roomId=select.value;updateForm(currentState());boards?.refresh();void showModel(currentState(),true);},'change');
 for (const id of ['wall-edit','furniture-edit']) el(id).elements.id.onchange=()=>updateForm(currentState());
-action('undo',async()=>{
-  await modelDraft.undo();dirty=Boolean(modelDraft.snapshot().operations.length);
-  if (!dirty) { modelDraft=null;displayRevision(session.state()); }
-  else {updateForm(currentState());refreshButtons();}
-});
+async function undoTrial() {
+  if (!dirty || changingDraft || saving) throw new Error('No available edit to undo.');
+  changingDraft=true;
+  try {
+    await modelDraft.undo();dirty=Boolean(modelDraft.snapshot().operations.length);
+  } finally { changingDraft=false;refreshButtons(); }
+  if (!dirty) {correcting=null;modelDraft=null;displayRevision(session.state());}
+  else updateForm(currentState());
+}
+action('undo',undoTrial);
 action('save',async()=>{
   if (!dirty || saving) return;
   saving=true;refreshButtons();
   try {
     const snapshot=modelDraft.snapshot();
-    const acknowledgement=session.submit(snapshot.operations,'Save model edits',{baseRevisionId:snapshot.baseRevisionId});
+    const acknowledgement=correcting
+      ? session.replace(correcting,snapshot.operations,{baseRevisionId:snapshot.baseRevisionId})
+      : session.submit(snapshot.operations,'Save model edits',{baseRevisionId:snapshot.baseRevisionId});
+    correcting=null;
     dirty=false;modelDraft=null;
     // submit() persisted the request synchronously. A lost network response
     // leaves one retryable submission and the UI can accept another offline edit.
@@ -244,7 +296,7 @@ action('publish',async()=>{
 action('setup-form',async form=>{
   const rooms = JSON.parse(form.elements.rooms.value), file = form.elements.plan.files[0];
   if (!Array.isArray(rooms) || !rooms.length) throw new Error('Supply at least one mapped room.');
-  const asset = await request('/assets',{method:'POST',headers:{'Content-Type':file.type},body:file});
+  const asset = await request('/assets',{method:'POST',headers:{'Content-Type':file.type,'X-Turnkey-Editor':enc(auth.editorId)},body:file});
   const state = {model:{schemaVersion:1,levels:[{id:'reference',name:'Floor plan',elevationMm:0}],
     rooms:rooms.map(({id,name})=>({id,name,levelId:'reference',polygonMm:null})),walls:[],openings:[]},
     records:{},viewer:{schemaVersion:1,renderer:'turnkey',version:'0.4.0'},
@@ -259,14 +311,19 @@ function registerSiteTools() {
   const definitions=[
     {name:'inspect_design_preview',description:'Read the active model, branch, exact base revision and private edits. Physical coordinates use millimeters.',inputSchema:none,
       execute:()=>modelDraft?.snapshot() ?? {state:revision?.state,baseRevisionId:revision?.id}},
-    {name:'capture_design_preview',description:'Capture the currently rendered house from the active camera as a PNG.',inputSchema:none,
-      execute:async()=>{await renderTail;return stage?.capture() ?? {error:'No model open.'};}},
+    {name:'capture_design_preview',description:'Capture the exact displayed draft from the current camera at 640 × 480.',inputSchema:{type:'object',properties:{baseRevisionId:{type:'string'},expectedDraftRevision:{type:'integer'}},required:['baseRevisionId','expectedDraftRevision']},
+      execute:async({baseRevisionId,expectedDraftRevision})=>{
+        if (!modelDraft || changingDraft || baseRevisionId!==draftBase || expectedDraftRevision!==modelDraft.snapshot().revision) throw new Error('Inspect the current draft again.');
+        const current=modelDraft;const capture=await current.capture();
+        if (modelDraft!==current || capture.revision!==expectedDraftRevision) throw new Error('The draft changed before capture.');
+        return capture;
+      }},
   ];
   if (auth.canEdit && !historical) definitions.push(
-    {name:'edit_design_preview',description:'Preview typed model or furniture edits against the active draft. A separate Save edits action publishes them.',inputSchema:{type:'object',properties:{baseRevisionId:{type:'string'},operations:{type:'array',minItems:1,maxItems:100,items:{type:'object'}}},required:['baseRevisionId','operations']},
-      execute:async({baseRevisionId,operations})=>{if (baseRevisionId!==draftBase) throw new Error('The draft base changed. Inspect the design again.');await trial(operations);return modelDraft.snapshot();}},
-    {name:'undo_design_preview',description:'Undo the last local preview batch.',inputSchema:none,
-      execute:async()=>{if (!modelDraft || !dirty) throw new Error('No draft edit to undo.');await modelDraft.undo();dirty=Boolean(modelDraft.snapshot().operations.length);updateForm(currentState());refreshButtons();return modelDraft.snapshot();}});
+    {name:'edit_design_preview',description:'Preview typed model or furniture edits against the active draft. A separate Save edits action publishes them.',inputSchema:{type:'object',properties:{baseRevisionId:{type:'string'},expectedDraftRevision:{type:'integer'},operations:{type:'array',minItems:1,maxItems:100,items:{type:'object'}}},required:['baseRevisionId','expectedDraftRevision','operations']},
+      execute:async({baseRevisionId,expectedDraftRevision,operations})=>{if (baseRevisionId!==draftBase || expectedDraftRevision!==modelDraft?.snapshot().revision) throw new Error('The draft base changed. Inspect the design again.');await trial(operations);return modelDraft.snapshot();}},
+    {name:'undo_design_preview',description:'Undo the last local preview batch.',inputSchema:{type:'object',properties:{baseRevisionId:{type:'string'},expectedDraftRevision:{type:'integer'}},required:['baseRevisionId','expectedDraftRevision']},
+      execute:async({baseRevisionId,expectedDraftRevision})=>{if(baseRevisionId!==draftBase||expectedDraftRevision!==modelDraft?.snapshot().revision)throw new Error('Inspect the current draft again.');await undoTrial();return modelDraft.snapshot();}});
   const signal=new AbortController();
   for (const tool of definitions) api.registerTool(tool,{signal:signal.signal});
   addEventListener('pagehide',()=>signal.abort(),{once:true});
@@ -283,12 +340,27 @@ async function start() {
   await refreshLists();el('workspace').hidden=false;
   if (historical) {
     const id=checkpointId?(await request('/checkpoints/'+enc(checkpointId))).revisionId:exactId;
-    displayRevision({revision:await request('/revisions/'+enc(id))});
+    const saved=await request('/revisions/'+enc(id)), build=saved.state.viewer?.buildId;
+    if (/^[a-f0-9]{64}$/.test(build)) {
+      const path=root+'/viewers/'+build+'/design.html';
+      if (page.pathname!==path && (await fetch(path,{method:'HEAD',credentials:'same-origin'})).ok) {
+        page.pathname=path;location.replace(page.href);return;
+      }
+    }
+    displayRevision({revision:saved});
     notice(checkpointId?'Viewing a saved checkpoint.':'Viewing a saved revision.');
+    if (!saved.state.model) {
+      const evidence = saved.state.viewer?.packageSha256 ?? saved.state.importProvenance?.frozenViewer?.index?.sha256;
+      el('model-info').textContent = 'This historical revision predates the editable house model.';
+      if (/^[a-f0-9]{64}$/.test(evidence)) {
+        const a=document.createElement('a');a.href=root+'/blobs/'+evidence;a.textContent='Download retained viewer artifact';el('model-info').append(' ',a);
+      }
+    }
   } else {
     session=createBranchSession({projectId,branch,editorId:auth.editorId??'reader',storage:auth.editorId?sessionStorage:undefined,
       onChange:displayRevision,onError:e=>notice(e.message)});
     await session.refresh({force:true});
+    displayRevision(session.state());
     const refresh=opts=>session.refresh(opts).catch(e=>notice(e.message));
     const interval=setInterval(()=>{if(!document.hidden) void refresh();},1200);
     const resume=()=>document.hidden?session.pause():void refresh({force:true});
@@ -296,7 +368,48 @@ async function start() {
     addEventListener('pagehide',()=>{clearInterval(interval);session.stop();stage?.dispose();},{once:true});
     notice('Editing '+branch+'.');
   }
+  boards=mountProjectBoards({container:el('room-boards'),projectId,editorId:auth.editorId,getRevision:()=>revision,getBranch:()=>historical?null:branch,
+    getRoomId:()=>roomId||'inbox',canEdit:()=>auth.canEdit&&!historical&&!plan,
+    onChange:()=>session?.refresh({force:true}),onRoom:id=>{roomId=id==='inbox'?'':id;updateForm(currentState());void showModel(currentState(),true);}});
+  if (session) presence=attachBoardPresence({element:boards.panel,getScope:()=>el('reference-pane').hidden?null:({roomId:boards.panel.dataset.roomBoard||roomId||'inbox'}),
+    getSession:()=>session,getName:()=>auth.displayName || 'Editor'});
+  addEventListener('pagehide',()=>{boards.dispose();presence?.dispose();},{once:true});
   await readHistory();registerSiteTools();
 }
 addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
 void start().catch(e=>notice(e.message));
+
+function renderRecords(state) {
+  const container=el('record-list');
+  container.replaceChildren();
+  const records=roomId ? (state.model?.rooms.some(r=>r.id===roomId)?getModelRoomContext(state,roomId).records:{}) : state.records??{};
+  for (const [key,title] of [['measurements','Measurements'],['decisions','Owner decisions'],['evidence','Source files'],['permits','Permits'],['validations','Validation']]) {
+    const rows=records[key]??[];
+    if (!rows.length) continue;
+    const section=document.createElement('details'),heading=document.createElement('summary');
+    heading.textContent=title+' ('+rows.length+')';section.append(heading);
+    section.addEventListener('toggle',()=>{
+      if (!section.open || section.querySelector('ul')) return;
+      const list=document.createElement('ul');
+      for (const row of rows) {
+        const item=document.createElement('li');
+        item.textContent=[row.title??row.name??row.path??row.question??row.id,row.choice??row.value??row.status,row.unit??row.units,row.classification].filter(x=>x!==undefined&&x!==null).join(' · ');
+        if (/^[a-f0-9]{64}$/.test(row.sha256)) { const a=document.createElement('a');a.href=root+'/blobs/'+row.sha256;a.textContent='Open file';a.target='_blank';a.rel='noopener';item.append(' ',a); }
+        const raw=document.createElement('details'),label=document.createElement('summary'),body=document.createElement('pre');
+        label.textContent='Record details';body.textContent=JSON.stringify(row,null,2);raw.append(label,body);item.append(raw);list.append(item);
+      }
+      section.append(list);
+    });
+    container.append(section);
+  }
+  if (!container.childElementCount) container.textContent='No records for this view.';
+}
+for (const tab of document.querySelectorAll('[data-pane]')) {
+  tab.onclick=()=>{
+    for (const other of document.querySelectorAll('[data-pane]')) {
+      const active=other===tab;other.setAttribute('aria-pressed',String(active));el(other.dataset.pane).hidden=!active;
+    }
+    if (tab.dataset.pane==='version-pane') void refreshLists().catch(e=>notice(e.message));
+    presence?.refresh();
+  };
+}

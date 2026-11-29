@@ -102,7 +102,7 @@ function updateFloorPlan(boards, floorPlan, resolveAsset) {
   requireProjectFloorPlan(boards);
 }
 
-export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor} = {}) {
+export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,initialViewer} = {}) {
   const tools = [];
   const add = (name,description,inputSchema,mutates,execute) => tools.push({name,description,inputSchema,mutates,execute,
     annotations:{readOnlyHint:!mutates,destructiveHint:mutates,idempotentHint:true,openWorldHint:false}});
@@ -233,6 +233,7 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor} =
   }));
   add('initialize_project','Create the first project revision with supplied initial state, a verified PNG floor plan and one or more mapped rooms.',schema({branch:str,operationId:str,state:{type:'object'},floorPlan:floorPlanSchema}),true,input=>{
     return store.initializeProject(input,state=>{
+      if (initialViewer) state.viewer=structuredClone(initialViewer);
       state.boards??=blank();
       // At setup every referenced asset must already be verified by this project.
       for (const asset of state.boards.assets??[]) {

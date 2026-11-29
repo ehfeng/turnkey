@@ -8,16 +8,17 @@ async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     project: { type: 'string', default: '.' }, 'project-id': {type:'string'}, output: {type:'string'}, port: { type: 'string' }, host: { type: 'string' }, help: { type:'boolean', short:'h' }
   }});
-  const usage = 'Usage: turnkey <dev|build|serve-build|validate|project|backup|verify-backup> [--project PATH] [--host HOST] [--port PORT] [--project-id ID] [--output PATH]';
+  const usage = 'Usage: turnkey <dev|build|serve-build|validate|project|backup|verify-backup|restore> [--project PATH] [--host HOST] [--port PORT] [--project-id ID] [--output PATH]';
   if (values.help) { console.log(usage); return; }
-  if (positionals.length !== 1 || !['dev','build','serve-build','validate','project','backup','verify-backup'].includes(positionals[0])) throw new Error(usage);
+  if (positionals.length !== 1 || !['dev','build','serve-build','validate','project','backup','verify-backup','restore'].includes(positionals[0])) throw new Error(usage);
   const root = resolve(values.project);
   if (!(await stat(root)).isDirectory()) throw new Error('Expected a project directory: ' + root);
   const command = positionals[0];
-  if (command === 'backup' || command === 'verify-backup') {
-    const {backupProject,verifyProjectBackup} = await import('../server/project-backup.mjs');
-    if (command === 'backup' && !values.output) throw new Error('Supply --output with a new backup directory.');
-    const manifest = command === 'backup' ? await backupProject(root,resolve(values.output)) : await verifyProjectBackup(root);
+  if (['backup','verify-backup','restore'].includes(command)) {
+    const {backupProject,verifyProjectBackup,restoreProject} = await import('../server/project-backup.mjs');
+    if (command !== 'verify-backup' && !values.output) throw new Error('Supply --output with a new backup directory.');
+    const manifest = command === 'verify-backup' ? await verifyProjectBackup(root) :
+      await (command==='backup' ? backupProject : restoreProject)(root,resolve(values.output));
     console.log(JSON.stringify(manifest));
     return;
   }

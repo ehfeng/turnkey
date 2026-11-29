@@ -17,6 +17,7 @@ import { handleProjectMcpRequest } from './project-mcp.mjs';
 import { createProjectUploadRegistry } from './project-uploads.mjs';
 import { modelEditTypes } from '../shared/project-model.mjs';
 import { createProjectAssetService } from './project-assets.mjs';
+import { retainLocalViewer } from './local-project-viewer.mjs';
 import { isLocalDesignEditor } from './local-editor-access.mjs';
 import { createBranchSubscriptions, branchSubscriptionRoute } from './branch-subscriptions.mjs';
 
@@ -45,7 +46,7 @@ export async function startLocalProject({directory, projectId, port = 4173}) {
     await rm(webRoot,{recursive:true,force:true});
   }
   try {
-    await build({root:appRoot, configFile:false, logLevel:'error', publicDir:false,
+    await build({root:appRoot, configFile:false, logLevel:'error', publicDir:false, base:'./',
       resolve:{alias:{'/@turnkey':join(appRoot,'preview')},dedupe:['three']},
       build:{outDir:webRoot,assetsDir:'bundle',rollupOptions:{input:join(appRoot,'design.html')}}});
     await mkdir(blobRoot,{recursive:true});
@@ -69,6 +70,7 @@ export async function startLocalProject({directory, projectId, port = 4173}) {
     const store = createProjectStore({sql,transaction,projectId,editTypes:modelEditTypes,onBranchAdvance:entry => hub.notify(entry)});
     if (sql.exec('SELECT DISTINCT project FROM project_branches').some(row => row.project !== projectId)) throw new Error('The backup belongs to another project. Supply its project ID.');
     sql.exec('CREATE TABLE IF NOT EXISTS project_retained_blobs(project TEXT NOT NULL,sha256 TEXT NOT NULL,mime_type TEXT NOT NULL,byte_length INTEGER NOT NULL,PRIMARY KEY(project,sha256))');
+    const viewer = await retainLocalViewer({webRoot,blobRoot,projectId,sql,transaction});
     function blobInfo(hash) {
       return sql.exec('SELECT mime_type, byte_length FROM project_retained_blobs WHERE project=? AND sha256=?',projectId,hash)[0];
     }
@@ -96,11 +98,11 @@ export async function startLocalProject({directory, projectId, port = 4173}) {
       },
     }});
     const roomLink = ({revisionId,roomId}) => '/design.html?'+new URLSearchParams({projectId,revision:revisionId,room:roomId});
-    const service = createProjectService({store,authorize,boardTools:{resolveAsset:uploads.resolveAsset,roomLink}});
+    const service = createProjectService({store,authorize,boardTools:{resolveAsset:uploads.resolveAsset,roomLink,initialViewer:{schemaVersion:1,renderer:'turnkey',buildId:viewer.id}}});
     const root = '/api/projects/' + encodeURIComponent(projectId);
-    const hub = createBranchSubscriptions(async (request,branch,cursor,limit) => {
+    const hub = createBranchSubscriptions(async (request,branch,cursor,limit,includePatch=false) => {
       await service.authenticate(request,'read','get_branch_changes');
-      return store.branchChanges({branch,cursor,limit});
+      return store.branchChanges({branch,cursor,limit,includePatch});
     });
     function toRequest(req) {
       const method = req.method;
@@ -109,6 +111,13 @@ export async function startLocalProject({directory, projectId, port = 4173}) {
     }
     async function route(request) {
       const url = new URL(request.url), path = url.pathname;
+      if (path.startsWith(root+'/viewers/') && ['GET','HEAD'].includes(request.method)) {
+        const match=/^([a-f0-9]{64})\/(design\.html|bundle\/[a-zA-Z0-9_.-]+)$/.exec(path.slice((root+'/viewers/').length));
+        const entry=match && viewer.lookup(match[1],match[2]);
+        if (!entry) return missing();
+        const bytes=await readFile(join(blobRoot,entry.sha256));
+        return new Response(request.method==='HEAD'?null:bytes,{headers:{'Content-Type':entry.mime_type,'X-Content-Type-Options':'nosniff','Cache-Control':'private, immutable, max-age=31536000'}});
+      }
       if (path === root + '/mcp' || path === '/mcp') return handleProjectMcpRequest(request,service);
       const asset = await assets(request);
       if (asset) return asset;

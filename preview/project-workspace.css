@@ -9,3 +9,9 @@ input,select,textarea,button{font:inherit;border:1px solid #8d9e94;border-radius
 button{cursor:pointer;justify-self:start;font-weight:550}button:disabled{opacity:.5;cursor:default}.primary{background:var(--green);color:white}.dimensions{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
 ul{padding-left:1.2rem}a{color:#185c46}#revision,#model-info{overflow-wrap:anywhere;color:#4a5e52;font-size:.86rem}summary{cursor:pointer}#setup{margin:2rem auto;max-width:34rem;padding:0 1rem}
 @media(max-width:760px){main{grid-template-columns:1fr}aside{border-left:0;border-top:1px solid var(--line)}#stage{height:52vh}header label{width:100%}}
+
+.tabs{display:flex;gap:.4rem;margin-bottom:1rem;border-bottom:1px solid var(--line);padding-bottom:.7rem}
+.tabs button{flex:1}
+.tabs button[aria-pressed=true]{background:var(--green);color:white;border-color:var(--green)}
+#record-list{overflow-wrap:anywhere}
+@media(min-width:761px){aside{max-height:calc(100dvh - 6rem);overflow:auto}.drawing{align-self:start;position:sticky;top:0}}
