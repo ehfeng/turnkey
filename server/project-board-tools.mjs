@@ -190,6 +190,41 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor} =
     if (changed) b.memberships.push({id:'membership:'+input.operationId,roomId:input.roomId,pinId:input.pinId,status:'Idea',rank:firstRoomRank(b.memberships,input.roomId)});
     return {changed,result:{pinId:input.pinId,roomId:input.roomId},affectedObjectIds:[input.roomId,input.pinId]};
   }));
+  add('edit_pin_notes','Save shared pin notes.',writeSchema({pinId:str,roomId:str,notes:{type:'string'}}),true,input=>save('edit_pin_notes',input,b=>{
+    const pin=b.pins?.find(p=>p.id===input.pinId);
+    if (!pin) fail('Unknown pin.');
+    const rooms=(b.memberships??[]).filter(m=>m.pinId===pin.id).map(m=>m.roomId);
+    if (!(rooms.length ? rooms.includes(input.roomId) : input.roomId==='inbox')) fail('Pin is not on this board.');
+    const changed=(pin.notes??'')!==input.notes;
+    pin.notes=input.notes;
+    return {changed,result:{pinId:pin.id,roomId:input.roomId},affectedObjectIds:[...new Set([pin.id,input.roomId,...rooms])]};
+  }));
+  add('reorder_pin','Move a pin before another pin in this room. Use an empty beforePinId to move it to the end.',writeSchema({roomId:str,pinId:str,beforePinId:{type:'string'}}),true,input=>save('reorder_pin',input,b=>{
+    const order=(b.memberships??[]).filter(m=>m.roomId===input.roomId).sort((a,b)=>a.rank-b.rank||a.pinId.localeCompare(b.pinId));
+    const from=order.findIndex(m=>m.pinId===input.pinId);
+    if (from<0) fail('Pin is not on this board.');
+    if (input.pinId===input.beforePinId) fail('Choose a different destination.');
+    const [moved]=order.splice(from,1);
+    const to=input.beforePinId ? order.findIndex(m=>m.pinId===input.beforePinId) : order.length;
+    if (to<0) fail('Destination pin is not on this board.');
+    order.splice(to,0,moved);
+    if (to!==from) order.forEach((m,i)=>{m.rank=i;});
+    return {changed:to!==from,result:{roomId:input.roomId,pinId:input.pinId},affectedObjectIds:[input.roomId,...order.slice(Math.min(from,to),Math.max(from,to)+1).map(m=>m.pinId)]};
+  }));
+  add('assign_board_pins','Move or copy selected references together. Moving to Inbox removes only the current membership.',writeSchema({roomId:str,destinationRoomId:str,pinIds:{type:'array',items:str,maxItems:1000},mode:{enum:['move','copy']}}),true,input=>save('assign_board_pins',input,b=>{
+    const {roomId,destinationRoomId,pinIds,mode}=input;
+    if (!pinIds.length || new Set(pinIds).size!==pinIds.length || destinationRoomId===roomId || (destinationRoomId==='inbox' && mode==='copy')) fail('Choose distinct pins and a valid destination.');
+    b.memberships??=[];
+    for (const [index,pinId] of pinIds.entries()) {
+      const assigned=b.memberships.filter(m=>m.pinId===pinId);
+      if (!b.pins?.some(p=>p.id===pinId) || (roomId==='inbox' ? assigned.length>0 : !assigned.some(m=>m.roomId===roomId))) fail('A selected pin is not on this board.');
+      if (destinationRoomId!=='inbox' && !assigned.some(m=>m.roomId===destinationRoomId)) {
+        b.memberships.push({id:'membership:'+input.operationId+':'+index,pinId,roomId:destinationRoomId,status:'Idea',rank:firstRoomRank(b.memberships,destinationRoomId)});
+      }
+      if (mode==='move' && roomId!=='inbox') b.memberships=b.memberships.filter(m=>m.roomId!==roomId||m.pinId!==pinId);
+    }
+    return {changed:true,result:{roomId,destinationRoomId,pinIds},affectedObjectIds:[...new Set([roomId,destinationRoomId,...pinIds])]};
+  }));
   add('set_floor_plan','Map or update a verified PNG with normalized room polygons. Keep stable room IDs when changing names or boundaries.',writeSchema({floorPlan:floorPlanSchema}),true,input=>save('set_floor_plan',input,(b,_createdAt,lookup)=>{
     const previous = b.floorPlans?.find(p=>p.id===input.floorPlan.id);
     updateFloorPlan(b,input.floorPlan,lookup);

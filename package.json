@@ -30,6 +30,7 @@
     "./project-api": "./server/project-api.mjs",
     "./project-mcp": "./server/project-mcp.mjs",
     "./project-docs": "./server/project-docs.mjs",
+    "./project-room-boards": "./preview/project-room-boards.mjs",
     "./project-board": "./shared/project-board.mjs",
     "./project-assets": "./server/project-assets.mjs",
     "./project-board-tools": "./server/project-board-tools.mjs",
