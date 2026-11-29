@@ -668,6 +668,13 @@
         }
       }
     },
+    "ProjectJob": {
+      "type":"object","required":["schemaVersion","id","projectId","kind","status","eventId","roomId","branch","baseRevisionId"],
+      "properties":{"status":{"enum":["requested","queued","running","preparing","completed","stale","rejected"]},"baseRevisionId":{"$ref":"#/$defs/identifier"}}
+    },
+    "JobReceipt": {
+      "type":"object","required":["schemaVersion","projectId","jobId","revisionId","eventId"]
+    },
     "HouseModel": {
       "type":"object",
       "required":["schemaVersion","levels","rooms","walls","openings"],

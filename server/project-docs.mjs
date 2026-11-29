@@ -91,7 +91,23 @@ export function semanticEditTools(store) {
   });
 }
 
+export function workflowTools(workflows) {
+  const descriptor = (name,description,inputSchema,mutates,execute) => ({name,description,inputSchema,mutates,execute,
+    annotations:{readOnlyHint:!mutates,destructiveHint:false,idempotentHint:true,openWorldHint:false}});
+  const tools = [];
+  if (workflows.runnerEnabled) tools.push(
+    descriptor('request_room_model_update','Queue a model proposal for a room at an exact branch head. Returns a job ID. The runner prepares the change on an alternative branch.',input({branch,expectedHeadRevisionId,roomId:id('Room to update.'),instruction:{type:'string',minLength:1,maxLength:8192},operationId}),true,args=>workflows.requestUpdate(args)),
+    descriptor('get_project_job','Read the durable model job status, pinned input revision, resulting proposal and preview.',input({jobId:id('Project job ID.')}),false,({jobId})=>workflows.getJob(jobId)),
+  );
+  if (workflows.subscriptionsEnabled) tools.push(
+    descriptor('get_event_deliveries','Read delivery attempts and acknowledgement status for a committed project event.',input({eventId:id('Durable event ID.')}),false,input=>workflows.deliveries(input)),
+  );
+  return tools;
+}
+
 const topics = {
+  jobs: 'When a model runner is configured, request_room_model_update accepts a branch, its expected head, room ID, instruction and retry ID. Read get_project_job for progress. A completed job links the proposal revision and its pinned preview. A stale result leaves the current branch alone. Use the ordinary merge workflow to apply a proposal.',
+  webhooks: 'A configured subscription delivers a filtered committed event over HTTPS with an HMAC signature, timestamp and event ID. Receivers deduplicate event IDs. Provider completions use their own signature verifier and completion IDs. Only an explicit room.model_update_requested event can start a runner job. Read get_event_deliveries for retry status.',
   setup: 'On a new project, upload an immutable PNG and use initialize_project with the initial project state and floorPlan. Each room has a stable ID, name and normalized polygon. An existing project can use set_floor_plan.',
   model: 'The house model stores levels, stable room boundaries, shared walls, wall openings, finishes and other retained geometry. Room polygon vertices and wall endpoints use level-local millimeters. Furniture poses use their room frame. Read the geometry and its current revision before editing.',
   rooms: 'Use get_room_context with a stable room ID and an exact revision. The result identifies the revision and gives available geometry, images, evidence and decisions. Use render_room where listed to inspect a revision-pinned view.',

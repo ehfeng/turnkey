@@ -1,6 +1,6 @@
 import { DesignError } from '../shared/design.mjs';
 import { projectBoardTools } from './project-board-tools.mjs';
-import { projectTools, roomContextTool, semanticEditTools, storeToolMethods, getProjectDocumentation, projectSchema } from './project-docs.mjs';
+import { projectTools, roomContextTool, semanticEditTools, workflowTools, storeToolMethods, getProjectDocumentation, projectSchema } from './project-docs.mjs';
 
 const fail = (status, code, message, details = {}) => { throw new DesignError(status, code, message, details); };
 export const jsonResponse = (value, status = 200, headers = {}) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
@@ -107,12 +107,19 @@ export async function readJsonRequest(request, maxBytes = 2 * 1024 * 1024) {
   catch { fail(400, 'invalid_json', 'Send one valid JSON object.'); }
 }
 
-export function createProjectService({ store, authorize, roomContext, renderRoom, boardTools = {}, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
+function editorIdentity(actor) {
+  const subject = typeof actor === 'string' ? actor : actor?.id ?? actor?.subject;
+  return typeof subject === 'string' ? JSON.stringify([actor?.issuer ?? actor?.iss ?? null,subject]) : null;
+}
+
+export function createProjectService({ store, authorize, roomContext, renderRoom, boardTools = {}, workflows, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
   const editTypes = store.supportedEditTypes ?? [];
   const nativeModel = editTypes.includes('add_window');
   const enabled = projectTools.filter(tool => !storeToolMethods[tool.name] || typeof store[storeToolMethods[tool.name]] === 'function');
+  if (workflows && workflows.projectId !== store.projectId) throw new TypeError('Workflow store belongs to a different project.');
   const optional = semanticEditTools(store);
+  if (workflows) optional.push(...workflowTools(workflows));
   if (typeof store.updateBoards === 'function') optional.push(...projectBoardTools(store,boardTools));
   const adapterNames = new Set(adapters.map(tool => tool.name));
   if (renderRoom || nativeModel) optional.push({...roomContextTool, name:'render_room',
@@ -138,6 +145,12 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     const descriptor = descriptors.find(tool => tool.name === name);
     // Authenticate even unknown tools so project discovery is never public.
     const context = await authenticate(request, descriptor?.mutates ? 'write' : 'read', name);
+    if (descriptor?.mutates && request.headers.has('X-Turnkey-Editor')) {
+      let expected;
+      try {expected = decodeURIComponent(request.headers.get('X-Turnkey-Editor'));}
+      catch {fail(400,'invalid_editor','Invalid editor identity encoding.');}
+      if (expected !== editorIdentity(context.actor)) fail(409,'editor_changed','This pending edit belongs to a different authenticated editor.');
+    }
     if (!descriptor) fail(404, 'unsupported_tool', 'This project does not support that tool.');
     // HTTP supplies a reader so the tool's scope is checked before consuming its body.
     const args = typeof argumentsOrReader === 'function' ? await argumentsOrReader() : argumentsOrReader;
@@ -154,9 +167,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
           if (error.status !== 401 && error.status !== 403) throw error;
         }
         const actor = writeIdentity?.actor ?? context.actor;
-        const subject = typeof actor === 'string' ? actor : actor?.id ?? actor?.subject;
-        const editorId = typeof subject === 'string' ? JSON.stringify([actor?.issuer ?? actor?.iss ?? null,subject]) : null;
-        return {projectId:store.projectId,editorId,canEdit:Boolean(writeIdentity)};
+        return {projectId:store.projectId,editorId:editorIdentity(actor),canEdit:Boolean(writeIdentity)};
       }
       case 'get_model_documentation': {
         const result = getProjectDocumentation({ projectId: store.projectId, topic: args.topic, capabilities:{...capabilities,editTypes}, tools: descriptors });
@@ -195,6 +206,8 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
         const result = await render({revision,roomId:input.roomId},context);
         return documented({...result,schemaVersion:1,projectId:store.projectId,revisionId:revision.id,roomId:input.roomId},'RoomPreview');
       }
+      case 'get_project_job': return documented(await descriptor.execute(input,context),'ProjectJob');
+      case 'request_room_model_update': return documented(await descriptor.execute(input,context),'JobReceipt');
       default: {
         const result = await descriptor.execute(input,context);
         return editTypes.includes(name) && !adapterNames.has(name)
@@ -228,8 +241,10 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     }
     return jsonResponse({projectId:store.projectId,branch,revisionId,...(input.roomId ? {roomId:input.roomId} : {}),boards},200,headers);
   }
-  return { projectId: store.projectId, authenticate, execute, boardSnapshot, listTools: publicTools, schema: projectSchema };
+  return { projectId: store.projectId, authenticate, execute, boardSnapshot, workflows, listTools: publicTools, schema: projectSchema };
 }
+
+export { createProjectWorkflows } from './project-workflows.mjs';
 
 export const isProjectRoute = path => path === '/api/projects' || path.startsWith('/api/projects/');
 
@@ -249,6 +264,8 @@ export async function handleProjectRequest(request, service) {
     if (route[0] === 'events' && query.cursor !== undefined) query.cursor = Number(query.cursor);
     let tool; let pathArgs = {};
     const key = request.method + ' ' + route.join('/');
+    if (key === 'POST callbacks/runner' && service.workflows?.runnerEnabled) return jsonResponse(await service.workflows.receiveWebhook(request),202);
+    if (key === 'POST callbacks/provider' && service.workflows?.runnerEnabled) return jsonResponse(await service.workflows.receiveCompletion(request),202);
     if (key === 'GET board-snapshot') {
       if([...url.searchParams.keys()].some(name=>url.searchParams.getAll(name).length!==1)) {await service.authenticate(request);fail(400,'snapshot_selector','Snapshot selectors must not be repeated.');}
       return await service.boardSnapshot(request,query);
@@ -258,6 +275,9 @@ export async function handleProjectRequest(request, service) {
     else if (key === 'GET session') tool = 'get_project_session';
     else if (key === 'GET branches') tool = 'list_branches';
     else if (key === 'POST branches') tool = 'create_branch';
+    else if (key === 'POST jobs/model-updates') tool = 'request_room_model_update';
+    else if (request.method === 'GET' && route.length === 2 && route[0] === 'jobs') {tool = 'get_project_job';pathArgs.jobId = route[1];}
+    else if (request.method === 'GET' && route.length === 3 && route[0] === 'events' && route[2] === 'deliveries') {tool = 'get_event_deliveries';pathArgs.eventId = route[1];}
     else if (key === 'POST setup') tool = 'initialize_project';
     else if (key === 'POST edits') tool = 'apply_project_edits';
     else if (key === 'GET checkpoints') tool = 'list_design_checkpoints';
