@@ -11,9 +11,18 @@ export function createHostedViewer({projectId,sql,transaction,retained,staticAss
   const lookup=(build,path)=>Array.from(sql.exec('SELECT sha256 FROM project_viewer_files WHERE project=? AND build=? AND path=?',projectId,build,path))[0]?.sha256;
   let preparation;
   async function staticFile(path) {
-    const response=await staticAssets?.fetch(new Request('https://turnkey-assets.invalid/'+path));
-    if (!response?.ok) throw unavailable();
-    return response;
+    let url=new URL(path,'https://turnkey-assets.invalid/');
+    // A Workers Assets binding can canonicalize design.html to /design.
+    // Follow its same-binding redirects and verify the final file's digest.
+    for (let step=0;step<4;step++) {
+      const response=await staticAssets?.fetch(new Request(url,{redirect:'manual'}));
+      if (response?.ok) return response;
+      if (![301,302,303,307,308].includes(response?.status) || !response.headers.get('Location')) break;
+      const next=new URL(response.headers.get('Location'),url);
+      if (next.origin!==url.origin) break;
+      url=next;
+    }
+    throw unavailable();
   }
   async function install() {
     const manifest=await (await staticFile('turnkey-viewer.json')).json().catch(()=>{throw unavailable();});

@@ -29,7 +29,9 @@ function fixture(t,options={}) {
     return manifest.buildId;
   }
   release('first');
-  env.ASSETS={fetch(request){const key=new URL(request.url).pathname.slice(1);
+  env.ASSETS={fetch(request){let key=new URL(request.url).pathname.slice(1);
+    if (key==='design.html') return Response.redirect(new URL('design',request.url),307);
+    if (key==='design') key='design.html';
     return staticFiles.has(key)?new Response(staticFiles.get(key)):new Response(null,{status:404});}};
   const allowed=new Map([['iris','write'],['ash','read']]);
   const Coordinator=createProjectCoordinator({authorize(request,{projectId,action}) {
