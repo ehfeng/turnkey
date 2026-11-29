@@ -101,3 +101,42 @@ test('project change patches reconstruct record order, nested edits and escaped 
   assert.deepEqual(applyProjectPatch(initial,diffProjectStates(initial,next)),next);
   assert.equal(initial.pins.length,2); assert.equal(initial.pins[0].notes.$order,'old');
 });
+
+test('cache-only refresh announces the validated revision once and queued writes carry their editor', async () => {
+  const f = fixture(), first = f.open();
+  await first.refresh();
+  first.stop();
+  const seen = [], headers = [];
+  const reopened = f.open({onChange: state => seen.push(state),fetch:(url,options)=>{
+    if (options.body) headers.push(options.headers['X-Turnkey-Editor']);
+    return f.fetch(url,options);
+  }});
+  await reopened.refresh();
+  await reopened.refresh();
+  assert.deepEqual(seen.map(state=>state.revision.id),['r0']);
+  await reopened.submit([{delta:1}]);
+  assert.deepEqual(headers,['member']);
+});
+
+test('explicit correction preserves dependent drafts through reload and mints new operation identities', async () => {
+  const f = fixture();
+  let session = f.open();
+  await session.refresh();
+  f.setOffline(true);
+  for (const edit of [{conflict:true},{delta:2},{delta:3}]) await assert.rejects(session.submit([edit]),/Offline/);
+  const [one,two,three] = session.state().pending.map(item=>item.request);
+  f.setOffline(false);
+  await assert.rejects(session.refresh(),/Expired wall/);
+  assert.deepEqual(await session.replace(one.operationId,[{delta:1}],{baseRevisionId:'r0'}),{revisionId:'r1'});
+  session.stop();
+  session = f.open();
+  await session.refresh();
+  assert.deepEqual(session.state().pending.map(item=>item.request),[two,three]);
+  assert.ok(session.state().pending.every(item=>item.conflict.code==='dependency_changed'));
+  await session.discard(two.operationId);
+  assert.deepEqual(session.state().pending.map(item=>item.request),[three]);
+  await session.replace(three.operationId,three.edits,{baseRevisionId:'r1'});
+  assert.equal(session.state().revision.state.total,4);
+  assert.equal(f.writes.length,3);
+  assert.equal(new Set(f.writes.map(item=>item.operationId)).size,3);
+});
