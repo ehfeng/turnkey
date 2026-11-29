@@ -140,3 +140,46 @@ test('explicit correction preserves dependent drafts through reload and mints ne
   assert.equal(f.writes.length,3);
   assert.equal(new Set(f.writes.map(item=>item.operationId)).size,3);
 });
+
+test('unchanged HTTP fallback reuses an authenticated empty cursor page with its ETag', async () => {
+  const f = fixture(), seen = [];
+  const session = f.open({fetch:async(url,options)=>{
+    if (!new URL(url).pathname.endsWith('/changes')) return f.fetch(url,options);
+    const tag=options.headers['If-None-Match'];
+    seen.push(tag);
+    return tag ? new Response(null,{status:304}) : Response.json(f.page('c0'),{headers:{ETag:'"unchanged"'}});
+  }});
+  await session.refresh(); await session.refresh(); await session.refresh();
+  assert.deepEqual(seen,[undefined,'"unchanged"']);
+  assert.equal(session.state().cursor,'c0');
+});
+
+test('one authorized branch socket can join isolated board and walkthrough rooms', async () => {
+  const hub=createBranchSubscriptions(async (_r,branch,cursor)=>({projectId:'p',branch,changes:[],nextCursor:cursor,hasMore:false}));
+  class Socket extends EventTarget {
+    sent=[];send(data){this.sent.push(JSON.parse(data));}
+    close(){this.dispatchEvent(new Event('close'));}
+    input(message){this.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(message)}));}
+  }
+  const a=new Socket(), b=new Socket();
+  (await hub.prepare({},'main','c0'))(a);
+  (await hub.prepare({},'main','c0'))(b);
+  for (const socket of [a,b]) for (const topic of ['board','walkthrough']) {
+    socket.input({type:'presence-join',room:'kitchen',name:'Member',topic});
+    await tick();
+  }
+  const peers = a.sent.filter(frame=>frame.type==='presence-peer');
+  assert.equal(peers.length,2);
+  const board = peers.find(frame=>!frame.topic), walk = peers.find(frame=>frame.topic==='walkthrough');
+  assert.notEqual(board.peer,walk.peer);
+  const signal = {description:{type:'offer',sdp:'fixture'}};
+  a.input({type:'presence-signal',topic:'walkthrough',to:board.peer,signal});
+  await tick(); assert.ok(!b.sent.some(frame=>frame.type==='presence-signal'));
+  a.input({type:'presence-signal',topic:'walkthrough',to:walk.peer,signal});
+  await tick(); assert.equal(b.sent.at(-1).topic,'walkthrough');
+  a.input({type:'presence-leave',topic:'walkthrough'});
+  await tick(); assert.equal(b.sent.at(-1).topic,'walkthrough');
+  a.input({type:'presence-signal',to:board.peer,signal});
+  await tick(); assert.equal(b.sent.at(-1).type,'presence-signal'); assert.equal(b.sent.at(-1).topic,undefined);
+  a.close(); b.close();
+});

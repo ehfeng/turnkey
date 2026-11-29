@@ -23,12 +23,29 @@ export function createBranchSession({
   const receipts = new Map();
   let announced = false;
   let stopped = false, socket, busy = Promise.resolve(), pushing = false, nextConnect = 0, attempts = 0;
-  const presenceListeners = new Set();
-  let presence = null;
-  const signal = message => {
-    if (socket && pushing) socket.send(JSON.stringify(message));
-  };
-  const presenceEvents = event => { for (const listener of presenceListeners) listener(event); };
+  const topics = new Map();
+  function signal(message) { if (socket && pushing) socket.send(JSON.stringify(message)); }
+  function presenceTopic(topic) {
+    if (topics.has(topic)) return topics.get(topic).api;
+    const listeners = new Set();
+    let membership = null;
+    const send = frame => signal(topic === 'board' ? frame : {...frame,topic});
+    const dispatch = event => { for (const listener of listeners) listener(event); };
+    const join = () => { if (membership) send({type:'presence-join',...membership}); };
+    const api = {
+      subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+      join(room,name) {
+        if (membership?.room === room && membership?.name === name) return;
+        membership = room ? {room,name} : null;
+        dispatch({type:'presence-disconnect'});
+        if (membership) join(); else send({type:'presence-leave'});
+      },
+      signal(to,data) { send({type:'presence-signal',to,signal:data}); },
+    };
+    topics.set(topic,{api,join,dispatch});
+    return api;
+  }
+  const disconnected = () => { for (const topic of topics.values()) topic.dispatch({type:'presence-disconnect'}); };
   const state = () => structuredClone(local);
   const update = patch => {
     if (stopped) return;
@@ -53,12 +70,20 @@ export function createBranchSession({
     busy = next.catch(() => {});
     return next;
   }
-  async function http(path, body) {
+  let emptyPage = null;
+  async function http(path, body, conditional = false) {
     const response = await fetcher(new URL(path, root).href, {method:body ? 'POST' : 'GET', credentials:'same-origin',
-      headers:body ? {'Content-Type':'application/json','X-Turnkey-Editor':encodeURIComponent(editorId)} : {}, body:body && JSON.stringify(body)});
+      headers:body ? {'Content-Type':'application/json','X-Turnkey-Editor':encodeURIComponent(editorId)} :
+        conditional && emptyPage?.path === path ? {'If-None-Match':emptyPage.etag} : {},
+      body:body && JSON.stringify(body),cache:'no-store'});
+    if (conditional && response.status === 304 && emptyPage?.path === path) return emptyPage.page;
     const result = await response.json();
     if (!response.ok) throw Object.assign(new Error(result.error?.message ?? result.error ?? 'Project request failed.'),
       {status:response.status, code:result.error?.code ?? result.code, details:result.error?.details ?? {}});
+    if (conditional) {
+      const etag = response.headers.get('ETag');
+      emptyPage = etag && result.changes?.length === 0 && !result.hasMore ? {path,etag,page:result} : null;
+    }
     return result;
   }
   async function snapshot() {
@@ -90,7 +115,7 @@ export function createBranchSession({
     try {
       let page;
       do {
-        page = await http(route + 'changes?' + new URLSearchParams({cursor:local.cursor,limit:'50',includePatch:'true'}));
+        page = await http(route + 'changes?' + new URLSearchParams({cursor:local.cursor,limit:'50',includePatch:'true'}),undefined,true);
         await applyPage(page);
       } while (page.hasMore && !stopped);
     } catch (error) {
@@ -138,14 +163,14 @@ export function createBranchSession({
     ws.onopen = () => {
       if (socket !== ws) return;
       pushing = true; attempts = 0;
-      if (presence) signal({type:'presence-join', ...presence});
+      for (const topic of topics.values()) topic.join();
     };
     ws.onmessage = event => {
       if (socket !== ws) return;
       let page;
       try { page = JSON.parse(event.data); } catch { return; }
       if (typeof page?.type !== 'string') return;
-      if (page.type.startsWith('presence-')) { presenceEvents(page); return; }
+      if (page.type.startsWith('presence-')) { topics.get(page.topic ?? 'board')?.dispatch(page); return; }
       void schedule(async () => {
         if (socket !== ws) return;
         if (page.type !== 'changes') return;
@@ -157,7 +182,7 @@ export function createBranchSession({
     ws.onclose = () => {
       if (socket !== ws) return;
       socket = null; pushing = false;
-      presenceEvents({type:'presence-disconnect'});
+      disconnected();
       nextConnect = Date.now() + Math.min(30_000, 1000 * 2 ** Math.min(attempts++, 5));
     };
   }
@@ -177,16 +202,8 @@ export function createBranchSession({
   return {
     state,
     get pushing() { return pushing; },
-    presence: {
-      subscribe(listener) { presenceListeners.add(listener); return () => presenceListeners.delete(listener); },
-      join(room, name) {
-        if (presence?.room === room && presence?.name === name) return;
-        presence = room ? {room,name} : null;
-        presenceEvents({type:'presence-disconnect'});
-        signal(presence ? {type:'presence-join', ...presence} : {type:'presence-leave'});
-      },
-      signal(to, data) { signal({type:'presence-signal', to, signal:data}); },
-    },
+    presence: presenceTopic('board'),
+    walkthroughPresence: presenceTopic('walkthrough'),
     refresh({force = false} = {}) {
       return schedule(async () => {
         if (force || !pushing || local.pending.length) await catchUp();
@@ -234,7 +251,7 @@ export function createBranchSession({
       });
     },
     pause() {
-      const old = socket; socket = null; pushing = false; old?.close(); presenceEvents({type:'presence-disconnect'});
+      const old = socket; socket = null; pushing = false; old?.close(); disconnected();
     },
     stop() { stopped = true; this.pause(); },
   };
