@@ -3,21 +3,30 @@
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {build} from 'vite';
+import {viewerFile,viewerManifest} from './project-viewer-build.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const prefix='project-editor/';
 const mime={html:'text/html; charset=utf-8',js:'application/javascript',css:'text/css',woff2:'font/woff2'};
 
 async function compile() {
-  const result=await build({root,configFile:false,base:'/'+prefix,publicDir:false,logLevel:'error',
+  const result=await build({root,configFile:false,base:'./',publicDir:false,logLevel:'error',
+    resolve:{alias:{'/@turnkey':join(root,'preview')},dedupe:['three']},
     build:{write:false,assetsDir:'bundle',rollupOptions:{input:join(root,'design.html')}}});
-  const files=new Map();
+  const files=new Map(), inventory=[];
   for(const bundle of Array.isArray(result)?result:[result]) {
     for(const entry of bundle.output) {
-      const name=entry.fileName==='design.html'?entry.fileName:prefix+entry.fileName;
-      files.set(name,entry.type==='chunk'?entry.code:entry.source);
+      const name=entry.fileName, bytes=entry.type==='chunk'?entry.code:entry.source;
+      inventory.push(viewerFile(name,bytes));
+      files.set(prefix+name,bytes);
+      if (name==='design.html') {
+        // The live root enters the mounted build. The archived HTML retains
+        // relative URLs, so its module and stylesheet requests stay pinned.
+        files.set(name,String(bytes).replaceAll('"./bundle/','"./'+prefix+'bundle/'));
+      }
     }
   }
+  files.set('turnkey-viewer.json',JSON.stringify(viewerManifest(inventory,prefix)));
   return files;
 }
 
@@ -28,7 +37,7 @@ export function projectViewerPlugin() {
     configureServer(server) {
       server.middlewares.use(async(req,res,next)=>{
         const path=new URL(req.url,'http://localhost').pathname.slice(1);
-        if((req.method!=='GET'&&req.method!=='HEAD') || (path!=='design.html'&&!path.startsWith(prefix))) return next();
+        if((req.method!=='GET'&&req.method!=='HEAD') || (path!=='design.html'&&path!=='turnkey-viewer.json'&&!path.startsWith(prefix))) return next();
         try {
           compiled??=compile().catch(error=>{compiled=undefined;throw error;});
           const bytes=(await compiled).get(path);

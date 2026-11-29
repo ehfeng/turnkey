@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { createProjectWorkflows } from '../server/project-workflows.mjs';
+import {viewerFile, viewerManifest} from '../server/project-viewer-build.mjs';
 import { createProjectCoordinator, createRetainedProjectBlobs, routeProjectRequest } from '../server/project-coordinator.mjs';
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64');
@@ -18,6 +19,18 @@ function fixture(t,options={}) {
     async get(key) {const blob=objects.get(key);return blob ? {body:blob.stream(),size:blob.size} : null;},
     async delete(key) {objects.delete(key);},
   }};
+  const staticFiles=new Map();
+  function release(version) {
+    const files={'design.html':'<script type="module" src="./bundle/editor.js"></script>',
+      'bundle/editor.js':'export const release='+JSON.stringify(version)+';'};
+    const manifest=viewerManifest(Object.entries(files).map(([name,body])=>viewerFile(name,body)));
+    for (const [name,body] of Object.entries(files)) staticFiles.set(name,body);
+    staticFiles.set('turnkey-viewer.json',JSON.stringify(manifest));
+    return manifest.buildId;
+  }
+  release('first');
+  env.ASSETS={fetch(request){const key=new URL(request.url).pathname.slice(1);
+    return staticFiles.has(key)?new Response(staticFiles.get(key)):new Response(null,{status:404});}};
   const allowed=new Map([['iris','write'],['ash','read']]);
   const Coordinator=createProjectCoordinator({authorize(request,{projectId,action}) {
     const actor=request.headers.get('Authorization');
@@ -61,7 +74,7 @@ function fixture(t,options={}) {
     return {asset,revisionId:head.revisionId};
   }
   const instance=()=>getInstance(env.PROJECTS.idFromName('house'));
-  return {env,objects,calls,allowed,instance,Coordinator,request,fetch,send,setup};
+  return {env,staticFiles,release,objects,calls,allowed,instance,Coordinator,request,fetch,send,setup};
 }
 
 test('one project owns its authenticated HTTP, MCP, R2 content and persistent SQLite session',async t=>{
@@ -195,4 +208,39 @@ test('optional coordinator alarm delivers a signed model request, resumes after 
   const result=await (await f.fetch('jobs/'+job.id)).json();assert.equal(result.status,'completed');
   assert.equal(result.proposal.revisionId,result.preview.revisionId);
   await instance.object.alarm();assert.equal(webhooks,1);assert.equal(submissions,1);
+});
+
+
+test('only trusted complete renderer builds can execute in an authenticated revision-pinned viewer',async t=>{
+  const f=fixture(t), firstBuild=JSON.parse(f.staticFiles.get('turnkey-viewer.json')).buildId;
+  const {revisionId}=await f.setup();
+  const state=(await (await f.fetch('revisions/'+revisionId)).json()).state;
+  assert.equal(state.viewer.buildId,firstBuild);
+  const path='viewers/'+firstBuild+'/';
+  assert.match(await (await f.fetch(path+'design.html')).text(),/\.\/bundle\/editor\.js/);
+  assert.equal((await f.fetch(path+'bundle/editor.js',{actor:'',method:'HEAD'})).status,401);
+  assert.equal((await f.fetch(path+'design.html',{actor:''})).status,401);
+  assert.equal((await f.fetch(path+'bundle/editor.js',{projectId:'other'})).status,404);
+  assert.equal((await f.fetch(path+'unregistered.js')).status,404);
+  const saved=await (await f.fetch(path+'bundle/editor.js')).text();
+  const untrusted=structuredClone(state);untrusted.viewer.buildId='0'.repeat(64);
+  const bad=await f.send('commits',{branch:'main',expectedHeadRevisionId:revisionId,operationId:'change-viewer',state:untrusted},400);
+  assert.equal(bad.error.code,'unverified_viewer');
+  f.release('second');
+  f.instance().object=new f.Coordinator(f.instance().ctx,f.env);
+  assert.equal(await (await f.fetch(path+'bundle/editor.js')).text(),saved);
+  const get=await f.fetch(path+'bundle/editor.js',{method:'HEAD'});
+  assert.equal(get.headers.get('Content-Type'),'application/javascript');
+  assert.equal(await get.text(),'');
+  const newProject='partial';
+  const img=await (await f.fetch('assets',{projectId:newProject,method:'POST',body:png})).json();
+  const input={branch:'main',operationId:'new',state:initialState,floorPlan:{id:'plan',assetId:img.id,rooms:[mapped]}};
+  const original=f.staticFiles.get('bundle/editor.js');
+  f.staticFiles.set('bundle/editor.js',original.replace('second','forged'));
+  const failed=await f.fetch('setup',{projectId:newProject,method:'POST',json:input});
+  assert.equal(failed.status,400);
+  assert.deepEqual((await (await f.fetch('branches',{projectId:newProject})).json()).branches,[]);
+  f.staticFiles.set('bundle/editor.js',original);
+  const retry=await f.fetch('setup',{projectId:newProject,method:'POST',json:input});
+  assert.equal(retry.status,200,await retry.clone().text());
 });
