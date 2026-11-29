@@ -1,0 +1,155 @@
+// Serve an application database and private asset directory on loopback. The
+// web root contains only the compiled editor, even when the backup has source files.
+import { createServer } from 'node:http';
+import { createReadStream } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, extname, join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { build } from 'vite';
+import { WebSocketServer } from 'ws';
+import { createProjectStore } from './project-store.mjs';
+import { createProjectService, handleProjectRequest } from './project-api.mjs';
+import { handleProjectMcpRequest } from './project-mcp.mjs';
+import { createProjectUploadRegistry } from './project-uploads.mjs';
+import { modelEditTypes } from '../shared/project-model.mjs';
+import { createProjectAssetService } from './project-assets.mjs';
+import { isLocalDesignEditor } from './local-editor-access.mjs';
+import { createBranchSubscriptions, branchSubscriptionRoute } from './branch-subscriptions.mjs';
+
+const appRoot = fileURLToPath(new URL('../', import.meta.url));
+const digest = /^[0-9a-f]{64}$/;
+const mimeTypes = {'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.woff2':'font/woff2'};
+const inlineTypes = new Set(['image/png','image/jpeg','image/webp','model/gltf-binary','application/json']);
+const missing = () => new Response('Not found', {status:404});
+
+export async function startLocalProject({directory, projectId, port = 4173}) {
+  if (!projectId || typeof projectId !== 'string' || /[/\\\x00-\x1f]/.test(projectId)) throw new Error('Supply a valid --project-id.');
+  const webRoot = await mkdtemp(join(tmpdir(), 'turnkey-web-'));
+  const blobRoot = join(directory, 'blobs');
+  let database, server, ws, maintenance;
+  async function close() {
+    clearInterval(maintenance);
+    for (const peer of ws?.clients ?? []) peer.terminate();
+    ws?.close();
+    if (server?.listening) {
+      const done = new Promise(resolve => server.close(resolve));
+      server.closeAllConnections();
+      await done;
+    }
+    database?.close();
+    database = null;
+    await rm(webRoot,{recursive:true,force:true});
+  }
+  try {
+    await build({root:appRoot, configFile:false, logLevel:'error', publicDir:false,
+      resolve:{alias:{'/@turnkey':join(appRoot,'preview')},dedupe:['three']},
+      build:{outDir:webRoot,assetsDir:'bundle',rollupOptions:{input:join(appRoot,'design.html')}}});
+    await mkdir(blobRoot,{recursive:true});
+    let depth = 0;
+    function transaction(fn) {
+      const name = 'project_tx_' + depth++;
+      database.exec('SAVEPOINT ' + name);
+      try {
+        const result = fn();
+        database.exec('RELEASE ' + name);
+        return result;
+      } catch (error) {
+        database.exec('ROLLBACK TO ' + name);
+        database.exec('RELEASE ' + name);
+        throw error;
+      } finally { depth--; }
+    }
+    database = new DatabaseSync(join(directory,'project.sqlite'));
+    database.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
+    const sql = {exec(statement,...args) { return database.prepare(statement).all(...args); }};
+    const store = createProjectStore({sql,transaction,projectId,editTypes:modelEditTypes,onBranchAdvance:entry => hub.notify(entry)});
+    if (sql.exec('SELECT DISTINCT project FROM project_branches').some(row => row.project !== projectId)) throw new Error('The backup belongs to another project. Supply its project ID.');
+    sql.exec('CREATE TABLE IF NOT EXISTS project_retained_blobs(project TEXT NOT NULL,sha256 TEXT NOT NULL,mime_type TEXT NOT NULL,byte_length INTEGER NOT NULL,PRIMARY KEY(project,sha256))');
+    function blobInfo(hash) {
+      return sql.exec('SELECT mime_type, byte_length FROM project_retained_blobs WHERE project=? AND sha256=?',projectId,hash)[0];
+    }
+    const uploads = createProjectUploadRegistry({sql,transaction,projectId,objects:{
+      async put(key,bytes) {
+        const path = join(blobRoot,key);
+        await mkdir(dirname(path),{recursive:true});
+        await writeFile(path,bytes,{flag:'wx'});
+      },
+      async get(key,asset) { return {body:Readable.toWeb(createReadStream(join(blobRoot,key))),mimeType:asset.mimeType}; },
+      async delete(key) { await rm(join(blobRoot,key),{force:true}); },
+    }});
+    await uploads.sweep();
+    maintenance = setInterval(() => { void uploads.sweep().catch(error=>console.error('Project upload cleanup failed',error.message)); },60000);
+    maintenance.unref();
+    const authorize = () => ({actor:{id:'local-editor'}});
+    const assets = createProjectAssetService({projectId,authorize,backend:{
+      put:uploads.put,
+      async get(key) {
+        const staged = await uploads.get(key);
+        if (staged) return staged;
+        const hash = key.slice('images/'.length), row = digest.test(hash) && blobInfo(hash);
+        if (!row || !row.mime_type.startsWith('image/') || !inlineTypes.has(row.mime_type)) return null;
+        return {body:Readable.toWeb(createReadStream(join(blobRoot,hash))),mimeType:row.mime_type};
+      },
+    }});
+    const roomLink = ({revisionId,roomId}) => '/design.html?'+new URLSearchParams({projectId,revision:revisionId,room:roomId});
+    const service = createProjectService({store,authorize,boardTools:{resolveAsset:uploads.resolveAsset,roomLink}});
+    const root = '/api/projects/' + encodeURIComponent(projectId);
+    const hub = createBranchSubscriptions(async (request,branch,cursor,limit) => {
+      await service.authenticate(request,'read','get_branch_changes');
+      return store.branchChanges({branch,cursor,limit});
+    });
+    function toRequest(req) {
+      const method = req.method;
+      return new Request(new URL(req.url,'http://'+req.headers.host),{method,headers:req.headers,
+        ...(['GET','HEAD'].includes(method) ? {} : {body:Readable.toWeb(req),duplex:'half'})});
+    }
+    async function route(request) {
+      const url = new URL(request.url), path = url.pathname;
+      if (path === root + '/mcp' || path === '/mcp') return handleProjectMcpRequest(request,service);
+      const asset = await assets(request);
+      if (asset) return asset;
+      if (path.startsWith(root+'/blobs/') && request.method === 'GET') {
+        const hash = path.slice((root+'/blobs/').length), row = digest.test(hash) && blobInfo(hash);
+        if (!row) return missing();
+        return new Response(Readable.toWeb(createReadStream(join(blobRoot,hash))),{headers:{'Content-Type':row.mime_type,'Content-Length':String(row.byte_length),'X-Content-Type-Options':'nosniff','Content-Disposition':inlineTypes.has(row.mime_type)?'inline':'attachment','Cache-Control':'private, no-cache'}});
+      }
+      if (path.startsWith('/api/')) return handleProjectRequest(request,service);
+      if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null,{status:405});
+      if (path === '/') return Response.redirect(new URL('/design.html?'+new URLSearchParams({projectId}),url),302);
+      if (path !== '/design.html' && !/^\/bundle\/[a-zA-Z0-9_.-]+$/.test(path)) return missing();
+      const file = join(webRoot,path.slice(1));
+      let data;
+      try { data = await readFile(file); } catch (error) { if (error.code === 'ENOENT') return missing(); throw error; }
+      return new Response(request.method === 'HEAD' ? null : data,{headers:{'Content-Type':mimeTypes[extname(file)]??'application/octet-stream','X-Content-Type-Options':'nosniff'}});
+    }
+    // Both the socket peer and HTTP Host/Origin must be local for the
+    // single-user recovery server. Hosted projects supply their own membership checks.
+    server = createServer(async (req,res) => {
+      try {
+        if (!isLocalDesignEditor(req) || req.headers['sec-fetch-site'] === 'cross-site') { res.writeHead(403);res.end();return; }
+        const response = await route(toRequest(req));
+        res.writeHead(response.status,Object.fromEntries(response.headers));
+        if (response.body) await pipeline(Readable.fromWeb(response.body),res); else res.end();
+      } catch (error) {
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      }
+    });
+    ws = new WebSocketServer({noServer:true,maxPayload:32768});
+    server.on('upgrade',async (req,socket,head) => {
+      try {
+        if (!isLocalDesignEditor(req)) return socket.destroy();
+        const request = toRequest(req), route = branchSubscriptionRoute(request,projectId);
+        if (!route) return socket.destroy();
+        const attach = await hub.prepare(request,route.branch,route.cursor);
+        ws.handleUpgrade(req,socket,head,attach);
+      } catch { socket.destroy(); }
+    });
+    await new Promise((resolve,reject) => { server.once('error',reject);server.listen(port,'127.0.0.1',resolve); });
+    return {url:'http://127.0.0.1:'+server.address().port,close};
+  } catch (error) { await close(); throw error; }
+}

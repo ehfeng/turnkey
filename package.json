@@ -1,6 +1,6 @@
 {
   "name": "turnkey",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Local viewer and validation tools for versioned house projects",
   "type": "module",
@@ -35,7 +35,9 @@
     "./project-board-tools": "./server/project-board-tools.mjs",
     "./local-preview-session": "./preview/local-preview-session.mjs",
     "./webmcp-preview": "./preview/webmcp-preview.mjs",
-    "./design-session": "./preview/design-session.mjs"
+    "./design-session": "./preview/design-session.mjs",
+    "./project-model": "./shared/project-model.mjs",
+    "./house-model": "./lib/house-model.mjs"
   },
   "files": [
     "bin",
@@ -45,6 +47,7 @@
     "templates",
     "preview",
     "index.html",
+    "design.html",
     "schemas",
     "docs"
   ],

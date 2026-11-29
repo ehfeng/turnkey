@@ -1,0 +1,302 @@
+import { createProjectStage } from './project-stage.mjs';
+import { createHouseModelDraft } from '../lib/house-model.mjs';
+import { applyModelOperations } from '../shared/project-model.mjs';
+import { createBranchSession } from './branch-session.mjs';
+
+const el = id => document.getElementById(id);
+const page = new URL(location.href);
+const projectId = page.searchParams.get('projectId');
+const root = '/api/projects/' + encodeURIComponent(projectId);
+const branch = page.searchParams.get('branch') || 'main';
+const checkpointId = page.searchParams.get('checkpoint');
+const exactId = page.searchParams.get('revision');
+const historical = Boolean(checkpointId || exactId);
+const enc = encodeURIComponent;
+const notice = message => { el('status').textContent = message; };
+const makeId = () => crypto.randomUUID();
+let auth, session, revision, branches = [], pending = [], modelDraft, stage, plan, historyCursor, dirty = false, saving = false;
+let draftBase, roomId = page.searchParams.get('room') || '';
+let boards;
+let renderTail = Promise.resolve(), historyGeneration = 0;
+const metaRequests = new Map();
+
+async function request(path, options = {}) {
+  const response = await fetch(root+path,{credentials:'same-origin',...options});
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error?.message ?? result.error ?? 'Project request failed.'),{status:response.status,details:result.error?.details});
+  return result;
+}
+async function write(path, body) {
+  const key = JSON.stringify([path,body]);
+  if (!metaRequests.has(key)) metaRequests.set(key,makeId());
+  const result = await request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,operationId:metaRequests.get(key)})});
+  metaRequests.delete(key);
+  return result;
+}
+function href(selector) {
+  const url = new URL(location.href);
+  for (const key of ['revision','branch','checkpoint','room']) url.searchParams.delete(key);
+  for (const [key,value] of Object.entries(selector)) if (value) url.searchParams.set(key,value);
+  return url.href;
+}
+function selectOptions(select, entries, selected) {
+  const keep = selected ?? select.value;
+  select.replaceChildren(...entries.map(([name,id]) => new Option(name,id)));
+  if (entries.some(row => row[1] === keep)) select.value = keep;
+}
+function linkList(target,rows) {
+  target.replaceChildren(...rows.map(([name,url]) => {
+    const link = document.createElement('a'), item = document.createElement('li');
+    link.href = url;link.textContent = name;item.append(link);return item;
+  }));
+}
+function action(id, fn, event = 'click') {
+  el(id).addEventListener(event,async e => {
+    e.preventDefault();
+    try { await fn(e.currentTarget); } catch (error) { notice(error.message); }
+  });
+}
+function showModel(state,fit = false) {
+  renderTail = renderTail.catch(() => {}).then(async () => {
+    if (!stage && state?.model) stage = createProjectStage(el('stage'), {assetBase:root+'/blobs/'});
+    if (stage && state?.model) { const info = await stage.update(state,roomId);
+      const missing = info?.unavailableAssetIds?.length;
+      if (missing) el('model-info').textContent = missing+' asset(s) unavailable at this revision.';
+      if (fit) stage.fit(roomId); }
+  }).catch(error => { el('model-info').textContent = 'Model display unavailable. '+error.message; });
+  return renderTail;
+}
+function updateForm(state) {
+  const rooms = state.model?.rooms ?? [];
+  selectOptions(el('room'),[['Whole house',''],...rooms.map(r=>[r.name,r.id])],roomId);
+  roomId = el('room').value;
+  const walls = (state.model?.walls ?? []).filter(w=>!roomId||w.roomIds.includes(roomId));
+  const furniture = (state.design?.instances ?? []).filter(f=>!roomId||f.roomId===roomId);
+  for (const form of ['wall-edit','window-edit']) {
+    const choices = el(form).querySelector('select');
+    selectOptions(choices,walls.map(w=>[w.name ?? w.id,w.id]));
+    el(form).hidden = !walls.length;
+  }
+  selectOptions(el('furniture-edit').elements.id, furniture.map(f=>[f.id,f.id]));
+  el('furniture-edit').hidden = !furniture.length;
+  const wall = walls.find(w=>w.id===el('wall-edit').elements.id.value);
+  if (wall) { el('wall-edit').elements.x.value = wall.endMm[0];el('wall-edit').elements.y.value = wall.endMm[1]; }
+  const item = furniture.find(f=>f.id===el('furniture-edit').elements.id.value);
+  if (item) {el('furniture-edit').elements.xMm.value=item.xMm;el('furniture-edit').elements.yMm.value=item.yMm;}
+  el('model-info').textContent = state.model ? rooms.length+' rooms · '+walls.length+' walls in view' : 'This revision uses the retained historical viewer.';
+}
+const currentState = () => modelDraft?.snapshot().state ?? revision?.state;
+function refreshButtons() {
+  el('editing').hidden = historical || !auth?.canEdit || !revision?.state?.model || Boolean(plan);
+  el('merging').hidden = historical || !auth?.canEdit || branches.length<2;
+  for (const id of ['checkpoint','branch']) el(id).hidden = !auth?.canEdit;
+  el('save').disabled = !dirty || saving;
+  el('undo').disabled = !dirty || saving;
+  el('checkpoint').querySelector('button').disabled = Boolean(pending.length) || dirty;
+  el('branch').querySelector('button').disabled = dirty || Boolean(pending.length);
+  el('merge').querySelector('button').disabled = dirty || Boolean(pending.length);
+  el('restore').hidden = !historical || !auth?.canEdit;
+}
+function showPending() {
+  const list = el('pending').querySelector('ul');
+  list.replaceChildren();
+  el('pending').hidden = !pending.length;
+  for (const item of pending) {
+    const li = document.createElement('li');
+    li.textContent = item.conflict?.message ?? ('Waiting to save '+item.request.edits.length+' edit(s).');
+    if (item.conflict) {
+      const details=document.createElement('pre'); details.textContent=JSON.stringify(item.request.edits,null,2);
+      const button = document.createElement('button');button.textContent='Discard this submission and its dependent edits';
+      button.onclick=async()=>{await session.discard(item.request.operationId);};
+      li.append(details,button);
+    }
+    list.append(li);
+  }
+  refreshButtons();
+}
+function displayRevision({revision:next, pending:queue = []}) {
+  if (!next) return;
+  const oldId = revision?.id;
+  const pendingChanged = JSON.stringify(queue)!==JSON.stringify(pending);
+  revision = next;pending = queue;showPending();
+  if (oldId===next.id && !pendingChanged && modelDraft) return;
+  el('revision').textContent = (historical?'Viewing saved revision ':'Current branch revision ')+next.id;
+  if ((dirty || saving) && modelDraft) return;
+  if (plan) return;
+  let state = next.state;
+  if (state.model) {
+    for (const item of pending) {
+      if (item.conflict) break;
+      try { state = applyModelOperations(state,item.request.edits); } catch { break; }
+    }
+  }
+  draftBase = next.id;
+  modelDraft = state.model ? createHouseModelDraft({state,baseRevisionId:next.id,branch,render:state=>showModel(state),
+    waitForFrame:()=>new Promise(resolve=>requestAnimationFrame(resolve)),capture:()=>stage?.capture()}) : null;
+  updateForm(state);
+  void showModel(state,!oldId);
+  if (oldId && oldId!==next.id) void readHistory().catch(e=>notice(e.message));
+  refreshButtons();
+}
+async function trial(operations) {
+  if (!modelDraft || saving || plan || historical || !auth.canEdit) throw new Error('Open an editable branch first.');
+  await modelDraft.apply(operations);
+  dirty = true;updateForm(currentState());refreshButtons();notice('Previewing unsaved edits.');
+}
+async function refreshLists() {
+  const [branchList,checkpointList] = await Promise.all([request('/branches'),request('/checkpoints')]);
+  branches = branchList.branches;
+  const items = branches.map(b=>[b.name,b.name]);
+  selectOptions(el('branches'),historical?[['Saved version',''],...items]:items,historical?'':branch);
+  el('branches').disabled=false;
+  selectOptions(el('merge').elements.source,items.filter(([,id])=>id!==branch));
+  selectOptions(el('restore').elements.target,items,branch);
+  linkList(el('checkpoints'),checkpointList.checkpoints.map(cp=>[cp.name,href({checkpoint:cp.id})]));
+  refreshButtons();
+}
+async function readHistory(more=false) {
+  const revId = revision.id, ticket = ++historyGeneration;
+  const q = new URLSearchParams({head:revId,limit:20});
+  if (more && historyCursor) q.set('cursor',historyCursor);
+  const data = await request('/history?'+q);
+  if (revision.id!==revId || ticket!==historyGeneration) return;
+  if (!more) el('history').replaceChildren();
+  const rows = document.createElement('ul');
+  linkList(rows,data.revisions.map(r=>[r.message || r.id,href({revision:r.id})]));
+  el('history').append(...rows.childNodes);historyCursor=data.nextCursor;el('more').hidden=!historyCursor;
+}
+async function showPlan(next) {
+  plan=next;refreshButtons();el('plan').hidden=false;
+  el('plan-summary').textContent='Comparing '+next.sourceBranch+' with '+next.targetBranch+'. '+(next.validation.valid?'Validation passed.':next.conflicts.length+' conflicts. '+next.validation.errors.map(e=>e.message).join(' '));
+  el('diff').replaceChildren(...(next.diff??[]).map(d=>{const li=document.createElement('li');li.textContent=d.path+' · '+(!d.present?.before?'Added':!d.present?.after?'Removed':'Changed');return li;}));
+  el('conflicts').replaceChildren(...next.conflicts.map(c=>{
+    const label=document.createElement('label'),select=document.createElement('select'); select.dataset.conflict=c.id;
+    label.append(c.message??c.path,select);
+    selectOptions(select,[['Choose a resolution',''],...['source','target','base'].map(key=>[key+' · '+JSON.stringify(c[key]),key])]);return label;
+  }));
+  el('resolve').hidden=!next.conflicts.length;
+  el('publish').disabled=next.conflicts.length>0||!next.validation.valid;
+  await showModel(next.candidate);
+}
+
+action('wall-edit',form=>trial([{type:'resize_wall',id:form.elements.id.value,endMm:[form.elements.x.valueAsNumber,form.elements.y.valueAsNumber]}]),'submit');
+action('window-edit',form=>trial([{type:'add_window',id:'window-'+makeId(),wallId:form.elements.wallId.value,
+  ...Object.fromEntries(['offsetMm','widthMm','sillMm','heightMm'].map(key=>[key,form.elements[key].valueAsNumber]))}]),'submit');
+action('furniture-edit',form=>trial([{type:'move_furniture',id:form.elements.id.value,pose:{xMm:form.elements.xMm.valueAsNumber,yMm:form.elements.yMm.valueAsNumber}}]),'submit');
+action('fit',()=>stage?.fit(roomId));
+action('room',select=>{roomId=select.value;updateForm(currentState());void showModel(currentState(),true);},'change');
+for (const id of ['wall-edit','furniture-edit']) el(id).elements.id.onchange=()=>updateForm(currentState());
+action('undo',async()=>{
+  await modelDraft.undo();dirty=Boolean(modelDraft.snapshot().operations.length);
+  if (!dirty) { modelDraft=null;displayRevision(session.state()); }
+  else {updateForm(currentState());refreshButtons();}
+});
+action('save',async()=>{
+  if (!dirty || saving) return;
+  saving=true;refreshButtons();
+  try {
+    const snapshot=modelDraft.snapshot();
+    const acknowledgement=session.submit(snapshot.operations,'Save model edits',{baseRevisionId:snapshot.baseRevisionId});
+    dirty=false;modelDraft=null;
+    // submit() persisted the request synchronously. A lost network response
+    // leaves one retryable submission and the UI can accept another offline edit.
+    saving=false;displayRevision(session.state());notice('Edits submitted.');
+    await acknowledgement;
+    notice('Edits saved to '+branch+'.');
+  } finally { saving=false;refreshButtons(); }
+});
+action('retry',async()=>{await session.refresh({force:true});notice(pending.length?'Review the pending edits.':'Branch is up to date.');});
+action('branches',select=>{location.assign(href({branch:select.value}));},'change');
+action('branch',async form=>{
+  const result=await write('/branches',{name:form.elements.name.value,fromRevisionId:revision.id});
+  location.assign(href({branch:result.branch}));
+},'submit');
+action('checkpoint',async form=>{
+  const cp=await write('/checkpoints',{revisionId:revision.id,name:form.elements.name.value});
+  await refreshLists();form.reset();notice('Saved '+cp.name+'.');
+},'submit');
+action('more',()=>readHistory(true));
+action('restore',async form=>{
+  const name=form.elements.target.value,target=branches.find(b=>b.name===name);
+  await write('/reverts',{branch:name,revisionId:revision.id,expectedHeadRevisionId:target.headRevisionId});
+  location.assign(href({branch:name}));
+},'submit');
+action('merge',async form=>{
+  const source=branches.find(b=>b.name===form.elements.source.value);
+  if (!source) throw new Error('Select an alternative to merge.');
+  await showPlan(await write('/merge-plans',{targetBranch:branch,sourceBranch:source.name,expectedSourceHeadRevisionId:source.headRevisionId,expectedTargetHeadRevisionId:revision.id}));
+},'submit');
+action('resolve',async()=>{
+  const resolutions={};
+  for (const select of el('conflicts').querySelectorAll('select')) {
+    if (!select.value) throw new Error('Choose a resolution for each conflict.');
+    resolutions[select.dataset.conflict]={choice:select.value};
+  }
+  await showPlan(await write('/merge-plans/'+enc(plan.id)+'/resolutions',{resolutions}));
+});
+action('cancel-plan',async()=>{
+  plan=null;modelDraft=null;el('plan').hidden=true;displayRevision(session.state());
+});
+action('publish',async()=>{
+  await write('/merge-plans/'+enc(plan.id)+'/commit',{});
+  location.assign(href({branch}));
+});
+action('setup-form',async form=>{
+  const rooms = JSON.parse(form.elements.rooms.value), file = form.elements.plan.files[0];
+  if (!Array.isArray(rooms) || !rooms.length) throw new Error('Supply at least one mapped room.');
+  const asset = await request('/assets',{method:'POST',headers:{'Content-Type':file.type},body:file});
+  const state = {model:{schemaVersion:1,levels:[{id:'reference',name:'Floor plan',elevationMm:0}],
+    rooms:rooms.map(({id,name})=>({id,name,levelId:'reference',polygonMm:null})),walls:[],openings:[]},
+    records:{},viewer:{schemaVersion:1,renderer:'turnkey',version:'0.4.0'},
+    design:{schemaVersion:1,geometryRevision:'initial-model',instances:[]}};
+  await write('/setup',{branch:'main',state,floorPlan:{id:'plan',assetId:asset.id,rooms}});
+  location.assign(href({branch:'main'}));
+},'submit');
+function registerSiteTools() {
+  const api = document.modelContext;
+  if (!api?.registerTool || window!==window.top) return;
+  const none={type:'object',properties:{},additionalProperties:false};
+  const definitions=[
+    {name:'inspect_design_preview',description:'Read the active model, branch, exact base revision and private edits. Physical coordinates use millimeters.',inputSchema:none,
+      execute:()=>modelDraft?.snapshot() ?? {state:revision?.state,baseRevisionId:revision?.id}},
+    {name:'capture_design_preview',description:'Capture the currently rendered house from the active camera as a PNG.',inputSchema:none,
+      execute:async()=>{await renderTail;return stage?.capture() ?? {error:'No model open.'};}},
+  ];
+  if (auth.canEdit && !historical) definitions.push(
+    {name:'edit_design_preview',description:'Preview typed model or furniture edits against the active draft. A separate Save edits action publishes them.',inputSchema:{type:'object',properties:{baseRevisionId:{type:'string'},operations:{type:'array',minItems:1,maxItems:100,items:{type:'object'}}},required:['baseRevisionId','operations']},
+      execute:async({baseRevisionId,operations})=>{if (baseRevisionId!==draftBase) throw new Error('The draft base changed. Inspect the design again.');await trial(operations);return modelDraft.snapshot();}},
+    {name:'undo_design_preview',description:'Undo the last local preview batch.',inputSchema:none,
+      execute:async()=>{if (!modelDraft || !dirty) throw new Error('No draft edit to undo.');await modelDraft.undo();dirty=Boolean(modelDraft.snapshot().operations.length);updateForm(currentState());refreshButtons();return modelDraft.snapshot();}});
+  const signal=new AbortController();
+  for (const tool of definitions) api.registerTool(tool,{signal:signal.signal});
+  addEventListener('pagehide',()=>signal.abort(),{once:true});
+}
+async function start() {
+  if (!projectId) throw new Error('Open the project link containing its project ID.');
+  el('title').textContent=projectId;
+  auth=await request('/session');
+  const result=await request('/branches');
+  if (!result.branches.length && !historical) {
+    if (!auth.canEdit) throw new Error('A project editor can set up this project.');
+    el('setup').hidden=false;notice('Upload the floor plan and its room mapping.');return;
+  }
+  await refreshLists();el('workspace').hidden=false;
+  if (historical) {
+    const id=checkpointId?(await request('/checkpoints/'+enc(checkpointId))).revisionId:exactId;
+    displayRevision({revision:await request('/revisions/'+enc(id))});
+    notice(checkpointId?'Viewing a saved checkpoint.':'Viewing a saved revision.');
+  } else {
+    session=createBranchSession({projectId,branch,editorId:auth.editorId??'reader',storage:auth.editorId?sessionStorage:undefined,
+      onChange:displayRevision,onError:e=>notice(e.message)});
+    await session.refresh({force:true});
+    const refresh=opts=>session.refresh(opts).catch(e=>notice(e.message));
+    const interval=setInterval(()=>{if(!document.hidden) void refresh();},1200);
+    const resume=()=>document.hidden?session.pause():void refresh({force:true});
+    document.addEventListener('visibilitychange',resume);addEventListener('online',resume);
+    addEventListener('pagehide',()=>{clearInterval(interval);session.stop();stage?.dispose();},{once:true});
+    notice('Editing '+branch+'.');
+  }
+  await readHistory();registerSiteTools();
+}
+addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
+void start().catch(e=>notice(e.message));
