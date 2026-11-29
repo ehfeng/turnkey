@@ -1,6 +1,7 @@
 import { canonical, copy, equal, normalizeProjectState, projectError, required } from '../shared/project.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
 
+import { modelEditTypes } from '../shared/project-model.mjs';
 import { applyTypedBatch, editConflict, furnitureEditTypes } from './project-edits.mjs';
 import { projectChangeGroups } from './project-change-groups.mjs';
 import { projectBranchSync } from './project-branch-sync.mjs';
@@ -21,7 +22,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
   const missing=what=>projectError(404,'not_found',what+' was not found.');
   const head=name=>first('SELECT head FROM project_branches WHERE project=? AND name=?',projectId,name)?.head;
   sql.exec('CREATE TABLE IF NOT EXISTS project_checkpoints (project TEXT NOT NULL,id TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(project,id))');
-  const handlers = new Map(Object.entries({...furnitureEditTypes,...editTypes}));
+  const handlers = new Map(Object.entries({...modelEditTypes,...furnitureEditTypes,...editTypes}));
   const sync = projectBranchSync({sql, rows, first, projectId, head, getRevision, getPatch, transaction, retention:changeRetention});
   function getRevision(id,{includeState=true}={}) {
     required(id,'revision ID');
