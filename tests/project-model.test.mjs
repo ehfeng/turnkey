@@ -103,3 +103,19 @@ test('immutable asset instances reuse retained Three sources and report unavaila
   assert.notEqual(mesh.children[0],source);assert.equal(mesh.position.y,2.2);
   scene.dispose();assert.equal(source.parent,null);
 });
+test('retained custom wall detail follows its imported wall and opening versions',()=>{
+  const state=fixture(), record=structuredClone(state.model.walls[0]);
+  state.model.meshes=[{id:'survey-wall',levelId:'upper',assetRevision:'retained-wall',editableParameters:[],
+    replaces:{group:'walls',id:'west',record,openings:[]}}];
+  let cached=null;
+  const scene=createHouseModelScene({THREE,resolveAsset:()=>cached});
+  scene.update(state.model,{roomId:'study'});assert.ok(scene.root.getObjectByName('wall:west'));
+  cached=new THREE.Group();scene.update(state.model,{roomId:'study'});
+  assert.ok(scene.root.getObjectByName('mesh:survey-wall'));
+  assert.equal(scene.root.getObjectByName('wall:west'),undefined);
+  const edited=applyModelOperations(state,[add]);scene.update(edited.model);
+  assert.equal(scene.root.getObjectByName('wall:west').children.length,4);
+  assert.equal(scene.root.getObjectByName('mesh:survey-wall'),undefined);
+  scene.update(state.model);assert.ok(scene.root.getObjectByName('mesh:survey-wall'));
+  scene.dispose();
+});
