@@ -110,7 +110,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     });
     return receipt;
   }
-  function publish(input,state,parents,type='project.revision_committed',extra={},allowIncompleteParent=false) {
+  function publish(input,state,parents,type='project.revision_committed',extra={},allowIncompleteParent=false,eventDetails={}) {
     state=normalizeProjectState(state);
     const parent=getRevision(parents[0]); if(!allowIncompleteParent) assertComplete(parent);
     validate(state,parent.state,{kind:type,parentRevisionIds:parents,...extra});
@@ -119,12 +119,12 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const diff = diffProjectStates(parent.state,state);
     const groups = projectChangeGroups(parent.state,state,diff);
     fields.affectedObjectIds = [...new Set([...fields.affectedObjectIds,...groups.map(group=>group.objectId).filter(Boolean)])];
-    const roomIds = [...new Set(groups.flatMap(group=>group.roomIds))].sort();
+    const roomIds = [...new Set([...(eventDetails.roomIds ?? []),...groups.flatMap(group=>group.roomIds)])].sort();
     const rev={schemaVersion:1,id,projectId,parentRevisionIds:parents,createdAt:now(),actor:input.actor,...fields,operationId:input.operationId,completeness:'complete',components:storeComponents(state),...extra};
     sql.exec('INSERT INTO project_revisions(project,id,document) VALUES(?,?,?)',projectId,id,canonical(rev));
     sql.exec('UPDATE project_branches SET head=? WHERE project=? AND name=? AND head=?',id,projectId,input.branch,parents[0]);
     sync.append(input.branch,parents[0],id,input.operationId,rev.affectedObjectIds,roomIds);
-    emit(type,input.operationId,input.actor,input.branch,parents[0],id,{affectedObjectIds:rev.affectedObjectIds,roomIds});
+    emit(type,input.operationId,input.actor,input.branch,parents[0],id,{...eventDetails,affectedObjectIds:rev.affectedObjectIds,roomIds});
     return {projectId,branch:input.branch,headRevisionId:id,revisionId:id};
   }
   function listBranches() {return rows('SELECT name,head AS headRevisionId FROM project_branches WHERE project=? ORDER BY name',projectId).map(row=>({...row}));}
@@ -229,6 +229,23 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
       const receipt = equal(state,live.state) ? currentResult(op,live.id) :
         publish({...op,affectedObjectIds},state,[live.id]);
       return {...receipt,affectedObjectIds};
+    });
+  }
+  function createProposal(input) {
+    return operation('create_proposal',input,op=>{
+      checkHead(op.branch,op.expectedHeadRevisionId);
+      const branch = required(op.proposalBranch,'proposal branch');
+      if (head(branch)) throw projectError(409,'branch_exists','This proposal branch already exists.');
+      const jobId = required(op.jobId,'job ID'), roomId = required(op.roomId,'room ID');
+      const originEventId = required(op.originEventId,'origin event ID');
+      const source = getRevision(op.expectedHeadRevisionId);
+      assertComplete(source);
+      const edit = {...op,branch,baseRevisionId:source.id};
+      const {state,affectedObjectIds} = applyTypedBatch(handlers,source.state,source.state,edit,source.id,projectId);
+      const origin = {jobId,roomId,originEventId,sourceBranch:op.branch,sourceRevisionId:source.id};
+      sql.exec('INSERT INTO project_branches VALUES(?,?,?)',projectId,branch,source.id);
+      emit('branch.created',op.operationId,op.actor,branch,null,source.id,origin);
+      return publish({...edit,affectedObjectIds},state,[source.id],'model.proposal_created',origin,false,{...origin,roomIds:[roomId]});
     });
   }
   function updateBoards(input,apply,replayLegacy) {
@@ -435,6 +452,6 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const row=first('SELECT result FROM project_operations WHERE project=? AND id=?',projectId,required(operationId,'operation ID'));
     if(!row) throw missing('Operation receipt'); return JSON.parse(row.result);
   }
-  return {projectId,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,applyEdits,updateBoards,
+  return {projectId,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,applyEdits,createProposal,updateBoards,
     branchChanges:sync.branchChanges,branchSnapshot:sync.branchSnapshot,getRevision,listBranches,createBranch,commit,history,compare,prepareMerge,getMergePlan,resolveMerge,commitMerge,revert,events,importHistory,receipt,hydrate};
 }
