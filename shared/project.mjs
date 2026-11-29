@@ -1,4 +1,5 @@
 import { DesignError, normalizeDesignSnapshot, requiredDesignString } from './design.mjs';
+import { validateProjectModel } from './project-model.mjs';
 export { DesignError as ProjectError };
 export const PROJECT_SCHEMA_VERSION = 1;
 export const projectError = (status, code, message, details = {}) => new DesignError(status, code, message, { schemaVersion: 1, documentationTopic: 'project-history', ...details });
@@ -29,8 +30,10 @@ export const equal = (a, b) => canonical(a) === canonical(b);
 export function normalizeProjectState(value, { completeness = 'complete' } = {}) {
   const state = copy(value);
   if (!state || Array.isArray(state) || typeof state !== 'object') throw projectError(400, 'invalid_state', 'Expected a project state object.');
-  required(state.repository?.commit, 'repository commit');
-  if (!/^[a-f0-9]{40,64}$/.test(state.repository.commit)) throw projectError(400, 'invalid_state', 'Repository commit must be a full immutable Git object ID.');
+  if (!state.model || state.repository != null) {
+    required(state.repository?.commit, 'repository commit');
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(state.repository.commit)) throw projectError(400, 'invalid_state', 'Repository commit must be a full immutable Git object ID.');
+  }
   if (state.design != null) state.design = normalizeDesignSnapshot(state.design);
   if (completeness === 'complete') {
     if (!state.design || !state.viewer || typeof state.viewer !== 'object' || Array.isArray(state.viewer) || !state.boards || typeof state.boards !== 'object' || Array.isArray(state.boards)) throw projectError(400, 'incomplete_state', 'Complete project state requires design, boards, and viewer components.');
@@ -50,5 +53,6 @@ export function normalizeProjectState(value, { completeness = 'complete' } = {})
     } else if (v && typeof v === 'object') for (const [key, child] of Object.entries(v)) ids(child, path + '/' + key);
   }
   ids(state, '');
+  if (state.model) validateProjectModel(state.model,state.records,state.design??undefined);
   return state;
 }

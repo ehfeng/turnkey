@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { normalizeProjectState } from '../shared/project.mjs';
+import { mergeProjectStates } from '../shared/project-merge.mjs';
+import { applyModelOperations, calibratedPlanPoint, getModelRoomContext, validateProjectModel } from '../shared/project-model.mjs';
+import { createHouseModelDraft, createHouseModelScene, wallSolids } from '../lib/house-model.mjs';
+
+function fixture() {
+  return {model:{schemaVersion:1,levels:[{id:'upper',name:'Upper',elevationMm:2200}],
+    rooms:[{id:'study',name:'Study',levelId:'upper',polygonMm:[[0,0],[4000,0],[4000,3000],[0,3000]]}],
+    walls:[{id:'west',roomIds:['study'],startMm:[0,0],endMm:[0,3000],thicknessMm:160,heightMm:2700}],
+    openings:[], calibrations:[{id:'survey',levelId:'upper',floorPlanId:'plan',matrix:[8000,0,0,0,-6000,6000]}]},
+    records:{decisions:[],measurements:[{id:'height',classification:'measured',normalizedMm:2700,rawValue:270,rawUnit:'cm',roomId:'study'}]},
+    boards:{},viewer:{packageVersion:'fixture'},design:{schemaVersion:1,geometryRevision:'survey-frame',instances:[]}};
+}
+const add={type:'add_window',id:'view',wallId:'west',offsetMm:200,widthMm:1000,heightMm:900,sillMm:800};
+
+test('native data loads without a repository and validates opening dimensions and source frames',()=>{
+  const state=normalizeProjectState(fixture());
+  const next=applyModelOperations(state,[add]);
+  assert.equal(state.model.openings.length,0);
+  assert.equal(next.model.openings[0].kind,'window');
+  assert.throws(()=>applyModelOperations(next,[{type:'edit_opening',id:'view',offsetMm:2100}]),e=>e.details.maxOffsetMm===2000 && e.details.documentationTopic==='wall_openings');
+  assert.deepEqual(calibratedPlanPoint(next.model.calibrations[0],0.5,0.25),[4000,4500]);
+  const context=getModelRoomContext(next,'study');
+  assert.equal(context.walls[0].id,'west');assert.equal(context.openings[0].id,'view');
+  assert.equal(context.records.measurements[0].rawUnit,'cm');
+  assert.throws(()=>applyModelOperations(state,[{...add,type:'erase_everything'}]),/Unsupported model edit/);
+});
+test('model validation rejects overlapping openings and cross-level shared walls',()=>{
+  const state=applyModelOperations(fixture(),[add]);
+  assert.throws(()=>applyModelOperations(state,[{...add,id:'other'}]),e=>e.details.kind==='opening_overlap');
+  state.model.levels.push({id:'lower',name:'Lower',elevationMm:0});
+  state.model.rooms.push({id:'other-room',levelId:'lower',name:'Other room',polygonMm:null});
+  state.model.walls[0].roomIds.push('other-room');
+  assert.throws(()=>validateProjectModel(state.model),e=>e.details.kind==='incompatible_geometry');
+});
+test('native merge resolves deleted wall and concurrent opening without losing independent changes',()=>{
+  const base=fixture(),target=applyModelOperations(base,[{type:'remove_wall',id:'west'}]),source=applyModelOperations(base,[add]);
+  target.viewer.choice='target'; source.viewer.style='source';
+  const plan=mergeProjectStates(base,target,source);
+  assert.equal(plan.conflicts.length,1);
+  assert.equal(plan.conflicts[0].kind,'missing_reference');
+  for(const choice of ['source','target']){
+    const resolved=mergeProjectStates(base,target,source,{[plan.conflicts[0].id]:{choice}});
+    assert.deepEqual(resolved.conflicts,[]);normalizeProjectState(resolved.candidate);
+    assert.equal(resolved.candidate.model.openings.length,choice==='source'?1:0);
+    assert.equal(resolved.candidate.model.walls.length,choice==='source'?1:0);
+    assert.equal(resolved.candidate.viewer.choice,'target');assert.equal(resolved.candidate.viewer.style,'source');
+  }
+  assert.equal(source.model.walls.length,1);
+});
+test('mutually exclusive accepted decisions conflict across IDs; proposed alternatives coexist',()=>{
+  const base=fixture(),t=fixture(),s=fixture();
+  t.records.decisions.push({id:'left',questionId:'finish',status:'accepted',choice:'oak'});
+  s.records.decisions.push({id:'right',questionId:'finish',status:'accepted',choice:'pine'});
+  const {conflicts}=mergeProjectStates(base,t,s);assert.equal(conflicts[0].kind,'contradictory_decisions');
+  const rows=conflicts[0].entities.map(r=>r.id==='left'?t.records.decisions[0]:{...s.records.decisions[0],status:'superseded'});
+  const resolved=mergeProjectStates(base,t,s,{[conflicts[0].id]:{choice:'value',value:rows}});
+  normalizeProjectState(resolved.candidate);assert.equal(resolved.candidate.records.decisions.length,2);
+  s.records.decisions[0].status='proposed';
+  assert.deepEqual(mergeProjectStates(base,t,s).conflicts,[]);
+});
+test('room edits and saved placements require physical compatibility; unknown regions block new placements',()=>{
+  const base=fixture(),target=fixture(),source=fixture();
+  target.model.rooms[0].polygonMm=[[0,0],[1000,0],[1000,1000],[0,1000]];
+  const instance={id:'chair',assetRevision:'chair-v1',roomId:'study',xMm:2000,yMm:500,zMm:0,yawDeg:0};
+  source.design.instances.push(instance);
+  assert.equal(mergeProjectStates(base,target,source).conflicts[0].kind,'placement_bounds');
+  base.model.rooms[0].polygonMm=null;
+  assert.throws(()=>applyModelOperations(base,[{type:'place_furniture',instance}]),/measured room/);
+});
+test('shared Three scene cuts real apertures and keeps unrelated geometry and camera state across private trials',async()=>{
+  const base=fixture(),scene=createHouseModelScene({THREE});
+  let frames=0;
+  scene.update(base.model,{design:base.design});
+  const floor=scene.root.getObjectByName('room:study');
+  const draft=createHouseModelDraft({state:base,baseRevisionId:'r1',branch:'main',render:s=>scene.update(s.model,{design:s.design}),
+    waitForFrame:()=>{frames++;},capture:()=>({projectedWalls:scene.root.getObjectByName('wall:west').children.length})});
+  const edit=await draft.apply([add]);
+  assert.deepEqual(edit.operations,[add]);assert.equal(scene.root.getObjectByName('room:study'),floor);
+  const wall=scene.root.getObjectByName('wall:west');
+  assert.equal(wall.children.length,4);
+  assert.equal(wall.rotation.y,Math.PI/2);
+  assert.equal(wall.position.y,2.2);
+  const solids=wallSolids(edit.state.model.walls[0],edit.state.model.openings);
+  assert.deepEqual(solids.filter(p=>p.start===200).map(p=>[p.bottom,p.top]),[[0,800],[1700,2700]]);
+  assert.equal((await draft.capture()).image.projectedWalls,4);
+  await assert.rejects(draft.apply([{type:'resize_wall',id:'west',heightMm:2400},{type:'edit_opening',id:'view',widthMm:9900}]));
+  assert.equal(frames,2);assert.deepEqual(draft.snapshot().operations,[add]);
+  const undo=await draft.undo();assert.deepEqual(undo.operations,[]);assert.equal(undo.baseRevisionId,'r1');
+  assert.equal(scene.root.getObjectByName('wall:west').children.length,1);
+  assert.deepEqual(base.model.openings,[]);scene.dispose();assert.equal(scene.root.children.length,0);
+});
+test('immutable asset instances reuse retained Three sources and report unavailable geometry',()=>{
+  const model=fixture().model,source=new THREE.Group();model.meshes=[{id:'ornament',roomId:'study',assetRevision:'sha256:example',editableParameters:[]}];
+  let cached=null;
+  const scene=createHouseModelScene({THREE,resolveAsset:()=>cached});
+  scene.update(model);assert.deepEqual(scene.root.userData.unavailableAssetIds,['sha256:example']);
+  cached=source;scene.update(model);
+  const mesh=scene.root.getObjectByName('mesh:ornament');
+  assert.notEqual(mesh.children[0],source);assert.equal(mesh.position.y,2.2);
+  scene.dispose();assert.equal(source.parent,null);
+});
