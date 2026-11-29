@@ -21,7 +21,7 @@ export function attachWalkthroughPresence({element,controlsElement,stage,getSess
   Object.assign(marker.style,{position:'fixed',pointerEvents:'none',zIndex:'1000',borderLeft:'3px solid #4499ac',
     background:'#182c39',color:'white',padding:'2px 5px'});
   doc.body.append(marker); marker.hidden = true;
-  let session,room,peer,available=false,following=false,remote=null,applied=null;
+  let session,room,name,peer,available=false,following=false,remote=null,applied=null;
   let position=null,localPose=null,localPoint=null,sentAt=-Infinity,timer,disposed=false;
 
   function render() {
@@ -84,9 +84,10 @@ export function attachWalkthroughPresence({element,controlsElement,stage,getSess
         onAvailability:ok=>{ available=ok; if (!ok) following=false; updateControls(); }}) : null;
       room = undefined;
     }
-    const changed = room !== nextRoom;
-    if (changed) { room=nextRoom; remote=localPoint=position=applied=null; following=false; localPose=null; clearTimeout(timer); }
-    peer?.scope(room,getName());
+    const nextName = getName();
+    const changed = room !== nextRoom || name !== nextName;
+    if (changed) { room=nextRoom; name=nextName; remote=localPoint=position=applied=null; following=false; localPose=null; clearTimeout(timer); }
+    peer?.scope(room,name);
     if (changed) { frame(); render(); updateControls(); }
   }
   function move(event) {
