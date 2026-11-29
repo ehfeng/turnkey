@@ -31,7 +31,13 @@ function geometry(image) {
 }
 const inside = (rect,x,y) => x >= rect.left && y >= rect.top && x <= rect.left + rect.width && y <= rect.top + rect.height;
 
-export function createBoardPeer({presence, iceServers = [], RTCPeerConnection: Peer = globalThis.RTCPeerConnection,
+function boardSample(value) {
+  return value && ['point','view','drag'].includes(value.action) && typeof value.pinId === 'string' &&
+    (value.point == null || (Array.isArray(value.point) && value.point.length === 2 &&
+      value.point.every(n => Number.isFinite(n) && n >= 0 && n <= 1)));
+}
+export function createPresencePeer({presence,topic = 'board',acceptSample = boardSample,
+  iceServers = [], RTCPeerConnection: Peer = globalThis.RTCPeerConnection,
   onSample, onAvailability = () => {}}) {
   let self, other, pc, control, motion;
   let sequence = 0, accepted = -1;
@@ -51,8 +57,8 @@ export function createBoardPeer({presence, iceServers = [], RTCPeerConnection: P
     channel.send(JSON.stringify({seq:sequence++, room, peer:self, sample}));
   }
   function attach(channel, connection) {
-    if (channel.label === 'board-state') control = channel;
-    else if (channel.label === 'board-motion') motion = channel;
+    if (channel.label === topic+'-state') control = channel;
+    else if (channel.label === topic+'-motion') motion = channel;
     else { channel.close(); return; }
     channel.onopen = () => {
       if (pc !== connection) return;
@@ -63,8 +69,7 @@ export function createBoardPeer({presence, iceServers = [], RTCPeerConnection: P
       let data; try { data = JSON.parse(event.data); } catch { return; }
       if (data.room !== room || data.peer !== other?.id || !Number.isSafeInteger(data.seq) || data.seq <= accepted) return;
       const value = data.sample;
-      if (value !== null && (!value || !['point','view','drag'].includes(value.action) || typeof value.pinId !== 'string' ||
-          (value.point != null && (!Array.isArray(value.point) || value.point.length !== 2 || !value.point.every(n => Number.isFinite(n) && n >= 0 && n <= 1))))) return;
+      if (value !== null && !acceptSample(value)) return;
       accepted = data.seq;
       onSample(value && {...value, name:other.name});
     };
@@ -85,11 +90,13 @@ export function createBoardPeer({presence, iceServers = [], RTCPeerConnection: P
       connection.onicecandidate = e => { if (pc === connection && e.candidate) presence.signal(other.id,{candidate:e.candidate}); };
       connection.ondatachannel = e => { if (pc === connection) attach(e.channel, connection); };
       connection.onconnectionstatechange = () => {
-        if (pc === connection && ['disconnected','failed','closed'].includes(connection.connectionState)) { onSample(null); onAvailability(false); }
+        if (pc !== connection) return;
+        if (connection.connectionState === 'connected') onAvailability(control?.readyState === 'open');
+        else if (['disconnected','failed','closed'].includes(connection.connectionState)) { onSample(null); onAvailability(false); }
       };
       if (self < other.id) {
-        attach(connection.createDataChannel('board-state',{ordered:true}), connection);
-        attach(connection.createDataChannel('board-motion',{ordered:false, maxRetransmits:0}), connection);
+        attach(connection.createDataChannel(topic+'-state',{ordered:true}), connection);
+        attach(connection.createDataChannel(topic+'-motion',{ordered:false, maxRetransmits:0}), connection);
         void connection.createOffer().then(async offer => {
           if (pc !== connection) return;
           await connection.setLocalDescription(offer);
@@ -114,12 +121,12 @@ export function createBoardPeer({presence, iceServers = [], RTCPeerConnection: P
   });
   let expireTimer;
   const heartbeat = setInterval(() => { send(true); }, 2000);
-  // Start a six-second lease at receipt time, even between heartbeat ticks.
+  // Leave room for the next animation frame before six seconds have elapsed.
   const receiveSample = onSample;
   onSample = value => {
     clearTimeout(expireTimer);
     receiveSample(value);
-    if (value) expireTimer = setTimeout(() => { receiveSample(null); }, 6000);
+    if (value) expireTimer = setTimeout(() => { receiveSample(null); }, 5500);
   };
   return {
     scope(nextRoom, nextName) {
@@ -136,6 +143,8 @@ export function createBoardPeer({presence, iceServers = [], RTCPeerConnection: P
     },
   };
 }
+
+export const createBoardPeer = createPresencePeer;
 
 export function attachBoardPresence({element, getSession, getScope, getName = () => 'Editor', getTitle = id => id, iceServers = []}) {
   const doc = element.ownerDocument, view = doc.defaultView;

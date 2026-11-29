@@ -37,6 +37,7 @@
     "./webmcp-preview": "./preview/webmcp-preview.mjs",
     "./design-session": "./preview/design-session.mjs",
     "./branch-session": "./preview/branch-session.mjs",
+    "./walkthrough-presence": "./preview/walkthrough-presence.mjs",
     "./board-presence": "./preview/board-presence.mjs",
     "./branch-subscriptions": "./server/branch-subscriptions.mjs",
     "./branch-subscriptions-node": "./server/branch-subscriptions-node.mjs",
