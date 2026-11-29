@@ -45,7 +45,8 @@
     "./branch-subscriptions-node": "./server/branch-subscriptions-node.mjs",
     "./local-editor-access": "./server/local-editor-access.mjs",
     "./project-coordinator": "./server/project-coordinator.mjs",
-    "./project-backup": "./server/project-backup.mjs"
+    "./project-backup": "./server/project-backup.mjs",
+    "./project-viewer-plugin": "./server/project-viewer-plugin.mjs"
   },
   "files": [
     "bin",
