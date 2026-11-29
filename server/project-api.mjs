@@ -3,6 +3,14 @@ import { projectBoardTools } from './project-board-tools.mjs';
 import { projectTools, roomContextTool, semanticEditTools, workflowTools, storeToolMethods, getProjectDocumentation, projectSchema } from './project-docs.mjs';
 
 const fail = (status, code, message, details = {}) => { throw new DesignError(status, code, message, details); };
+function privateCacheHeaders(etag) {
+  return {ETag:etag,'Cache-Control':'private, no-cache',Vary:'Authorization, Cookie'};
+}
+function matchesEntity(request,etag) {
+  const conditional=request.headers.get('If-None-Match');
+  return conditional && (conditional.trim()==='*' || conditional.split(',').some(value=>value.trim().replace(/^W\//,'')===etag));
+}
+
 export const jsonResponse = (value, status = 200, headers = {}) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
 
 // The host supplies cryptographic token verification (issuer, signature,
@@ -233,9 +241,8 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     }
     store.getRevision(revisionId,{includeState:false});
     const etag='"board-v1:'+encodeURIComponent(JSON.stringify([store.projectId,branch,revisionId,input.roomId??null]))+'"';
-    const headers={ETag:etag,'Cache-Control':'private, no-cache',Vary:'Authorization, Cookie'};
-    const conditional=request.headers.get('If-None-Match');
-    if(conditional && (conditional.trim()==='*'||conditional.split(',').some(value=>value.trim().replace(/^W\//,'')===etag))) return new Response(null,{status:304,headers});
+    const headers=privateCacheHeaders(etag);
+    if(matchesEntity(request,etag)) return new Response(null,{status:304,headers});
     const revision=store.getRevision(revisionId,{includeState:true});
     let boards=revision.state.boards??null;
     if (input.roomId !== undefined) {
@@ -319,6 +326,17 @@ export async function handleProjectRequest(request, service) {
       for (const [key, value] of Object.entries(pathArgs)) if (args[key] !== undefined && args[key] !== value) fail(400, 'path_mismatch', 'Body disagrees with path field: ' + key);
       return { ...args, ...pathArgs, projectId: service.projectId };
     }, request);
+    if (tool==='get_branch_changes' && request.method==='GET') {
+      // Each page covers an immutable cursor range. Hash the selectors as cursors
+      // can contain long project, branch and revision names.
+      const identity=JSON.stringify(['changes-v1',service.projectId,pathArgs.branch,query.cursor,query.limit??null,
+        query.includePatch??false,result.nextCursor,result.hasMore]);
+      const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(identity)));
+      const etag='"'+Array.from(digest,byte=>byte.toString(16).padStart(2,'0')).join('')+'"';
+      const headers=privateCacheHeaders(etag);
+      if(matchesEntity(request,etag)) return new Response(null,{status:304,headers});
+      return jsonResponse(result,200,headers);
+    }
     return jsonResponse(result);
   } catch (error) {
     const result = projectError(error);

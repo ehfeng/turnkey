@@ -284,3 +284,29 @@ test('room preview returns a revision-pinned PNG and a window changes the render
   assert.deepEqual(mcp.result.content[1],{type:'image',mimeType:'image/png',data:old.data});
   assert.deepEqual(mcp.result.structuredContent,actual);
 });
+
+test('conditional branch changes recheck membership, selector, page cursor and available continuation',async()=>{
+  let nextCursor='base',hasMore=false;
+  const store={projectId:'synthetic-cabin',branchChanges:({branch,cursor})=>{
+    if (cursor==='expired') throw new DesignError(410,'cursor_expired','Read a fresh snapshot.');
+    return {projectId:store.projectId,branch,changes:[],nextCursor,hasMore};
+  }};
+  const {service}=fixture({store});
+  function read(path,etag,token='reader') {
+    const request=req('branches/main/changes?'+path,undefined,token);
+    if(etag)request.headers.set('If-None-Match',etag);
+    return handleProjectRequest(request,service);
+  }
+  const initial=await read('cursor=base'),etag=initial.headers.get('ETag');
+  assert.equal(initial.status,200);assert.match(etag,/^"[a-f0-9]{64}"$/);
+  const unchanged=await read('cursor=base','W/'+etag);
+  assert.equal(unchanged.status,304);assert.equal(await unchanged.text(),'');
+  assert.match(unchanged.headers.get('Vary'),/Authorization/);
+  assert.equal((await read('cursor=base',etag,'denied')).status,401);
+  assert.equal((await read('cursor=expired','*')).status,410);
+  for(const extras of ['&limit=2','&includePatch=true']) assert.equal((await read('cursor=base'+extras,etag)).status,200);
+  hasMore=true;
+  assert.equal((await read('cursor=base',etag)).status,200);
+  nextCursor='new-head';hasMore=false;
+  assert.equal((await read('cursor=base',etag)).status,200);
+});
