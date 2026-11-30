@@ -1,4 +1,3 @@
-import { createProjectStage } from './project-stage.mjs';
 import packageInfo from '../package.json' with { type: 'json' };
 import { createHouseModelDraft } from '../lib/house-model.mjs';
 import { applyModelOperations, getModelRoomContext } from '../shared/project-model.mjs';
@@ -41,6 +40,10 @@ let boards,
   controls,
   walkthrough,
   exactViewerAvailable = true;
+// Download the renderer while the project opens. Its module is only needed
+// when the selected revision actually has a house model.
+const stageModule = import('./project-stage.mjs');
+stageModule.catch(() => {}); // showModel reports renderer failures in the model pane.
 let pendingDisplays = 0;
 let renderTail = Promise.resolve(),
   historyGeneration = 0;
@@ -101,16 +104,26 @@ function action(id, fn, event = 'click') {
     }
   });
 }
-function showModel(state, fit = false) {
+function showModel(state, { fit = false, room } = {}) {
   pendingDisplays++;
   renderTail = renderTail
     .catch(() => {})
     .then(async () => {
-      if (!stage && state?.model) stage = createProjectStage(el('stage'), { assetBase: root + '/blobs/' });
+      if (!stage && state?.model) {
+        const { createProjectStage } = await stageModule;
+        stage = createProjectStage(el('stage'), { assetBase: root + '/blobs/' });
+      }
+      // A queued room selection may have been superseded while meshes loaded.
+      if (room !== undefined && room !== roomId) return;
+      const selectedRoom = roomId;
       if (stage && state?.model) {
-        await stage.update(state, roomId);
-        updateModelInfo(state);
-        if (fit) stage.fit(roomId);
+        await stage.update(state, selectedRoom, {
+          fitView: fit,
+          onShell: () => {
+            if (selectedRoom === roomId) updateModelInfo(state, true);
+          },
+        });
+        if (selectedRoom === roomId) updateModelInfo(state);
       }
     }).finally(() => { pendingDisplays--; });
   renderTail.catch((error) => {
@@ -154,10 +167,11 @@ function updateForm(state) {
   }
   updateModelInfo(state);
 }
-function updateModelInfo(state) {
+function updateModelInfo(state, loadingDetails = false) {
   const walls = state.model?.walls.filter(w => !roomId || w.roomIds.includes(roomId)) ?? [];
   const missing = stage?.isDisplaying(state, roomId) ? stage.status() : null;
   const parts = state.model ? [state.model.rooms.length + ' rooms', walls.length + ' walls in view'] : ['This revision uses the retained historical viewer.'];
+  if (loadingDetails) parts.push('Loading model details…');
   if (missing?.unavailableAssetIds.length) parts.push(missing.unavailableAssetIds.length + ' asset(s) unavailable at this revision');
   if (missing?.unmeasuredRoomIds.length) parts.push(missing.unmeasuredRoomIds.length + ' unmeasured room(s)');
   el('model-info').textContent = parts.join(' · ');
@@ -219,6 +233,7 @@ function showPending() {
 }
 function displayRevision({ revision: next, pending: queue = [] }) {
   if (!next) return;
+  el('workspace').hidden = false;
   const oldId = revision?.id;
   const pendingChanged = JSON.stringify(queue) !== JSON.stringify(pending);
   revision = next;
@@ -256,8 +271,8 @@ function displayRevision({ revision: next, pending: queue = [] }) {
       })
     : null;
   updateForm(state);
-  void showModel(currentState(), !oldId);
-  if (oldId && oldId !== next.id) void readHistory().catch((e) => notice(e.message));
+  void showModel(currentState(), { fit: !oldId });
+  if (oldId !== next.id && !el('version-pane').hidden) void readHistory().catch((e) => notice(e.message));
   refreshButtons();
 }
 async function trial(operations) {
@@ -280,8 +295,7 @@ async function trial(operations) {
     }
   }
 }
-async function refreshLists() {
-  const [branchList, checkpointList] = await Promise.all([request('/branches'), request('/checkpoints')]);
+function showBranches(branchList) {
   branches = branchList.branches;
   const items = branches.map((b) => [b.name, b.name]);
   selectOptions(
@@ -295,11 +309,15 @@ async function refreshLists() {
     items.filter(([, id]) => id !== branch),
   );
   selectOptions(el('restore').elements.target, items, branch);
+  refreshButtons();
+}
+async function refreshLists() {
+  const [branchList, checkpointList] = await Promise.all([request('/branches'), request('/checkpoints')]);
+  showBranches(branchList);
   linkList(
     el('checkpoints'),
     checkpointList.checkpoints.map((cp) => [cp.name, href({ checkpoint: cp.id })]),
   );
-  refreshButtons();
 }
 async function readHistory(more = false) {
   const revId = revision.id,
@@ -435,7 +453,7 @@ action(
     roomId = select.value;
     updateForm(currentState());
     boards?.refresh();
-    void showModel(currentState(), true);
+    void showModel(currentState(), { fit: true, room: roomId });
   },
   'change',
 );
@@ -670,8 +688,8 @@ function registerSiteTools() {
 async function start() {
   if (!projectId) throw new Error('Open the project link containing its project ID.');
   el('title').textContent = projectId;
-  auth = await request('/session');
-  const result = await request('/branches');
+  const [identity, result] = await Promise.all([request('/session'), request('/branches')]);
+  auth = identity;
   if (!result.branches.length && !historical) {
     if (!auth.canEdit) throw new Error('A project editor can set up this project.');
     el('setup').hidden = false;
@@ -687,8 +705,7 @@ async function start() {
     notice('Upload the floor plan and its room mapping.');
     return;
   }
-  await refreshLists();
-  el('workspace').hidden = false;
+  showBranches(result);
   if (historical) {
     const id = checkpointId ? (await request('/checkpoints/' + enc(checkpointId))).revisionId : exactId;
     const saved = await request('/revisions/' + enc(id)),
@@ -732,7 +749,6 @@ async function start() {
       onError: (e) => notice(e.message),
     });
     await session.refresh({ force: true });
-    displayRevision(session.state());
     const refresh = (opts) => session.refresh(opts).catch((e) => notice(e.message));
     const interval = setInterval(() => {
       if (!document.hidden) void refresh();
@@ -772,7 +788,7 @@ async function start() {
     onRoom: (id) => {
       roomId = id === 'inbox' ? '' : id;
       updateForm(currentState());
-      void showModel(currentState(), true);
+      void showModel(currentState(), { fit: true, room: roomId });
     },
   });
   if (session) await renderTail.catch(() => {});
@@ -821,7 +837,6 @@ async function start() {
     },
     { once: true },
   );
-  await readHistory();
   registerSiteTools();
 }
 addEventListener('beforeunload', (event) => {
@@ -896,7 +911,7 @@ for (const tab of document.querySelectorAll('[data-pane]')) {
       other.setAttribute('aria-pressed', String(active));
       el(other.dataset.pane).hidden = !active;
     }
-    if (tab.dataset.pane === 'version-pane') void refreshLists().catch((e) => notice(e.message));
+    if (tab.dataset.pane === 'version-pane') void Promise.all([refreshLists(), readHistory()]).catch((e) => notice(e.message));
     presence?.refresh();
   };
 }

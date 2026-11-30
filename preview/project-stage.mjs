@@ -23,7 +23,6 @@ export function createProjectStage(container, options = {}) {
   let aliases = new Map();
   const misses = new Map();
   async function loadAsset(hash) {
-    if (!hash || cached.has(hash) || (misses.get(hash) ?? 0) > Date.now()) return;
     misses.set(hash, Date.now() + 30000);
     try {
       const response = await fetch(options.assetBase + hash, { credentials: 'same-origin' });
@@ -48,6 +47,7 @@ export function createProjectStage(container, options = {}) {
   scene.add(model.root);
   const frames = new Set();
   let displayedState, displayedRoom;
+  let disposed = false;
   function status() {
     const unavailableAssetIds = [...(model.root.userData.unavailableAssetIds ?? [])];
     const unmeasuredRoomIds = [...(model.root.userData.unmeasuredRoomIds ?? [])];
@@ -57,18 +57,32 @@ export function createProjectStage(container, options = {}) {
     renderer.render(scene, camera);
     for (const listener of frames) listener();
   };
-  controls.addEventListener('change', render);
-  const observer = new ResizeObserver(() => {
-    if (!container.clientWidth || !container.clientHeight) return;
-    renderer.setSize(container.clientWidth, container.clientHeight, false);
-    camera.aspect = container.clientWidth / container.clientHeight;
-    camera.updateProjectionMatrix();
+  let cameraChanges = 0;
+  controls.addEventListener('change', () => {
+    cameraChanges++;
     render();
   });
+  let width, height;
+  function resize() {
+    const w = container.clientWidth, h = container.clientHeight;
+    if (!w || !h || (w === width && h === height)) return;
+    width = w;
+    height = h;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    if (model.root.children.length) render();
+  }
+  resize();
+  const observer = new ResizeObserver(resize);
   observer.observe(container);
-  function fit(object = model.root) {
-    const bounds = new THREE.Box3().setFromObject(object);
-    if (bounds.isEmpty()) return;
+  function fit(roomId) {
+    let room;
+    if (roomId) model.root.traverse((node) => {
+      if (!room && node.userData.roomId === roomId) room = node;
+    });
+    const bounds = new THREE.Box3().setFromObject(room ?? model.root);
+    if (bounds.isEmpty()) return render();
     const sphere = bounds.getBoundingSphere(new THREE.Sphere());
     const radius = Math.max(0.3, sphere.radius);
     controls.target.copy(sphere.center);
@@ -79,8 +93,7 @@ export function createProjectStage(container, options = {}) {
     camera.near = Math.max(0.005, distance / 10000);
     camera.far = Math.max(1000, distance * 20);
     camera.updateProjectionMatrix();
-    controls.update();
-    render();
+    if (!controls.update()) render();
   }
   return {
     isDisplaying: (state, roomId) => state === displayedState && roomId === displayedRoom,
@@ -133,7 +146,7 @@ export function createProjectStage(container, options = {}) {
       frames.add(listener);
       return () => frames.delete(listener);
     },
-    async update(state, roomId) {
+    async update(state, roomId, { fitView = false, onShell } = {}) {
       const ids = viewAssetRevisions(state.model, state.design, roomId);
       const entries = state.catalog?.assets ?? [];
       aliases = new Map(
@@ -141,22 +154,30 @@ export function createProjectStage(container, options = {}) {
           (item) => [item.id, assetHash(item.sha256)],
         ),
       );
-      await Promise.all([...new Set([...ids].map((id) => aliases.get(id) ?? assetHash(id)))].map(loadAsset));
-      if (state.model)
-        model.update(state.model, { design: state.design, records: state.records, roomId: roomId || null, validatedState: state });
-      render();
+      const hashes = [...new Set([...ids].map(id => aliases.get(id) ?? assetHash(id)))];
+      const needed = hashes.filter(hash => hash && !cached.has(hash) && (misses.get(hash) ?? 0) <= Date.now());
+      const modelOptions = { design: state.design, records: state.records, roomId: roomId || null, validatedState: state };
+      let shellCamera;
+      if (!displayedState && needed.length && fitView) {
+        // Measured walls and floors are already in the snapshot. Show them
+        // while retained meshes load, but only acknowledge the final frame.
+        model.update(state.model, modelOptions);
+        fit(roomId);
+        shellCamera = cameraChanges;
+        onShell?.();
+      }
+      await Promise.all(needed.map(loadAsset));
+      if (disposed) return model.root.userData;
+      model.update(state.model, modelOptions);
+      // Respect navigation during loading. An untouched camera still fits the
+      // exact retained geometry, which may extend past the measured shell.
+      if (fitView && (shellCamera === undefined || cameraChanges === shellCamera)) fit(roomId);
+      else render();
       displayedState = state;
       displayedRoom = roomId;
       return model.root.userData;
     },
-    fit(roomId) {
-      let room;
-      if (roomId)
-        model.root.traverse((node) => {
-          if (!room && node.userData.roomId === roomId) room = node;
-        });
-      fit(room ?? model.root);
-    },
+    fit,
     capture() {
       // The stage preserves its drawing buffer. Read the last displayed pixels,
       // including intervening camera changes, without submitting another frame.
@@ -178,6 +199,7 @@ export function createProjectStage(container, options = {}) {
       return { width: 640, height: 480, mimeType: 'image/png', dataUrl: output.toDataURL('image/png') };
     },
     dispose() {
+      disposed = true;
       observer.disconnect();
       frames.clear();
       controls.dispose();

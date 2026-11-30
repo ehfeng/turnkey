@@ -3,12 +3,12 @@ import { projectBoardTools } from './project-board-tools.mjs';
 import { projectTools, roomContextTool, semanticEditTools, workflowTools, storeToolMethods, getProjectDocumentation, projectSchema } from './project-docs.mjs';
 
 const fail = (status, code, message, details = {}) => { throw new DesignError(status, code, message, details); };
-function privateCacheHeaders(etag) {
+export function privateCacheHeaders(etag) {
   return {ETag:etag,'Cache-Control':'private, no-cache',Vary:'Authorization, Cookie'};
 }
-function matchesEntity(request,etag) {
+export function matchesEntity(request,etag) {
   const conditional=request.headers.get('If-None-Match');
-  return conditional && (conditional.trim()==='*' || conditional.split(',').some(value=>value.trim().replace(/^W\//,'')===etag));
+  return Boolean(conditional && (conditional.trim()==='*' || conditional.split(',').some(value=>value.trim().replace(/^W\//,'')===etag)));
 }
 
 export const jsonResponse = (value, status = 200, headers = {}) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store', ...headers } });

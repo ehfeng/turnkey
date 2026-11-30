@@ -1,5 +1,5 @@
 // The Worker routes every project capability to one SQLite-backed Durable Object.
-import { createProjectService, handleProjectRequest, jsonResponse, projectError, projectErrorHeaders } from './project-api.mjs';
+import { createProjectService, handleProjectRequest, jsonResponse, matchesEntity, privateCacheHeaders, projectError, projectErrorHeaders } from './project-api.mjs';
 import { createProjectStore } from './project-store.mjs';
 import { createProjectAssetService, createProjectUploadRegistry } from './project-assets.mjs';
 import { handleProjectMcpRequest } from './project-mcp.mjs';
@@ -80,8 +80,9 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       const initialViewer={schemaVersion:1,renderer:'turnkey'};
       const uploads=createProjectUploadRegistry({sql,transaction,projectId,scheduleSweep:deadline=>this.schedule(deadline),objects:{
         put:(key,bytes,asset)=>objects.put(uploadKey(key),bytes,{sha256:asset.sha256,httpMetadata:{contentType:asset.mimeType}}),
-        async get(key,asset) {
-          const value=await objects.get(uploadKey(key));
+        async get(key,asset,{headOnly=false}={}) {
+          const path=uploadKey(key);
+          const value=headOnly && objects.head ? await objects.head(path) : await objects.get(path);
           return value && {body:value.body,mimeType:asset.mimeType,byteLength:value.size};
         },
         delete:key=>objects.delete(uploadKey(key)),
@@ -153,8 +154,11 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
           if (request.method!=='GET' && request.method!=='HEAD') return jsonResponse({code:'method_not_allowed'},405);
           const hash=target.path.slice(6);
           if (!/^[a-f0-9]{64}$/.test(hash)) return missing();
-          const blob=await retained.get(hash) ?? await uploads.get('images/'+hash);
-          return blob ? retainedBlobResponse(blob,request.method==='HEAD') : missing();
+          const etag='"'+hash+'"', headers=privateCacheHeaders(etag);
+          const unchanged=matchesEntity(request,etag), headOnly=request.method==='HEAD' || unchanged;
+          const blob=await retained.get(hash,{headOnly}) ?? await uploads.get('images/'+hash,{headOnly});
+          if (!blob) return missing();
+          return unchanged ? new Response(null,{status:304,headers}) : retainedBlobResponse(blob,headOnly,headers);
         }
         return await handleProjectRequest(request,service);
       } catch (error) {return failure(error);}

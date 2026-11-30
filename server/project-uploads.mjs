@@ -79,9 +79,9 @@ export function createProjectUploadRegistry({sql, transaction, projectId, object
   }
   return {put, sweep, nextExpiry,
     resolveAsset(id) { const row = ready(id); return row ? JSON.parse(row.metadata) : null; },
-    async get(key) {
+    async get(key,options) {
       const digest = /^images\/([a-f0-9]{64})$/.exec(key)?.[1];
       const row = digest && ready('image:'+digest);
-      return row ? objects.get(row.physical_key,JSON.parse(row.metadata)) : null;
+      return row ? objects.get(row.physical_key,JSON.parse(row.metadata),options) : null;
     }};
 }

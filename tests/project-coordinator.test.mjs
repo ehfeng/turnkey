@@ -246,3 +246,36 @@ test('only trusted complete renderer builds can execute in an authenticated revi
   const retry=await f.fetch('setup',{projectId:newProject,method:'POST',json:input});
   assert.equal(retry.status,200,await retry.clone().text());
 });
+
+test('authenticated retained files revalidate without reading object bodies',async t=>{
+  const f=fixture(t);
+  const {revisionId}=await f.setup();
+  const revision=await (await f.fetch('revisions/'+revisionId)).json();
+  const script=f.staticFiles.get('bundle/editor.js'), hash=sha256(script);
+  const paths=['viewers/'+revision.state.viewer.buildId+'/bundle/editor.js','blobs/'+hash];
+  const bucket=f.env.PROJECT_ASSETS, get=bucket.get.bind(bucket);
+  let gets=0, heads=0;
+  bucket.get=key=>{gets++;return get(key);};
+  bucket.head=key=>{heads++;const file=f.objects.get(key);return file && {size:file.size};};
+  for (const path of paths) {
+    const fresh=await f.fetch(path);
+    const etag=fresh.headers.get('ETag');
+    assert.equal(etag,'"'+hash+'"');
+    assert.equal(await fresh.text(),script);
+    const headers={'If-None-Match':'"other", W/'+etag};
+    const cached=await f.fetch(path,{headers});
+    assert.equal(cached.status,304);
+    assert.equal(cached.headers.get('Cache-Control'),'private, no-cache');
+    assert.equal(cached.headers.get('Vary'),'Authorization, Cookie');
+    assert.equal(cached.headers.get('ETag'),etag);
+    assert.equal(await cached.text(),'');
+    assert.equal((await f.fetch(path,{headers,actor:''})).status,401);
+    const head=await f.fetch(path,{method:'HEAD'});
+    assert.equal(head.headers.get('Content-Length'),String(Buffer.byteLength(script)));
+    assert.equal(await head.text(),'');
+    assert.equal(await (await f.fetch(path,{headers:{'If-None-Match':'"stale"'}})).text(),script);
+  }
+  assert.deepEqual({gets,heads},{gets:4,heads:4});
+  f.objects.delete('projects/house/blobs/'+hash);
+  for (const path of paths) assert.equal((await f.fetch(path,{headers:{'If-None-Match':'*'}})).status,503);
+});
