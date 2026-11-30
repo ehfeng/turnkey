@@ -104,8 +104,7 @@ function action(id, fn, event = 'click') {
     }
   });
 }
-function showModel(state, fit = false) {
-  const selectedRoom = roomId;
+function showModel(state, { fit = false, room } = {}) {
   pendingDisplays++;
   renderTail = renderTail
     .catch(() => {})
@@ -114,6 +113,9 @@ function showModel(state, fit = false) {
         const { createProjectStage } = await stageModule;
         stage = createProjectStage(el('stage'), { assetBase: root + '/blobs/' });
       }
+      // A queued room selection may have been superseded while meshes loaded.
+      if (room !== undefined && room !== roomId) return;
+      const selectedRoom = roomId;
       if (stage && state?.model) {
         await stage.update(state, selectedRoom, {
           fitView: fit,
@@ -269,7 +271,7 @@ function displayRevision({ revision: next, pending: queue = [] }) {
       })
     : null;
   updateForm(state);
-  void showModel(currentState(), !oldId);
+  void showModel(currentState(), { fit: !oldId });
   if (oldId !== next.id && !el('version-pane').hidden) void readHistory().catch((e) => notice(e.message));
   refreshButtons();
 }
@@ -451,7 +453,7 @@ action(
     roomId = select.value;
     updateForm(currentState());
     boards?.refresh();
-    void showModel(currentState(), true);
+    void showModel(currentState(), { fit: true, room: roomId });
   },
   'change',
 );
@@ -786,7 +788,7 @@ async function start() {
     onRoom: (id) => {
       roomId = id === 'inbox' ? '' : id;
       updateForm(currentState());
-      void showModel(currentState(), true);
+      void showModel(currentState(), { fit: true, room: roomId });
     },
   });
   if (session) await renderTail.catch(() => {});

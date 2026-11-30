@@ -99,7 +99,7 @@ test('map a new room and recover a pending reference only for its editor and bra
   assert.deepEqual(errors,[]);
 });
 
-test('an exact revision draws its retained mesh even after its catalog alias changes on main', {
+test('the viewer skips superseded rooms and draws retained meshes for exact revisions', {
   skip:!process.env.PLAYWRIGHT_MODULE,
 }, async t=>{
   const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
@@ -127,15 +127,18 @@ test('an exact revision draws its retained mesh even after its catalog alias cha
     const response=await fetch(api+path,{method:'POST',headers:{'Content-Type':type},body:type==='application/json'?JSON.stringify(body):body});
     const result=await response.json();assert.ok(response.ok,JSON.stringify(result));return result;
   }
-  const red=await retainMesh(0xff0000),blue=await retainMesh(0x0000ff);
+  const red=await retainMesh(0xff0000),blue=await retainMesh(0x0000ff),
+    yellow=await retainMesh(0xffff00),green=await retainMesh(0x00ff00);
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64');
   const image=await post('/assets',png,'image/png');
-  const room={id:'studio',name:'Studio',levelId:'ground',polygonMm:[[-600,-600],[600,-600],[600,600],[-600,600]]};
-  const setup=await post('/setup',{branch:'main',operationId:'setup',floorPlan:{id:'plan',assetId:image.id,rooms:[
-    {id:room.id,name:room.name,polygon:[[0,0],[1,0],[1,1]]}]},
+  const rooms=[['studio','Studio'],['hall','Hall'],['den','Den']].map(([id,name])=>({
+    id,name,levelId:'ground',polygonMm:[[-600,-600],[600,-600],[600,600],[-600,600]],
+  }));
+  const setup=await post('/setup',{branch:'main',operationId:'setup',floorPlan:{id:'plan',assetId:image.id,
+    rooms:rooms.map(({id,name})=>({id,name,polygon:[[0,0],[1,0],[1,1]]}))},
     state:{viewer:{},design:{schemaVersion:1,geometryRevision:'reference',instances:[]},
-      model:{schemaVersion:1,levels:[{id:'ground',name:'Ground',elevationMm:0}],rooms:[room],walls:[],openings:[],
-        meshes:[{id:'shell',roomId:'studio',assetRevision:'catalog-mesh',editableParameters:[]}]},
+      model:{schemaVersion:1,levels:[{id:'ground',name:'Ground',elevationMm:0}],rooms,walls:[],openings:[],
+        meshes:rooms.map(({id},i)=>({id:'mesh-'+id,roomId:id,assetRevision:['catalog-mesh',yellow,green][i],editableParameters:[]}))},
       catalog:{assets:[{id:'catalog-mesh',sha256:red}]}}});
   const revision=await (await fetch(api+'/revisions/'+setup.revisionId)).json();
   const changed=structuredClone(revision.state);changed.catalog.assets[0].sha256=blue;
@@ -152,16 +155,20 @@ test('an exact revision draws its retained mesh even after its catalog alias cha
       const ctx=sample.getContext('2d');ctx.drawImage(surface,0,0,64,64);
       const pixels=ctx.getImageData(0,0,64,64).data;
       let colored=0;
-      for (let i=0;i<pixels.length;i+=4) if (pixels[i+channel]>200 && pixels[i+1]<50 && pixels[i+2-channel]<50) colored++;
+      for (let i=0;i<pixels.length;i+=4) {
+        if ([0,1,2].every(j=>j===channel ? pixels[i+j]>200 : pixels[i+j]<50)) colored++;
+      }
       return colored>100;
     },channel,{timeout:10000});
   }
   const entry=app.url+'/design.html?projectId=studio&', requests=[];
   page.on('request',request=>requests.push(new URL(request.url()).pathname));
-  const resumeMesh=Promise.withResolvers();
-  await page.route(api+'/blobs/'+blue,async route=>{await resumeMesh.promise;await route.continue();});
+  const resumeStudio=Promise.withResolvers(),resumeHall=Promise.withResolvers();
+  const studioMesh=api+'/blobs/'+blue,hallMesh=api+'/blobs/'+yellow,denMesh=api+'/blobs/'+green;
+  await page.route(studioMesh,async route=>{await resumeStudio.promise;await route.continue();});
+  await page.route(hallMesh,async route=>{await resumeHall.promise;await route.continue();});
   try {
-    await page.goto(entry+'branch=main');
+    await page.goto(entry+'branch=main&room=studio');
     await page.getByText(/Loading model details/).waitFor();
     // The measured floor must actually appear before the exact asset arrives.
     await page.waitForFunction(()=>{
@@ -177,12 +184,20 @@ test('an exact revision draws its retained mesh even after its catalog alias cha
     });
     assert.equal(requests.filter(path=>path.endsWith('/branches')).length,1);
     assert.equal(requests.filter(path=>path.endsWith('/checkpoints')||path.endsWith('/history')).length,0);
-  } finally { resumeMesh.resolve(); }
+    await page.locator('#room').selectOption('hall');
+    await page.locator('#room').selectOption('den');
+    const nextMesh=page.waitForRequest(request=>[hallMesh,denMesh].includes(request.url()));
+    resumeStudio.resolve();
+    assert.equal((await nextMesh).url(),denMesh,'the selected room loads before any superseded room');
+    await assertColor(1);
+    assert.ok(!requests.includes(new URL(hallMesh).pathname),'the superseded room never starts loading');
+  } finally { resumeStudio.resolve(); resumeHall.resolve(); }
+  await page.locator('#room').selectOption('studio');
   await assertColor(2);
   await page.getByRole('button',{name:'Versions',exact:true}).click();
   await page.locator('#history li').first().waitFor({state:'attached'});
   assert.ok(requests.some(path=>path.endsWith('/checkpoints')));
-  await page.goto(entry+'revision='+revision.id);
+  await page.goto(entry+'revision='+revision.id+'&room=studio');
   await assertColor(0);
   assert.match(new URL(page.url()).pathname,/\/viewers\/[a-f0-9]{64}\/design\.html$/);
 });
