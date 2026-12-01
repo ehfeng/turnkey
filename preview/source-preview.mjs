@@ -18,6 +18,13 @@ try {
     const send = ready => parent.postMessage({type:'turnkey.compare.camera',pose:stage.readPose(),ready},'*');
     window.addEventListener('message',event => {
       if (event.source !== parent) return;
+      if (event.data?.type === 'turnkey.preview.cancelPick') { stage.cancelPick(); return; }
+      if (event.data?.type === 'turnkey.preview.pick' && typeof event.data.id==='string') {
+        const id=event.data.id;
+        stage.pickSurface().then(hit=>parent.postMessage({type:'turnkey.preview.point',id,hit},'*'),
+          error=>parent.postMessage({type:'turnkey.preview.point',id,error:error.message},'*'));
+        return;
+      }
       if (event.data?.type === 'turnkey.preview.fit') { stage.fit(roomId); return; }
       if (event.data?.type === 'turnkey.preview.capture' && typeof event.data.id === 'string') {
         parent.postMessage({type:'turnkey.preview.image',id:event.data.id,image:stage.capture()},'*');

@@ -106,7 +106,10 @@ export function createArtifactsGitWorker({allowedRemote,resolveAttachment}) {
       // command or a stored remote URL. Do not follow HTTP redirects with them.
       const env={GIT_CONFIG_COUNT:'2',GIT_CONFIG_KEY_0:'http.extraHeader',GIT_CONFIG_VALUE_0:'Authorization: Bearer '+token,
         GIT_CONFIG_KEY_1:'http.followRedirects',GIT_CONFIG_VALUE_1:'false'};
-      await runGit(directory,['fetch','--no-tags',remote,'+refs/heads/*:refs/remotes/source/*'],{env});
+      const commits=[args.base,...(operation==='merge'?[args.target,args.tip]:operation==='changes'?[args.tip]:[])].map(assertCommit);
+      // Fetch only the commits needed by this operation. Git merge uses the
+      // retained explicit merge base; unrelated project refs can remain remote.
+      await runGit(directory,['fetch','--no-tags',remote,...new Set(commits)],{env});
       const repo=createGitSourceRepository({id:repositoryId,directory,initialCommit:args.base,
         attachment:resolveAttachment && (sha=>resolveAttachment(repositoryId,sha))});
       if(operation==='changes') return await repo.changes(args.base,args.tip);

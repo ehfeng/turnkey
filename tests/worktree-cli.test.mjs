@@ -23,8 +23,9 @@ test('sparse filesystem worktree publishes annotated source and preserves unfetc
   git('clone','--bare','.',join(data,'source.git'));
   const db=new DatabaseSync(join(data,'project.sqlite'));
   const sql={exec:(s,...args)=>db.prepare(s).all(...args)};
-  const store=createProjectStore({projectId:'studio',sql,transaction:fn=>fn()});
+  const store=createProjectStore({projectId:'studio',sql,transaction:fn=>fn(),validateState:()=>true});
   store.initializeProject({branch:'main',operationId:'init',actor:{id:'owner'},state:{
+    source:{repositoryId:'opaque-hosted-repository',commit:git('rev-parse','HEAD').toString().trim()},
     model:{schemaVersion:1,levels:[{id:'loft',name:'Loft',elevationMm:0}],rooms:[{id:'alcove',name:'Alcove',levelId:'loft',polygonMm:[[0,0],[3000,0],[3000,3000]]}],walls:[],openings:[]},boards:{},viewer:{schemaVersion:1},design:{schemaVersion:1,geometryRevision:'loft',instances:[]}
   }});db.close();
   const app=await startLocalProject({directory:data,projectId:'studio',port:0});t.after(()=>app.close());

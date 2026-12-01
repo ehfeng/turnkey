@@ -18,7 +18,7 @@ export function sourceWorkingTools(service) {
       edits:{type:'array',minItems:1,maxItems:100,items:{type:'object',properties:{op:{type:'string',enum:['write','replace','move','delete','attach']},
         path:id,from:id,to:id,sha256:id,text:sourceText,oldText:sourceText,newText:sourceText},additionalProperties:false,required:['op']}}}],
     ['edit_working_model','updateModel',true,'Apply typed model or placement changes to the same private design snapshot.',{...mutation,edits:{type:'array',minItems:1,maxItems:100,items:{type:'object'}},selection:{type:'object'}},[...Object.keys(mutation),'edits']],
-    ['preview_working_copy','preview',true,'Build an exact source and model snapshot and return its private 3D preview, or build diagnostics.',{...version,view:{type:'object'}},Object.keys(version)],
+    ['preview_working_copy','preview',true,'Build an exact source and model snapshot and return its private 3D preview, or build diagnostics.',{...version,view:{type:'object',properties:{roomId:id,includeStill:{type:'boolean',description:'Return a rendered image of the house or selected room to the chat client.'}},additionalProperties:false}},Object.keys(version)],
     ['review_working_copy','review',true,'Review the exact build, affected rooms and unattributed source changes before publication.',version],
     ['reconcile_working_copy','reconcile',true,'Merge a pinned working version onto the current branch head into a separate working copy.',{...version,ontoRevisionId:id,operationId:id}],
     ['commit_working_copy','commit',true,'Publish the verified design, review ID, intent and room summaries at its exact expected branch head.',{...mutation,expectedHeadRevisionId:id,reportId:id,...summaryFields}],

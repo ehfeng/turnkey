@@ -102,3 +102,11 @@ test('wall fixtures use the measured mounting plane along a surveyed inset floor
   const floorItem={...couch,yawDeg:-90,xMm:-749,zMm:100};
   assert.throws(()=>applyModelOperations(base,[place(floorItem)]),problem('placement_bounds'));
 });
+
+test('Float32 measurement roundoff on the boundary keeps a flush placement valid',()=>{
+  const base=fixture();
+  base.model.walls=[];
+  const flush={...couch,yawDeg:-90,xMm:-800.000006,yMm:0};
+  assert.doesNotThrow(()=>applyModelOperations(base,[place(flush)]));
+  assert.throws(()=>applyModelOperations(base,[place({...flush,xMm:-800.01})]),problem('placement_bounds'));
+});

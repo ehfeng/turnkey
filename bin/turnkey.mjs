@@ -18,7 +18,7 @@ async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     project: { type: 'string', default: '.' }, 'project-id': {type:'string'}, output: {type:'string'}, port: { type: 'string' }, host: { type: 'string' }, help: { type:'boolean', short:'h' }
   }});
-  const usage = 'Usage: turnkey <dev|build|serve-build|validate|project|worktree|backup|verify-backup|restore> [--project PATH] [--host HOST] [--port PORT] [--project-id ID] [--output PATH]';
+  const usage = 'Usage: turnkey <dev|build|serve-build|validate|project|worktree|prepare-source|backup|verify-backup|restore> [--project PATH] [--host HOST] [--port PORT] [--project-id ID] [--output PATH]';
   if (values.help) { console.log(usage); return; }
   if (positionals.length !== 1 || !['dev','build','serve-build','validate','project','backup','verify-backup','restore'].includes(positionals[0])) throw new Error(usage);
   const root = resolve(values.project);

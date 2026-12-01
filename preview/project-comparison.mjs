@@ -1,3 +1,4 @@
+import {sourcePreviewUrl} from './authored-stage.mjs';
 function element(tag, text) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -67,6 +68,12 @@ export function showBranchTree(host, graph, href, selectedId) {
 function validPose(pose) {
   return [pose?.position,pose?.target].every(vector => Array.isArray(vector) && vector.length === 3 && vector.every(Number.isFinite)) &&
     Number.isFinite(pose.zoom) && pose.zoom > 0 && pose.zoom <= 1000;
+}
+
+export function initialComparisonBranches(heads,target) {
+  const complete=heads.filter(head=>head.completeness!=='source-only');
+  const selectable=complete.length ? complete : heads;
+  return [...selectable.filter(head=>head.name!==target),...selectable.filter(head=>head.name===target)].slice(0,3).map(head=>head.name);
 }
 
 export function createProjectComparison({dialog, request, root, href, prepare, remove}) {
@@ -146,7 +153,7 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
     const card = element('article'), select = element('select'), label = element('label','Option ' + (slot + 1));
     card.className = 'comparison-card';
     for (const entry of available) {
-      const option = new Option(entry.name, entry.name);
+      const option = new Option(entry.name + (entry.completeness==='source-only' ? ' (history only)' : ''), entry.name);
       option.disabled = choices.some((selected, i) => i !== slot && selected === entry.name);
       select.add(option);
     }
@@ -167,7 +174,8 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
       card.append(summary, link);
       const actions = element('div');
       actions.className = 'actions';
-      if (snapshot.canEdit && head.name !== snapshot.target && snapshot.target) {
+      if (snapshot.canEdit && revision.completeness!=='source-only' && head.name !== snapshot.target && snapshot.target &&
+          available.find(row=>row.name===snapshot.target)?.completeness!=='source-only') {
         actions.append(button('Accept into ' + snapshot.target, async () => {
           await prepare(head, snapshot.targetHead);
           dialog.close();
@@ -181,7 +189,8 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
         }));
       }
       card.append(actions);
-      if (revision.state.source?.build?.viewerUrl) addSourceView(viewport, revision.state.source.build.viewerUrl, head.name, room);
+      const sourceUrl = sourcePreviewUrl(revision.state.source?.build,root);
+      if (sourceUrl) addSourceView(viewport, sourceUrl, head.name, room);
       else if (room && !revision.state.model?.rooms.some(entry => entry.id === room)) status.textContent = 'This room is absent from this revision.';
       else if (revision.state.model) await addNativeView(viewport, revision.state, room, version, status);
       else status.textContent = 'Open the retained revision to inspect its original design.';
@@ -199,8 +208,7 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
   return {
     open(options) {
       snapshot = options;
-      const alternatives = options.heads.filter(entry => entry.name !== options.target);
-      choices = [...alternatives, ...options.heads.filter(entry => entry.name === options.target)].slice(0,3).map(entry => entry.name);
+      choices = initialComparisonBranches(options.heads,options.target);
       rooms.replaceChildren(...options.rooms.map(room => new Option(room.name, room.id)));
       rooms.value = options.room;
       sharedPose = undefined;

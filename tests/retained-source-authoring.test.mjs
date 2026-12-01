@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { compileSourceScene,digest } from '../server/authoring-scene.mjs';
+import { prepareCapturedSource } from '../server/prepare-captured-source.mjs';
+import { mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 test('captured source edits preserve native assembly, support refactors, and diagnose unmapped inputs',async()=>{
   const bytes=Buffer.from(JSON.stringify(new THREE.Mesh(new THREE.BoxGeometry(.1,.2,.3)).toJSON()));
@@ -14,17 +20,41 @@ test('captured source edits preserve native assembly, support refactors, and dia
       parts:[{kind:'mesh',id:'oldLamp',baselineSha256:hash,path}]}},
   };
   let changes=[],code='export function editRetainedPart({document}){ return document; }';
-  const compile=()=>compileSourceScene({state,read:p=>p===path?Buffer.from(code):null,readAsset:()=>bytes,
+  const compile=()=>compileSourceScene({state,read:p=>p===path?Buffer.from(code):p==='project/radius.mjs'?Buffer.from('export const radius=.22;'):null,readAsset:()=>bytes,
     changedPathsSince:commit=>{assert.equal(commit,baselineCommit);return changes;}});
   const original=await compile();
   assert.deepEqual(original.state.model.meshes,state.model.meshes);
   changes=['rooms/another/build.mjs'];await assert.rejects(compile,/outside the verified/);
   changes=[path];assert.deepEqual((await compile()).state.model.meshes,state.model.meshes);
-  code='export function editRetainedPart({THREE,document}){const g=new THREE.SphereGeometry(.2); const json=g.toJSON();json.uuid=document.geometries[0].uuid;document.geometries[0]=json;return document;}';
+  code='import {radius} from "./radius.mjs";export function editRetainedPart({THREE,document}){const g=new THREE.SphereGeometry(radius); const json=g.toJSON();json.uuid=document.geometries[0].uuid;document.geometries[0]=json;return document;}';
+  changes=['project/radius.mjs'];
   const revised=await compile();
   const [mesh]=revised.state.model.meshes;
   assert.equal(revised.state.model.meshes.length,1);
   assert.deepEqual({...mesh,assetRevision:hash},state.model.meshes[0]);
   assert.equal(JSON.parse(revised.blobs.get(mesh.assetRevision)).geometries[0].type,'SphereGeometry');
   assert.notEqual(revised.roomFingerprints.study,original.roomFingerprints.study);
+});
+
+test('prepare-source makes an independently rebuildable module for every native mesh and catalog asset',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'captured-source-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const old=join(dir,'original'),db=new DatabaseSync(join(dir,'project.sqlite'));
+  const git=(...args)=>execFileSync('git',['-c','core.hooksPath=/dev/null','-c','user.name=Test','-c','user.email=t@local.invalid',...args],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+  git('init',old);git('-C',old,'commit','--allow-empty','-m','baseline');
+  const sourceCommit=git('-C',old,'rev-parse','HEAD');
+  const bytes=Buffer.from(JSON.stringify(new THREE.Group().toJSON())),hash=digest(bytes);
+  mkdirSync(join(dir,'blobs'));writeFileSync(join(dir,'blobs',hash),bytes);
+  db.exec('CREATE TABLE project_branches(project,name,head);CREATE TABLE project_revisions(project,id,document);CREATE TABLE project_components(project,id,kind,content);');
+  db.prepare('INSERT INTO project_branches VALUES (?,?,?)').run('test','main','r1');
+  db.prepare('INSERT INTO project_revisions VALUES (?,?,?)').run('test','r1',JSON.stringify({createdAt:'2025-01-01T00:00:00Z',completeness:'complete',components:{model:'m',catalog:'c'}}));
+  const put=(id,kind,data)=>db.prepare('INSERT INTO project_components VALUES (?,?,?,?)').run('test',id,kind,JSON.stringify(data));
+  put('m','model',{meshes:[{id:'west/wall',roomId:'gallery',assetRevision:hash},{id:'wall',levelId:'floor',assetRevision:hash}]});
+  put('c','catalog',{assets:[{id:'lamp',sha256:hash}]});db.close();
+  const result=prepareCapturedSource({projectDirectory:dir,projectId:'test',branch:'main',repository:old,sourceCommit,output:join(dir,'seed')});
+  assert.equal(result.meshes,2);assert.equal(result.assets,1);
+  const bindings=JSON.parse(readFileSync(result.bindings));
+  assert.deepEqual(bindings.parts.map(p=>p.kind),['mesh','mesh','asset']);
+  assert.equal(git('--git-dir',result.repository,'rev-parse','HEAD^'),sourceCommit);
+  for(const part of bindings.parts) assert.match(git('--git-dir',result.repository,'show','HEAD:'+part.path),/export function editRetainedPart/);
+  assert.equal(git('-C',old,'rev-parse','HEAD'),sourceCommit);
 });

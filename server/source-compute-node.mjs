@@ -25,7 +25,7 @@ async function json(req) {
   }
   return JSON.parse(Buffer.concat(chunks).toString());
 }
-export function createSourceComputeServer({remotes,ttlMs=15*60_000}) {
+export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000}) {
   if(!remotes || !Number.isSafeInteger(ttlMs)||ttlMs<60_000) throw new TypeError('Configure allowed project repositories and a build lifetime.');
   const jobs=new Map();
   const remoteAllowed=(id,url)=>Object.hasOwn(remotes,id)&&remotes[id]===url;
@@ -43,7 +43,7 @@ export function createSourceComputeServer({remotes,ttlMs=15*60_000}) {
     };
     try {
       const path=new URL(req.url,'http://compute').pathname;
-      if(req.method==='GET'&&path==='/health') return send(200,{ok:true});
+      if(req.method==='GET'&&path==='/health') return send(200,{ok:true,runtimeDigest});
       if(req.method==='POST'&&path==='/git') {
         const input=await json(req);
         // Attachments arrive separately by digest. Resolve only this request's job.
@@ -90,7 +90,7 @@ export function createSourceComputeServer({remotes,ttlMs=15*60_000}) {
         return send(200,{sha});
       }
       if(action==='build'&&req.method==='POST') {
-        const {repositoryId,remote,token,commit,state}=await json(req);
+        const {repositoryId,remote,token,commit,state,view={}}=await json(req);
         if(job.repositoryId!==repositoryId || !remoteAllowed(repositoryId,remote) || job.building) return send(409,{error:'Invalid job binding.'});
         job.building=true;
         try {
@@ -104,7 +104,8 @@ export function createSourceComputeServer({remotes,ttlMs=15*60_000}) {
             await mkdir(dirname(file),{recursive:true});await writeFile(file,bytes,{mode:0o600});
           }
           job.ready=true;
-          return send(200,{status:'ready',...output});
+          const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(files,view.roomId) : null;
+          return send(200,{status:'ready',...(still?{still}:{}),...output,runtimeDigest});
         } catch(error) {return send(200,{status:'failed',diagnostics:[{message:String(error.message).slice(0,1500),details:error.details??{}}]});}
       }
       if(action?.startsWith('output/')&&req.method==='GET'&&job.ready) {

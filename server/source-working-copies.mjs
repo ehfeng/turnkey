@@ -1,7 +1,7 @@
 // SQLite owns draft visibility and accepted design heads. Write immutable Git
 // objects and render outputs first; recheck each precondition inside the final
 // synchronous transaction after the asynchronous preparation has completed.
-import { canonical, equal, projectError } from '../shared/project.mjs';
+import { canonical, equal, hasProjectSource, projectError } from '../shared/project.mjs';
 import { mergeProjectStates } from '../shared/project-merge.mjs';
 import { applyModelOperations, modelRelationships } from '../shared/project-model.mjs';
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
@@ -11,12 +11,8 @@ import { readSourceText, sourceOid, sourcePath } from './source-paths.mjs';
 const error = (status,code,message,details={}) => { throw projectError(status,code,message,details); };
 const notFound = () => error(404,'working_copy_not_found','The working copy or version is unavailable.');
 export function guardSourcePublication(authoring,state,parent,context) {
-  if (parent && context.kind==='project.revision_committed' &&
-      !equal(parent.importProvenance?.sourceBindings??null,state.importProvenance?.sourceBindings??null)) {
-    error(409,'unverified_source_binding','Captured source bindings require a trusted project migration.');
-  }
   if (authoring) return authoring.guard(state,parent,context);
-  if ((state.source || parent?.source) && !equal(state,parent??null)) {
+  if ((hasProjectSource(state) || hasProjectSource(parent)) && !equal(state,parent??null)) {
     error(409,'source_build_required','This installation needs the project source build service to publish this change.');
   }
 }
@@ -24,12 +20,12 @@ function enforcePhysicalCoverage(state) {
   return state.model ? {...state,model:{...state.model,placementValidationVersion:1}} : state;
 }
 function builtState(state,ready) {
-  const {outputId,viewerUrl,roomFingerprints,sharedFingerprint,spatial}=ready;
+  const {outputId,viewerUrl,roomFingerprints,sharedFingerprint,spatial,runtimeDigest,sceneFingerprint}=ready;
   if(typeof outputId!=='string' || !outputId || typeof viewerUrl!=='string' || !viewerUrl) throw new Error('A verified source build must return its output ID and viewer URL.');
-  return {...state,source:{...state.source,build:{outputId,viewerUrl,...(roomFingerprints?{roomFingerprints}:{}),...(sharedFingerprint?{sharedFingerprint}:{}),...(spatial?{spatial}:{})}}};
+  return {...state,source:{...state.source,build:{outputId,viewerUrl,...(roomFingerprints?{roomFingerprints}:{}),...(sharedFingerprint?{sharedFingerprint}:{}),...(spatial?{spatial}:{}),...(runtimeDigest?{runtimeDigest}:{}),...(sceneFingerprint?{sceneFingerprint}:{})}}};
 }
 
-export function createSourceWorkingCopies({store, sql, transaction, repository, build, makeId=()=>crypto.randomUUID()}) {
+export function createSourceWorkingCopies({store, sql, transaction, repository, build, retainedSceneFingerprint, makeId=()=>crypto.randomUUID()}) {
   const projectId=store.projectId;
   if (!repository?.id || !sourceOid(repository.initialCommit) || typeof build !== 'function') throw new TypeError('A project-scoped Git repository and verified build provider are required.');
   sql.exec('CREATE TABLE IF NOT EXISTS source_drafts (project TEXT, id TEXT, owner TEXT, branch TEXT, base TEXT, version INTEGER, PRIMARY KEY(project,id))');
@@ -80,15 +76,21 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   const seed=first('SELECT commit_id FROM source_seeds WHERE project=? AND repository=?',repository.id).commit_id;
   const sourceOf = state => {
     if (state.source && state.source.repositoryId!==repository.id) error(409,'source_repository_mismatch','The revision belongs to a different source repository.');
-    const commit=state.source?.commit??seed;
+    const commit=state.source?.commit??state.importProvenance?.sourceBindings?.baselineCommit??seed;
     if (!sourceOid(commit)) error(409,'invalid_source_commit','The revision has no usable source commit.');
     return commit;
   };
+  function entrypoints(state) {
+    if(state.source?.entrypoints?.length) return state.source.entrypoints;
+    const parts=state.importProvenance?.sourceBindings?.parts;
+    return parts?.length ? [...new Set(parts.map(part=>part.path))] : repository.entrypoints??[];
+  }
+  const baseInputs=(row,v)=>({...store.getRevision(row.base).state,...v.inputs});
   const describe=(row,v)=>({workingCopyId:row.id,branch:row.branch,baseRevisionId:row.base,draftVersion:row.version,sourceCommit:v.commit,changedPaths:v.changedPaths,
-    entrypoints:repository.entrypoints??[],selection:v.selection??null});
+    entrypoints:entrypoints(baseInputs(row,v)),selection:v.selection??null});
   function workingState(row,v) {
-    const state=store.getRevision(row.base).state;
-    return enforcePhysicalCoverage({...state,...v.inputs,source:{repositoryId:repository.id,commit:v.commit,entrypoints:repository.entrypoints??[]}});
+    const state=baseInputs(row,v);
+    return enforcePhysicalCoverage({...state,source:{repositoryId:repository.id,commit:v.commit,entrypoints:entrypoints(state)}});
   }
   function saved(operationId,payload) {
     const prior=first('SELECT request,result FROM source_receipts WHERE project=? AND operation=?',operationId);
@@ -123,12 +125,18 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     return false;
   }
   function open(input,ctx) {
-    return mutate('open',input,ctx,owner=>()=>{
-      const head=selectHead(input.branch);
-      if (!head || !onAncestry(input.fromRevisionId,head)) error(409,'divergent_base','Choose a revision on the selected branch ancestry.');
+    return mutate('open',input,ctx,async owner=>{
       const base=store.getRevision(input.fromRevisionId);
-      if (base.completeness!=='complete') error(409,'incomplete_revision','An incomplete imported revision must be reconstructed before editing.');
-      return newDraft(owner,input.branch,base.id,{commit:sourceOf(base.state),inputs:{},changedPaths:[]});
+      if(base.completeness!=='complete') error(409,'incomplete_revision','An incomplete imported revision must be reconstructed before editing.');
+      // Only the host can register a migration binding for this immutable base.
+      const binding=hasProjectSource(base.state)?null:await repository.bindingForRevision?.(base.id);
+      const inputs=binding?{importProvenance:{...base.state.importProvenance,sourceBindings:binding}}:{};
+      const commit=sourceOf({...base.state,...inputs});
+      return ()=>{
+        const head=selectHead(input.branch);
+        if (!head || !onAncestry(input.fromRevisionId,head)) error(409,'divergent_base','Choose a revision on the selected branch ancestry.');
+        return newDraft(owner,input.branch,base.id,{commit,baseCommit:commit,inputs,changedPaths:[]});
+      };
     });
   }
   async function edit(input,ctx) {
@@ -137,7 +145,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       expect(row,input.expectedDraftVersion);
       const previous=version(row,row.version), commit=await repository.edit(previous.commit,input.edits);
       if (!sourceOid(commit)) throw new Error('Source writer returned an invalid commit.');
-      const changedPaths=await repository.changes(sourceOf(store.getRevision(row.base).state),commit);
+      const changedPaths=await repository.changes(previous.baseCommit??sourceOf(store.getRevision(row.base).state),commit);
       return ()=>{
         expect(draft(row.id,owner),row.version);
         return advance(row,{...previous,commit,changedPaths});
@@ -188,7 +196,9 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       const raw=await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,workingCopyId:row.id,draftVersion:input.draftVersion,view:input.view??{}});
       if(!['ready','failed','pending'].includes(raw?.status)) throw new Error('The source builder returned an invalid build result.');
       if(raw.status==='ready' && (!raw.outputId||typeof raw.viewerUrl!=='string')) throw new Error('The builder did not return retained render output.');
-      const result={...raw,previewId:raw.previewId??makeId(),draftVersion:input.draftVersion};
+      if (input.view?.roomId && !state.model?.rooms?.some(room=>room.id===input.view.roomId)) error(400,'invalid_view','Select a room in this working copy.');
+      const scoped=raw.viewerUrl && input.view?.roomId ? {viewerUrl:raw.viewerUrl+(raw.viewerUrl.includes('?')?'&':'?')+new URLSearchParams({scope:'room/'+input.view.roomId})} : {};
+      const result={...raw,...scoped,previewId:raw.previewId??makeId(),draftVersion:input.draftVersion};
       if(raw.status==='ready') sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,view,canonical(result));
       return result;
     })();
@@ -213,7 +223,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   }
   let approved=null;
   function guard(state,parent,context) {
-    if (!state.source && !parent?.source) return;
+    if (!hasProjectSource(state) && !hasProjectSource(parent)) return;
     if (approved===canonical(state)) return;
     if(context.kind==='project.merged' && first('SELECT 1 FROM source_merge_builds WHERE project=? AND plan=? AND candidate=?',context.mergePlanId,canonical(state))) return;
     if (parent && equal(state,parent)) return;
@@ -222,7 +232,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   async function restore(input,ctx) {
     const parent=store.getRevision(input.expectedHeadRevisionId).state;
     const desired=store.getRevision(input.revisionId);
-    if(!parent.source && !desired.state.source) return store.revert(input);
+    if(!hasProjectSource(parent) && !hasProjectSource(desired.state)) return store.revert(input);
     return mutate('restore',input,ctx,async ()=>{
       currentHead(input.branch,input.expectedHeadRevisionId);
       if(desired.completeness!=='complete') error(409,'incomplete_revision','Restore a complete historical design.');
@@ -233,10 +243,15 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
         (target.importProvenance?.sourceBindings?.baselineCommit ??
           (sourceOid(target.repository?.commit) && target.repository.commit===seed ? seed : await repository.historicalCommit?.(desired.id)));
       if(!sourceOid(historical)) error(409,'source_history_unbound','Bind this historical design to its retained source commit before restoring it.');
-      const state=enforcePhysicalCoverage({...target,source:{repositoryId:repository.id,commit:historical,entrypoints:repository.entrypoints??[]}});
+      const state=enforcePhysicalCoverage({...target,source:{repositoryId:repository.id,commit:historical,entrypoints:entrypoints(target)}});
       const ready=await build({projectId,repositoryId:repository.id,sourceCommit:historical,state,workingCopyId:'restore-'+input.operationId,draftVersion:0,view:{}});
       if(ready?.status!=='ready') error(409,'source_build_incomplete','The restored design needs a verified build.',{diagnostics:ready?.diagnostics??[]});
-      if(target.source && target.source.build?.outputId!==ready.outputId) error(409,'source_rebuild_mismatch','The rebuilt preview differs from the historical output.');
+      if (target.source && target.source.build?.outputId!==ready.outputId) {
+        // Viewer code may have upgraded since this revision. Compare the
+        // frozen serialized scene, which pins every material and mesh digest.
+        const oldScene=target.source.build?.sceneFingerprint ?? await retainedSceneFingerprint?.(target.source.build?.outputId);
+        if(!oldScene || oldScene!==ready.sceneFingerprint) error(409,'source_rebuild_mismatch','The rebuilt scene differs from the historical revision.');
+      }
       const candidate=builtState(state,ready);
       const diagnostics=candidate.model ? modelRelationships(candidate.model,candidate.records,candidate.design,candidate.catalog) : [];
       if(diagnostics.length) error(409,'placement_validation_failed','The restored design failed placement validation.',{diagnostics});
@@ -275,7 +290,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       currentHead(row.branch,input.ontoRevisionId);
       const base=store.getRevision(row.base).state,newBase=store.getRevision(input.ontoRevisionId).state;
       if (!onAncestry(row.base,input.ontoRevisionId)) error(409,'divergent_base','Reconcile only with a descendant of the draft base.');
-      const merged=await repository.merge(sourceOf(base),sourceOf(newBase),v.commit);
+      const merged=await repository.merge(v.baseCommit??sourceOf(base),sourceOf(newBase),v.commit);
       if(merged.conflicts?.length) error(409,'source_merge_conflict','Resolve the overlapping source edits.',{conflicts:merged.conflicts});
       const side=state=>Object.fromEntries(Object.entries(state).filter(([k])=>k!=='source'));
       const {candidate,conflicts}=mergeProjectStates(side(base),side(newBase),side(workingState(row,v)));
@@ -284,7 +299,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       const changedPaths=await repository.changes(sourceOf(newBase),merged.commit);
       return ()=>{
         currentHead(row.branch,input.ontoRevisionId);
-        return newDraft(owner,row.branch,input.ontoRevisionId,{commit:merged.commit,inputs,changedPaths});
+        return newDraft(owner,row.branch,input.ontoRevisionId,{commit:merged.commit,baseCommit:sourceOf(newBase),inputs,changedPaths});
       };
     });
   }
@@ -294,7 +309,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     const sourceId=prior?.sourceHeadRevisionId??input.expectedSourceHeadRevisionId;
     const target=store.getRevision(targetId).state, source=store.getRevision(sourceId).state;
     const method=resolving?'resolveMerge':'prepareMerge';
-    if(!target.source && !source.source) return store[method](input);
+    if(!hasProjectSource(target) && !hasProjectSource(source)) return store[method](input);
     return mutate(method,input,ctx,async ()=>{
       const base=store.getRevision(prior?.baseRevisionId??store.commonBase(targetId,sourceId)).state;
       const side=state=>Object.fromEntries(Object.entries(state).filter(([key])=>key!=='source'));
@@ -312,7 +327,8 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
         paths:gitMerge.conflicts.map(c=>c.path),choices:['base','target','source'],base:sourceOf(base),target:sourceOf(target),source:sourceOf(source)});
       let preview={status:'not-generated',revisionIds:[targetId,sourceId]};
       if(!merged.conflicts.length) {
-        const state=enforcePhysicalCoverage({...merged.candidate,source:{repositoryId:repository.id,commit:gitMerge.commit,entrypoints:repository.entrypoints??[]}});
+        const selectedSource=sourceChoice ? {base,target,source}[sourceChoice.choice].source : target.source??source.source;
+        const state=enforcePhysicalCoverage({...merged.candidate,source:{repositoryId:repository.id,commit:gitMerge.commit,entrypoints:entrypoints({...merged.candidate,source:selectedSource})}});
         const ready=await build({projectId,repositoryId:repository.id,sourceCommit:gitMerge.commit,state,view:{},workingCopyId:'merge-'+input.operationId,draftVersion:0});
         if(ready?.status!=='ready') error(409,'source_build_incomplete','The merged design needs a successful verified build.',{status:ready?.status??'failed',diagnostics:ready?.diagnostics??[]});
         merged.candidate=builtState(state,ready);

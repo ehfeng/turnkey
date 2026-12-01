@@ -46,9 +46,23 @@ export async function handleProjectMcpRequest(request, service) {
       case 'tools/call': {
         if (typeof params.name !== 'string' || (params.arguments !== undefined && (!params.arguments || typeof params.arguments !== 'object' || Array.isArray(params.arguments)))) return jsonResponse(rpcError(id, -32602, 'tools/call requires a tool name and object arguments.'));
         try {
-          const result = await service.execute(params.name, params.arguments ?? {}, request);
+          let result = await service.execute(params.name, params.arguments ?? {}, request);
+          // Revisions retain a stable site-relative viewer path. Chat clients
+          // receive a clickable link on the origin of this MCP connection.
+          if (['preview_working_copy','review_working_copy','commit_working_copy'].includes(params.name) && result) {
+            result={...result};
+            for (const key of ['viewerUrl','previewUrl']) {
+              if (typeof result[key]==='string' && result[key].startsWith('/') && !result[key].startsWith('//')) {
+                result[key]=new URL(result[key],request.url).href;
+              }
+            }
+          }
           let content;
-          if (params.name === 'render_room' && typeof result?.data === 'string' && result.mimeType?.startsWith('image/')) {
+          if (params.name==='preview_working_copy' && typeof result?.still?.data==='string') {
+            const {data,...image}=result.still;
+            result={...result,still:image};
+            content=[{type:'text',text:JSON.stringify(result)},{type:'image',mimeType:image.mimeType,data}];
+          } else if (params.name === 'render_room' && typeof result?.data === 'string' && result.mimeType?.startsWith('image/')) {
             const {data,...metadata} = result;
             content = [{type:'text',text:JSON.stringify(metadata)},{type:'image',mimeType:result.mimeType,data}];
           } else {

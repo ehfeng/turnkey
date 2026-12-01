@@ -1,8 +1,19 @@
+// A portable source receipt may keep the project-relative preview route.
+// Resolve it in the current project on both the hosted site and a local restore.
+export function sourcePreviewUrl(build,projectRoot) {
+  if (!build) return undefined;
+  if (build.viewerUrl==='/source-previews/'+build.outputId+'/index.html' && /^[a-f0-9]{64}$/.test(build.outputId)) {
+    return projectRoot+build.viewerUrl;
+  }
+  return build?.viewerUrl;
+}
+
 // The editor delegates source rendering to the isolated, immutable build. Only
 // camera commands and an explicitly requested raster image cross this boundary.
 export function createAuthoredStage(host) {
-  let frame, displayed, pending = null;
+  let frame, displayed, pending = null, pick;
   function clear() {
+    pick?.reject(Error('The selected design changed.'));pick=undefined;
     if (pending) pending.reject(new Error('The selected design changed before capture.'));
     frame?.remove();
     frame = undefined;
@@ -28,7 +39,13 @@ export function createAuthoredStage(host) {
     return true;
   }
   function message(event) {
-    if (!frame || event.source !== frame.contentWindow || !pending ||
+    if(!frame || event.source!==frame.contentWindow) return;
+    if(event.data?.type==='turnkey.preview.point' && pick && event.data.id===pick.id) {
+      const {resolve,reject}=pick;pick=undefined;
+      if(event.data.hit)resolve(event.data.hit);else reject(Error('Pick a visible surface in this room.'));
+      return;
+    }
+    if (!pending ||
         event.data?.type !== 'turnkey.preview.image' || event.data.id !== pending.id) return;
     const image = event.data.image;
     if (image?.mimeType !== 'image/png' || image.width !== 640 || image.height !== 480 ||
@@ -40,6 +57,18 @@ export function createAuthoredStage(host) {
   return {
     show, visible:() => Boolean(frame),
     fit:() => frame?.contentWindow?.postMessage({type:'turnkey.preview.fit'},'*'),
+    cancelPick() {
+      pick?.reject(Error('Placement cancelled.'));pick=undefined;
+      frame?.contentWindow?.postMessage({type:'turnkey.preview.cancelPick'},'*');
+    },
+    pickSurface() {
+      if(!frame) return Promise.reject(Error('Open a design to place an item.'));
+      this.cancelPick();
+      return new Promise((resolve,reject)=>{
+        const id=crypto.randomUUID();pick={id,resolve,reject};
+        frame.contentWindow.postMessage({type:'turnkey.preview.pick',id},'*');
+      });
+    },
     async capture() {
       if (!frame || pending) throw new Error('The authored preview is unavailable or already capturing.');
       const id = crypto.randomUUID();

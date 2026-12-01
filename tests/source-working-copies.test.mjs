@@ -121,3 +121,28 @@ test('independent sources merge and reconcile with actual checked heads; stale a
     summaries:[...impact.roomIds,...impact.shared?[null]:[]].map(roomId=>({roomId,text:'Accepted merged source.'}))});
   assert.deepEqual(store.getRevision(accepted.revisionId).parentRevisionIds,[a.revisionId,b.revisionId]);
 });
+
+test('only operator-registered historical bindings can adopt a legacy revision',async t=>{
+  const {call,base,store,repository,accept}=await fixture(t);
+  const metadata={version:1,baselineCommit:repository.initialCommit,parts:[]};
+  const forged=store.getRevision(base).state;
+  forged.importProvenance={sourceBindings:metadata};
+  await assert.rejects(call('commit_changes',{branch:'main',expectedHeadRevisionId:base,operationId:'forged-bindings',state:forged}),/source_build_required/);
+  repository.bindingForRevision=id=>id===base?metadata:null;
+  const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'verified-bindings'});
+  const accepted=await accept(draft,'adopt');
+  const state=store.getRevision(accepted.revisionId).state;
+  assert.deepEqual(state.importProvenance.sourceBindings,metadata);
+  assert.equal(state.source.commit,metadata.baselineCommit);
+});
+
+test('a restored head retains its source entrypoints when the host has no project-specific defaults',async t=>{
+  const {call,base,store,repository,accept}=await fixture(t);
+  const first=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'start'});
+  const accepted=await accept(first,'attach');
+  repository.entrypoints=[];
+  const reopened=await call('open_working_copy',{branch:'main',fromRevisionId:accepted.revisionId,operationId:'reopen'});
+  assert.deepEqual(reopened.entrypoints,['design/vessel.mjs']);
+  const receipt=await accept(reopened,'save-restored');
+  assert.deepEqual(store.getRevision(receipt.revisionId).state.source.entrypoints,reopened.entrypoints);
+});

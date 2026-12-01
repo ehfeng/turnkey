@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {PerspectiveCamera,Vector3} from 'three';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtemp, mkdir, rm, writeFile} from 'node:fs/promises';
@@ -29,7 +30,10 @@ test('the workspace opens exact authored room pixels and submits typed edits thr
       return new THREE.Group().add(sculpture);
     }`);
   }
-  git('-C',checkout,'add','rooms');
+  await mkdir(join(checkout,'assets'),{recursive:true});
+  await writeFile(join(checkout,'assets','stool.mjs'),"export function buildAsset({THREE}) {const mesh=new THREE.Mesh(new THREE.BoxGeometry(.3,.5,.3),new THREE.MeshStandardMaterial()); mesh.position.y=.25;return mesh;}");
+  await writeFile(join(checkout,'turnkey.source.json'),JSON.stringify({assets:{stool:'assets/stool.mjs'}}));
+  git('-C',checkout,'add','rooms','assets','turnkey.source.json');
   git('-C',checkout,'-c','user.email=test@example.test','-c','user.name=Test','commit','-m','Sculptures');
   git('clone','--bare',checkout,join(directory,'source.git'));
   const app = await startLocalProject({directory,projectId:'pavilion',port:0});
@@ -46,6 +50,7 @@ test('the workspace opens exact authored room pixels and submits typed edits thr
   }
   const image=await (await fetch(api+'/assets',{method:'POST',headers:{'Content-Type':'image/png'},body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64')})).json();
   const base=await http('/setup',{branch:'main',operationId:'setup',state:{
+    catalog:{assets:[{id:'stool',name:'Stool',placementEnvelope:{support:'floor',minMm:[-150,-150,0],maxMm:[150,150,500]}}]},
     viewer:{version:'fixture'},design:{schemaVersion:1,geometryRevision:'frame',instances:[]},
     model:{schemaVersion:1,levels:[{id:'mezzanine',name:'Mezzanine',elevationMm:0}],rooms,walls:[{
       id:'entry',roomIds:['atrium'],startMm:[0,0],endMm:[4000,0],heightMm:2600,thicknessMm:120}],openings:[]}},
@@ -59,6 +64,17 @@ test('the workspace opens exact authored room pixels and submits typed edits thr
       summaries:[...report.roomIds,...(report.shared?[null]:[])].map(roomId=>({roomId,text:'Review the modeled sculpture.'}))});
   }
   const initial=await commitCopy('main',base.revisionId);
+  const inspection=await mcp('open_working_copy',{branch:'main',fromRevisionId:initial.revisionId,operationId:'inspect-render'});
+  if(process.env.TURNKEY_SOURCE_BROWSER) {
+    const response=await fetch(api+'/mcp',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'preview_working_copy',arguments:{
+        projectId:'pavilion',workingCopyId:inspection.workingCopyId,draftVersion:0,view:{roomId:'reading',includeStill:true}}}})});
+    const result=(await response.json()).result;
+    assert.equal(result.structuredContent.status,'ready',JSON.stringify(result.structuredContent.diagnostics));
+    assert.ok(result.structuredContent.viewerUrl.startsWith(app.url+'/'));
+    assert.equal(new URL(result.structuredContent.viewerUrl).searchParams.get('scope'),'room/reading');
+    assert.ok(result.content.some(item=>item.type==='image' && item.mimeType==='image/jpeg' && item.data.length>2000));
+  }
   await mcp('create_branch',{name:'green',fromRevisionId:initial.revisionId,operationId:'green'});
   const option=await commitCopy('green',initial.revisionId,{op:'replace',path:'rooms/atrium/model/build.mjs',oldText:'#ff0000',newText:'#00ff00'});
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
@@ -67,6 +83,7 @@ test('the workspace opens exact authored room pixels and submits typed edits thr
   const page=await browser.newPage({viewport:{width:1300,height:850}});
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   const entry=app.url+'/design.html?projectId=pavilion&room=atrium';
+  await page.addInitScript(()=>window.addEventListener('message',e=>{if(e.data?.type==='turnkey.compare.camera') window.lastComparisonPose=e.data.pose;}));
   await page.goto(entry);
   async function renderedColor(frameSelector, color) {
     const frame=page.frameLocator(frameSelector);
@@ -90,21 +107,31 @@ test('the workspace opens exact authored room pixels and submits typed edits thr
   await renderedColor('.comparison-card:nth-child(1) iframe',1);
   await renderedColor('.comparison-card:nth-child(2) iframe',0);
   await page.getByRole('button',{name:'Close comparison'}).click();
-  await page.locator('#window-edit [name=offsetMm]').fill('500');
-  await page.locator('#window-edit [name=widthMm]').fill('750');
-  await page.locator('#window-edit [name=sillMm]').fill('850');
-  await page.locator('#window-edit [name=heightMm]').fill('950');
-  await page.getByRole('button',{name:'Preview window',exact:true}).click();
-  await page.getByText('Local model edits',{exact:false}).waitFor();
+  await renderedColor('#authored-stage iframe',0);
+  assert.equal(await page.locator('#window-edit').isVisible(),false);
+  await page.getByRole('button',{name:'Place on a surface in 3D'}).click();
+  const view=page.frameLocator('#authored-stage iframe').locator('canvas');
+  const rect=await view.boundingBox();
+  const pose=await page.evaluate(()=>window.lastComparisonPose);
+  const camera=new PerspectiveCamera(40,rect.width/rect.height,.01,1000);
+  camera.position.fromArray(pose.position);camera.lookAt(new Vector3(...pose.target));camera.updateMatrixWorld();
+  const pixel=new Vector3(2.9,0,-1.7).project(camera);
+  await view.click({position:{x:(pixel.x+1)*rect.width/2,y:(1-pixel.y)*rect.height/2}});
+  await page.getByText('Placement previewed. Save edits to keep it.',{exact:true}).first().waitFor();
+  await page.getByRole('button',{name:'Rotate 5°'}).click();
+  await page.waitForFunction(()=>document.querySelector('form[aria-label="Move or rotate furniture"] input[name="yawDeg"]')?.value==='5');
   await page.getByRole('button',{name:'Review edits',exact:true}).click();
   await page.locator('#source-review').waitFor();
-  await page.locator('#source-review').getByLabel('Design intent').fill('Bring daylight into the atrium');
+  await page.locator('#source-review').getByLabel('Design intent').fill('Place the reading stool');
   await page.getByRole('button',{name:'Save reviewed design'}).click();
   await page.getByText('Verified design saved to main.').waitFor();
   const saved=(await http('/branches/main/snapshot')).revision;
-  assert.equal(saved.state.model.openings[0].widthMm,750);
+  assert.equal(saved.state.model.openings.length,0);
+  const placed=saved.state.design.instances[0];
+  assert.equal(placed.assetRevision,'stool');assert.equal(placed.roomId,'atrium');assert.equal(placed.zMm,0);assert.equal(placed.yawDeg,5);
+  assert.ok(Math.abs(placed.xMm-2900)<50 && Math.abs(placed.yMm-1700)<50,JSON.stringify(placed));
   assert.equal(saved.state.source.commit,initial.sourceCommit);
-  assert.equal(saved.intent,'Bring daylight into the atrium');
+  assert.equal(saved.intent,'Place the reading stool');
   assert.ok(saved.summaries.some(row=>row.roomId==='atrium'));
   await page.setViewportSize({width:390,height:844});
   await page.goto(entry+'&revision='+option.revisionId);

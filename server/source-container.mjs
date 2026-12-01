@@ -13,7 +13,7 @@ const setup = [
 ].join('\n');
 
 const launch = `import {createSourceComputeServer} from './server/source-compute-node.mjs';
-createSourceComputeServer({remotes:JSON.parse(process.env.TURNKEY_REMOTES)}).listen(8080,'0.0.0.0');`;
+createSourceComputeServer({remotes:JSON.parse(process.env.TURNKEY_REMOTES),runtimeDigest:process.env.TURNKEY_RUNTIME_SHA256}).listen(8080,'0.0.0.0');`;
 
 export class SourceCompute {
   constructor(ctx,env) {this.ctx=ctx;this.env=env;}
@@ -24,10 +24,16 @@ export class SourceCompute {
     if(!/^[a-f0-9]{64}$/.test(digest)||!id||new URL(remote).protocol!=='https:')
       throw new Error('Configure the trusted runtime digest and exact project repository.');
     const port=container.getTcpPort(8080);
-    const probe=async()=>{try {return (await port.fetch('http://compute/health')).ok;}catch{return false;}};
+    const probe=async()=>{
+      try {
+        const result=await port.fetch('http://compute/health');
+        return result.ok && (await result.json()).runtimeDigest===digest;
+      } catch {return false;}
+    };
+    if(container.running && (await container.inspect())?.labels?.runtime!==digest) await container.destroy();
     if(container.running && await probe()) return port;
     if(!container.running) {
-      container.start({image:'cloudflare/debian-trixie',entrypoint:['sleep','infinity'],instance:'standard-1',enableInternet:true});
+      container.start({image:'cloudflare/debian-trixie',entrypoint:['sleep','infinity'],instance:'standard-1',labels:{runtime:digest},enableInternet:true});
       await container.setInactivityTimeout(20*60_000);
     }
     const archive=await this.env.SOURCE_RUNTIME.get('runtime/'+digest+'.tgz');
@@ -36,7 +42,7 @@ export class SourceCompute {
     const result=await installation.output();
     if(result.exitCode!==0) throw new Error('Turnkey runtime setup failed ('+result.exitCode+'): '+new TextDecoder().decode(result.stderr).slice(-1200));
     const server=await container.exec(['node','--input-type=module','-e',launch],{
-      cwd:'/opt/turnkey',user:'65534:65534',env:{TURNKEY_REMOTES:JSON.stringify({[id]:remote}),HOME:'/tmp',...(this.env.SOURCE_BROWSER_RUNTIME==='chromium'?{TURNKEY_SOURCE_BROWSER:'/usr/bin/chromium'}:{})},stdout:'ignore',stderr:'pipe'
+      cwd:'/opt/turnkey',user:'65534:65534',env:{TURNKEY_RUNTIME_SHA256:digest,TURNKEY_REMOTES:JSON.stringify({[id]:remote}),HOME:'/tmp',...(this.env.SOURCE_BROWSER_RUNTIME==='chromium'?{TURNKEY_SOURCE_BROWSER:'/usr/bin/chromium'}:{})},stdout:'ignore',stderr:'pipe'
     });
     let stopped=null;
     void server.output().then(output=>{stopped='exit '+output.exitCode+' '+new TextDecoder().decode(output.stderr).slice(-1200);},

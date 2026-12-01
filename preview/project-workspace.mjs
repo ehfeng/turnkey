@@ -1,4 +1,4 @@
-import { createAuthoredStage } from './authored-stage.mjs';
+import { createAuthoredStage, sourcePreviewUrl } from './authored-stage.mjs';
 import { sourceEditReview } from './source-edit-review.mjs';
 import { createProjectComparison, showBranchTree, showRevisionNeighbors } from './project-comparison.mjs';
 import { reviewDesignChanges } from '../shared/revision-annotation.mjs';
@@ -122,7 +122,7 @@ function showModel(state, { fit = false, room, trial = dirty } = {}) {
     .catch(() => {})
     .then(async () => {
       if (room !== undefined && room !== roomId) return;
-      const preview = state?.source?.build?.viewerUrl;
+      const preview = sourcePreviewUrl(state?.source?.build,root);
       const authored = authoredStage.show(trial ? null : preview, roomId);
       el('stage').hidden = authored;
       if (authored) {
@@ -153,6 +153,9 @@ function showModel(state, { fit = false, room, trial = dirty } = {}) {
   return renderTail;
 }
 function updateForm(state) {
+  const sourceView=Boolean(state.source);
+  el('editing').classList.toggle('source-design',sourceView);
+  el('edit-title').textContent=sourceView?'Furniture and fixtures':'Model edits';
   const rooms = state.model?.rooms ?? [];
   const allRooms = new Map(rooms.map((r) => [r.id, r.name]));
   for (const floor of state.boards?.floorPlans ?? [])
@@ -914,7 +917,7 @@ async function start() {
     const id = checkpointId ? (await request('/checkpoints/' + enc(checkpointId))).revisionId : exactId;
     const saved = await request('/revisions/' + enc(id)),
       build = saved.state.viewer?.buildId;
-    if (/^[a-f0-9]{64}$/.test(build)) {
+    if (!saved.state.source?.build && /^[a-f0-9]{64}$/.test(build)) {
       const path = root + '/viewers/' + build + '/design.html';
       if (page.pathname !== path)
         exactViewerAvailable = (await fetch(path, { method: 'HEAD', credentials: 'same-origin' })).ok;
@@ -974,6 +977,8 @@ async function start() {
   if (!historical && auth.canEdit && revision?.state.model)
     controls = mountModelControls({
       container: el('model-controls'),
+      pickSurface:()=> (authoredStage.visible()?authoredStage:stage).pickSurface(),
+      cancelPick:()=>{authoredStage.cancelPick();stage?.cancelPick();},
       getState: currentState,
       getRoomId: () => roomId,
       apply: trial,

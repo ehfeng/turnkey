@@ -1,4 +1,4 @@
-import { canonical, copy, equal, normalizeProjectState, projectError, required } from '../shared/project.mjs';
+import { canonical, copy, equal, hasProjectSource, normalizeProjectState, projectError, required } from '../shared/project.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
 
 import { modelEditTypes } from '../shared/project-model.mjs';
@@ -109,7 +109,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     if(parent && !validateState && (!equal(state.repository ?? null,parent.repository ?? null)||(!state.model && state.design.geometryRevision!==parent.design.geometryRevision))) {
       throw projectError(409,'geometry_validation_required','Repository or geometry changes require project validation.');
     }
-    if (!validateState && (state.source || parent?.source)) {
+    if (!validateState && (hasProjectSource(state) || hasProjectSource(parent))) {
       throw projectError(409,'source_build_required','Configure a verified source build service before publishing a source-backed design.');
     }
     if(!validateState) return;
@@ -193,7 +193,12 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     emit(type,input.operationId,input.actor,input.branch,parents[0],id,{...eventDetails,affectedObjectIds:rev.affectedObjectIds,roomIds});
     return {projectId,branch:input.branch,headRevisionId:id,revisionId:id};
   }
-  function listBranches() {return rows('SELECT name,head AS headRevisionId FROM project_branches WHERE project=? ORDER BY name',projectId).map(row=>({...row}));}
+  function listBranches({includeCompleteness=false}={}) {
+    if (!includeCompleteness) return rows('SELECT name,head AS headRevisionId FROM project_branches WHERE project=? ORDER BY name',projectId).map(row=>({...row}));
+    return rows(`SELECT b.name,b.head AS headRevisionId,json_extract(r.document,'$.completeness') AS completeness
+      FROM project_branches b JOIN project_revisions r ON r.project=b.project AND r.id=b.head
+      WHERE b.project=? ORDER BY b.name`,projectId).map(row=>({...row}));
+  }
   function defaultBranch() {
     const firstSetup = first("SELECT json_extract(document,'$.branch') AS name FROM project_events WHERE project=? AND json_extract(document,'$.type')='project.initialized' ORDER BY ordinal LIMIT 1", projectId);
     return firstSetup?.name ?? (head('main') ? 'main' : first('SELECT name FROM project_branches WHERE project=? ORDER BY rowid LIMIT 1', projectId)?.name ?? null);
@@ -479,7 +484,14 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
   });}
   function revert(input,verifiedState=null) {return operation('revert',input,op=>{
     checkHead(op.branch,op.expectedHeadRevisionId);const desired=getRevision(op.revisionId);assertComplete(desired);
-    return publish(op,verifiedState??desired.state,[op.expectedHeadRevisionId],'project.reverted',{restoredRevisionId:desired.id});
+    let restored=desired.state;
+    if(verifiedState) {
+      restored={...desired.state,source:verifiedState.source};
+      if(restored.model) restored.model={...restored.model,placementValidationVersion:1};
+      if(!restored.source || !equal(restored,verifiedState))
+        throw projectError(409,'invalid_restore','A verified restore must preserve every historical design input.');
+    }
+    return publish(op,restored,[op.expectedHeadRevisionId],'project.reverted',{restoredRevisionId:desired.id});
   });}
   function hydrate(input) {return operation('hydrate',input,op=>{
     checkHead(op.branch,op.expectedHeadRevisionId);
@@ -557,7 +569,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
       }
       // Imports preserve historical validation status. They do not assert that an
       // old accepted design passes today's geometry/permit rules.
-      if (state.source) validate(state,null,{kind:'project.source_imported',parentRevisionIds:raw.parentRevisionIds});
+      if (hasProjectSource(state)) validate(state,null,{kind:'project.source_imported',parentRevisionIds:raw.parentRevisionIds});
       const document={...metadata,components:storeComponents(state)};
       sql.exec('INSERT INTO project_revisions(project,id,document) VALUES(?,?,?)',projectId,raw.id,canonical(document));imported++;
     }

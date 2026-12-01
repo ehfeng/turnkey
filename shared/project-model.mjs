@@ -51,11 +51,14 @@ function validatePolygon(polygon, path) {
   catch (error) { invalid(path,error.message); }
 }
 
-function insideRoom([x,y], polygon) {
+function insideRoom([x,y], polygon, roundingMm = 0) {
   let inside = false;
   for (let i=0, j=polygon.length-1; i<polygon.length; j=i++) {
     const [ax,ay] = polygon[j], [bx,by] = polygon[i];
-    if ((x-ax)*(by-ay) === (y-ay)*(bx-ax) && (x-ax)*(x-bx)<=0 && (y-ay)*(y-by)<=0) return true;
+    const cross=(x-ax)*(by-ay)-(y-ay)*(bx-ax);
+    if (Math.abs(cross)<=roundingMm*Math.hypot(bx-ax,by-ay) &&
+        x>=Math.min(ax,bx)-roundingMm && x<=Math.max(ax,bx)+roundingMm &&
+        y>=Math.min(ay,by)-roundingMm && y<=Math.max(ay,by)+roundingMm) return true;
     if ((ay>y)!==(by>y) && x < ax + (bx-ax)*(y-ay)/(by-ay)) inside = !inside;
   }
   return inside;
@@ -77,15 +80,18 @@ function footprintFits(room, instance, asset) {
   const cos = Math.cos(radians), sin = Math.sin(radians);
   const [ox,oy] = asset.offsetMm ?? [0,0];
   const polygon = room.polygonMm.map(([px,py])=>[(px-x)*cos+(py-y)*sin-ox,-(px-x)*sin+(py-y)*cos-oy]);
+  // Rendered BufferGeometry stores vertices in Float32 metres. A station
+  // exactly on a surveyed edge can return a few nanometres past it.
+  const roundingMm=0.0001;
   const radii = [asset.widthMm/2,asset.depthMm/2];
   for (const cx of [-radii[0],radii[0]]) for (const cy of [-radii[1],radii[1]]) {
-    if (!insideRoom([cx,cy],polygon)) return false;
+    if (!insideRoom([cx,cy],polygon,roundingMm)) return false;
   }
   return !polygon.some((a,i)=>{
     const b=polygon[(i+1)%polygon.length];
     let lo=0, hi=1;
     for (let axis=0;axis<2;axis++) {
-      const radius=radii[axis]-1e-7, delta=b[axis]-a[axis];
+      const radius=radii[axis]-roundingMm, delta=b[axis]-a[axis];
       if (Math.abs(delta)<1e-9) {
         if (Math.abs(a[axis])>=radius) return false;
       } else {

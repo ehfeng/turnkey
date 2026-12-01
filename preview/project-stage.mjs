@@ -95,7 +95,42 @@ export function createProjectStage(container, options = {}) {
     camera.updateProjectionMatrix();
     if (!controls.update()) render();
   }
+  let endPick;
+  function pickSurface() {
+    endPick?.();
+    const canvas=renderer.domElement;
+    return new Promise((resolve,reject)=>{
+      let start;
+      const previous=canvas.style.cursor;
+      canvas.style.cursor='crosshair';
+      const clean=()=>{
+        canvas.style.cursor=previous;endPick=undefined;
+        canvas.removeEventListener('pointerdown',down,true);canvas.removeEventListener('pointerup',up,true);
+        window.removeEventListener('keydown',escape);
+      };
+      const cancel=()=>{clean();reject(Error('Placement cancelled.'));};
+      const escape=e=>{if(e.key==='Escape')cancel();};
+      const down=e=>{if(e.button===0)start=[e.clientX,e.clientY];};
+      const up=e=>{
+        if(e.button!==0 || !start||Math.hypot(e.clientX-start[0],e.clientY-start[1])>6)return;
+        const rect=canvas.getBoundingClientRect(),ray=new THREE.Raycaster();
+        ray.setFromCamera({x:2*(e.clientX-rect.left)/rect.width-1,y:1-2*(e.clientY-rect.top)/rect.height},camera);
+        for(const hit of ray.intersectObject(model.root,true)) {
+          let owner,visible=true;
+          for(let n=hit.object;n;n=n.parent) {if(!n.visible) visible=false;if(n.userData.entityId) owner=n;}
+          if(!visible || !owner)continue;
+          clean();resolve({point:hit.point.toArray(),id:owner.userData.entityId,kind:owner.userData.kind});return;
+        }
+        clean();reject(Error('Pick a visible floor or wall.'));
+      };
+      endPick=cancel;
+      canvas.addEventListener('pointerdown',down,true);canvas.addEventListener('pointerup',up,true);
+      window.addEventListener('keydown',escape);
+    });
+  }
   return {
+    pickSurface,
+    cancelPick:()=>endPick?.(),
     isDisplaying: (state, roomId) => state === displayedState && roomId === displayedRoom,
     canCapture(state, roomId) {
       return this.isDisplaying(state, roomId) && !(model.root.userData.unavailableAssetIds ?? []).some(id => {
@@ -200,6 +235,7 @@ export function createProjectStage(container, options = {}) {
     },
     dispose() {
       disposed = true;
+      endPick?.();
       observer.disconnect();
       frames.clear();
       controls.dispose();

@@ -30,7 +30,7 @@ function assetInputs(state) {
   }
   return hashes;
 }
-export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],compute,bucket,retained,previewOrigin,previewSecret}) {
+export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},compute,bucket,retained,previewOrigin,previewSecret}) {
   const origin=new URL(previewOrigin);
   if(origin.protocol!=='https:' || origin.origin!==previewOrigin || origin.username || origin.password) throw new TypeError('Configure a dedicated HTTPS preview origin.');
   if(!compute?.fetch || !bucket?.put || !retained?.get || typeof previewSecret!=='string' || previewSecret.length<32) throw new TypeError('Configure private compute, preview storage and signing credentials.');
@@ -63,6 +63,16 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       return await (await call('git',{...request,attachmentJob})).json();
     } finally {await call('jobs/'+attachmentJob,null,'DELETE').catch(()=>{});}
   }});
+  repository.bindingForRevision=async revisionId=>{
+    if(!Object.hasOwn(revisionBindings,revisionId)) return null;
+    const hash=revisionBindings[revisionId];
+    if(!sha.test(hash)) throw new Error('The registered source migration binding has an invalid digest.');
+    const item=await bucket.get(prefix+'bindings/'+hash);
+    if(!item) throw new Error('The registered source migration binding is unavailable.');
+    const bytes=await item.arrayBuffer();
+    if(await hexDigest(bytes)!==hash) throw new Error('The registered source migration binding failed verification.');
+    return JSON.parse(new TextDecoder().decode(bytes));
+  };
   async function build(input) {
     const job=crypto.randomUUID();
     const repo=await artifacts.get(name);
@@ -77,7 +87,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       const credential=await repo.createToken('read',300);
       let result;
       try {
-        result=await (await call('jobs/'+job+'/build',{state:input.state,repositoryId:id,remote:info.remote,token:credential.plaintext,commit:input.sourceCommit})).json();
+        result=await (await call('jobs/'+job+'/build',{state:input.state,view:input.view??{},repositoryId:id,remote:info.remote,token:credential.plaintext,commit:input.sourceCommit})).json();
       } finally {await repo.revokeToken(credential.id);}
       if(result.status==='failed') return result;
       const entries=Object.entries(result.manifest?.files??{}).sort(([a],[b])=>a<b?-1:a>b?1:0);
@@ -94,7 +104,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
         await bucket.put(key,file.body,{sha256:hash});
       }
       await bucket.put(prefix+'manifests/'+result.outputId,JSON.stringify({files:Object.fromEntries(entries)}));
-      return {status:'ready',outputId:result.outputId,viewerUrl:base+result.outputId+'/index.html',roomFingerprints:result.roomFingerprints,sharedFingerprint:result.sharedFingerprint};
+      return {status:'ready',...(result.still?{still:result.still}:{}),outputId:result.outputId,viewerUrl:base+result.outputId+'/index.html',sceneFingerprint:result.manifest.files['scene.json'],roomFingerprints:result.roomFingerprints,sharedFingerprint:result.sharedFingerprint,...(sha.test(result.runtimeDigest)?{runtimeDigest:result.runtimeDigest}:{})};
     } finally {
       repo[Symbol.dispose]?.();
       await call('jobs/'+job,null,'DELETE').catch(()=>{});
@@ -109,7 +119,14 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const mac=Array.from(signature,b=>b.toString(16).padStart(2,'0')).join('');
     return new Response(null,{status:302,headers:{Location:origin.origin+'/'+token+'/'+mac+'/index.html'+url.search,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
   }
-  return {repository,build,previewRoute};
+  async function retainedSceneFingerprint(outputId) {
+    if (!sha.test(outputId)) return null;
+    const object=await bucket.get(prefix+'manifests/'+outputId);
+    if (!object) return null;
+    const {files}=await object.json();
+    return await hexDigest(encode.encode(JSON.stringify(files)))===outputId ? files['scene.json'] : null;
+  }
+  return {repository,build,previewRoute,retainedSceneFingerprint};
 }
 
 export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin}) {
@@ -143,7 +160,7 @@ export async function serveCloudflareSourcePreview(request,{bucket,previewSecret
 export function sourceHostFromBindings({env,projectId,retained}) {
   if(projectId!==env.SOURCE_PROJECT_ID || !env.SOURCE_ARTIFACTS) return null;
   return createCloudflareSourceHost({projectId,artifacts:env.SOURCE_ARTIFACTS,name:env.SOURCE_REPOSITORY_NAME,
-    id:env.SOURCE_REPOSITORY_ID,initialCommit:env.SOURCE_INITIAL_COMMIT,entrypoints:env.SOURCE_ENTRYPOINTS??[],
+    id:env.SOURCE_REPOSITORY_ID,initialCommit:env.SOURCE_INITIAL_COMMIT,entrypoints:env.SOURCE_ENTRYPOINTS??[],revisionBindings:env.SOURCE_REVISION_BINDINGS??{},
     compute:env.SOURCE_COMPUTE.get(env.SOURCE_COMPUTE.idFromName(projectId)),
     bucket:env.SOURCE_OUTPUTS,retained,previewOrigin:env.SOURCE_PREVIEW_ORIGIN,previewSecret:env.SOURCE_PREVIEW_SECRET});
 }

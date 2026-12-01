@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { basename,dirname,join,resolve } from 'node:path';
+import { dirname,join,resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
@@ -21,8 +21,9 @@ export function prepareCapturedSource({projectDirectory,projectId,revisionId,bra
   if (existsSync(target)) throw Error('Choose a new output directory.');
   mkdirSync(dirname(target),{recursive:true,mode:0o700});
   const temp=mkdtempSync(join(dirname(target),'.capture-source-'));
-  const db=new DatabaseSync(join(projectDirectory,'project.sqlite'),{readOnly:true});
+  let db;
   try {
+    db=new DatabaseSync(join(projectDirectory,'project.sqlite'),{readOnly:true});
     const head=revisionId??db.prepare('SELECT head FROM project_branches WHERE project=? AND name=?').get(projectId,branch)?.head;
     const revision=db.prepare('SELECT document FROM project_revisions WHERE project=? AND id=?').get(projectId,head??'');
     if (!revision) throw Error('The specified project revision is unavailable.');
@@ -73,7 +74,7 @@ export function prepareCapturedSource({projectDirectory,projectId,revisionId,bra
     writeFileSync(join(temp,'source-bindings.json'),JSON.stringify(binding,null,2)+'\n',{mode:0o600});
     writeFileSync(join(temp,'migration.json'),JSON.stringify(result,null,2)+'\n',{mode:0o600});rmSync(index.GIT_INDEX_FILE);
     renameSync(temp,target);return result;
-  } finally {db.close();rmSync(temp,{recursive:true,force:true});}
+  } finally {db?.close();rmSync(temp,{recursive:true,force:true});}
 }
 
 export function prepareSourceCommand(args) {

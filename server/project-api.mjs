@@ -192,7 +192,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       }
       case 'get_project_revision': return documented(store.getRevision(input.revisionId, { includeState: true }), 'ProjectRevision');
       case 'list_project_history': return store.history(input);
-      case 'list_branches': return { schemaVersion: 1, projectId: store.projectId, branches: store.listBranches(), defaultBranch:store.defaultBranch?.() ?? 'main' };
+      case 'list_branches': return { schemaVersion: 1, projectId: store.projectId, branches: store.listBranches({includeCompleteness:true}), defaultBranch:store.defaultBranch?.() ?? 'main' };
       case 'get_branch_tree': return store.branchTree(input);
       case 'get_revision_neighbors': return store.revisionNeighbors(input);
       case 'delete_branch': return store.deleteBranch(input);

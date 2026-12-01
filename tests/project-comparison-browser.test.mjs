@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { createProjectStore } from '../server/project-store.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -25,6 +27,13 @@ test('compare three pinned room options, inspect fork history, accept one and de
     model:{schemaVersion:1,levels:[{id:'raised',name:'Raised floor',elevationMm:0}],rooms:[room],walls:[{
       id:'face',roomIds:[room.id],startMm:[0,0],endMm:[4500,0],thicknessMm:150,heightMm:2800}], openings:[]}};
   const base = await call('/setup',{branch:'main',state,floorPlan:{id:'drawing',assetId:asset.id,rooms:[{id:room.id,name:room.name,polygon:[[0,0],[1,0],[1,1],[0,1]]}]}});
+  const db=new DatabaseSync(join(directory,'project.sqlite'));
+  try {
+    const store=createProjectStore({projectId:'courtyard',sql:{exec:(query,...args)=>db.prepare(query).all(...args)},transaction:fn=>fn()});
+    store.importHistory({actor:{id:'importer'},operationId:'history-only',revisions:[{id:'original-source',parentRevisionIds:[],
+      createdAt:'2025-12-01T00:00:00Z',actor:null,completeness:'source-only',state:{repository:{commit:'a'.repeat(40)}}}],
+      branches:[{name:'archived-source',headRevisionId:'original-source'}]});
+  } finally {db.close();}
   const tips = {};
   for (const [name, width] of [['oak',600],['ash',1200],['maple',1800]]) {
     await call('/branches',{name,fromRevisionId:base.revisionId});
@@ -39,6 +48,12 @@ test('compare three pinned room options, inspect fork history, accept one and de
   await page.goto(app.url+'/design.html?projectId=courtyard&branch=main&room=reading');
   await page.getByRole('button',{name:'Compare options'}).click();
   const cards=page.locator('.comparison-card');
+  await page.locator('.comparison-card canvas').nth(2).waitFor();
+  const first=cards.first();
+  await first.locator('select').selectOption('archived-source');
+  await first.getByRole('link',{name:'Open revision original-sou'}).waitFor();
+  assert.equal(await first.getByRole('button',{name:'Accept into main'}).count(),0);
+  await first.locator('select').selectOption('ash');
   await page.locator('.comparison-card canvas').nth(2).waitFor();
   const bounds=await Promise.all([0,1,2].map(n=>cards.nth(n).boundingBox()));
   assert.ok(bounds.every(b=>b.y===bounds[0].y));
@@ -57,7 +72,7 @@ test('compare three pinned room options, inspect fork history, accept one and de
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Delete maple'}).click();
   await page.getByText('Deleted maple.',{exact:false}).waitFor();
-  assert.equal((await call('/branches')).branches.length,3);
+  assert.equal((await call('/branches')).branches.length,4);
   await page.goto(app.url+'/design.html?projectId=courtyard&revision='+tips.maple+'&pane=versions');
   await page.getByRole('navigation',{name:'Branch tree'}).waitFor();
   assert.ok(await page.locator('#revision-neighbors a').first().getAttribute('href'));

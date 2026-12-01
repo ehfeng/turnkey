@@ -1,6 +1,6 @@
 import { Worker } from 'node:worker_threads';
 import { createServer } from 'node:http';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir,mkdtemp,readFile,rename,rm,writeFile } from 'node:fs/promises';
 import { dirname,join } from 'node:path';
 import { sourcePreviewOutput } from './authoring-output.mjs';
@@ -43,7 +43,14 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
   await new Promise((resolve,reject) => {server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   const routeBase = '/api/projects/'+encodeURIComponent(projectId)+'/source-previews/';
   return {
-    async build({sourceCommit,state}) {
+    async retainedSceneFingerprint(outputId) {
+      if (!/^[a-f0-9]{64}$/.test(outputId)) return null;
+      try {
+        const {files}=JSON.parse(await readFile(join(root,outputId,'manifest.json'),'utf8'));
+        return createHash('sha256').update(JSON.stringify(files)).digest('hex')===outputId ? files['scene.json'] : null;
+      }catch{return null;}
+    },
+    async build({sourceCommit,state,view={}}) {
       try {
         const result = await compileSourceInWorker({repositoryPath,sourceCommit,state,blobRoot:join(directory,'blobs')});
         const output = await sourcePreviewOutput(result);
@@ -59,7 +66,8 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
           catch(error) {if (!['EEXIST','ENOTEMPTY'].includes(error.code)) throw error;}
         } finally {await rm(temp,{recursive:true,force:true});}
         const {outputId,roomFingerprints,sharedFingerprint}=output;
-        return {status:'ready',outputId,viewerUrl:routeBase+outputId+'/index.html',roomFingerprints,sharedFingerprint};
+        const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(output.files,view.roomId) : null;
+        return {status:'ready',...(still?{still}:{}),outputId,viewerUrl:routeBase+outputId+'/index.html',sceneFingerprint:output.manifest.files['scene.json'],roomFingerprints,sharedFingerprint};
       } catch(error) {return {status:'failed',diagnostics:[{message:error.message,...error.details}]};}
     },
     async route(request) {
