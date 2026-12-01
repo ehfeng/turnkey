@@ -1,3 +1,7 @@
+import { createAuthoredStage, sourcePreviewUrl } from './authored-stage.mjs';
+import { sourceEditReview } from './source-edit-review.mjs';
+import { createProjectComparison, showBranchTree, showRevisionNeighbors } from './project-comparison.mjs';
+import { reviewDesignChanges } from '../shared/revision-annotation.mjs';
 import packageInfo from '../package.json' with { type: 'json' };
 import { createHouseModelDraft } from '../lib/house-model.mjs';
 import { applyModelOperations, getModelRoomContext } from '../shared/project-model.mjs';
@@ -8,6 +12,7 @@ import { attachBoardPresence } from './board-presence.mjs';
 import { createBranchSession } from './branch-session.mjs';
 
 const el = (id) => document.getElementById(id);
+const authoredStage = createAuthoredStage(el('authored-stage'));
 const page = new URL(location.href);
 const projectId = page.searchParams.get('projectId');
 const root = '/api/projects/' + encodeURIComponent(projectId);
@@ -24,6 +29,7 @@ let auth,
   session,
   revision,
   branches = [],
+  defaultBranch = 'main',
   pending = [],
   modelDraft,
   stage,
@@ -55,6 +61,7 @@ async function request(path, options = {}) {
   if (!response.ok)
     throw Object.assign(new Error(result.error?.message ?? result.error ?? 'Project request failed.'), {
       status: response.status,
+      code: result.error?.code,
       details: result.error?.details,
     });
   return result;
@@ -72,9 +79,14 @@ async function write(path, body) {
 }
 function href(selector) {
   const url = new URL(location.href);
-  if (selector.branch) url.pathname = '/design.html';
+  if (selector.branch || selector.revision || selector.checkpoint) url.pathname = '/design.html';
+  if (roomId) url.searchParams.set('room', roomId);
+  else url.searchParams.delete('room');
   for (const key of ['revision', 'branch', 'checkpoint']) url.searchParams.delete(key);
-  for (const [key, value] of Object.entries(selector)) if (value) url.searchParams.set(key, value);
+  for (const [key, value] of Object.entries(selector)) {
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+  }
   return url.href;
 }
 function selectOptions(select, entries, selected) {
@@ -104,11 +116,20 @@ function action(id, fn, event = 'click') {
     }
   });
 }
-function showModel(state, { fit = false, room } = {}) {
+function showModel(state, { fit = false, room, trial = dirty } = {}) {
   pendingDisplays++;
   renderTail = renderTail
     .catch(() => {})
     .then(async () => {
+      if (room !== undefined && room !== roomId) return;
+      const preview = sourcePreviewUrl(state?.source?.build,root);
+      const authored = authoredStage.show(trial ? null : preview, roomId);
+      el('stage').hidden = authored;
+      if (authored) {
+        el('walkthrough').hidden = true;
+        el('model-info').textContent = 'Verified source build · ' + (roomId || 'Whole house');
+        return;
+      }
       if (!stage && state?.model) {
         const { createProjectStage } = await stageModule;
         stage = createProjectStage(el('stage'), { assetBase: root + '/blobs/' });
@@ -132,6 +153,9 @@ function showModel(state, { fit = false, room } = {}) {
   return renderTail;
 }
 function updateForm(state) {
+  const sourceView=Boolean(state.source);
+  el('editing').classList.toggle('source-design',sourceView);
+  el('edit-title').textContent=sourceView?'Furniture and fixtures':'Model edits';
   const rooms = state.model?.rooms ?? [];
   const allRooms = new Map(rooms.map((r) => [r.id, r.name]));
   for (const floor of state.boards?.floorPlans ?? [])
@@ -170,10 +194,12 @@ function updateForm(state) {
 function updateModelInfo(state, loadingDetails = false) {
   const walls = state.model?.walls.filter(w => !roomId || w.roomIds.includes(roomId)) ?? [];
   const missing = stage?.isDisplaying(state, roomId) ? stage.status() : null;
+  if (authoredStage.visible()) { el('model-info').textContent = 'Verified source build · ' + (roomId || 'Whole house'); return; }
   const parts = state.model ? [state.model.rooms.length + ' rooms', walls.length + ' walls in view'] : ['This revision uses the retained historical viewer.'];
   if (loadingDetails) parts.push('Loading model details…');
   if (missing?.unavailableAssetIds.length) parts.push(missing.unavailableAssetIds.length + ' asset(s) unavailable at this revision');
   if (missing?.unmeasuredRoomIds.length) parts.push(missing.unmeasuredRoomIds.length + ' unmeasured room(s)');
+  if (state.source) parts.unshift('Local model edits · review to rebuild the authored design');
   el('model-info').textContent = parts.join(' · ');
 }
 const currentState = () => modelDraft?.readOnlyState() ?? revision?.state;
@@ -181,7 +207,7 @@ function refreshButtons() {
   el('editing').hidden = historical || !auth?.canEdit || !revision?.state?.model || Boolean(plan);
   el('merging').hidden = historical || !auth?.canEdit || branches.length < 2;
   for (const id of ['checkpoint', 'branch']) el(id).hidden = !auth?.canEdit;
-  el('save').textContent = correcting ? 'Submit corrected edits' : 'Save edits';
+  el('save').textContent = correcting ? 'Submit corrected edits' : currentState()?.source ? 'Review edits' : 'Save edits';
   el('save').disabled = !dirty || saving || changingDraft;
   el('undo').disabled = !dirty || saving;
   el('checkpoint').querySelector('button').disabled = Boolean(pending.length) || dirty || changingDraft;
@@ -265,19 +291,20 @@ function displayRevision({ revision: next, pending: queue = [] }) {
         branch,
         immutableRenderer: true,
         isDisplayed: (state) => !pendingDisplays && stage?.canCapture(state, roomId),
-        render: (state) => showModel(state),
+        render: (state) => showModel(state, {trial:true}),
         waitForFrame: () => new Promise((resolve) => requestAnimationFrame(resolve)),
         capture: () => stage?.capture(),
       })
     : null;
   updateForm(state);
   void showModel(currentState(), { fit: !oldId });
-  if (oldId !== next.id && !el('version-pane').hidden) void readHistory().catch((e) => notice(e.message));
+  if (oldId !== next.id && !el('version-pane').hidden) void Promise.all([readHistory(), refreshTree()]).catch(e => notice(e.message));
   refreshButtons();
 }
 async function trial(operations) {
   if (!modelDraft || saving || changingDraft || plan || historical || !auth.canEdit)
     throw new Error('Open an editable branch first.');
+  if (sourceReview?.load()?.submitting) throw new Error('Resume the submitted design review before editing again.');
   changingDraft = true;
   refreshButtons();
   try {
@@ -297,6 +324,8 @@ async function trial(operations) {
 }
 function showBranches(branchList) {
   branches = branchList.branches;
+  defaultBranch = branchList.defaultBranch ?? 'main';
+  el('compare-options').hidden = branches.length < 2;
   const items = branches.map((b) => [b.name, b.name]);
   selectOptions(
     el('branches'),
@@ -318,7 +347,50 @@ async function refreshLists() {
     el('checkpoints'),
     checkpointList.checkpoints.map((cp) => [cp.name, href({ checkpoint: cp.id })]),
   );
+  await refreshRestore();
 }
+let treeTicket = 0;
+async function refreshTree() {
+  if (!revision || el('version-pane').hidden) return;
+  const ticket = ++treeTicket, selected = revision;
+  const [graph, neighbors] = await Promise.all([
+    request('/branch-tree'), request('/revisions/' + enc(selected.id) + '/neighbors'),
+  ]);
+  if (ticket !== treeTicket || revision.id !== selected.id) return;
+  showBranchTree(el('branch-heads'), graph, href, selected.id);
+  showRevisionNeighbors(el('revision-neighbors'), selected, neighbors, href, graph.branches);
+}
+const comparison = createProjectComparison({
+  dialog:el('comparison'), request, root, href,
+  async prepare(source, targetHead) {
+    if (dirty || pending.length || !revision || historical || revision.id !== targetHead) {
+      throw new Error('The target has changed or has pending edits. Reopen the comparison from the saved target.');
+    }
+    const prepared = await write('/merge-plans', {targetBranch:branch, sourceBranch:source.name,
+      expectedSourceHeadRevisionId:source.headRevisionId, expectedTargetHeadRevisionId:targetHead});
+    document.querySelector('[data-pane="version-pane"]').click();
+    await showPlan(prepared);
+    el('plan').scrollIntoView({block:'nearest'});
+  },
+  async remove(source) {
+    if (dirty || pending.length) throw new Error('Save or discard pending edits first.');
+    await write('/branches/delete', {branch:source.name, expectedHeadRevisionId:source.headRevisionId});
+    if (!historical && branch === source.name) {
+      location.assign(href({revision:source.headRevisionId, pane:'versions'}));
+      return;
+    }
+    await refreshLists();
+    await refreshTree();
+    notice('Deleted ' + source.name + '. Its saved revisions are available in history.');
+  },
+});
+action('compare-options', async () => {
+  await refreshLists();
+  comparison.open({
+    heads:branches, defaultBranch, target:historical ? null : branch, targetHead:revision.id,
+    canEdit:auth.canEdit, room:roomId, rooms:[...el('room').options].map(o => ({id:o.value,name:o.text})),
+  });
+});
 async function readHistory(more = false) {
   const revId = revision.id,
     ticket = ++historyGeneration;
@@ -336,6 +408,48 @@ async function readHistory(more = false) {
   historyCursor = data.nextCursor;
   el('more').hidden = !historyCursor;
 }
+function showReviewNotes(container, report, purpose, retained = []) {
+  function field(label, value, roomId) {
+    const wrapper = document.createElement('label'), input = document.createElement('textarea');
+    input.rows = 2;
+    input.maxLength = 2048;
+    input.required = true;
+    input.value = retained.find(row => row.roomId === roomId)?.text ?? value;
+    if (roomId !== undefined) input.dataset.scope = JSON.stringify(roomId);
+    wrapper.append(label, input);
+    container.append(wrapper);
+  }
+  field('Design intent', purpose);
+  for (const id of report.roomIds) field('Room summary · ' + id, report.byRoom[id].join('. ').slice(0,2048), id);
+  if (report.shared) field('Shared changes', report.globalChanges.join('. ').slice(0,2048) || purpose, null);
+}
+function showChangeNotes(container, before, after, purpose) {
+  showReviewNotes(container, reviewDesignChanges(before, after), purpose);
+}
+function readChangeNotes(container) {
+  const inputs = [...container.querySelectorAll('textarea')];
+  if (!inputs.length) return {};
+  if (!inputs.every(node => node.reportValidity())) throw new Error('Complete the design intent and summaries.');
+  return {intent:inputs[0].value, summaries:inputs.slice(1).map(input => ({roomId:JSON.parse(input.dataset.scope),text:input.value}))};
+}
+let restoreKey = '', restoreTicket = 0;
+async function refreshRestore() {
+  if (!historical || !auth?.canEdit || !revision || el('version-pane').hidden) return;
+  const form = el('restore'), target = branches.find(entry => entry.name === form.elements.target.value);
+  if (!target) return;
+  const key = JSON.stringify([revision.id, target.name, target.headRevisionId]);
+  if (key === restoreKey) return;
+  const ticket = ++restoreTicket, button = form.querySelector('button'), container = el('restore-notes');
+  restoreKey = '';
+  button.disabled = true;
+  container.replaceChildren();
+  const current = await request('/revisions/' + enc(target.headRevisionId));
+  if (ticket !== restoreTicket) return;
+  if (revision.state.source || current.state.source) showChangeNotes(container, current.state, revision.state, 'Restore ' + revision.id);
+  restoreKey = key;
+  button.disabled = false;
+}
+el('restore').elements.target.onchange = () => void refreshRestore().catch(error => notice(error.message));
 async function showPlan(next) {
   plan = next;
   walkthrough?.refresh();
@@ -380,6 +494,10 @@ async function showPlan(next) {
       return label;
     }),
   );
+  el('merge-notes').replaceChildren();
+  if (next.validation.valid && !next.conflicts.length && (revision.state.source || next.candidate.source)) {
+    showChangeNotes(el('merge-notes'), revision.state, next.candidate, 'Accept ' + next.sourceBranch + ' into ' + next.targetBranch);
+  }
   el('resolve').hidden = !next.conflicts.length;
   el('publish').disabled = next.conflicts.length > 0 || !next.validation.valid;
   try {
@@ -446,7 +564,7 @@ action(
     ]),
   'submit',
 );
-action('fit', () => stage?.fit(roomId));
+action('fit', () => authoredStage.visible() ? authoredStage.fit() : stage?.fit(roomId));
 action(
   'room',
   (select) => {
@@ -460,6 +578,7 @@ action(
 el('wall-edit').elements.id.onchange = () => updateForm(currentState());
 async function undoTrial() {
   if (!dirty || changingDraft || saving) throw new Error('No available edit to undo.');
+  if (sourceReview?.load()?.submitting) throw new Error('Resume the submitted design review before editing again.');
   changingDraft = true;
   try {
     const receipt = await modelDraft.undo({ receiptOnly: true });
@@ -475,12 +594,88 @@ async function undoTrial() {
   } else updateForm(currentState());
 }
 action('undo', undoTrial);
+let sourceReview, sourceSubmission;
+function sourceWorkflow() {
+  sourceReview ??= sourceEditReview({
+    projectId, branch, actor:auth.editorId, storage:sessionStorage,
+    getHead:async () => {
+      const result = await request('/branches');
+      const entry = result.branches.find(row => row.name === branch);
+      if (!entry) throw new Error('The branch is unavailable. Your private changes are retained.');
+      return entry.headRevisionId;
+    },
+    call:(tool, body) => request('/tools/' + tool, {method:'POST',
+      headers:{'Content-Type':'application/json','X-Turnkey-Editor':enc(auth.editorId)},body:JSON.stringify(body)}),
+  });
+  return sourceReview;
+}
+async function openSourceReview(snapshot) {
+  const worker = sourceWorkflow();
+  const record = snapshot ? worker.begin(snapshot) : worker.load();
+  if (!record) throw new Error('There is no saved review to resume.');
+  el('resume-source-save').hidden = false;
+  notice('Checking the design and building the proposed changes…');
+  sourceSubmission = await worker.review(record);
+  const previewLink = el('review-preview-link');
+  const verifiedUrl = sourceSubmission.report?.viewerUrl;
+  previewLink.hidden = true;
+  if (verifiedUrl) {
+    const destination = new URL(verifiedUrl, location.href);
+    if (['http:', 'https:'].includes(destination.protocol)) {
+      destination.searchParams.set('scope', roomId ? 'room/' + roomId : 'house');
+      previewLink.href = destination.href;
+      previewLink.hidden = false;
+    }
+  }
+  const notes = el('source-review-notes');
+  notes.replaceChildren();
+  showReviewNotes(notes, sourceSubmission.report, sourceSubmission.annotation?.intent ?? '', sourceSubmission.annotation?.summaries);
+  for (const field of notes.querySelectorAll('textarea')) field.disabled = Boolean(sourceSubmission.submitting);
+  el('source-review-status').textContent = record.submitting ? 'Retry the submitted save to recover its receipt.' : '';
+  el('source-review').showModal();
+  notice('Design review ready.');
+}
+action('resume-source-save', () => {
+  const record = sourceWorkflow().load();
+  if (dirty && record && !record.submitting) {
+    const snapshot = modelDraft.snapshot({includeState:false});
+    if (snapshot.baseRevisionId !== record.base || JSON.stringify(snapshot.operations) !== JSON.stringify(record.edits)) {
+      throw new Error('Your edits have changed. Choose Review edits to build the current design.');
+    }
+  }
+  return openSourceReview();
+});
+action('close-source-review', () => el('source-review').close());
+action('submit-source-save', async button => {
+  button.disabled = true;
+  saving = true;
+  try {
+    const annotation = sourceSubmission.submitting ? sourceSubmission.annotation : readChangeNotes(el('source-review-notes'));
+    await sourceWorkflow().publish(sourceSubmission, annotation);
+    el('source-review').close();
+    el('resume-source-save').hidden = true;
+    dirty = false;
+    correcting = null;
+    modelDraft = null;
+    saving = false;
+    await session.refresh({force:true});
+    displayRevision(session.state());
+    notice('Verified design saved to ' + branch + '.');
+  } catch (error) {
+    el('source-review-status').textContent = error.message;
+    if (error.status === 409) el('source-review-status').textContent += ' Return to the model and resume review to reconcile.';
+  } finally { button.disabled = false; saving = false; refreshButtons(); }
+});
 action('save', async () => {
   if (!dirty || saving) return;
   saving = true;
   refreshButtons();
   try {
     const snapshot = modelDraft.snapshot({ includeState: false });
+    if (modelDraft.readOnlyState().source) {
+      await openSourceReview(snapshot);
+      return;
+    }
     const acknowledgement = correcting
       ? session.replace(correcting, snapshot.operations, { baseRevisionId: snapshot.baseRevisionId })
       : session.submit(snapshot.operations, 'Save model edits', { baseRevisionId: snapshot.baseRevisionId });
@@ -534,7 +729,12 @@ action(
   async (form) => {
     const name = form.elements.target.value,
       target = branches.find((b) => b.name === name);
+    if (restoreKey !== JSON.stringify([revision.id, name, target.headRevisionId])) {
+      await refreshRestore();
+      throw new Error('Review the selected target before restoring.');
+    }
     await write('/reverts', {
+      ...readChangeNotes(el('restore-notes')),
       branch: name,
       revisionId: revision.id,
       expectedHeadRevisionId: target.headRevisionId,
@@ -574,7 +774,7 @@ action('cancel-plan', async () => {
   displayRevision(session.state());
 });
 action('publish', async () => {
-  await write('/merge-plans/' + enc(plan.id) + '/commit', {});
+  await write('/merge-plans/' + enc(plan.id) + '/commit', readChangeNotes(el('merge-notes')));
   location.assign(href({ branch }));
 });
 action(
@@ -635,6 +835,13 @@ function registerSiteTools() {
           throw new Error('Inspect the current draft again.');
         if (!exactViewerAvailable) throw new Error('The original viewer is unavailable for this revision.');
         const current = modelDraft;
+        if (authoredStage.visible()) {
+          const image = await authoredStage.capture();
+          if (modelDraft !== current || current.status().revision !== expectedDraftRevision || !authoredStage.visible()) {
+            throw new Error('The draft changed before capture.');
+          }
+          return {revision:expectedDraftRevision,baseRevisionId,branch,image,complete:true,unavailableAssetIds:[],unmeasuredRoomIds:[]};
+        }
         const capture = await current.capture();
         if (modelDraft !== current || capture.revision !== expectedDraftRevision)
           throw new Error('The draft changed before capture.');
@@ -710,7 +917,7 @@ async function start() {
     const id = checkpointId ? (await request('/checkpoints/' + enc(checkpointId))).revisionId : exactId;
     const saved = await request('/revisions/' + enc(id)),
       build = saved.state.viewer?.buildId;
-    if (/^[a-f0-9]{64}$/.test(build)) {
+    if (!saved.state.source?.build && /^[a-f0-9]{64}$/.test(build)) {
       const path = root + '/viewers/' + build + '/design.html';
       if (page.pathname !== path)
         exactViewerAvailable = (await fetch(path, { method: 'HEAD', credentials: 'same-origin' })).ok;
@@ -770,6 +977,8 @@ async function start() {
   if (!historical && auth.canEdit && revision?.state.model)
     controls = mountModelControls({
       container: el('model-controls'),
+      pickSurface:()=> (authoredStage.visible()?authoredStage:stage).pickSurface(),
+      cancelPick:()=>{authoredStage.cancelPick();stage?.cancelPick();},
       getState: currentState,
       getRoomId: () => roomId,
       apply: trial,
@@ -830,6 +1039,8 @@ async function start() {
   addEventListener(
     'pagehide',
     () => {
+      comparison.dispose();
+      authoredStage.dispose();
       boards.dispose();
       presence?.dispose();
       controls?.dispose();
@@ -837,6 +1048,8 @@ async function start() {
     },
     { once: true },
   );
+  if (!historical && auth.canEdit && sourceWorkflow().load()) el('resume-source-save').hidden = false;
+  if (page.searchParams.get('pane') === 'versions') document.querySelector('[data-pane="version-pane"]').click();
   registerSiteTools();
 }
 addEventListener('beforeunload', (event) => {
@@ -911,7 +1124,7 @@ for (const tab of document.querySelectorAll('[data-pane]')) {
       other.setAttribute('aria-pressed', String(active));
       el(other.dataset.pane).hidden = !active;
     }
-    if (tab.dataset.pane === 'version-pane') void Promise.all([refreshLists(), readHistory()]).catch((e) => notice(e.message));
+    if (tab.dataset.pane === 'version-pane') void Promise.all([refreshLists(), readHistory(), refreshTree()]).catch(e => notice(e.message));
     presence?.refresh();
   };
 }

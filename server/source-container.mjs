@@ -1,0 +1,69 @@
+// This Durable Object is reachable only through a private namespace binding.
+// Its trusted runtime archive contains Turnkey and a lockfile, never project code.
+const setup = [
+  'set -eu',
+  'mkdir -p /opt/turnkey',
+  'cat > /tmp/turnkey-runtime.tgz',
+  'echo "$TURNKEY_RUNTIME_SHA256  /tmp/turnkey-runtime.tgz" | sha256sum -c -',
+  'tar -xzf /tmp/turnkey-runtime.tgz -C /opt/turnkey',
+  'command -v git >/dev/null || (apt-get -qq update && apt-get -qq install -y git ca-certificates)',
+  'if [ "$TURNKEY_INSTALL_CHROMIUM" = 1 ]; then apt-get -qq update && apt-get -qq install -y chromium; fi',
+  'cd /opt/turnkey',
+  'npm ci --ignore-scripts --no-audit --no-fund --omit=dev',
+].join('\n');
+
+const launch = `import {createSourceComputeServer} from './server/source-compute-node.mjs';
+createSourceComputeServer({remotes:JSON.parse(process.env.TURNKEY_REMOTES),runtimeDigest:process.env.TURNKEY_RUNTIME_SHA256}).listen(8080,'0.0.0.0');`;
+
+export class SourceCompute {
+  constructor(ctx,env) {this.ctx=ctx;this.env=env;}
+  async start() {
+    const {container}=this.ctx;
+    const digest=this.env.SOURCE_RUNTIME_SHA256;
+    const remote=this.env.SOURCE_REPOSITORY_REMOTE, id=this.env.SOURCE_REPOSITORY_ID;
+    if(!/^[a-f0-9]{64}$/.test(digest)||!id||new URL(remote).protocol!=='https:')
+      throw new Error('Configure the trusted runtime digest and exact project repository.');
+    const port=container.getTcpPort(8080);
+    const probe=async()=>{
+      try {
+        const result=await port.fetch('http://compute/health');
+        return result.ok && (await result.json()).runtimeDigest===digest;
+      } catch {return false;}
+    };
+    if(container.running && (await container.inspect())?.labels?.runtime!==digest) await container.destroy();
+    if(container.running && await probe()) return port;
+    if(!container.running) {
+      container.start({image:'cloudflare/debian-trixie',entrypoint:['sleep','infinity'],instance:'standard-1',labels:{runtime:digest},enableInternet:true});
+      await container.setInactivityTimeout(20*60_000);
+    }
+    const archive=await this.env.SOURCE_RUNTIME.get('runtime/'+digest+'.tgz');
+    if(!archive) throw new Error('The configured Turnkey runtime archive is missing.');
+    const installation=await container.exec(['sh','-c',setup],{stdin:archive.body,env:{TURNKEY_RUNTIME_SHA256:digest,TURNKEY_INSTALL_CHROMIUM:this.env.SOURCE_BROWSER_RUNTIME==='chromium'?'1':'0'},stdout:'ignore',stderr:'pipe'});
+    const result=await installation.output();
+    if(result.exitCode!==0) throw new Error('Turnkey runtime setup failed ('+result.exitCode+'): '+new TextDecoder().decode(result.stderr).slice(-1200));
+    const server=await container.exec(['node','--input-type=module','-e',launch],{
+      cwd:'/opt/turnkey',user:'65534:65534',env:{TURNKEY_RUNTIME_SHA256:digest,TURNKEY_REMOTES:JSON.stringify({[id]:remote}),HOME:'/tmp',...(this.env.SOURCE_BROWSER_RUNTIME==='chromium'?{TURNKEY_SOURCE_BROWSER:'/usr/bin/chromium'}:{})},stdout:'ignore',stderr:'pipe'
+    });
+    let stopped=null;
+    void server.output().then(output=>{stopped='exit '+output.exitCode+' '+new TextDecoder().decode(output.stderr).slice(-1200);},
+      error=>{stopped=error.message;});
+    for(let i=0;i<40;i++) {
+      if(stopped) throw new Error('Source compute stopped during startup: '+stopped);
+      if(await probe()) return port;
+      await new Promise(resolve=>setTimeout(resolve,250));
+    }
+    throw new Error('Source compute did not pass its readiness check.');
+  }
+  async fetch(request) {
+    if(!this.starting) this.starting=this.start().catch(error=>{this.starting=null;throw error;});
+    const port=await this.starting;
+    try {
+      await this.ctx.storage.setAlarm(Date.now()+20*60_000);
+      return await port.fetch(request);
+    } catch(error) {this.starting=null;throw error;}
+  }
+  async alarm() {
+    this.starting=null;
+    if(this.ctx.container.running) await this.ctx.container.destroy();
+  }
+}

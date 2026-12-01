@@ -549,3 +549,6 @@ footer a { color: inherit; text-underline-offset: .2em; }
 #layout-versions summary { cursor: pointer; }
 #layout-versions a { font-size: .82rem; width: fit-content; }
 #design-branch-name { width: 100%; min-width: 0; padding: .3rem; }
+
+body.comparison-viewport .canvas-area { position: fixed; inset: 0; z-index: 10; }
+body.comparison-viewport > :is(header, footer) { display: none; }

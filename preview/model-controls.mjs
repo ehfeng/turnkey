@@ -1,6 +1,8 @@
+import {poseOnSurface} from './surface-placement.mjs';
+
 // All controls edit the same private trial used by the stage and site tools.
 // The outer editor owns permissions, frame acknowledgement, undo and publication.
-export function mountModelControls({container,getState,getRoomId,apply,onError,onStatus}) {
+export function mountModelControls({container,getState,getRoomId,apply,onError,onStatus,pickSurface,cancelPick}) {
   const doc=container.ownerDocument;
   const root=doc.createElement('section');
   container.append(root);
@@ -62,12 +64,15 @@ export function mountModelControls({container,getState,getRoomId,apply,onError,o
   removeButton(openingForm,'Remove opening from preview',()=>({type:'remove_opening',id:openingSelect.value}));
 
   const furnitureSection=section('Furniture placement');
+  furnitureSection.className='placement-section';
   const poseFields=['xMm','yMm','zMm','yawDeg'];
   function poseForm(name) {
     const f=form(furnitureSection,name);
     const target=field(f,name.startsWith('Place')?'Catalog asset':'Placed item','target','select');
     const room=field(f,'Destination room','room','select');
-    for(const [i,label] of ['X (mm)','Y (mm)','Z (mm)','Rotation (degrees)'].entries())field(f,label,poseFields[i],'number').value='0';
+    const precise=element('details');precise.append(element('summary','Coordinates and rotation'));f.append(precise);
+    precise.open=!getState()?.source;
+    for(const [i,label] of ['X (mm)','Y (mm)','Z (mm)','Rotation (degrees)'].entries())field(precise,label,poseFields[i],'number').value='0';
     return {f,target,room};
   }
   const place=poseForm('Place furniture');
@@ -75,6 +80,37 @@ export function mountModelControls({container,getState,getRoomId,apply,onError,o
   const move=poseForm('Move or rotate furniture');
   submit(move.f,'Preview furniture pose',()=>({type:'move_furniture',id:move.target.value,pose:{roomId:move.room.value,...numbers(move.f,poseFields)}}));
   removeButton(move.f,'Remove furniture from preview',()=>({type:'remove_furniture',id:move.target.value}));
+
+  if (pickSurface) {
+    const cancel=element('button','Cancel placement');cancel.type='button';cancel.hidden=true;
+    cancel.onclick=()=>cancelPick?.();furnitureSection.append(cancel);
+    for(const [form,isMove] of [[place,false],[move,true]]) {
+      const button=element('button',isMove?'Move to a point in 3D':'Place on a surface in 3D');
+      button.type='button';form.room.parentNode.after(button);
+      button.onclick=async()=>{
+        if(busy)return;
+        busy=true;cancel.hidden=false;
+        const state=getState(),roomId=form.room.value;
+        const item=isMove && state.design.instances.find(row=>row.id===form.target.value);
+        const assetId=isMove?item?.assetRevision:form.target.value;
+        const surface=state.catalog.assets.find(row=>row.id===assetId)?.placementEnvelope?.support==='wall'?'wall face':'floor';
+        feedback.textContent='Click the '+surface+' in the 3D preview.';(onStatus??noop)(feedback.textContent);
+        try {
+          const hit=await pickSurface();
+          if(getState()!==state) throw Error('The design changed. Select the placement again.');
+          const pose=poseOnSurface(state,hit,roomId,assetId,item?.yawDeg??0);
+          await apply([isMove?{type:'move_furniture',id:item.id,pose}:{type:'place_furniture',instance:{id:'furniture-'+crypto.randomUUID(),assetRevision:assetId,...pose}}]);
+          feedback.textContent='Placement previewed. Save edits to keep it.';(onStatus??noop)(feedback.textContent);refresh();
+        } catch(error){report(error);} finally {busy=false;cancel.hidden=true;}
+      };
+    }
+    const rotate=element('button','Rotate 5°');rotate.type='button';move.f.append(rotate);
+    rotate.onclick=()=>run(()=>{
+      const item=getState().design.instances.find(row=>row.id===move.target.value);
+      if(!item) throw Error('Select a placed item.');
+      return {type:'move_furniture',id:item.id,pose:{yawDeg:item.yawDeg+5}};
+    });
+  }
 
   const recordsSection=section('Add evidence and project records');
   const common=form(recordsSection,'Add project record');
@@ -151,13 +187,28 @@ export function mountModelControls({container,getState,getRoomId,apply,onError,o
     const walls=new Set(model.walls.filter(w=>!view||w.roomIds.includes(view)).map(w=>w.id));
     const openings=model.openings.filter(o=>walls.has(o.wallId));choices(openingSelect,openings);
     openingSection.hidden=!openings.length;
+    if (s.source && !furnitureSection.dataset.sourceMode) {furnitureSection.open=true;furnitureSection.dataset.sourceMode='true';}
+    openingSection.hidden=Boolean(s.source)||!openings.length;recordsSection.hidden=Boolean(s.source);
     const instances=s.design.instances.filter(i=>!view||i.roomId===view);
-    const assets=s.catalog?.assets??[];
-    choices(place.target,assets);choices(move.target,instances);choices(move.room,model.rooms);choices(place.room,model.rooms);choices(room,model.rooms);
+    const allAssets=s.catalog?.assets??[];
+    const assets=model.placementValidationVersion===1 ? allAssets.filter(row=>row.placementEnvelope) : allAssets;
+    const names=new Map(allAssets.map(asset=>[asset.id,asset.name]));
+    const labels=instances.map(item=>item.name??names.get(item.assetRevision)??item.id);
+    const counts=new Map();
+    for(const name of labels) counts.set(name,(counts.get(name)??0)+1);
+    const ordinals=new Map();
+    const targets=instances.map((item,index)=>{
+      const name=labels[index];
+      if(counts.get(name)===1) return {...item,name};
+      const number=(ordinals.get(name)??0)+1;
+      ordinals.set(name,number);
+      return {...item,name:name+' '+number};
+    });
+    choices(place.target,assets);choices(move.target,targets);choices(move.room,model.rooms);choices(place.room,model.rooms);choices(room,model.rooms);
     if (view && selectedRoom!==view) {place.room.value=view;room.value=view;}
     selectedRoom=view;
     place.f.hidden=!assets.length;move.f.hidden=!instances.length;furnitureSection.hidden=!assets.length&&!instances.length;
     loadPose();
   }
-  refresh();return {refresh,dispose(){root.remove();}};
+  refresh();return {refresh,dispose(){cancelPick?.();root.remove();}};
 }

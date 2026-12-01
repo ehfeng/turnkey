@@ -56,3 +56,5 @@ export function normalizeProjectState(value, { completeness = 'complete' } = {})
   if (state.model) validateProjectModel(state.model,state.records,state.design??undefined,state.catalog);
   return state;
 }
+
+export const hasProjectSource = state => Boolean(state?.source || state?.importProvenance?.sourceBindings);

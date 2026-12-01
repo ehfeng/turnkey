@@ -5,8 +5,42 @@ import {mkdtemp,mkdir,rm,writeFile,readFile,access} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
+import {execFileSync} from 'node:child_process';
 import {createProjectStore} from '../server/project-store.mjs';
 import {backupProject,verifyProjectBackup,restoreProject} from '../server/project-backup.mjs';
+
+test('source backup reopens accepted and draft Git objects plus the exact built preview',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'source-backup-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const live=join(root,'live'),backup=join(root,'backup'),restored=join(root,'restored'),work=join(root,'author');
+  await mkdir(join(live,'blobs'),{recursive:true});
+  const git=(...args)=>execFileSync('git',['-c','core.hooksPath=/dev/null','-c','user.name=Fixture','-c','user.email=fixture@example.org',...args],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+  git('init','-b','main',work);
+  const commit=async text=>{
+    await writeFile(join(work,'build.mjs'),text); git('-C',work,'add','build.mjs');
+    git('-C',work,'commit','-m','fixture');
+    return git('-C',work,'rev-parse','HEAD');
+  };
+  const first=await commit('first'),second=await commit('draft');
+  git('clone','--bare','--no-local',work,join(live,'source.git'));
+  const data=Buffer.from('preview'),hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const files={'index.html':hash(data)},outputId=hash(JSON.stringify(files));
+  const preview=join(live,'source-previews',outputId);
+  await mkdir(preview,{recursive:true});await writeFile(join(preview,'index.html'),data);
+  await writeFile(join(preview,'manifest.json'),JSON.stringify({files}));
+  const db=new DatabaseSync(join(live,'project.sqlite'));
+  db.exec('CREATE TABLE project_components(project,kind,content); CREATE TABLE project_retained_blobs(project,sha256,byte_length,mime_type); CREATE TABLE project_branches(project,name,head); CREATE TABLE source_versions(document);');
+  db.prepare('INSERT INTO project_components VALUES(?,?,?)').run('studio','source',JSON.stringify({commit:first,build:{outputId}}));
+  db.prepare('INSERT INTO source_versions VALUES (?)').run(JSON.stringify({commit:second}));
+  db.close();
+  const manifest=await backupProject(live,backup);
+  assert.deepEqual(manifest.source.commits,[first,second].sort());
+  assert.deepEqual(await verifyProjectBackup(backup),manifest);
+  assert.deepEqual(await restoreProject(backup,restored),manifest);
+  assert.equal(git('--git-dir',join(restored,'source.git'),'show',second+':build.mjs'),'draft');
+  assert.deepEqual(await readFile(join(restored,'source-previews',outputId,'index.html')),data);
+  await writeFile(join(backup,'source-previews',outputId,'index.html'),'changed');
+  await assert.rejects(verifyProjectBackup(backup),/preview file differs/);
+});
 
 test('restore includes immutable releases and attached staged uploads, omitting unreferenced uploads', async t => {
   const root = await mkdtemp(join(tmpdir(),'project-backup-'));

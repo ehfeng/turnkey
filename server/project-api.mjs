@@ -1,4 +1,5 @@
 import { DesignError } from '../shared/design.mjs';
+import { sourceWorkingTools } from './source-tools.mjs';
 import { projectBoardTools } from './project-board-tools.mjs';
 import { projectTools, roomContextTool, semanticEditTools, workflowTools, storeToolMethods, getProjectDocumentation, projectSchema } from './project-docs.mjs';
 
@@ -51,7 +52,7 @@ export function createProjectResourceMetadata({ resource, authorizationServers, 
     scopes_supported: ['turnkey:read', 'turnkey:write'], bearer_methods_supported: ['header'] };
 }
 
-export const projectErrorHeaders = error => error?.status === 401 && typeof error.headers?.['WWW-Authenticate'] === 'string' ? { 'WWW-Authenticate': error.headers['WWW-Authenticate'] } : {};
+export const projectErrorHeaders = error => [401,403].includes(error?.status) && typeof error.headers?.['WWW-Authenticate'] === 'string' ? { 'WWW-Authenticate': error.headers['WWW-Authenticate'] } : {};
 
 function topicForError(code) {
   if (code === 'branch_conflict' || code === 'operation_reused') return 'branches';
@@ -96,7 +97,7 @@ export function validateToolArguments(value, schema, path = '') {
     value.forEach((item, i) => validateToolArguments(item, schema.items ?? {}, path + '/' + i));
   } else if (schema.type === 'string') {
     if (typeof value !== 'string' || (schema.minLength && value.trim().length < schema.minLength) || (schema.maxLength && value.length > schema.maxLength)) invalid('Invalid string length or type.');
-    if (/[\u0000-\u001f\u007f]/.test(value)) invalid('Control characters are not supported.');
+    if ((schema.format === 'source-text' ? /[\u0000]/ : /[\u0000-\u001f\u007f]/).test(value)) invalid('Control characters are not supported.');
   } else if (schema.type === 'integer' || schema.type === 'number') {
     if (!Number.isFinite(value) || (schema.type === 'integer' && !Number.isInteger(value)) || value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity)) invalid('Invalid numeric value.');
   } else if (schema.type === 'boolean' && typeof value !== 'boolean') invalid('Expected a boolean.');
@@ -120,13 +121,17 @@ export function editorIdentity(actor) {
   return typeof subject === 'string' ? JSON.stringify([actor?.issuer ?? actor?.iss ?? null,subject]) : null;
 }
 
-export function createProjectService({ store, authorize, roomContext, renderRoom, boardTools = {}, workflows, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
+export function createProjectService({ store, authorize, roomContext, renderRoom, boardTools = {}, workflows, sourceAuthoring, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
   const editTypes = store.supportedEditTypes ?? [];
   const nativeModel = editTypes.includes('add_window');
   const enabled = projectTools.filter(tool => !storeToolMethods[tool.name] || typeof store[storeToolMethods[tool.name]] === 'function');
   if (workflows && workflows.projectId !== store.projectId) throw new TypeError('Workflow store belongs to a different project.');
   const optional = semanticEditTools(store);
+  if (sourceAuthoring) {
+    if (sourceAuthoring.projectId!==store.projectId) throw new TypeError('Source authoring belongs to another project.');
+    optional.push(...sourceWorkingTools(sourceAuthoring));
+  }
   if (workflows) optional.push(...workflowTools(workflows));
   if (typeof store.updateBoards === 'function') optional.push(...projectBoardTools(store,boardTools));
   const adapterNames = new Set(adapters.map(tool => tool.name));
@@ -181,13 +186,16 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
         return {projectId:store.projectId,editorId:editorIdentity(actor),canEdit:Boolean(writeIdentity)};
       }
       case 'get_model_documentation': {
-        const result = getProjectDocumentation({ projectId: store.projectId, topic: args.topic, capabilities:{...capabilities,editTypes}, tools: descriptors });
+        const result = getProjectDocumentation({ projectId: store.projectId, topic: args.topic, capabilities:{...capabilities,editTypes,sourceAuthoring:Boolean(sourceAuthoring)}, tools: descriptors });
         if (!result) fail(404, 'unknown_topic', 'Documentation topic was not found.');
         return result;
       }
       case 'get_project_revision': return documented(store.getRevision(input.revisionId, { includeState: true }), 'ProjectRevision');
       case 'list_project_history': return store.history(input);
-      case 'list_branches': return { schemaVersion: 1, projectId: store.projectId, branches: store.listBranches() };
+      case 'list_branches': return { schemaVersion: 1, projectId: store.projectId, branches: store.listBranches({includeCompleteness:true}), defaultBranch:store.defaultBranch?.() ?? 'main' };
+      case 'get_branch_tree': return store.branchTree(input);
+      case 'get_revision_neighbors': return store.revisionNeighbors(input);
+      case 'delete_branch': return store.deleteBranch(input);
       case 'create_branch': return store.createBranch(input);
       case 'create_design_checkpoint': return documented(store.createCheckpoint(input),'DesignCheckpoint');
       case 'list_design_checkpoints': return documented({schemaVersion:1,projectId:store.projectId,checkpoints:store.listCheckpoints()},'CheckpointList');
@@ -197,11 +205,11 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       case 'apply_project_edits': return documented({schemaVersion:1,...store.applyEdits(input)},'EditReceipt');
       case 'compare_revisions': return store.compare(input);
       case 'commit_changes': return store.commit(input);
-      case 'prepare_merge': return documented(store.prepareMerge(input), 'MergePlan');
+      case 'prepare_merge': return documented(sourceAuthoring ? await sourceAuthoring.prepareMerge(input,context) : store.prepareMerge(input), 'MergePlan');
       case 'get_merge_plan': return documented(store.getMergePlan(input.planId), 'MergePlan');
-      case 'resolve_merge_conflicts': return documented(store.resolveMerge(input), 'MergePlan');
+      case 'resolve_merge_conflicts': return documented(sourceAuthoring ? await sourceAuthoring.prepareMerge(input,context,true) : store.resolveMerge(input), 'MergePlan');
       case 'commit_merge': return store.commitMerge(input);
-      case 'revert_revision': return store.revert(input);
+      case 'revert_revision': return sourceAuthoring ? sourceAuthoring.restore(input,context) : store.revert(input);
       case 'list_project_events': return store.events(input);
       case 'get_operation_receipt': return store.receipt(input.operationId);
       case 'get_room_context': {
@@ -284,6 +292,9 @@ export async function handleProjectRequest(request, service) {
     else if (key === 'GET schemas/project-v1.json') { await service.authenticate(request); return jsonResponse(service.schema); }
     else if (key === 'GET session') tool = 'get_project_session';
     else if (key === 'GET branches') tool = 'list_branches';
+    else if (key === 'GET branch-tree') tool = 'get_branch_tree';
+    else if (key === 'POST branches/delete') tool = 'delete_branch';
+    else if (request.method === 'GET' && route.length === 3 && route[0] === 'revisions' && route[2] === 'neighbors') { tool = 'get_revision_neighbors'; pathArgs.revisionId = route[1]; }
     else if (key === 'POST branches') tool = 'create_branch';
     else if (key === 'POST jobs/model-updates') tool = 'request_room_model_update';
     else if (request.method === 'GET' && route.length === 2 && route[0] === 'jobs') {tool = 'get_project_job';pathArgs.jobId = route[1];}

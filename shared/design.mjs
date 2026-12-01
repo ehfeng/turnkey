@@ -15,6 +15,13 @@ export function requiredDesignString(value, field, maxLength = 256) {
   return value;
 }
 
+export function normalizeWallMount(value) {
+  if (!value || !['left', 'right'].includes(value.side) || Object.keys(value).some(key => !['wallId','side'].includes(key))) {
+    throw new DesignError(400, 'invalid_design', 'A wall mount needs a wall ID and a left or right face.');
+  }
+  return {wallId:requiredDesignString(value.wallId,'mounting wall'),side:value.side};
+}
+
 export function normalizeDesignSnapshot(value) {
   if (value?.schemaVersion !== 1 || !Array.isArray(value.instances)) {
     throw new DesignError(400, 'invalid_design', 'Expected a version 1 design with furniture instances.');
@@ -34,6 +41,8 @@ export function normalizeDesignSnapshot(value) {
       if (!Number.isFinite(row[field])) throw new DesignError(400, 'invalid_design', 'Invalid ' + field + ' for ' + id + '.');
       instance[field] = row[field];
     }
+    if (row.wallMount !== undefined) instance.wallMount = normalizeWallMount(row.wallMount);
+    if (row.supportInstanceId != null) instance.supportInstanceId = requiredDesignString(row.supportInstanceId,'support instance ID');
     return instance;
   });
   return { schemaVersion: 1, geometryRevision, instances };

@@ -1,5 +1,6 @@
 // The Worker routes every project capability to one SQLite-backed Durable Object.
 import { createProjectService, handleProjectRequest, jsonResponse, matchesEntity, privateCacheHeaders, projectError, projectErrorHeaders } from './project-api.mjs';
+import {createSourceWorkingCopies,guardSourcePublication} from './source-working-copies.mjs';
 import { createProjectStore } from './project-store.mjs';
 import { createProjectAssetService, createProjectUploadRegistry } from './project-assets.mjs';
 import { handleProjectMcpRequest } from './project-mcp.mjs';
@@ -30,7 +31,7 @@ function failure(error) {
   return jsonResponse({error:body},status,projectErrorHeaders(error));
 }
 
-export function createProjectCoordinator({authorize,validateState,createWorkflows,
+export function createProjectCoordinator({authorize,validateState,createWorkflows,createSourceAuthoring,
   namespace=env=>env.PROJECTS,bucket=env=>env.PROJECT_ASSETS,viewerAssets=env=>env.ASSETS,workflowIntervalMs=60_000}={}) {
   if (typeof authorize !== 'function') throw new TypeError('Supply a project membership authorizer.');
   if (!Number.isSafeInteger(workflowIntervalMs) || workflowIntervalMs<1000) throw new TypeError('Invalid workflow alarm interval.');
@@ -90,6 +91,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       const resolveAsset=id=>uploads.resolveAsset(id) ?? retained.resolveAsset(id);
       const store=createProjectStore({sql,transaction,projectId,
         validateState(state,parent,context) {
+          guardSourcePublication(sourceAuthoring,state,parent,context);
           const build=state.viewer?.buildId, old=parent?.viewer?.buildId;
           if ((build && build!==old && !viewer.has(build)) || (old && !build && context.kind!=='project.reverted')) {
             throw Object.assign(new Error('The viewer build must be retained by this project.'),{status:400,code:'unverified_viewer'});
@@ -98,9 +100,11 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
             validateState:validateState && ((s,p,c)=>validateState(s,p,{...c,projectId,env}))});
         },
         onBranchAdvance:event=>hub.notify(event)});
+      const sourceConfig=createSourceAuthoring?.({env,projectId,sql,transaction,store,retained});
+      const sourceAuthoring=sourceConfig && createSourceWorkingCopies({store,projectId,sql,transaction,...sourceConfig});
       const workflows=createWorkflows?.({env,store,sql,transaction,projectId});
       const roomLink=({revisionId,roomId})=>'/design.html?'+new URLSearchParams({projectId,revision:revisionId,room:roomId});
-      const service=createProjectService({store,authorize:auth,workflows,boardTools:{resolveAsset,roomLink,initialViewer}});
+      const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools:{resolveAsset,roomLink,initialViewer}});
       const hub=createBranchSubscriptions(async (request,branch,cursor,limit,includePatch=false)=>{
         await service.authenticate(request,'read','get_branch_changes');
         return store.branchChanges({branch,cursor,limit,includePatch});
@@ -118,7 +122,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       // project selection, never the user credential presented to a socket.
       sql.exec('CREATE TABLE IF NOT EXISTS project_coordinator_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), project TEXT NOT NULL)');
       sql.exec('INSERT OR IGNORE INTO project_coordinator_identity VALUES(1,?)',projectId);
-      this.runtime={store,service,assets,retained,uploads,hub,workflows,viewer};
+      this.runtime={store,service,assets,retained,uploads,hub,workflows,viewer,sourceAuthoring,sourcePreview:sourceConfig?.previewRoute};
       return this.runtime;
     }
 
@@ -141,6 +145,11 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
           server.accept();
           attach(server);
           return new Response(null,{status:101,webSocket:client});
+        }
+        if (target.path.startsWith('source-previews/')) {
+          if(!runtime.sourcePreview) return missing();
+          const identity=await service.authenticate(request,'read','source_preview');
+          return runtime.sourcePreview(request,runtime.sourceAuthoring,identity);
         }
         if (target.path.startsWith('viewers/')) {
           await service.authenticate(request,'read','get_project_viewer');

@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { createFloorFocus } from '../preview/floor-focus.mjs';
 import { createWallTransparency } from '../preview/wall-transparency.mjs';
+import { roomViewBounds } from '../preview/project-stage.mjs';
 
 function fixture(reducedMotion) {
   const root = new THREE.Group();
@@ -27,6 +28,112 @@ function fixture(reducedMotion) {
   const controller = createFloorFocus({ THREE, root, invalidate: () => redraws++, reducedMotion });
   return { root, material, floors, controller, redraws: () => redraws };
 }
+
+test('a retained room cuts camera-facing walls and ceiling while preserving the authored glass and finishes', () => {
+  const room = new THREE.Group();
+  const plaster = new THREE.MeshStandardMaterial({ color: '#e9dac2' });
+  const glass = new THREE.MeshPhysicalMaterial({ opacity: 0.42, transparent: true, depthWrite: false });
+  const walls = [-2, 2].map((z, i) => {
+    const group = new THREE.Group();
+    group.userData.entityId = 'boundary-' + i;
+    group.position.set(0, 1.5, z);
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(4, 3, 0.12), [plaster, glass, plaster, glass, plaster, glass]);
+    group.add(wall);
+    room.add(group);
+    return wall;
+  });
+  const ceiling = new THREE.Mesh(new THREE.BoxGeometry(4, 0.1, 4), plaster);
+  ceiling.userData.ceiling = true;
+  ceiling.position.y = 3;
+  room.add(ceiling);
+  const mounted=new THREE.Group(),authoredFace=new THREE.Group();
+  mounted.userData={kind:'furniture',itemId:'lamp',wallId:'shared-survey-wall'};
+  authoredFace.userData={itemId:'lamp',wallId:'boundary-1'};
+  const fixture=new THREE.Mesh(new THREE.BoxGeometry(.1,.2,.15),plaster);
+  authoredFace.add(fixture);mounted.add(authoredFace);room.add(mounted);
+  const region = { min: [-2, 0, -2], max: [2, 3, 2], footprint: [[-2,-2],[2,-2],[2,2],[-2,2]] };
+  const cutaway = createWallTransparency(room, { roomRegion: region, wallFor: node => node.userData.entityId });
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100);
+  const target = new THREE.Vector3(0, 1, 0);
+  function orbit(y, z) {
+    camera.position.set(0,y,z);
+    camera.lookAt(target);
+    cutaway.update({camera,target});
+  }
+  orbit(4, 8);
+  assert(cutaway.isCutAway(walls[1]));
+  assert(cutaway.isCutAway(fixture));
+  assert.equal(walls[0].material[1].opacity, 0.42);
+  orbit(4, -8);
+  assert(cutaway.isCutAway(walls[0]));
+  assert.equal(walls[1].material[0].opacity, 1);
+  assert.equal(walls[1].material[1].opacity, 0.42);
+  assert.equal(walls[1].material[1].depthWrite, false);
+  orbit(9, 0.1);
+  assert(cutaway.isCutAway(ceiling));
+  orbit(1, 0.5);
+  assert.equal(ceiling.material.opacity, 1);
+  assert.equal(plaster.opacity, 1);
+  assert.equal(glass.opacity, 0.42);
+  cutaway.dispose();
+  for (const wall of walls) {
+    assert.equal(wall.material[0], plaster);
+    assert.equal(wall.material[1], glass);
+  }
+  assert.equal(ceiling.material, plaster);
+});
+
+test('fit includes the scoped roof at its frozen scene transform and excludes the neighboring wall span', () => {
+  const root = new THREE.Group();
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(4, 0.2, 4));
+  roof.matrixAutoUpdate = false;
+  roof.matrix.makeTranslation(12, 8, -22);
+  const capture = new THREE.Group().add(roof);
+  capture.userData = { kind: 'mesh', entityId: 'pitched-roof' };
+  const sharedWall = new THREE.Mesh(new THREE.BoxGeometry(1, 3, 30));
+  sharedWall.userData = { kind: 'wall', entityId: 'party-wall' };
+  root.add(capture, sharedWall);
+  const room = {id:'studio', levelId:'upper', polygonMm:[[10000,20000],[14000,20000],[14000,24000],[10000,24000]]};
+  const model = { rooms:[room], levels:[{id:'upper',elevationMm:3000}], walls:[{id:'party-wall',roomIds:['studio','loft'],heightMm:3000}] };
+  const {bounds,region} = roomViewBounds(root, model, room.id, [{roomId:room.id,meshId:'pitched-roof'}]);
+  assert.deepEqual(bounds.min.toArray(), [10, 3, -24]);
+  assert.deepEqual([bounds.max.x, bounds.max.z], [14, -20]);
+  assert(Math.abs(bounds.max.y - 8.1) < 1e-6);
+  assert.equal(region.min[1],3);
+});
+
+test('a traced room leaves its high lintel visible until its author supplies elevated cutaway samples', () => {
+  const root = new THREE.Group(), capture = new THREE.Group();
+  capture.userData = {kind:'mesh',entityId:'trace'};
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(4,4),new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));
+  floor.rotation.x = -Math.PI/2;
+  floor.userData.roomSurface = true;
+  capture.add(floor);
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(4,0.22,0.1),new THREE.MeshStandardMaterial());
+  lintel.position.set(0,1.18,2);
+  lintel.userData.wallId = 'gallery-lintel';
+  const volume = {min:[-2,0,-2],max:[2,3,2]};
+  const neighboring = new THREE.Group();
+  neighboring.userData = {roomId:'other-room',roomRegion:volume};
+  root.add(capture,lintel,neighboring);
+  const room = {id:'gallery',levelId:'upper',polygonMm:[[-2000,-2000],[2000,-2000],[2000,2000],[-2000,2000]]};
+  const model = {rooms:[room],levels:[{id:'upper',elevationMm:0}],walls:[],meshes:[{id:'trace',roomId:room.id}]};
+  const camera = new THREE.PerspectiveCamera(45,1,0.01,100);
+  camera.position.set(0,1.4,8);
+  const target = new THREE.Vector3(0,0.5,0);
+  camera.lookAt(target);
+  function check(expected, faded) {
+    const {sampleObjects,region} = roomViewBounds(root,model,room.id);
+    assert.deepEqual([...sampleObjects],[expected]);
+    const cutaway = createWallTransparency(root,{roomRegion:region,sampleObjects});
+    cutaway.update({camera,target});
+    assert.equal(cutaway.isCutAway(lintel),faded);
+    cutaway.dispose();
+  }
+  check(floor,false);
+  capture.userData.roomRegion = volume;
+  check(capture,true);
+});
 
 test('hover brightens the selected floor, ghosts its neighbors and preserves picking and original materials', () => {
   const { root, material, floors, controller, redraws } = fixture();

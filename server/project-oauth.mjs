@@ -1,0 +1,255 @@
+// A project-scoped OAuth authorization server for Turnkey's two supported chat
+// clients. The host supplies its canonical origin and existing membership system.
+import {createBearerProjectAuthorizer, createProjectResourceMetadata} from './project-api.mjs';
+
+const clients = new Map([
+  ['chatgpt',{name:'ChatGPT',redirect:'https://chatgpt.com/connector_platform_oauth_redirect'}],
+  ['claude',{name:'Claude',redirect:'https://claude.ai/api/mcp/auth_callback'}],
+]);
+const methods = ['none','client_secret_post','client_secret_basic'];
+const scopes = ['turnkey:read','turnkey:write'];
+const properties = { 'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff' };
+const rand = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
+const encoder = new TextEncoder();
+const base64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+const sha = async text => base64url(await crypto.subtle.digest('SHA-256',encoder.encode(text)));
+const json = (data,status=200) => Response.json(data,{status,headers:properties});
+const redirect = url => new Response(null,{status:303,headers:{...properties,Location:url}});
+const escape = value => value.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;');
+class OAuthError extends Error {
+  constructor(code,description,status=400) { super(description);this.code=code;this.status=status; }
+}
+function invalid(code,message,status) {throw new OAuthError(code,message,status);}
+function single(fields,key) {
+  if(fields.getAll(key).length>1) invalid('invalid_request','Duplicate '+key+' parameter.');
+  return fields.get(key);
+}
+async function body(request) {
+  let bytes=0;
+  const chunks=[];
+  for await(const chunk of request.body ?? []) {
+    bytes+=chunk.byteLength;
+    if(bytes>16384) invalid('invalid_request','Request body too large.',413);
+    chunks.push(chunk);
+  }
+  return new Blob(chunks).text();
+}
+function requestedScopes(value) {
+  const requested = value===null ? ['turnkey:read'] : [...new Set(value.split(' '))].sort();
+  if(!requested.includes('turnkey:read') || requested.some(s=>!scopes.includes(s)&&s!=='offline_access')) {
+    invalid('invalid_scope','Request Turnkey read access and optionally write access or offline access.');
+  }
+  return requested.join(' ');
+}
+function assertType(request,type) {
+  if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!==type) invalid('invalid_request','Unexpected request media type.',415);
+}
+
+export function createProjectOAuth({origin,projectId,resourcePath='/api/mcp',resourceName='Turnkey project',sql,transaction,getEditor,isMember,signInUrl,now=Date.now}) {
+  if(new URL(origin).origin!==origin || !origin.startsWith('https://') || !projectId || ![transaction,getEditor,isMember,signInUrl].every(v=>typeof v==='function')) throw TypeError('Supply the canonical HTTPS origin, project, membership and sign-in callbacks.');
+  const resource=new URL(resourcePath,origin);
+  if(resource.origin!==origin || resource.search || resource.hash) throw TypeError('The resource must use a path on the configured origin.');
+  const issuer=origin,realm=JSON.stringify([projectId,resource.href]);
+  const metadata='/.well-known/oauth-protected-resource'+resource.pathname;
+  const asMetadata='/.well-known/oauth-authorization-server';
+  const allowed=new Set([metadata,'/.well-known/oauth-protected-resource',asMetadata,'/oauth/register','/oauth/authorize','/oauth/token','/oauth/revoke']);
+  const run=(q,...args)=>sql.exec(q,...args);
+  const first=(q,...args)=>[...run(q,...args)][0];
+  transaction(()=>{
+    run('CREATE TABLE IF NOT EXISTS turnkey_oauth_keys(realm TEXT PRIMARY KEY, secret TEXT NOT NULL)');
+    run('CREATE TABLE IF NOT EXISTS turnkey_oauth_grants(realm TEXT, id TEXT, client TEXT, subject TEXT, scope TEXT, expires INTEGER, PRIMARY KEY(realm,id))');
+    run('CREATE TABLE IF NOT EXISTS turnkey_oauth_tokens(realm TEXT, digest TEXT, grant_id TEXT, kind TEXT, data TEXT, expires INTEGER, spent INTEGER DEFAULT 0, PRIMARY KEY(realm,digest))');
+    run('CREATE INDEX IF NOT EXISTS turnkey_oauth_grant_tokens ON turnkey_oauth_tokens(realm,grant_id)');
+    if(!first('SELECT 1 FROM turnkey_oauth_keys WHERE realm=?',realm)) run('INSERT INTO turnkey_oauth_keys VALUES(?,?)',realm,rand());
+  });
+  const key=crypto.subtle.importKey('raw',encoder.encode(first('SELECT secret FROM turnkey_oauth_keys WHERE realm=?',realm).secret),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+  async function sign(value) {return base64url(await crypto.subtle.sign('HMAC',await key,encoder.encode(value)));}
+  async function verifySignature(value,signature) {
+    if(!/^[\w-]{43}$/.test(signature)) return false;
+    const bytes=Uint8Array.from(atob(signature.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
+    return crypto.subtle.verify('HMAC',await key,bytes,encoder.encode(value));
+  }
+  async function registration(request) {
+    assertType(request,'application/json');
+    let input;try{input=JSON.parse(await body(request));}catch(error){if(error instanceof OAuthError)throw error;invalid('invalid_client_metadata','Expected client metadata.');}
+    const redirects=input?.redirect_uris;
+    const entry=Array.isArray(redirects) && redirects.length===1 && [...clients].find(([,c])=>c.redirect===redirects[0]);
+    if(!entry) invalid('invalid_redirect_uri','Register the exact ChatGPT or Claude connector callback.');
+    const method=input.token_endpoint_auth_method ?? 'client_secret_basic';
+    if(!methods.includes(method)) invalid('invalid_client_metadata','Unsupported token endpoint authentication method.');
+    const prefix=[entry[0],method,rand()].join('.');
+    const id=prefix+'.'+await sign('registration:'+prefix);
+    return json({client_id:id,client_name:entry[1].name,redirect_uris:[entry[1].redirect],token_endpoint_auth_method:method,
+      grant_types:['authorization_code','refresh_token'],response_types:['code'],
+      ...(method!=='none'?{client_secret:await sign('secret:'+id),client_secret_expires_at:0}:{})},201);
+  }
+  async function client(id) {
+    if(typeof id!=='string'||id.length>256) invalid('invalid_client','Unknown connector client.',401);
+    const parts=id.split('.');
+    if(parts.length!==4 || !clients.has(parts[0]) || !methods.includes(parts[1]) || !/^[\w-]{43}$/.test(parts[2]) || !await verifySignature('registration:'+parts.slice(0,3).join('.'),parts[3])) invalid('invalid_client','Unknown connector client.',401);
+    return {...clients.get(parts[0]),id,method:parts[1]};
+  }
+  function clean() {
+    run('DELETE FROM turnkey_oauth_tokens WHERE realm=? AND expires<=?',realm,now());
+    run('DELETE FROM turnkey_oauth_grants WHERE realm=? AND expires<=?',realm,now());
+  }
+  function revoke(id) {
+    run('DELETE FROM turnkey_oauth_tokens WHERE realm=? AND grant_id=?',realm,id);
+    run('DELETE FROM turnkey_oauth_grants WHERE realm=? AND id=?',realm,id);
+  }
+  const tokenRow = digest=>first('SELECT t.*,g.client,g.subject,g.scope FROM turnkey_oauth_tokens t JOIN turnkey_oauth_grants g ON t.realm=g.realm AND t.grant_id=g.id WHERE t.realm=? AND t.digest=? AND t.expires>? AND g.expires>?',realm,digest,now(),now());
+  function token(digest,grant,kind,data,lifetime) {
+    run('INSERT INTO turnkey_oauth_tokens(realm,digest,grant_id,kind,data,expires) VALUES(?,?,?,?,?,?)',realm,digest,grant,kind,data,now()+lifetime);
+  }
+  async function consent(request,url) {
+    const post=request.method==='POST';
+    if(post) {
+      if(request.headers.get('Origin')!==origin) invalid('access_denied','Open the consent page on Turnkey.',403);
+      assertType(request,'application/x-www-form-urlencoded');
+    }
+    const fields=post?new URLSearchParams(await body(request)):url.searchParams;
+    const c=await client(single(fields,'client_id'));
+    if(single(fields,'redirect_uri')!==c.redirect) invalid('invalid_request','The callback does not match this connector.');
+    const state=single(fields,'state');
+    const callback = params=>{
+      const target=new URL(c.redirect);
+      for(const [k,v] of Object.entries({...params,iss:issuer,...(state?{state}:{})})) target.searchParams.set(k,v);
+      return redirect(target.href);
+    };
+    try {
+      if(state!==null && state.length>1024) invalid('invalid_request','State is too long.');
+      if(single(fields,'response_type')!=='code') invalid('unsupported_response_type','Use the authorization code flow.');
+      if(single(fields,'resource')!==resource.href) invalid('invalid_target','Request this project MCP resource.');
+      const scope=requestedScopes(single(fields,'scope'));
+      const challenge=single(fields,'code_challenge');
+      if(single(fields,'code_challenge_method')!=='S256' || !/^[\w-]{43}$/.test(challenge??'')) invalid('invalid_request','Supply an S256 PKCE challenge.');
+      const editor=await getEditor(request);
+      if(typeof editor?.subject!=='string' || !editor.subject || !await isMember(editor.subject)) {
+        if(post) invalid('access_denied','Sign in as an invited project editor.',403);
+        return redirect(signInUrl(url.pathname+url.search));
+      }
+      if(!post) {
+        // Render only recognized fields. Neither the client name nor the
+        // requested permissions are accepted as human-readable caller input.
+        const data={client_id:c.id,redirect_uri:c.redirect,response_type:'code',resource:resource.href,scope,code_challenge:challenge,code_challenge_method:'S256',...(state?{state}:{})};
+        const hidden=Object.entries(data).map(([k,v])=>'<input type="hidden" name="'+k+'" value="'+escape(v)+'">').join('');
+        const rights=scope.split(' ').includes('turnkey:write')?'view designs, edit working copies and save revisions':'view designs and their history';
+        return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect '+c.name+' · Turnkey</title><link rel="stylesheet" href="/google-login.css"><main><span class="brand">Turnkey</span><h1>Connect '+c.name+'</h1><p>Allow '+c.name+' to '+rights+' in '+escape(resourceName)+'?</p><p>This connection can stay active for up to 90 days.</p><form method="post" action="/oauth/authorize">'+hidden+'<button name="decision" value="allow">Allow access</button> <button name="decision" value="deny">Cancel</button></form></main></html>',{headers:{...properties,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'" }});
+      }
+      if(single(fields,'decision')!=='allow') return callback({error:'access_denied'});
+      const grant=rand(),code=rand(),digest=await sha(code);
+      transaction(()=>{
+        clean();
+        run('INSERT INTO turnkey_oauth_grants VALUES(?,?,?,?,?,?)',realm,grant,c.id,editor.subject,scope,now()+90*86400000);
+        token(digest,grant,'code',challenge,300000);
+      });
+      return callback({code});
+    } catch(error) {
+      if(error instanceof OAuthError) return callback({error:error.code,error_description:error.message});
+      throw error;
+    }
+  }
+  async function authenticateClient(request,form) {
+    const header=request.headers.get('Authorization');
+    let id=single(form,'client_id'),secret=single(form,'client_secret');
+    if(header) {
+      if(secret!==null||!header.startsWith('Basic ')) invalid('invalid_client','Invalid client authentication.',401);
+      try {
+        const basic=atob(header.slice(6));
+        const split=basic.indexOf(':');
+        if(split<1)throw Error();
+        const headerId=decodeURIComponent(basic.slice(0,split));
+        if(id!==null && id!==headerId) throw Error();
+        id=headerId;secret=decodeURIComponent(basic.slice(split+1));
+      }catch{invalid('invalid_client','Invalid client authentication.',401);}
+    }
+    const c=await client(id);
+    if(c.method==='none' ? header || secret!==null :
+       (Boolean(header)!==(c.method==='client_secret_basic') || !await verifySignature('secret:'+id,secret??''))) {
+      invalid('invalid_client','Invalid client authentication.',401);
+    }
+    return c;
+  }
+  async function exchange(request,revokeOnly) {
+    assertType(request,'application/x-www-form-urlencoded');
+    const form=new URLSearchParams(await body(request)),c=await authenticateClient(request,form);
+    const type=single(form,'grant_type'),refresh=type==='refresh_token';
+    if(!revokeOnly && !refresh && type!=='authorization_code') invalid('unsupported_grant_type','Unsupported grant.');
+    const raw=single(form,revokeOnly?'token':refresh?'refresh_token':'code');
+    const digest=await sha(raw??'');
+    const row=tokenRow(digest);
+    if(revokeOnly) {
+      if(row?.client===c.id)transaction(()=>revoke(row.grant_id));
+      return new Response(null,{status:200,headers:properties});
+    }
+    if(!row || row.client!==c.id || row.kind!==(refresh?'refresh':'code')) invalid('invalid_grant','Invalid or expired authorization.');
+    const target=single(form,'resource');
+    if((!refresh || target!==null) && target!==resource.href) invalid('invalid_target','Incorrect project resource.');
+    if(!refresh) {
+      const verifier=single(form,'code_verifier')??'';
+      if(!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || await sha(verifier)!==row.data || single(form,'redirect_uri')!==c.redirect) invalid('invalid_grant','Code verification failed.');
+    }
+    const wanted=single(form,'scope');
+    if(wanted!==null && requestedScopes(wanted)!==row.scope) invalid('invalid_scope','Reconnect to change the granted permissions.');
+    if(!await isMember(row.subject)) {transaction(()=>revoke(row.grant_id));invalid('invalid_grant','Project membership has ended.');}
+    const access=rand(),next=rand(),[accessHash,nextHash]=await Promise.all([sha(access),sha(next)]);
+    const success=transaction(()=>{
+      const live=tokenRow(digest);
+      if(!live)return false;
+      if(live.spent) {revoke(live.grant_id);return false;}
+      run('UPDATE turnkey_oauth_tokens SET spent=1 WHERE realm=? AND digest=?',realm,digest);
+      clean();
+      token(accessHash,live.grant_id,'access','',3600000);
+      token(nextHash,live.grant_id,'refresh','',30*86400000);
+      return true;
+    });
+    if(!success) invalid('invalid_grant','Reconnect the account to obtain a new grant.');
+    return json({access_token:access,token_type:'Bearer',expires_in:3600,refresh_token:next,scope:row.scope});
+  }
+  const verify=createBearerProjectAuthorizer({projectId,resource:resource.href,resourceMetadataUrl:origin+metadata,
+    async verifyToken(raw) {
+      if(!/^[\w-]{43}$/.test(raw))return null;
+      const row=tokenRow(await sha(raw));
+      if(row?.kind!=='access' || row.spent) return null;
+      if(!await isMember(row.subject)) {transaction(()=>revoke(row.grant_id));return null;}
+      // The trusted Google subject is also the browser editor's durable identity.
+      return {sub:row.subject,aud:resource.href,projects:[projectId],scope:row.scope};
+    }});
+  const authorize=async(request,context)=>{
+    try {return await verify(request,context);}
+    catch(error) {
+      if(error.code==='insufficient_scope') error.headers={'WWW-Authenticate':'Bearer resource_metadata="'+origin+metadata+'", error="insufficient_scope", scope="turnkey:read turnkey:write"'};
+      throw error;
+    }
+  };
+  return {authorize,matches:path=>allowed.has(path),async handle(request) {
+    const url=new URL(request.url);
+    if(url.origin!==origin || !allowed.has(url.pathname))return new Response(null,{status:404});
+    try {
+      const path=url.pathname;
+      if(path.startsWith('/.well-known/')) {
+        if(!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
+        const doc=path===asMetadata?{issuer,authorization_endpoint:origin+'/oauth/authorize',token_endpoint:origin+'/oauth/token',registration_endpoint:origin+'/oauth/register',revocation_endpoint:origin+'/oauth/revoke',
+          token_endpoint_auth_methods_supported:methods,response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],scopes_supported:[...scopes,'offline_access'],code_challenge_methods_supported:['S256'],authorization_response_iss_parameter_supported:true}:createProjectResourceMetadata({resource:resource.href,authorizationServers:[issuer],resourceName});
+        return new Response(request.method==='HEAD'?null:JSON.stringify(doc),{headers:{...properties,'Content-Type':'application/json'}});
+      }
+      if(path==='/oauth/authorize' && ['GET','POST'].includes(request.method))return await consent(request,url);
+      if(request.method!=='POST')return new Response(null,{status:405,headers:{Allow:path==='/oauth/authorize'?'GET, POST':'POST'}});
+      if(path==='/oauth/register')return await registration(request);
+      return await exchange(request,path==='/oauth/revoke');
+    }catch(error){
+      if(error instanceof OAuthError)return json({error:error.code,error_description:error.message},error.status);
+      throw error;
+    }
+  }};
+}
+
+
+// Scope hints let chat clients request write consent when a person first
+// chooses a mutating tool. The project service enforces scopes independently.
+export function withProjectOAuthTools(service) {
+  return {...service,listTools:()=>service.listTools().map(tool=>{
+    const securitySchemes=[{type:'oauth2',scopes:tool.annotations?.readOnlyHint?['turnkey:read']:['turnkey:read','turnkey:write']}];
+    return {...tool,securitySchemes,_meta:{...tool._meta,securitySchemes}};
+  })};
+}

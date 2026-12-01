@@ -1,0 +1,184 @@
+// Runs in the authenticated application Worker. RPC/HTTP to compute uses a
+// private Worker service or container binding; none of these calls are exposed
+// by the project HTTP API.
+import {createArtifactsSourceRepository} from './source-artifacts.mjs';
+import {projectError} from '../shared/project.mjs';
+
+const sha=/^[a-f0-9]{64}$/;
+const safeFile=name=>/^(index\.html|viewer\.(?:css|js)|scene\.json|blobs\/[a-f0-9]{64})$/.test(name);
+const keyPrefix=project=>'turnkey-source/'+encodeURIComponent(project)+'/';
+const encode=new TextEncoder();
+async function hexDigest(bytes) {
+  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  return Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
+}
+const missing=()=>new Response(null,{status:404});
+function tokenBody(value) {
+  return btoa(String.fromCharCode(...new TextEncoder().encode(value))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+}
+async function signingKey(secret) {
+  if(typeof secret!=='string'||secret.length<32) throw new Error('Configure a dedicated preview signing key of at least 32 characters.');
+  return crypto.subtle.importKey('raw',encode.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+}
+async function transferBatch(items,transfer) {
+  const values=[...items];
+  for(let index=0;index<values.length;index+=4) {
+    const results=await Promise.allSettled(values.slice(index,index+4).map(transfer));
+    const failure=results.find(row=>row.status==='rejected');
+    if(failure) throw failure.reason;
+  }
+}
+function assetInputs(state) {
+  const hashes=new Set();
+  const catalog=state.catalog?.assets??[];
+  const assets=new Map(Array.isArray(catalog)?catalog.map(a=>[a.id,a]):Object.entries(catalog));
+  for(const asset of assets.values()) if(sha.test(asset.sha256)) hashes.add(asset.sha256);
+  for(const value of Object.values(state.importProvenance?.sourceBindings?.presentationAssets??{})) if(sha.test(value)) hashes.add(value);
+  for(const scope of Object.values(state.importProvenance?.sourceBindings?.roomScopes??{})) {
+    for(const surfaces of [scope.walls,scope.floors,scope.parts]) {
+      for(const surface of Object.values(surfaces??{})) if(sha.test(surface.sha256)) hashes.add(surface.sha256);
+    }
+  }
+  for(const row of [...state.model?.meshes??[],...state.design?.instances??[]]) {
+    const digest=(assets.get(row.assetRevision)?.sha256??row.assetRevision)?.replace(/^sha256:/,'');
+    if(sha.test(digest)) hashes.add(digest);
+  }
+  return hashes;
+}
+export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},runtimeDigest,compute,bucket,retained,previewOrigin,previewSecret}) {
+  const origin=new URL(previewOrigin);
+  if(origin.protocol!=='https:' || origin.origin!==previewOrigin || origin.username || origin.password) throw new TypeError('Configure a dedicated HTTPS preview origin.');
+  if(!compute?.fetch || !bucket?.put || !retained?.get || typeof previewSecret!=='string' || previewSecret.length<32) throw new TypeError('Configure private compute, preview storage and signing credentials.');
+  const prefix=keyPrefix(projectId);
+  const base='/api/projects/'+encodeURIComponent(projectId)+'/source-previews/';
+  async function call(path,body,method='POST') {
+    const init={method};
+    if(body!=null) {
+      const json=typeof body==='object' && typeof body?.getReader!=='function' && !(body instanceof Uint8Array);
+      init.body=json?JSON.stringify(body):body;
+      if(json) init.headers={'Content-Type':'application/json'};
+      else if (typeof body?.getReader==='function') init.duplex='half';
+    }
+    const response=await compute.fetch(new Request('http://private-compute/'+path,init));
+    if(!response.ok) throw projectError(502,'source_compute_failed',(await response.text()).slice(0,1500));
+    return response;
+  }
+  const repository=createArtifactsSourceRepository({artifacts,name,id,initialCommit,entrypoints,git:async request=>{
+    const attachments=new Set((request.args.edits??[]).filter(e=>e.op==='attach').map(e=>e.sha256));
+    if(!attachments.size) return (await call('git',request)).json();
+    const attachmentJob=crypto.randomUUID();
+    await call('jobs/'+attachmentJob,{repositoryId:id});
+    try {
+      for(const hash of attachments) {
+        if(!sha.test(hash)) throw projectError(400,'invalid_source_edit','Invalid attachment digest.');
+        const asset=await retained.get(hash);
+        if(!asset) throw projectError(400,'invalid_source_edit','The attachment has not been retained by this project.');
+        await call('jobs/'+attachmentJob+'/assets/'+hash,asset.body,'PUT');
+      }
+      return await (await call('git',{...request,attachmentJob})).json();
+    } finally {await call('jobs/'+attachmentJob,null,'DELETE').catch(()=>{});}
+  }});
+  repository.bindingForRevision=async revisionId=>{
+    if(!Object.hasOwn(revisionBindings,revisionId)) return null;
+    const hash=revisionBindings[revisionId];
+    if(!sha.test(hash)) throw new Error('The registered source migration binding has an invalid digest.');
+    const item=await bucket.get(prefix+'bindings/'+hash);
+    if(!item) throw new Error('The registered source migration binding is unavailable.');
+    const bytes=await item.arrayBuffer();
+    if(await hexDigest(bytes)!==hash) throw new Error('The registered source migration binding failed verification.');
+    return JSON.parse(new TextDecoder().decode(bytes));
+  };
+  async function build(input) {
+    const job=crypto.randomUUID();
+    const repo=await artifacts.get(name);
+    try {
+      const info=await repo.info();
+      if(info.id!==id || input.projectId!==projectId) throw new Error('Project source identity mismatch.');
+      await call('jobs/'+job,{repositoryId:id});
+      await transferBatch(assetInputs(input.state),async hash=>{
+        const asset=await retained.get(hash);
+        if(asset) await call('jobs/'+job+'/assets/'+hash,asset.body,'PUT');
+      });
+      const credential=await repo.createToken('read',300);
+      let result;
+      try {
+        result=await (await call('jobs/'+job+'/build',{state:input.state,draftPreview:input.draftPreview===true,view:input.view??{},repositoryId:id,remote:info.remote,token:credential.plaintext,commit:input.sourceCommit})).json();
+      } finally {await repo.revokeToken(credential.id);}
+      if(result.status==='failed') return result;
+      if(runtimeDigest && result.runtimeDigest!==runtimeDigest) throw projectError(503,'source_runtime_mismatch','The source builder did not run the configured Turnkey release.');
+      const entries=Object.entries(result.manifest?.files??{}).sort(([a],[b])=>a<b?-1:a>b?1:0);
+      if(!['scene.json','viewer.js','viewer.css','index.html'].every(name=>entries.some(([path])=>path===name))
+          ||entries.some(([name,hash])=>!safeFile(name)||!sha.test(hash))
+          ||await hexDigest(encode.encode(JSON.stringify(Object.fromEntries(entries))))!==result.outputId) throw Error('The build returned an invalid output inventory.');
+      await transferBatch(entries,async ([name,hash])=>{
+        const key=prefix+'files/'+hash;
+        if(await bucket.head(key)) return;
+        const file=await call('jobs/'+job+'/output/'+name,null,'GET');
+        const length=Number(file.headers.get('content-length'));
+        if(!Number.isSafeInteger(length)||length<=0) throw new Error('The output must have a known length.');
+        // R2 independently checks the digest on the streamed write.
+        await bucket.put(key,file.body,{sha256:hash});
+      });
+      await bucket.put(prefix+'manifests/'+result.outputId,JSON.stringify({files:Object.fromEntries(entries)}));
+      return {status:'ready',...(result.draftPreview ? {draftPreview:true} : {}),...(result.diagnostics?.length ? {diagnostics:result.diagnostics} : {}),...(result.still?{still:result.still}:{}),outputId:result.outputId,viewerUrl:base+result.outputId+'/index.html',sceneFingerprint:result.manifest.files['scene.json'],roomFingerprints:result.roomFingerprints,sharedFingerprint:result.sharedFingerprint,...(sha.test(result.runtimeDigest)?{runtimeDigest:result.runtimeDigest}:{})};
+    } finally {
+      repo[Symbol.dispose]?.();
+      await call('jobs/'+job,null,'DELETE').catch(()=>{});
+    }
+  }
+  async function previewRoute(request,authoring,identity) {
+    const url=new URL(request.url);
+    const match=/^([0-9a-f]{64})\/index\.html$/.exec(url.pathname.slice(base.length));
+    if(!['GET','HEAD'].includes(request.method)||!match||url.origin===origin.origin||!authoring.canView(match[1],identity)) return missing();
+    const token=tokenBody(JSON.stringify([projectId,match[1],Math.floor(Date.now()/1000)+900]));
+    const signature=new Uint8Array(await crypto.subtle.sign('HMAC',await signingKey(previewSecret),encode.encode(token)));
+    const mac=Array.from(signature,b=>b.toString(16).padStart(2,'0')).join('');
+    return new Response(null,{status:302,headers:{Location:origin.origin+'/'+token+'/'+mac+'/index.html'+url.search,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
+  }
+  async function retainedSceneFingerprint(outputId) {
+    if (!sha.test(outputId)) return null;
+    const object=await bucket.get(prefix+'manifests/'+outputId);
+    if (!object) return null;
+    const {files}=await object.json();
+    return await hexDigest(encode.encode(JSON.stringify(files)))===outputId ? files['scene.json'] : null;
+  }
+  return {repository,build,runtimeDigest,previewRoute,retainedSceneFingerprint};
+}
+
+export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin}) {
+  const url=new URL(request.url);
+  if(!['GET','HEAD'].includes(request.method)||url.origin!==allowedOrigin) return missing();
+  const match=/^\/([A-Za-z0-9_-]{1,3000})\/([a-f0-9]{64})\/(.+)$/.exec(url.pathname);
+  if(!match || !safeFile(match[3])) return missing();
+  const [,token,mac,name]=match;
+  const signature=Uint8Array.from(mac.match(/../g),h=>parseInt(h,16));
+  if(!await crypto.subtle.verify('HMAC',await signingKey(previewSecret),signature,encode.encode(token))) return missing();
+  let projectId,outputId,expires;
+  try {
+    const bytes=Uint8Array.from(atob(token.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
+    [projectId,outputId,expires]=JSON.parse(new TextDecoder().decode(bytes));
+  } catch{return missing();}
+  if(typeof projectId!=='string'||!sha.test(outputId)||!Number.isSafeInteger(expires)||expires<Math.floor(Date.now()/1000)) return missing();
+  const root=keyPrefix(projectId),document=await bucket.get(root+'manifests/'+outputId);
+  if(!document) return missing();
+  const id=(await document.json()).files[name];
+  if(!sha.test(id)) return missing();
+  const item=await bucket.get(root+'files/'+id);
+  if(!item) return missing();
+  const types={'index.html':'text/html; charset=utf-8','viewer.js':'application/javascript','viewer.css':'text/css'};
+  return new Response(request.method==='HEAD'?null:item.body,{headers:{'Content-Type':types[name]??'application/json','Cache-Control':'no-store',
+    'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Access-Control-Allow-Origin':'*',
+    'Content-Security-Policy':"default-src 'none'; script-src "+allowedOrigin+"; style-src "+allowedOrigin+"; connect-src "+allowedOrigin+"; img-src data: blob:; base-uri 'none'; form-action 'none'" }});
+}
+
+// The deployment, not a tool argument, selects its project and authority.
+// Existing project hosts may use this factory with their own account/legacy routes.
+export function sourceHostFromBindings({env,projectId,retained}) {
+  if(projectId!==env.SOURCE_PROJECT_ID || !env.SOURCE_ARTIFACTS) return null;
+  const runtimeDigest=env.SOURCE_RUNTIME_SHA256;
+  if(!sha.test(runtimeDigest)) throw new TypeError('Pin SOURCE_RUNTIME_SHA256 on the project and compute Workers.');
+  return createCloudflareSourceHost({projectId,artifacts:env.SOURCE_ARTIFACTS,name:env.SOURCE_REPOSITORY_NAME,
+    id:env.SOURCE_REPOSITORY_ID,initialCommit:env.SOURCE_INITIAL_COMMIT,entrypoints:env.SOURCE_ENTRYPOINTS??[],revisionBindings:env.SOURCE_REVISION_BINDINGS??{},
+    runtimeDigest,compute:env.SOURCE_COMPUTE.get(env.SOURCE_COMPUTE.idFromName(JSON.stringify([projectId,runtimeDigest]))),
+    bucket:env.SOURCE_OUTPUTS,retained,previewOrigin:env.SOURCE_PREVIEW_ORIGIN,previewSecret:env.SOURCE_PREVIEW_SECRET});
+}

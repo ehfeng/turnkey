@@ -1,26 +1,29 @@
 // The local project server writes immutable blobs before publishing their SQLite
 // references. Read the file list from the consistent copy, never from the live DB.
 import {createHash} from 'node:crypto';
-import {createReadStream, createWriteStream} from 'node:fs';
-import {access, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {constants, createReadStream} from 'node:fs';
+import {access, chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {basename, dirname, join, resolve} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {Transform} from 'node:stream';
-import {pipeline} from 'node:stream/promises';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {sourcePath} from './source-paths.mjs';
 import {fileURLToPath} from 'node:url';
+
+const execute=promisify(execFile);
+const sha256=value=>createHash('sha256').update(value).digest('hex');
 
 async function hashFile(path, destination) {
   if (!(await lstat(path)).isFile()) throw Error('Expected a regular file: '+basename(path));
   const digest = createHash('sha256');
   let size = 0;
-  const count = chunk => {digest.update(chunk);size+=chunk.length;};
-  const stream = createReadStream(path);
   if (destination) {
-    const verify = new Transform({transform(chunk,_encoding,next){count(chunk);next(null,chunk);}});
-    await pipeline(stream,verify,createWriteStream(destination,{flags:'wx',mode:0o600}));
-  } else {
-    for await (const chunk of stream) count(chunk);
+    // Prefer an independent copy-on-write file for large immutable assets.
+    // Filesystems without cloning support perform an ordinary exclusive copy.
+    await copyFile(path,destination,constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+    await chmod(destination,0o600);
   }
+  for await (const chunk of createReadStream(destination ?? path)) {digest.update(chunk);size+=chunk.length;}
   return {sha256:digest.digest('hex'),size};
 }
 
@@ -54,6 +57,22 @@ function inventory(db, pruneStaging) {
   }
   const frozen=[];
   const builds=new Set();
+  const commits=new Set(), outputs=new Set();
+  function sourceCommit(oid) {
+    if (!/^[a-f0-9]{40}$/.test(oid)) throw Error('Invalid retained source commit.');
+    commits.add(oid);
+  }
+  function sourceOutput(id) {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw Error('Invalid retained source preview ID.');
+    outputs.add(id);
+  }
+  if (hasTable('source_versions')) for(const row of db.prepare('SELECT document FROM source_versions').iterate()) {
+    sourceCommit(JSON.parse(row.document).commit);
+  }
+  if (hasTable('source_builds')) for(const row of db.prepare('SELECT result FROM source_builds').iterate()) {
+    const build=JSON.parse(row.result);
+    if (build.status==='ready') sourceOutput(build.outputId);
+  }
   function requireBlob(project,sha,allowUpload=false) {
     const key=JSON.stringify([project,sha]);
     if(!known.has(key) && !(allowUpload && uploads.has(key))) throw Error('Missing retained blob metadata for '+String(sha)+' in '+project);
@@ -79,6 +98,10 @@ function inventory(db, pruneStaging) {
   }
   function checkComponent(project,kind,data) {
     if (!data) return;
+    if (kind==='source') {
+      sourceCommit(data.commit);
+      if (data.build) sourceOutput(data.build.outputId);
+    }
     if (kind==='boards') for(const a of data.assets??[]) requireBlob(project,a.sha256,true);
     if (kind==='catalog') for(const a of Object.values(data.assets??{})) if(a.sha256) requireBlob(project,a.sha256,true);
     if (kind==='model' || kind==='design') {
@@ -118,7 +141,51 @@ function inventory(db, pruneStaging) {
       for(const [kind,content] of Object.entries(candidate)) checkComponent(row.project,kind,content);
     }
   }
-  return {projects,files,frozen,requireBlob};
+  return {projects,files,frozen,requireBlob,commits:[...commits].sort(),outputs:[...outputs].sort()};
+}
+
+async function git(args) {
+  return (await execute('git',['-c','core.hooksPath=/dev/null',...args],{
+    env:{PATH:process.env.PATH,LC_ALL:'C',GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',GIT_TERMINAL_PROMPT:'0'},
+    maxBuffer:32*1024*1024,
+  })).stdout;
+}
+
+async function sourceFiles(list,root,destination) {
+  if (!list.commits.length && !list.outputs.length) return null;
+  let repo=join(root,'source.git');
+  if (!(await lstat(repo)).isDirectory()) throw Error('Missing local source repository.');
+  if (destination) {
+    const clone=join(destination,'source.git');
+    await git(['clone','--mirror','--no-local',repo,clone]);
+    await git(['--git-dir',clone,'config','--remove-section','remote.origin']);
+    repo=clone;
+  }
+  await git(['--git-dir',repo,'fsck','--strict','--no-dangling']);
+  for (const commit of list.commits) await git(['--git-dir',repo,'cat-file','-e',commit+'^{commit}']);
+  const refs=await git(['--git-dir',repo,'for-each-ref','--sort=refname','--format=%(refname) %(objectname)']);
+  const head=(await git(['--git-dir',repo,'rev-parse','HEAD'])).trim();
+  let previewFiles=0, previewBytes=0;
+  for (const id of list.outputs) {
+    const input=join(root,'source-previews',id),output=destination&&join(destination,'source-previews',id);
+    const manifest=JSON.parse(await readFile(join(input,'manifest.json'),'utf8'));
+    if (!manifest.files || typeof manifest.files!=='object' || Array.isArray(manifest.files)) throw Error('Invalid preview file manifest.');
+    const paths=Object.keys(manifest.files).sort();
+    const files=Object.fromEntries(paths.map(path=>[path,manifest.files[path]]));
+    if (!paths.length || sha256(JSON.stringify(files))!==id) throw Error('Retained preview manifest differs from its output ID.');
+    for (const path of paths) {
+      sourcePath(path);
+      if (path==='manifest.json' || !/^[a-f0-9]{64}$/.test(files[path])) throw Error('Invalid retained preview entry.');
+      const target=output && join(output,path);
+      if (target) await mkdir(dirname(target),{mode:0o700,recursive:true});
+      const actual=await hashFile(join(input,path),target);
+      if (actual.sha256!==files[path]) throw Error('Retained preview file differs: '+path);
+      previewFiles++;
+      previewBytes+=actual.size;
+    }
+    if (output) await writeFile(join(output,'manifest.json'),JSON.stringify({files}),{mode:0o600,flag:'wx'});
+  }
+  return {commits:list.commits,head,refsSha256:sha256(refs),outputs:list.outputs,previewFiles,previewBytes};
 }
 
 async function verifyFiles(snapshot, blobRoot, dest, pruneStaging = false) {
@@ -142,7 +209,8 @@ async function verifyFiles(snapshot, blobRoot, dest, pruneStaging = false) {
     }
     bytes += actual.size;
   }
-  return {projects:list.projects,files:list.files.length,bytes};
+  const source=await sourceFiles(list,dirname(blobRoot),dest&&dirname(dest));
+  return {projects:list.projects,files:list.files.length,bytes,...(source?{source}:{})};
 }
 
 export async function backupProject(source, output) {
@@ -170,7 +238,7 @@ export async function verifyProjectBackup(directory) {
   const database = await hashFile(join(directory,'project.sqlite'));
   if (manifest.schemaVersion !== 1 || database.sha256 !== manifest.database?.sha256 || database.size !== manifest.database?.size) throw Error('Project database differs from its backup manifest.');
   const summary = await verifyFiles(join(directory,'project.sqlite'),join(directory,'blobs'));
-  if (summary.bytes !== manifest.bytes || summary.files !== manifest.files || JSON.stringify(summary.projects)!==JSON.stringify(manifest.projects)) throw Error('Retained file inventory differs from its backup manifest.');
+  if (summary.bytes !== manifest.bytes || summary.files !== manifest.files || JSON.stringify(summary.projects)!==JSON.stringify(manifest.projects) || JSON.stringify(summary.source)!==JSON.stringify(manifest.source)) throw Error('Retained file inventory differs from its backup manifest.');
   return manifest;
 }
 
@@ -189,7 +257,7 @@ export async function restoreProject(source,output) {
     if(manifest.schemaVersion!==1 || actual.sha256!==manifest.database?.sha256 || actual.size!==manifest.database?.size) throw Error('Project database differs from its backup manifest.');
     await mkdir(join(temporary,'blobs'),{mode:0o700});
     const summary=await verifyFiles(snapshot,join(original,'blobs'),join(temporary,'blobs'));
-    if(summary.files!==manifest.files || summary.bytes!==manifest.bytes || JSON.stringify(summary.projects)!==JSON.stringify(manifest.projects)) throw Error('Retained file inventory differs from its backup manifest.');
+    if(summary.files!==manifest.files || summary.bytes!==manifest.bytes || JSON.stringify(summary.projects)!==JSON.stringify(manifest.projects) || JSON.stringify(summary.source)!==JSON.stringify(manifest.source)) throw Error('Retained file inventory differs from its backup manifest.');
     await rename(temporary,target);
     return manifest;
   } finally {await rm(temporary,{recursive:true,force:true});}

@@ -245,3 +245,26 @@ test('independent hydrations merge recorded edits and resolve differing reconstr
   assert.equal(merged.state.design.instances[0].xMm, 40);
   assert.deepEqual(store.getRevision(source.id).state, source.state);
 });
+
+test('option graph, protected branch deletion and retained fork and merge navigation', t => {
+  const {store,db} = fixture(); t.after(() => db.close());
+  for (const name of ['amber','birch','copper']) branch(store,name);
+  const tips = ['amber','birch','copper'].map((name,index) => edit(store,name,'root','rev-'+name,s => s.design.instances[0].yawDeg=index+8));
+  const cp = store.createCheckpoint({revisionId:tips[2],actor,name:'Copper trial',operationId:'cp'});
+  const request = {actor,branch:'copper',expectedHeadRevisionId:tips[2],operationId:'remove'};
+  assert.throws(() => store.deleteBranch({...request,expectedHeadRevisionId:'root'}), e => e.code==='branch_conflict');
+  assert.throws(() => store.deleteBranch({...request,branch:'main',expectedHeadRevisionId:'root'}), e => e.code==='protected_branch');
+  const removed = store.deleteBranch(request);
+  assert.deepEqual(store.deleteBranch(request),removed);
+  assert.equal(store.getCheckpoint(cp.id).revisionId,tips[2]);
+  assert.deepEqual(store.revisionNeighbors({revisionId:'root'}).children.map(r=>r.id).sort(), [...tips].sort());
+  const merge = store.prepareMerge({sourceBranch:'amber',targetBranch:'main',expectedSourceHeadRevisionId:tips[0],
+    expectedTargetHeadRevisionId:'root',actor,operationId:'prepare'});
+  const {revisionId} = store.commitMerge({planId:merge.id,actor,operationId:'accept'});
+  const graph = store.branchTree();
+  assert.deepEqual(graph.nodes.find(n=>n.id===revisionId).ancestors,['root',tips[0]]);
+  assert.equal(graph.branches.some(entry=>entry.name==='copper'),false);
+  assert.equal(graph.nodes.some(node=>node.id===tips[2]),true);
+  assert.deepEqual(store.revisionNeighbors({revisionId}).parents.map(r=>r.id),['root',tips[0]]);
+  assert.equal(store.events().events.filter(e=>e.type==='branch.deleted').length,1);
+});

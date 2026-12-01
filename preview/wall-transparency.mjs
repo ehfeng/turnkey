@@ -6,7 +6,7 @@ const SAMPLE_POSITIONS = [0.05, 0.25, 0.5, 0.75, 0.95];
 const VIEW_MARGIN = 0.08;
 
 /** Camera policy belongs here; builders supply only wall IDs, room bounds/floors and ceilings. */
-export function createWallTransparency(model) {
+export function createWallTransparency(model, { roomRegion, sampleObjects, wallFor } = {}) {
   model.updateWorldMatrix(true, true);
   const rooms = [], barriers = [], meshBarrier = new Map(), materials = [];
   const occluderSources = new Map();
@@ -27,11 +27,11 @@ export function createWallTransparency(model) {
     for (let p = object; p; p = p.parent) if (p.userData.levelId) return p;
     return model;
   }
-  function barrierFor(object) {
+  function barrierFor(object, wallId) {
     const owner = ownerOf(object);
     if (!byOwner.has(owner)) byOwner.set(owner, new Map());
     const map = byOwner.get(owner);
-    const key = object.userData.ceiling ? object : object.userData.wallId;
+    const key = object.userData.ceiling ? object : wallId;
     if (!map.has(key)) {
       const barrier = { objects: [], meshes: [], occluders: [], faces: [], factor: 1, ceiling: !!object.userData.ceiling };
       map.set(key, barrier); barriers.push(barrier);
@@ -39,9 +39,19 @@ export function createWallTransparency(model) {
     return map.get(key);
   }
 
+  // A standalone room may represent a shared structural wall using its own
+  // authored face ID. Use a native fixture's mounting ID only if that wall
+  // is present, otherwise its authored attachment can follow the room face.
+  const structureIds=new Set();
+  model.traverse(object=>{
+    const wallId=wallFor?.(object)??object.userData.wallId;
+    if(wallId && !object.userData.itemId) structureIds.add(wallId);
+  });
   model.traverse((object) => {
-    if (object.userData.wallId || object.userData.ceiling) {
-      const barrier = barrierFor(object);
+    const id=wallFor?.(object)??object.userData.wallId;
+    const wallId=object.userData.kind==='furniture' && !structureIds.has(id) ? undefined : id;
+    if (wallId || object.userData.ceiling) {
+      const barrier = barrierFor(object, wallId);
       barrier.objects.push(object);
       object.traverse((child) => {
         if (!child.material || !child.geometry || meshBarrier.has(child)) return;
@@ -81,7 +91,10 @@ export function createWallTransparency(model) {
         }
       }
     }
-    const region = object.userData.roomRegion;
+    // A scoped editor may supply its measured footprint. Shared walls can
+    // extend into adjoining rooms, which must not influence this cutaway.
+    if ((sampleObjects && !sampleObjects.has(object)) || (roomRegion && object !== model)) return;
+    const region = roomRegion ?? object.userData.roomRegion;
     if (!region && !object.userData.roomSurface) return;
     const box = region
       ? new THREE.Box3(new THREE.Vector3(...region.min), new THREE.Vector3(...region.max)).applyMatrix4(object.matrixWorld)
@@ -171,6 +184,7 @@ export function createWallTransparency(model) {
 
   return {
     get activeRoom() { return activeRoom?.object; },
+    isCutAway(object) { return (meshBarrier.get(object)?.factor ?? 1) <= FADED_OPACITY; },
     // Return true only while interpolation needs another frame; static views can stop rendering.
     update({ camera, target, delta = 0, plan = camera.isOrthographicCamera }) {
       camera.updateMatrixWorld();

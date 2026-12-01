@@ -204,3 +204,57 @@ summary {
     top: 0;
   }
 }
+
+#branch-tree ul {
+  list-style: none;
+  padding-left: 0.8rem;
+  border-left: 2px solid var(--line);
+}
+#branch-tree li {
+  margin: .3rem 0;
+  overflow-wrap: anywhere;
+}
+#branch-tree li::before {
+  content: '';
+  display: inline-block;
+  width: .65rem;
+  border-top: 2px solid var(--line);
+  margin: 0 .45rem .25rem -.8rem;
+}
+#comparison {
+  width: min(95vw, 92rem);
+  max-height: 92dvh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: .7rem;
+  padding: clamp(.8rem, 2vw, 2rem);
+  color: inherit;
+}
+#comparison::backdrop { background: rgb(20 39 32 / 55%); }
+.comparison-heading { justify-content: space-between; margin-bottom: .65rem; }
+.comparison-heading h2 { margin: 0; }
+#comparison > label { width: fit-content; }
+#comparison-cards { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: .8rem; margin-top: 1rem; }
+.comparison-card { border: 1px solid var(--line); padding: .7rem; border-radius: .45rem; min-width: 0; overflow-wrap: anywhere; }
+.comparison-card > * + * { margin-top: .5rem; }
+.comparison-card select { width: 100%; }
+.comparison-view { aspect-ratio: 4 / 3; background: #e8ede7; overflow: hidden; }
+.comparison-view :is(canvas, iframe) { display: block; width: 100%; height: 100%; border: 0; }
+.comparison-card .actions { gap: .5rem; }
+@media (max-width: 760px) {
+  #comparison-cards { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+}
+#branch-tree ul ul { margin-block: .25rem; }
+#branch-tree .compact-branch { padding-left: .1rem; border-left: 0; }
+#branch-tree [aria-current="page"] { font-weight: 700; }
+#source-review { width: min(36rem, 92vw); border: 1px solid var(--line); border-radius: .5rem; }
+#source-review label, #merge-notes label { margin-block: .7rem; }
+#authored-stage { height: clamp(20rem, 68vh, 66rem); margin-top: 1rem; border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; }
+#authored-stage iframe { width: 100%; height: 100%; border: 0; display: block; }
+@media (max-width: 760px) { #authored-stage { height: 52vh; } }
+
+#editing.source-design > details,
+#editing.source-design > #window-edit,
+#editing.source-design > #wall-edit { display: none; }
+.placement-section form > button,
+.placement-section form > details { margin-top: .4rem; }

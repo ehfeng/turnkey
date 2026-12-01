@@ -1,0 +1,15 @@
+{
+  "project_components": ["project","id","kind","content"],
+  "project_revisions": ["ordinal","project","id","document"],
+  "project_checkpoints": ["project","id","document"],
+  "project_branches": ["project","name","head"],
+  "project_operations": ["project","id","request","result"],
+  "project_events": ["ordinal","project","id","document"],
+  "project_merge_plans": ["project","id","document"],
+  "project_branch_changes": ["project","branch","sequence","document"],
+  "project_retained_blobs": ["project","sha256","mime_type","byte_length"],
+  "project_retained_images": ["project","id","metadata"],
+  "project_viewer_files": ["project","build","path","sha256"],
+  "project_legacy_links": ["project","legacy_id","revision_id"],
+  "project_source_entries": ["project","tree","name","object_id","mode","sha256"]
+}

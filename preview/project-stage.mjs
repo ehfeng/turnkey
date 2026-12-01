@@ -1,16 +1,69 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createHouseModelScene, viewAssetRevisions } from '../lib/house-model.mjs';
+import { planToScene } from '../lib/frame.mjs';
+import { createWallTransparency } from './wall-transparency.mjs';
+import {applyRoomEnvironments,roomEnvironmentTextures} from './room-environment.mjs';
+
+export function roomViewBounds(root, model, roomId, roomContext = [],viewOptions={}) {
+  // Retained meshes can have frozen local transforms. Propagate those through
+  // their new scene parents before asking Three for individual subtree bounds.
+  root.updateWorldMatrix(true, true, true);
+  if(viewOptions.contentOnly) return {bounds:new THREE.Box3().setFromObject(root)};
+  const room = model.rooms.find(row => row.id === roomId);
+  const footprint = room?.polygonMm;
+  // Keep a pitched ceiling or authored fixture in the frame without fitting
+  // the neighboring room at the other end of a shared structural wall.
+  const roomMeshes = new Set((model.meshes ?? []).filter(mesh => mesh.roomId === roomId).map(mesh => mesh.id));
+  for (const projected of roomContext) {
+    if (projected.roomId === roomId) roomMeshes.add(projected.meshId);
+  }
+  const regions = new Set(), surfaces = new Set();
+  function belongsToRoom(node) {
+    for (let owner = node; owner; owner = owner.parent) {
+      if (owner.userData.roomId) return owner.userData.roomId === roomId || (viewOptions.sampleRoomIds??[]).includes(owner.userData.roomId);
+      if (owner.userData.kind === 'mesh') return roomMeshes.has(owner.userData.entityId);
+    }
+    return false;
+  }
+  const bounds = new THREE.Box3(), floor = new THREE.Box3();
+  if (footprint?.length) {
+    const elevation = model.levels.find(level => level.id === room.levelId).elevationMm;
+    for (const [x, y] of footprint) floor.expandByPoint(new THREE.Vector3(...planToScene(x,y,elevation)));
+    bounds.copy(floor);
+    for (const wall of model.walls) {
+      if (wall.roomIds.includes(roomId)) bounds.max.y = Math.max(bounds.max.y, (elevation + wall.heightMm) / 1000);
+    }
+  } else bounds.setFromObject(root);
+  root.traverse(node => {
+    const { kind, entityId } = node.userData;
+    if ((node.userData.roomRegion || node.userData.roomSurface) && belongsToRoom(node)) {
+      (node.userData.roomRegion ? regions : surfaces).add(node);
+    }
+    if (node.userData.roomId === roomId || kind === 'furniture' || (kind === 'mesh' && roomMeshes.has(entityId))) {
+      bounds.union(new THREE.Box3().setFromObject(node));
+    }
+  });
+  // Keep the author's cutaway even when the measured camera fit includes a
+  // tall gable. Traced floors use the classic viewer's lower sightlines.
+  if (regions.size || surfaces.size) return {bounds,sampleObjects:viewOptions.mixedSamples ? new Set([...regions,...surfaces]) : regions.size ? regions : surfaces};
+  if (floor.isEmpty()) return {bounds};
+  floor.max.y = Math.max(floor.min.y, bounds.max.y);
+  return { bounds, region: { min: floor.min.toArray(), max: floor.max.toArray(),
+    footprint: footprint.map(([x, y]) => [x / 1000, -y / 1000]) } };
+}
 
 export function createProjectStage(container, options = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  const environment = roomEnvironmentTextures(renderer);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.setClearColor(0xe8ede7);
+  const background = '#edf0e9';
+  renderer.setClearColor(background);
   container.append(renderer.domElement);
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xd1dcd5, 2.4));
-  const light = new THREE.DirectionalLight(0xffffff, 2);
-  light.position.set(6, 12, 8);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x9b9b90, 1.8));
+  const light = new THREE.DirectionalLight(0xfff7e9, 2.2);
+  light.position.set(4, 8, 6);
   scene.add(light);
   const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1000);
   camera.position.set(5, 5, 5);
@@ -21,6 +74,11 @@ export function createProjectStage(container, options = {}) {
     return /^(?:sha256:)?([a-f0-9]{64})$/.exec(id)?.[1];
   }
   let aliases = new Map();
+  let presentation = new Map();
+  function resolvedHash(id) {
+    const original = aliases.get(id) ?? assetHash(id);
+    return presentation.get(original) ?? original;
+  }
   const misses = new Map();
   async function loadAsset(hash) {
     misses.set(hash, Date.now() + 30000);
@@ -42,11 +100,12 @@ export function createProjectStage(container, options = {}) {
   }
   const model = createHouseModelScene({
     THREE,
-    resolveAsset: (id) => cached.get(aliases.get(id) ?? assetHash(id)) ?? null,
+    resolveAsset: id => cached.get(resolvedHash(id)) ?? null,
   });
   scene.add(model.root);
   const frames = new Set();
   let displayedState, displayedRoom;
+  let cutaway, selectedBounds, restoreMaterials;
   let disposed = false;
   function status() {
     const unavailableAssetIds = [...(model.root.userData.unavailableAssetIds ?? [])];
@@ -54,6 +113,7 @@ export function createProjectStage(container, options = {}) {
     return { complete: !unavailableAssetIds.length && !unmeasuredRoomIds.length, unavailableAssetIds, unmeasuredRoomIds };
   }
   const render = () => {
+    cutaway?.update({ camera, target: controls.target });
     renderer.render(scene, camera);
     for (const listener of frames) listener();
   };
@@ -77,29 +137,63 @@ export function createProjectStage(container, options = {}) {
   const observer = new ResizeObserver(resize);
   observer.observe(container);
   function fit(roomId) {
-    let room;
-    if (roomId) model.root.traverse((node) => {
-      if (!room && node.userData.roomId === roomId) room = node;
-    });
-    const bounds = new THREE.Box3().setFromObject(room ?? model.root);
+    const bounds = roomId && selectedBounds ? selectedBounds : new THREE.Box3().setFromObject(model.root);
     if (bounds.isEmpty()) return render();
     const sphere = bounds.getBoundingSphere(new THREE.Sphere());
     const radius = Math.max(0.3, sphere.radius);
     controls.target.copy(sphere.center);
-    const distance = (radius / Math.sin(THREE.MathUtils.degToRad(20))) * Math.max(1, 1 / camera.aspect);
+    const vertical = THREE.MathUtils.degToRad(camera.fov) / 2;
+    const horizontal = Math.atan(Math.tan(vertical) * camera.aspect);
+    const distance = 1.1 * radius / Math.sin(Math.min(vertical, horizontal));
+    camera.zoom = 1;
     camera.position
       .copy(sphere.center)
-      .addScaledVector(new THREE.Vector3(1, 0.9, 1).normalize(), distance * 1.12);
+      .addScaledVector(new THREE.Vector3(1, 0.8, 1).normalize(), distance);
     camera.near = Math.max(0.005, distance / 10000);
     camera.far = Math.max(1000, distance * 20);
     camera.updateProjectionMatrix();
     if (!controls.update()) render();
   }
+  let endPick;
+  function pickSurface() {
+    endPick?.();
+    const canvas=renderer.domElement;
+    return new Promise((resolve,reject)=>{
+      let start;
+      const previous=canvas.style.cursor;
+      canvas.style.cursor='crosshair';
+      const clean=()=>{
+        canvas.style.cursor=previous;endPick=undefined;
+        canvas.removeEventListener('pointerdown',down,true);canvas.removeEventListener('pointerup',up,true);
+        window.removeEventListener('keydown',escape);
+      };
+      const cancel=()=>{clean();reject(Error('Placement cancelled.'));};
+      const escape=e=>{if(e.key==='Escape')cancel();};
+      const down=e=>{if(e.button===0)start=[e.clientX,e.clientY];};
+      const up=e=>{
+        if(e.button!==0 || !start||Math.hypot(e.clientX-start[0],e.clientY-start[1])>6)return;
+        const rect=canvas.getBoundingClientRect(),ray=new THREE.Raycaster();
+        ray.setFromCamera({x:2*(e.clientX-rect.left)/rect.width-1,y:1-2*(e.clientY-rect.top)/rect.height},camera);
+        for(const hit of ray.intersectObject(model.root,true)) {
+          let owner,visible=true;
+          for(let n=hit.object;n;n=n.parent) {if(!n.visible) visible=false;if(n.userData.entityId) owner=n;}
+          if(!visible || !owner || cutaway?.isCutAway(hit.object))continue;
+          clean();resolve({point:hit.point.toArray(),id:owner.userData.entityId,kind:owner.userData.kind});return;
+        }
+        clean();reject(Error('Pick a visible floor or wall.'));
+      };
+      endPick=cancel;
+      canvas.addEventListener('pointerdown',down,true);canvas.addEventListener('pointerup',up,true);
+      window.addEventListener('keydown',escape);
+    });
+  }
   return {
+    pickSurface,
+    cancelPick:()=>endPick?.(),
     isDisplaying: (state, roomId) => state === displayedState && roomId === displayedRoom,
     canCapture(state, roomId) {
       return this.isDisplaying(state, roomId) && !(model.root.userData.unavailableAssetIds ?? []).some(id => {
-        const hash = aliases.get(id) ?? assetHash(id);
+        const hash = resolvedHash(id);
         return hash && (misses.get(hash) ?? 0) <= Date.now();
       });
     },
@@ -129,7 +223,7 @@ export function createProjectStage(container, options = {}) {
         { x: ((clientX - rect.left) / rect.width) * 2 - 1, y: 1 - ((clientY - rect.top) / rect.height) * 2 },
         camera,
       );
-      const hit = ray.intersectObject(model.root, true).find((entry) => entry.object.visible);
+      const hit = ray.intersectObject(model.root, true).find(entry => entry.object.visible && !cutaway?.isCutAway(entry.object));
       return hit?.point.toArray() ?? null;
     },
     project(world) {
@@ -147,28 +241,54 @@ export function createProjectStage(container, options = {}) {
       return () => frames.delete(listener);
     },
     async update(state, roomId, { fitView = false, onShell } = {}) {
-      const ids = viewAssetRevisions(state.model, state.design, roomId);
+      const ids = viewAssetRevisions(state.model, state.design, roomId, state.roomContext);
       const entries = state.catalog?.assets ?? [];
       aliases = new Map(
         (Array.isArray(entries) ? entries : Object.entries(entries).map(([id, e]) => ({ ...e, id }))).map(
           (item) => [item.id, assetHash(item.sha256)],
         ),
       );
-      const hashes = [...new Set([...ids].map(id => aliases.get(id) ?? assetHash(id)))];
+      // Some migrated captures recorded a faded wall. The verified build may
+      // supply an exact copy with the original authored material settings.
+      presentation = new Map(Object.entries(state.presentationAssets ?? {})
+        .filter(([original, replacement]) => assetHash(original) && assetHash(replacement))
+        .map(([original, replacement]) => [assetHash(original), assetHash(replacement)]));
+      const hashes = [...new Set([...ids].map(resolvedHash))];
       const needed = hashes.filter(hash => hash && !cached.has(hash) && (misses.get(hash) ?? 0) <= Date.now());
-      const modelOptions = { design: state.design, records: state.records, roomId: roomId || null, validatedState: state };
+      const modelOptions = { draftDiagnostics: options.draftPreview ? [] : undefined, design: state.design, records: state.records, roomContext: state.roomContext, roomId: roomId || null, validatedState: state };
+      function updateScene() {
+        cutaway?.dispose();
+        cutaway = undefined;
+        restoreMaterials?.();
+        restoreMaterials = undefined;
+        selectedBounds = undefined;
+        model.update(state.model, modelOptions);
+        restoreMaterials = applyRoomEnvironments(model.root, environment.get);
+        environment.finishUpdate();
+        if (!roomId && !options.authored && !state.source && !state.roomContext?.length) return;
+        const { bounds, region, sampleObjects } = roomId
+          ? roomViewBounds(model.root, state.model, roomId, state.roomContext,state.roomViewOptions?.[roomId]) : {};
+        selectedBounds = bounds;
+        const wallMeshes = new Map((state.model.meshes ?? []).filter(mesh => mesh.replaces?.group === 'walls')
+          .map(mesh => [mesh.id, mesh.replaces.id]));
+        cutaway = createWallTransparency(model.root, { roomRegion: region, sampleObjects, wallFor(node) {
+          const { kind, entityId } = node.userData;
+          if (kind === 'wall') return entityId;
+          if (kind === 'mesh') return wallMeshes.get(entityId);
+        } });
+      }
       let shellCamera;
       if (!displayedState && needed.length && fitView) {
         // Measured walls and floors are already in the snapshot. Show them
         // while retained meshes load, but only acknowledge the final frame.
-        model.update(state.model, modelOptions);
+        updateScene();
         fit(roomId);
         shellCamera = cameraChanges;
         onShell?.();
       }
       await Promise.all(needed.map(loadAsset));
       if (disposed) return model.root.userData;
-      model.update(state.model, modelOptions);
+      updateScene();
       // Respect navigation during loading. An untouched camera still fits the
       // exact retained geometry, which may extend past the measured shell.
       if (fitView && (shellCamera === undefined || cameraChanges === shellCamera)) fit(roomId);
@@ -187,7 +307,7 @@ export function createProjectStage(container, options = {}) {
       const ctx = output.getContext('2d'),
         source = renderer.domElement;
       const scale = Math.min(640 / source.width, 480 / source.height);
-      ctx.fillStyle = '#e8ede7';
+      ctx.fillStyle = background;
       ctx.fillRect(0, 0, 640, 480);
       ctx.drawImage(
         source,
@@ -200,9 +320,13 @@ export function createProjectStage(container, options = {}) {
     },
     dispose() {
       disposed = true;
+      endPick?.();
       observer.disconnect();
       frames.clear();
       controls.dispose();
+      cutaway?.dispose();
+      restoreMaterials?.();
+      environment.dispose();
       model.dispose();
       renderer.dispose();
     },

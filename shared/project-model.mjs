@@ -1,5 +1,6 @@
 import { DesignError, normalizeDesignSnapshot, requiredDesignString } from './design.mjs';
 import { validateRoomPolygon } from './project-board.mjs';
+import { placementRelationships, validPlacementEnvelope } from './placement-geometry.mjs';
 
 const groups = ['levels', 'rooms', 'walls', 'openings', 'finishes', 'meshes', 'calibrations'];
 const recordGroups = ['decisions', 'measurements', 'evidence', 'permits', 'validations'];
@@ -50,11 +51,14 @@ function validatePolygon(polygon, path) {
   catch (error) { invalid(path,error.message); }
 }
 
-function insideRoom([x,y], polygon) {
+function insideRoom([x,y], polygon, roundingMm = 0) {
   let inside = false;
   for (let i=0, j=polygon.length-1; i<polygon.length; j=i++) {
     const [ax,ay] = polygon[j], [bx,by] = polygon[i];
-    if ((x-ax)*(by-ay) === (y-ay)*(bx-ax) && (x-ax)*(x-bx)<=0 && (y-ay)*(y-by)<=0) return true;
+    const cross=(x-ax)*(by-ay)-(y-ay)*(bx-ax);
+    if (Math.abs(cross)<=roundingMm*Math.hypot(bx-ax,by-ay) &&
+        x>=Math.min(ax,bx)-roundingMm && x<=Math.max(ax,bx)+roundingMm &&
+        y>=Math.min(ay,by)-roundingMm && y<=Math.max(ay,by)+roundingMm) return true;
     if ((ay>y)!==(by>y) && x < ax + (bx-ax)*(y-ay)/(by-ay)) inside = !inside;
   }
   return inside;
@@ -76,15 +80,18 @@ function footprintFits(room, instance, asset) {
   const cos = Math.cos(radians), sin = Math.sin(radians);
   const [ox,oy] = asset.offsetMm ?? [0,0];
   const polygon = room.polygonMm.map(([px,py])=>[(px-x)*cos+(py-y)*sin-ox,-(px-x)*sin+(py-y)*cos-oy]);
+  // Rendered BufferGeometry stores vertices in Float32 metres. A station
+  // exactly on a surveyed edge can return a few nanometres past it.
+  const roundingMm=0.0001;
   const radii = [asset.widthMm/2,asset.depthMm/2];
   for (const cx of [-radii[0],radii[0]]) for (const cy of [-radii[1],radii[1]]) {
-    if (!insideRoom([cx,cy],polygon)) return false;
+    if (!insideRoom([cx,cy],polygon,roundingMm)) return false;
   }
   return !polygon.some((a,i)=>{
     const b=polygon[(i+1)%polygon.length];
     let lo=0, hi=1;
     for (let axis=0;axis<2;axis++) {
-      const radius=radii[axis]-1e-7, delta=b[axis]-a[axis];
+      const radius=radii[axis]-roundingMm, delta=b[axis]-a[axis];
       if (Math.abs(delta)<1e-9) {
         if (Math.abs(a[axis])>=radius) return false;
       } else {
@@ -96,13 +103,47 @@ function footprintFits(room, instance, asset) {
   });
 }
 
+// The surveyed floor finish may end a few mm before its wall face. Extend
+// only the evidenced room edge to the actual mounting plane, and only for a
+// fixture whose width lies within that edge's recorded wall span.
+function wallMountFootprint(room,instance,wall,envelope) {
+  if (envelope.support!=='wall' || !wall?.boundaryAttachments?.length) return room;
+  const length=wallLength(wall), along=wall.endMm.map((v,i)=>(v-wall.startMm[i])/length);
+  const sign=instance.wallMount.side==='left'?1:-1;
+  const normal=[-sign*along[1],sign*along[0]];
+  const project=(p,axis)=>(p[0]-wall.startMm[0])*axis[0]+(p[1]-wall.startMm[1])*axis[1];
+  const origin=roomToLevel(room,instance.xMm,instance.yMm);
+  const angle=((room.yawDeg??0)+instance.yawDeg)*Math.PI/180;
+  const spans=[];
+  for (const x of [envelope.minMm[0],envelope.maxMm[0]]) {
+    for (const y of [envelope.minMm[1],envelope.maxMm[1]]) {
+      spans.push(project([origin[0]+x*Math.cos(angle)-y*Math.sin(angle),origin[1]+x*Math.sin(angle)+y*Math.cos(angle)],along));
+    }
+  }
+  const poly=room.polygonMm;
+  const winding=Math.sign(poly.reduce((sum,a,i)=>{const b=poly[(i+1)%poly.length];return sum+a[0]*b[1]-b[0]*a[1];},0));
+  for(const edge of wall.boundaryAttachments) {
+    if(edge.roomId!==room.id || Math.min(...spans)<edge.fromMm-1e-7 || Math.max(...spans)>edge.toMm+1e-7) continue;
+    const a=poly[edge.edgeIndex], b=poly[(edge.edgeIndex+1)%poly.length];
+    if(!a || winding*((a[1]-b[1])*normal[0]+(b[0]-a[0])*normal[1])<=0) continue;
+    const face=wall.thicknessMm/2;
+    const shifted=poly.slice();
+    for(const index of [edge.edgeIndex,(edge.edgeIndex+1)%poly.length]) {
+      const point=poly[index], gap=project(point,normal)-face;
+      if (gap>=0) shifted[index]=point.map((v,i)=>v-(gap+1e-7)*normal[i]);
+    }
+    return {...room,polygonMm:shifted};
+  }
+  return room;
+}
+
 export function requirePlacementFrame(state,instance) {
   if (!state.model) return;
   const room=findRecord(state.model,'rooms',instance.roomId);
   if (!room.polygonMm) invalid('/model/rooms/'+room.id+'/polygonMm','A measured room footprint is required to validate this placement.');
   if (state.catalog) {
     const asset=state.catalog.assets?.find(a=>a.id===instance.assetRevision);
-    if (!asset || !positive(asset.widthMm)||!positive(asset.depthMm)) invalid('/catalog/assets','A measured asset footprint is required to validate this placement.',{assetRevision:instance.assetRevision});
+    if (!asset || ((!positive(asset.widthMm)||!positive(asset.depthMm)) && !validPlacementEnvelope(asset.placementEnvelope))) invalid('/catalog/assets','A measured asset footprint is required to validate this placement.',{assetRevision:instance.assetRevision});
   }
 }
 
@@ -117,12 +158,14 @@ export function calibratedPlanPoint(calibration, u, v) {
 export function modelRelationships(model, records = {}, design = {instances:[]}, catalog) {
   if (!record(model) || model.schemaVersion !== 1) invalid('/model/schemaVersion','Expected model schema version 1.');
   if (!record(records)) invalid('/records','Expected a records object.');
+  if (model.placementValidationVersion!==undefined && model.placementValidationVersion!==1) invalid('/model/placementValidationVersion','Supported placement validation version is 1.');
   const tables = {};
   for (const group of groups) tables[group] = indexed(model[group] ?? (['finishes','meshes','calibrations'].includes(group) ? [] : null), '/model/'+group);
   for (const group of recordGroups) tables[group] = indexed(records[group] ?? [], '/records/'+group);
   const assets = indexed(catalog?.assets ?? [], '/catalog/assets');
   for (const asset of assets.values()) {
     if (asset.widthMm!=null&&!positive(asset.widthMm) || asset.depthMm!=null&&!positive(asset.depthMm) || asset.offsetMm!=null&&!point(asset.offsetMm)) invalid('/catalog/assets/'+asset.id,'Asset footprint dimensions must be positive millimeters, with optional center offset.');
+    if (asset.placementEnvelope!==undefined && !validPlacementEnvelope(asset.placementEnvelope)) invalid('/catalog/assets/'+asset.id+'/placementEnvelope','Provide floor or wall support and finite solid bounds in asset-local millimetres.');
   }
   const problems = [];
   const add = (kind,message,entities,details={}) => problems.push({kind,message,entities,...details});
@@ -223,10 +266,23 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
     references('instances',instance.id,'roomId','rooms',instance.roomId);
     const asset = assets.get(instance.assetRevision);
     if (catalog && !asset) add('missing_reference','Furniture must identify a retained catalog asset.',[ref('instances',instance.id),ref('assets',instance.assetRevision)]);
-    if (room?.polygonMm && asset?.widthMm && asset.depthMm) {
+    if (room?.polygonMm && asset?.placementEnvelope) {
+      const envelope=asset.placementEnvelope;
+      const boundary=wallMountFootprint(room,instance,tables.walls.get(instance.wallMount?.wallId),envelope);
+      for (const box of envelope.solids??[envelope]) {
+        const shape={widthMm:box.maxMm[0]-box.minMm[0],depthMm:box.maxMm[1]-box.minMm[1],
+          offsetMm:[(box.maxMm[0]+box.minMm[0])/2,(box.maxMm[1]+box.minMm[1])/2]};
+        if (!footprintFits(boundary,instance,shape)) {
+          add('placement_bounds','A measured placement solid extends outside the room.',[ref('instances',instance.id),ref('rooms',room.id),ref('assets',asset.id)],{field:'roomId'});
+          break;
+        }
+      }
+    } else if (room?.polygonMm && asset?.widthMm && asset.depthMm) {
       if (!footprintFits(room,instance,asset)) add('placement_bounds','The furniture footprint extends outside the room.',[ref('instances',instance.id),ref('rooms',room.id),ref('assets',asset.id)],{field:'roomId'});
     } else if (room?.polygonMm && !insideRoom(roomToLevel(room,instance.xMm,instance.yMm),room.polygonMm)) add('placement_bounds','Furniture origin is outside the room polygon.',[ref('instances',instance.id),ref('rooms',room.id)],{field:'roomId'});
   }
+  problems.push(...placementRelationships({design,assets,rooms:tables.rooms,walls:tables.walls,openings:byWall,roomToLevel,
+    requireEnvelopes:model.placementValidationVersion===1}));
   for (const group of recordGroups) for (const row of tables[group].values()) {
     for (const field of ['objectIds','affectedObjectIds']) if (row[field]!=null && (!Array.isArray(row[field]) || !row[field].every(text))) invalid('/records/'+group+'/'+row.id+'/'+field,'Expected stable record IDs.');
     if (row.roomId!=null) references(group,row.id,'roomId','rooms',row.roomId);
@@ -264,12 +320,18 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
   return problems;
 }
 
-export function validateProjectModel(model, records, design, catalog) {
-  const issue = modelRelationships(model,records,design,catalog)[0];
+const renderablePlacementIssues = new Set(['placement_bounds','invalid_support','mount_contact','support_contact','floor_contact','wall_penetration','solid_overlap']);
+
+// A private draft can display physically misplaced solids. Structural failures
+// (missing references, invalid geometry, etc.) always stop the build.
+export function validateProjectModel(model, records, design, catalog, draftDiagnostics) {
+  const issues = modelRelationships(model,records,design,catalog);
+  const issue = draftDiagnostics ? issues.find(item => !renderablePlacementIssues.has(item.kind)) : issues[0];
   if (issue) {
     const [{component,group,id}] = issue.entities;
     invalid('/'+component+'/'+group+'/@'+id+(issue.field?'/'+issue.field:''),issue.message,{...issue,documentationTopic:group==='openings'?'wall_openings':'model'});
   }
+  if (draftDiagnostics) draftDiagnostics.push(...issues);
   return model;
 }
 
@@ -416,7 +478,7 @@ function editFurniture(state,edit) {
     }
     checkFields(edit,['type','id','pose']);
     if (!record(edit.pose) || !Object.keys(edit.pose).length) invalid('/operations/pose','Supply furniture pose fields.');
-    checkFields(edit.pose,['xMm','yMm','zMm','yawDeg','roomId']);
+    checkFields(edit.pose,['xMm','yMm','zMm','yawDeg','roomId','wallMount','supportInstanceId']);
     Object.assign(instance,edit.pose);
   }
   const id=edit.type==='place_furniture'?edit.instance.id:edit.id;
@@ -444,7 +506,7 @@ export function createImmutableModelState(state) {
   return retainState(isolated);
 }
 
-function applyOperations(state,operations,immutable) {
+function applyOperations(state,operations,immutable,draftDiagnostics) {
   requireModel(state);
   if (!Array.isArray(operations) || !operations.length || operations.length>100) invalid('/operations','Supply 1–100 typed edits.');
   const next=immutable ? {...state} : structuredClone(state);
@@ -458,15 +520,15 @@ function applyOperations(state,operations,immutable) {
     else editFurniture(next,edit);
   }
   next.design=normalizeDesignSnapshot(next.design);
-  validateProjectModel(next.model,next.records,next.design,next.catalog);
+  validateProjectModel(next.model,next.records,next.design,next.catalog,draftDiagnostics);
   return immutable ? retainState(next) : next;
 }
 export function applyImmutableModelOperations(state,operations) {
   if (!immutableStates.has(state)) throw new TypeError('An isolated, validated model state is required.');
   return applyOperations(state,operations,true);
 }
-export function applyModelOperations(state,operations) {
-  return applyOperations(state,operations,false);
+export function applyModelOperations(state,operations,draftDiagnostics) {
+  return applyOperations(state,operations,false,draftDiagnostics);
 }
 
 export function getModelRoomContext(state,roomId) {

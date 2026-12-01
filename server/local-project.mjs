@@ -1,7 +1,7 @@
 // Serve an application database and private asset directory on loopback. The
 // web root contains only the compiled editor, even when the backup has source files.
 import { createServer } from 'node:http';
-import { createReadStream } from 'node:fs';
+import {existsSync, createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { build } from 'vite';
 import { WebSocketServer } from 'ws';
+import {createGitSourceRepository,localSourceHead} from './source-git-node.mjs';
+import {createSourceWorkingCopies,guardSourcePublication} from './source-working-copies.mjs';
 import { createProjectStore } from './project-store.mjs';
 import { createProjectService, handleProjectRequest } from './project-api.mjs';
 import { handleProjectMcpRequest } from './project-mcp.mjs';
@@ -39,12 +41,12 @@ const inlineTypes = new Set([
 ]);
 const missing = () => new Response('Not found', { status: 404 });
 
-export async function startLocalProject({ directory, projectId, port = 4173 }) {
+export async function startLocalProject({ directory, projectId, port = 4173, sourceAuthoring: sourceConfig }) {
   if (!projectId || typeof projectId !== 'string' || /[/\\\x00-\x1f]/.test(projectId))
     throw new Error('Supply a valid --project-id.');
   const webRoot = await mkdtemp(join(tmpdir(), 'turnkey-web-'));
   const blobRoot = join(directory, 'blobs');
-  let database, server, ws, maintenance;
+  let database, server, ws, maintenance, sourceAuthoring, sourcePreview;
   async function close() {
     clearInterval(maintenance);
     for (const peer of ws?.clients ?? []) peer.terminate();
@@ -54,6 +56,7 @@ export async function startLocalProject({ directory, projectId, port = 4173 }) {
       server.closeAllConnections();
       await done;
     }
+    await sourcePreview?.close();
     database?.close();
     database = null;
     await rm(webRoot, { recursive: true, force: true });
@@ -98,6 +101,7 @@ export async function startLocalProject({ directory, projectId, port = 4173 }) {
       projectId,
       editTypes: modelEditTypes,
       validateState(state, parent, context) {
+        guardSourcePublication(sourceAuthoring,state,parent,context);
         if (
           (state.viewer?.buildId && state.viewer.buildId !== parent?.viewer?.buildId &&
             !viewer.lookup(state.viewer.buildId, 'design.html')) ||
@@ -186,7 +190,40 @@ export async function startLocalProject({ directory, projectId, port = 4173 }) {
     });
     const roomLink = ({ revisionId, roomId }) =>
       '/design.html?' + new URLSearchParams({ projectId, revision: revisionId, room: roomId });
+    const repositoryPath=join(directory,'source.git');
+    if (sourceConfig || (sourceConfig!==false && existsSync(join(repositoryPath,'HEAD')))) {
+      let config=sourceConfig;
+      if (!config?.repository) {
+        const {startLocalSourcePreview}=await import('./authoring-local.mjs');
+        sourcePreview=await startLocalSourcePreview({directory,repositoryPath,projectId});
+        // The restored Git repository keeps its hosted identity. The project ID
+        // also scopes local requests, but it can differ from the Artifacts ID.
+        const sourceIds=sql.exec(`SELECT DISTINCT json_extract(c.content,'$.repositoryId') AS id
+          FROM project_branches b JOIN project_revisions r ON r.project=b.project AND r.id=b.head
+          JOIN project_components c ON c.project=b.project AND c.id=json_extract(r.document,'$.components.source')
+          WHERE b.project=? AND c.kind='source'`,projectId).map(row=>row.id);
+        if(sourceIds.length>1) throw Error('This backup has active heads from multiple source repositories. Configure the matching source repository explicitly.');
+        const repository=createGitSourceRepository({directory:repositoryPath,id:sourceIds[0]??projectId,initialCommit:await localSourceHead(repositoryPath),
+          attachment:async hash=>blobInfo(hash) ? readFile(join(blobRoot,hash)) : null});
+        sql.exec('CREATE TABLE IF NOT EXISTS source_migration_bindings(project TEXT, revision TEXT, document TEXT NOT NULL, PRIMARY KEY(project,revision))');
+        const migrationPath=join(directory,'migration.json');
+        if(existsSync(migrationPath) && existsSync(join(directory,'source-bindings.json'))) {
+          const migration=JSON.parse(await readFile(migrationPath,'utf8'));
+          const binding=JSON.parse(await readFile(join(directory,'source-bindings.json'),'utf8'));
+          if(migration.projectId!==projectId || migration.baselineCommit!==binding.baselineCommit || typeof migration.revisionId!=='string')
+            throw new Error('The local source migration must identify the exact project revision and baseline.');
+          sql.exec('INSERT OR IGNORE INTO source_migration_bindings VALUES(?,?,?)',projectId,migration.revisionId,JSON.stringify(binding));
+        }
+        repository.bindingForRevision=revisionId=>{
+          const row=Array.from(sql.exec('SELECT document FROM source_migration_bindings WHERE project=? AND revision=?',projectId,revisionId))[0];
+          return row ? JSON.parse(row.document) : null;
+        };
+        config={repository,build:sourcePreview.build,retainedSceneFingerprint:sourcePreview.retainedSceneFingerprint};
+      }
+      sourceAuthoring=createSourceWorkingCopies({store,sql,transaction,...config});
+    }
     const service = createProjectService({
+      sourceAuthoring,
       store,
       authorize,
       boardTools: {
@@ -227,6 +264,7 @@ export async function startLocalProject({ directory, projectId, port = 4173 }) {
         });
       }
       if (path === root + '/mcp' || path === '/mcp') return handleProjectMcpRequest(request, service);
+      if (sourcePreview && path.startsWith(root+'/source-previews/')) return await sourcePreview.route(request);
       const asset = await assets(request);
       if (asset) return asset;
       if (path.startsWith(root + '/blobs/') && request.method === 'GET') {
