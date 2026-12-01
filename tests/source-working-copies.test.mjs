@@ -13,7 +13,7 @@ import { createProjectService } from '../server/project-api.mjs';
 import { handleProjectMcpRequest } from '../server/project-mcp.mjs';
 import { reviewDesignChanges } from '../shared/revision-annotation.mjs';
 
-async function fixture(t,buildExtras=()=>({})) {
+async function fixture(t,buildExtras=()=>({}),runtimeDigest) {
   const dir=await mkdtemp(join(tmpdir(),'turnkey-source-test-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const git=args=>execFileSync('git',args,{cwd:dir,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -40,7 +40,7 @@ async function fixture(t,buildExtras=()=>({})) {
     model:{schemaVersion:1,levels:[{id:'loft',name:'Loft',elevationMm:0}],rooms:[{id:'observatory',name:'Observatory',levelId:'loft',polygonMm:[[0,0],[4000,0],[0,4000]]}],walls:[],openings:[]},
     boards:{},viewer:{},design:{schemaVersion:1,geometryRevision:'fixture',instances:[]}
   }}).revisionId;
-  source=createSourceWorkingCopies({store,sql,transaction,repository,async build({sourceCommit,state,workingCopyId,draftPreview}) {
+  source=createSourceWorkingCopies({store,sql,transaction,repository,runtimeDigest,async build({sourceCommit,state,workingCopyId,draftPreview}) {
     const bytes=await repository.read(sourceCommit,'design/vessel.mjs');
     if(bytes.toString().includes('broken')) return {status:'failed',diagnostics:['vessel syntax error']};
     const outputId=createHash('sha256').update(bytes).update(JSON.stringify(state)).digest('hex');
@@ -63,8 +63,23 @@ async function fixture(t,buildExtras=()=>({})) {
     assert.deepEqual(await call('commit_working_copy',input),receipt);
     return receipt;
   }
-  return {call,base,store,repository,accept};
+  return {call,base,store,repository,accept,sql};
 }
+
+test('a runtime upgrade rebuilds a saved draft and replaces its earlier strict report',async t=>{
+  const current='e'.repeat(64),older='d'.repeat(64);
+  let builds=0;
+  const {call,base,sql}=await fixture(t,()=>{builds++;return {runtimeDigest:current};},current);
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const prior=await call('review_working_copy',{workingCopyId,draftVersion});
+  sql.exec('UPDATE source_builds SET view=replace(view,?,?)',current,older);
+  sql.exec("UPDATE source_reports SET document=json_set(document,'$.runtimeDigest',?)",older);
+  const next=await call('review_working_copy',{workingCopyId,draftVersion});
+  assert.equal(builds,2);
+  assert.notEqual(next.reportId,prior.reportId);
+  assert.equal(next.runtimeDigest,current);
+  assert.equal((await call('review_working_copy',{workingCopyId,draftVersion})).reportId,next.reportId);
+});
 
 test('MCP edits an isolated exact Git tree, retains failed drafts, and requires the matching review for publication',async t=>{
   const {call,base,store,accept}=await fixture(t);

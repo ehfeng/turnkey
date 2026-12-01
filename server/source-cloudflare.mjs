@@ -45,7 +45,7 @@ function assetInputs(state) {
   }
   return hashes;
 }
-export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},compute,bucket,retained,previewOrigin,previewSecret}) {
+export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},runtimeDigest,compute,bucket,retained,previewOrigin,previewSecret}) {
   const origin=new URL(previewOrigin);
   if(origin.protocol!=='https:' || origin.origin!==previewOrigin || origin.username || origin.password) throw new TypeError('Configure a dedicated HTTPS preview origin.');
   if(!compute?.fetch || !bucket?.put || !retained?.get || typeof previewSecret!=='string' || previewSecret.length<32) throw new TypeError('Configure private compute, preview storage and signing credentials.');
@@ -105,6 +105,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
         result=await (await call('jobs/'+job+'/build',{state:input.state,draftPreview:input.draftPreview===true,view:input.view??{},repositoryId:id,remote:info.remote,token:credential.plaintext,commit:input.sourceCommit})).json();
       } finally {await repo.revokeToken(credential.id);}
       if(result.status==='failed') return result;
+      if(runtimeDigest && result.runtimeDigest!==runtimeDigest) throw projectError(503,'source_runtime_mismatch','The source builder did not run the configured Turnkey release.');
       const entries=Object.entries(result.manifest?.files??{}).sort(([a],[b])=>a<b?-1:a>b?1:0);
       if(!['scene.json','viewer.js','viewer.css','index.html'].every(name=>entries.some(([path])=>path===name))
           ||entries.some(([name,hash])=>!safeFile(name)||!sha.test(hash))
@@ -141,7 +142,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const {files}=await object.json();
     return await hexDigest(encode.encode(JSON.stringify(files)))===outputId ? files['scene.json'] : null;
   }
-  return {repository,build,previewRoute,retainedSceneFingerprint};
+  return {repository,build,runtimeDigest,previewRoute,retainedSceneFingerprint};
 }
 
 export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin}) {
@@ -174,8 +175,10 @@ export async function serveCloudflareSourcePreview(request,{bucket,previewSecret
 // Existing project hosts may use this factory with their own account/legacy routes.
 export function sourceHostFromBindings({env,projectId,retained}) {
   if(projectId!==env.SOURCE_PROJECT_ID || !env.SOURCE_ARTIFACTS) return null;
+  const runtimeDigest=env.SOURCE_RUNTIME_SHA256;
+  if(!sha.test(runtimeDigest)) throw new TypeError('Pin SOURCE_RUNTIME_SHA256 on the project and compute Workers.');
   return createCloudflareSourceHost({projectId,artifacts:env.SOURCE_ARTIFACTS,name:env.SOURCE_REPOSITORY_NAME,
     id:env.SOURCE_REPOSITORY_ID,initialCommit:env.SOURCE_INITIAL_COMMIT,entrypoints:env.SOURCE_ENTRYPOINTS??[],revisionBindings:env.SOURCE_REVISION_BINDINGS??{},
-    compute:env.SOURCE_COMPUTE.get(env.SOURCE_COMPUTE.idFromName(projectId)),
+    runtimeDigest,compute:env.SOURCE_COMPUTE.get(env.SOURCE_COMPUTE.idFromName(JSON.stringify([projectId,runtimeDigest]))),
     bucket:env.SOURCE_OUTPUTS,retained,previewOrigin:env.SOURCE_PREVIEW_ORIGIN,previewSecret:env.SOURCE_PREVIEW_SECRET});
 }

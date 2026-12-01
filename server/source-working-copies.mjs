@@ -26,7 +26,7 @@ function builtState(state,ready) {
   return {...state,source:{...state.source,build:{outputId,viewerUrl,...(roomFingerprints?{roomFingerprints}:{}),...(sharedFingerprint?{sharedFingerprint}:{}),...(spatial?{spatial}:{}),...(runtimeDigest?{runtimeDigest}:{}),...(sceneFingerprint?{sceneFingerprint}:{})}}};
 }
 
-export function createSourceWorkingCopies({store, sql, transaction, repository, build, retainedSceneFingerprint, makeId=()=>crypto.randomUUID()}) {
+export function createSourceWorkingCopies({store, sql, transaction, repository, build, runtimeDigest, retainedSceneFingerprint, makeId=()=>crypto.randomUUID()}) {
   const projectId=store.projectId;
   if (!repository?.id || !sourceOid(repository.initialCommit) || typeof build !== 'function') throw new TypeError('A project-scoped Git repository and verified build provider are required.');
   sql.exec('CREATE TABLE IF NOT EXISTS source_drafts (project TEXT, id TEXT, owner TEXT, branch TEXT, base TEXT, version INTEGER, PRIMARY KEY(project,id))');
@@ -216,7 +216,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     const row=draft(input.workingCopyId,ownerOf(ctx)),v=version(row,input.draftVersion);
     // The default camera on a private preview can show invalid geometry.
     // Review must never reuse that response as its strict build receipt.
-    const view=canonical({draftPreview,view:input.view??{}}),key=canonical([row.id,input.draftVersion,view]);
+    const view=canonical({draftPreview,view:input.view??{},...(runtimeDigest?{runtimeDigest}:{})}),key=canonical([row.id,input.draftVersion,view]);
     const prior=first('SELECT result FROM source_builds WHERE project=? AND draft=? AND version=? AND view=?',row.id,input.draftVersion,view);
     if(prior) return JSON.parse(prior.result);
     if(building.has(key)) return building.get(key);
@@ -244,7 +244,11 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     const report=reviewDesignChanges(store.getRevision(row.base).state,state);
     report.diagnostics=state.model ? modelRelationships(state.model,state.records,state.design,state.catalog) : [];
     const reportId=makeId();
-    sql.exec('INSERT OR IGNORE INTO source_reports VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,reportId,canonical(report));
+    if(runtimeDigest) report.runtimeDigest=runtimeDigest;
+    sql.exec(`INSERT INTO source_reports VALUES(?,?,?,?,?)
+      ON CONFLICT(project,draft,version) DO UPDATE SET id=excluded.id,document=excluded.document
+      WHERE json_extract(source_reports.document,'$.runtimeDigest') IS NOT json_extract(excluded.document,'$.runtimeDigest')`,
+      projectId,row.id,input.draftVersion,reportId,canonical(report));
     const retained=first('SELECT id,document FROM source_reports WHERE project=? AND draft=? AND version=?',row.id,input.draftVersion);
     return {state,report:JSON.parse(retained.document),reportId:retained.id};
   }
@@ -256,7 +260,8 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   function guard(state,parent,context) {
     if (!hasProjectSource(state) && !hasProjectSource(parent)) return;
     if (approved===canonical(state)) return;
-    if(context.kind==='project.merged' && first('SELECT 1 FROM source_merge_builds WHERE project=? AND plan=? AND candidate=?',context.mergePlanId,canonical(state))) return;
+    if(context.kind==='project.merged' && (!runtimeDigest || state.source?.build?.runtimeDigest===runtimeDigest) &&
+      first('SELECT 1 FROM source_merge_builds WHERE project=? AND plan=? AND candidate=?',context.mergePlanId,canonical(state))) return;
     if (parent && equal(state,parent)) return;
     error(409,'source_build_required','Publish source and model changes from a verified working copy.');
   }

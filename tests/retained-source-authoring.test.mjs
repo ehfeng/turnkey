@@ -36,6 +36,27 @@ test('captured source edits preserve native assembly, support refactors, and dia
   assert.notEqual(revised.roomFingerprints.study,original.roomFingerprints.study);
 });
 
+test('a retained builder edits both the whole-house part and its distinct standalone room geometry',async()=>{
+  function box(width) {
+    return Buffer.from(JSON.stringify(new THREE.Mesh(new THREE.BoxGeometry(width,1,1),new THREE.MeshStandardMaterial()).toJSON()));
+  }
+  const whole=box(3),single=box(1);
+  const hash=digest(whole),roomHash=digest(single),path='parts/alcove.mjs';
+  const state={model:{schemaVersion:1,levels:[{id:'ground',name:'Ground',elevationMm:0}],
+    rooms:[{id:'alcove',name:'Alcove',levelId:'ground',polygonMm:[[0,0],[4000,0],[4000,3000],[0,3000]]}],
+    walls:[],openings:[],meshes:[{id:'casework',levelId:'ground',assetRevision:hash,editableParameters:[]}]},design:{instances:[]},
+    importProvenance:{sourceBindings:{version:1,baselineCommit:'b'.repeat(40),parts:[{id:'casework',kind:'mesh',path,baselineSha256:hash}],
+      roomScopes:{alcove:{parts:{casework:{baselineSha256:hash,sha256:roomHash}}}}}}};
+  const code='export function editRetainedPart({document,roomId}){document.object.name=roomId??"building";document.materials[0].color=123;return document;}';
+  const result=await compileSourceScene({state,read:p=>p===path?Buffer.from(code):null,changedPathsSince:()=>[path],
+    readAsset:key=>new Map([[hash,whole],[roomHash,single]]).get(key)});
+  const scoped=JSON.parse(result.blobs.get(result.state.roomContext[0].assetRevision));
+  const full=JSON.parse(result.blobs.get(result.state.model.meshes[0].assetRevision));
+  assert.deepEqual([full.object.name,scoped.object.name],['building','alcove']);
+  assert.deepEqual([full.geometries[0].width,scoped.geometries[0].width],[3,1]);
+  assert.equal(scoped.materials[0].color,123);
+});
+
 test('prepare-source makes an independently rebuildable module for every native mesh and catalog asset',t=>{
   const dir=mkdtempSync(join(tmpdir(),'captured-source-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const old=join(dir,'original'),db=new DatabaseSync(join(dir,'project.sqlite'));

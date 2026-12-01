@@ -30,3 +30,18 @@ test('selected rooms project the original level subtrees, transforms, and refere
   count=0;scene.root.traverse(n=>{if(n.userData.itemId)count++;});assert.equal(count,2);
   scene.dispose();
 });
+
+test('an intentionally omitted standalone shell does not grow a replacement floor or wall',()=>{
+  const room={id:'gallery',name:'Gallery',levelId:'deck',polygonMm:[[0,0],[2500,0],[0,2500]]};
+  const wall={id:'edge',levelId:'deck',roomIds:['gallery'],startMm:[0,0],endMm:[2500,0],heightMm:2400,thicknessMm:90};
+  const model={schemaVersion:1,levels:[{id:'deck',name:'Deck',elevationMm:0}],rooms:[room],walls:[wall],openings:[],meshes:[
+    {id:'captured-floor',roomId:'gallery',levelId:'deck',assetRevision:'floor',editableParameters:[],replaces:{group:'rooms',id:room.id,record:room}},
+    {id:'captured-wall',levelId:'deck',assetRevision:'wall',editableParameters:[],replaces:{group:'walls',id:wall.id,record:wall}},
+    {id:'sculpture',roomId:'gallery',levelId:'deck',assetRevision:'art',editableParameters:[]}
+  ]};
+  const roomContext=[{roomId:'gallery',meshId:'captured-floor',omitted:true},{roomId:'gallery',meshId:'captured-wall',omitted:true}];
+  assert.deepEqual([...viewAssetRevisions(model,null,'gallery',roomContext)],['art']);
+  const scene=createHouseModelScene({THREE,resolveAsset:()=>new THREE.Group()});
+  scene.update(model,{roomId:'gallery',roomContext});assert.deepEqual(scene.root.children.map(o=>o.userData.entityId),['sculpture']);
+  scene.update(model);assert.equal(scene.root.children.length,3);scene.dispose();
+});

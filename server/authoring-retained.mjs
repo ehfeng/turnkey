@@ -74,6 +74,14 @@ export async function retainedPartJobs({state,preview,readAsset,changedPathsSinc
     if (part.furniturePath && !schedule) throw Error('Missing furniture schedule '+part.furniturePath);
     const furniture=schedule?resolveFurniture(parseFurniture(schedule.toString('utf8')),part.option??''):[];
     jobs.push({path,method:'editRetainedPart',furniture,retained:{kind:part.kind,id:part.id,paths,document:JSON.parse(bytes),pendingPlacements,poseChanged}});
+    if(part.kind==='mesh') for(const [roomId,scope] of Object.entries(binding.roomScopes??{})) {
+      const scoped=scope.walls?.[part.id]??scope.floors?.[part.id]??scope.parts?.[part.id];
+      if(scoped?.baselineSha256!==hash) continue;
+      const scopedBytes=await readAsset(scoped.sha256);
+      if(!scopedBytes || createHash('sha256').update(scopedBytes).digest('hex')!==scoped.sha256) throw Error('Missing standalone room geometry for '+roomId+' / '+part.id);
+      jobs.push({path,roomId,method:'editRetainedPart',furniture,retained:{kind:'mesh',id:part.id,
+        scopeRoomId:roomId,baselineSha256:scoped.sha256,paths,document:JSON.parse(scopedBytes)}});
+    }
   }
   const workspaceRoot=binding.workspaceRoot && sourcePath(binding.workspaceRoot)+'/';
   const unbound=[...changed].filter(path=>!affected.has(path) && !(workspaceRoot && path.startsWith(workspaceRoot)));

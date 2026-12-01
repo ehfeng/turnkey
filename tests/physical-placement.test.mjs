@@ -42,6 +42,8 @@ test('wall attachment uses the finished wall face, room transform and rendered l
   const scene=createHouseModelScene({THREE,resolveAsset:()=>new THREE.Group()});
   scene.update(state.model,{design:state.design,catalog:state.catalog});
   const rendered=scene.root.getObjectByName('furniture:light-a');
+  assert.equal(rendered.userData.wallId,sconce.wallMount.wallId);
+  assert.equal(rendered.userData.itemId,'light-a');
   assert.ok(rendered.position.distanceTo(new THREE.Vector3(2,4.4,-0.05))<1e-9);
   scene.dispose();
   assert.throws(()=>applyModelOperations(state,[move('light-a',{xMm:-930})]),error=>error.details.kind==='mount_contact' && Math.abs(error.details.gapMm-20)<1e-8);

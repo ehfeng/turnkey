@@ -80,7 +80,7 @@ export function validateProceduralPlacements(preview, placements, draftDiagnosti
   const declared=placements.filter(row=>!row.obstacle);
   const design=rows=>({...preview.design,instances:[...preview.design.instances,...rows.map(row=>row.instance)]});
   const catalog=rows=>({...preview.catalog,assets:[...preview.catalog.assets,...rows.map(row=>row.asset)]});
-  if(declared.length) validateProjectModel(preview.model,preview.records,design(declared),catalog(declared),draftDiagnostics);
+  validateProjectModel(preview.model,preview.records,design(declared),catalog(declared),draftDiagnostics);
   const obstacles=new Set(placements.filter(row=>row.obstacle).map(row=>row.instance.id));
   if(!obstacles.size) return;
   // A historical fixture with unresolved support still occupies real space.

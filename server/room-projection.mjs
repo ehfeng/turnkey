@@ -6,7 +6,7 @@ const resourceTables=['geometries','materials','textures','images','animations',
 
 export function roomProjection(document,roomId,scope={}) {
   const selectors=new Map(tags.map(key=>[key,new Set(scope[key]??[])]));
-  selectors.get('roomId').add(roomId);
+  if(!Object.hasOwn(scope,'roomId')) selectors.get('roomId').add(roomId);
   function select(node) {
     const data=node.userData??{};
     const present=tags.filter(key=>typeof data[key]==='string');

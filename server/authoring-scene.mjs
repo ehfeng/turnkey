@@ -77,8 +77,13 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
   if (!captured && !jobs.length) throw Error('No source builders were found. Add a room builder or bind an asset in turnkey.source.json.');
   const documents = jobs.length ? await runSourceBuilders({jobs,read,state,runtime:manifest.runtime,imports:manifest.imports}) : [];
   const blobs = new Map();
+  const rebuiltScopes=new Map();
   const roomAssets = new Map(model.rooms.map(room => [room.id,[]]));
   const roomScopes=state.importProvenance?.sourceBindings?.roomScopes??manifest.roomScopes??{};
+  for(const room of model.rooms) {
+    const options=roomScopes[room.id]?.viewOptions;
+    if(options) (preview.roomViewOptions??={})[room.id]=options;
+  }
   function retain(bytes) {
     const hash = digest(bytes);
     blobs.set(hash,bytes);
@@ -99,7 +104,13 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
     if(job.retained?.pendingPlacements?.length) validatePendingPlacements(job.retained,doc);
     validateDocument(doc);
     const bytes=stableDocument(doc);
-    if (job.retained && bytes.equals(stableDocument(job.retained.document))) continue;
+    const unchanged=job.retained && bytes.equals(stableDocument(job.retained.document));
+    if(job.retained?.scopeRoomId) {
+      const hash=unchanged ? job.retained.baselineSha256 : retain(bytes);
+      rebuiltScopes.set(JSON.stringify([job.retained.scopeRoomId,job.retained.id]),hash);
+      continue;
+    }
+    if (unchanged) continue;
     const hash = retain(bytes);
     if (job.retained) {
       const {kind,id}=job.retained;
@@ -117,6 +128,7 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
   const meshHashes=new Map((model.meshes??[]).map(mesh=>[mesh.id,sha(mesh.assetRevision)]));
   const measured = new Set();
   const placements = [];
+  const wholePlacements=new Map(), scopedPlacements=new Map();
   const instances = new Set(design.instances);
   const presentationAssets=state.importProvenance?.sourceBindings?.presentationAssets??{};
   for (const entry of [...model.meshes ?? [], ...design.instances]) {
@@ -142,11 +154,17 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
     if (!instances.has(entry)) {
       const document=JSON.parse(blobs.get(authored));
       const pending=state.importProvenance?.sourceBindings?.pendingPlacements?.filter(row=>row.meshId===entry.id);
-      placements.push(...measuredProceduralPlacements(model,entry,document,pending));
+      const physical=measuredProceduralPlacements(model,entry,document,pending);
+      wholePlacements.set(entry.id,physical);
+      placements.push(...physical);
       if (!entry.roomId || entry.replaces?.group==='rooms') {
-        for(const room of model.rooms.filter(room=>room.levelId===entry.levelId && (!entry.roomId || room.id===entry.roomId))) {
+        for(const room of model.rooms.filter(room=>room.levelId===entry.levelId && (!entry.roomId || room.id===entry.roomId || roomScopes[room.id]?.floors?.[entry.id]))) {
           const scope=roomScopes[room.id];
           let projected;
+          if(scope?.omittedMeshes?.[entry.id]===hash) {
+            (preview.roomContext??=[]).push({roomId:room.id,meshId:entry.id,omitted:true});
+            continue;
+          }
           const represented=scope?.representedWalls?.[entry.id];
           if(entry.replaces?.group==='walls' && represented?.baselineSha256===hash &&
               meshHashes.get(represented.meshId)===represented.sha256) {
@@ -155,11 +173,18 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
           }
           const surface=entry.replaces?.group==='walls' ? scope?.walls?.[entry.id] :
             entry.replaces?.group==='rooms' ? scope?.floors?.[entry.id] : scope?.parts?.[entry.id];
-          if(surface && surface.baselineSha256===hash) {
-            if(!sha(surface.sha256)) throw Error('Invalid room surface digest for '+entry.id);
-            const bytes=await readAsset(surface.sha256);
-            if(!bytes || digest(bytes)!==surface.sha256) throw Error('Missing scoped surface geometry for '+room.id+' / '+entry.id);
-            validateDocument(JSON.parse(bytes));
+          const rebuilt=rebuiltScopes.get(JSON.stringify([room.id,entry.id]));
+          if(rebuilt || (surface && surface.baselineSha256===hash)) {
+            const expected=rebuilt??surface.sha256;
+            if(!sha(expected)) throw Error('Invalid room surface digest for '+entry.id);
+            const bytes=blobs.get(expected)??await readAsset(expected);
+            if(!bytes || digest(bytes)!==expected) throw Error('Missing scoped surface geometry for '+room.id+' / '+entry.id);
+            const scopedDocument=JSON.parse(bytes);
+            validateDocument(scopedDocument);
+            if(rebuilt) {
+              if(!scopedPlacements.has(room.id)) scopedPlacements.set(room.id,new Map());
+              scopedPlacements.get(room.id).set(entry.id,measuredProceduralPlacements(model,{...entry,roomId:room.id},scopedDocument));
+            }
             projected=retain(bytes);
           } else if(!entry.replaces) {
             const selected=roomProjection(document,room.id,scope?.selectors);
@@ -180,7 +205,11 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
   const diagnostics = draftPreview ? [] : undefined;
   if (placements.length) validateProceduralPlacements(preview,placements,diagnostics);
   else validateProjectModel(model,preview.records,design,preview.catalog,diagnostics);
-  if (diagnostics?.length) preview.draftPlacementDiagnostics = diagnostics;
+  for(const replacements of scopedPlacements.values()) {
+    const physical=[...wholePlacements].flatMap(([id,rows])=>replacements.get(id)??rows);
+    if(physical.length) validateProceduralPlacements(preview,physical,diagnostics);
+  }
+  if (diagnostics?.length) preview.draftPlacementDiagnostics=[...new Map(diagnostics.map(row=>[JSON.stringify(row),row])).values()];
   const roomFingerprints = Object.fromEntries([...roomAssets].map(([id,items]) => [id,digest(encode(items))]));
   const sharedFingerprint = digest(encode((model.meshes ?? []).filter(row => !row.roomId)));
   return {state:preview,blobs,roomFingerprints,sharedFingerprint};

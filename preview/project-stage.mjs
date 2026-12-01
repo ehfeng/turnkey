@@ -5,10 +5,11 @@ import { planToScene } from '../lib/frame.mjs';
 import { createWallTransparency } from './wall-transparency.mjs';
 import {applyRoomEnvironments,roomEnvironmentTextures} from './room-environment.mjs';
 
-export function roomViewBounds(root, model, roomId, roomContext = []) {
+export function roomViewBounds(root, model, roomId, roomContext = [],viewOptions={}) {
   // Retained meshes can have frozen local transforms. Propagate those through
   // their new scene parents before asking Three for individual subtree bounds.
   root.updateWorldMatrix(true, true, true);
+  if(viewOptions.contentOnly) return {bounds:new THREE.Box3().setFromObject(root)};
   const room = model.rooms.find(row => row.id === roomId);
   const footprint = room?.polygonMm;
   // Keep a pitched ceiling or authored fixture in the frame without fitting
@@ -20,7 +21,7 @@ export function roomViewBounds(root, model, roomId, roomContext = []) {
   const regions = new Set(), surfaces = new Set();
   function belongsToRoom(node) {
     for (let owner = node; owner; owner = owner.parent) {
-      if (owner.userData.roomId) return owner.userData.roomId === roomId;
+      if (owner.userData.roomId) return owner.userData.roomId === roomId || (viewOptions.sampleRoomIds??[]).includes(owner.userData.roomId);
       if (owner.userData.kind === 'mesh') return roomMeshes.has(owner.userData.entityId);
     }
     return false;
@@ -45,7 +46,7 @@ export function roomViewBounds(root, model, roomId, roomContext = []) {
   });
   // Keep the author's cutaway even when the measured camera fit includes a
   // tall gable. Traced floors use the classic viewer's lower sightlines.
-  if (regions.size || surfaces.size) return {bounds,sampleObjects:regions.size ? regions : surfaces};
+  if (regions.size || surfaces.size) return {bounds,sampleObjects:viewOptions.mixedSamples ? new Set([...regions,...surfaces]) : regions.size ? regions : surfaces};
   if (floor.isEmpty()) return {bounds};
   floor.max.y = Math.max(floor.min.y, bounds.max.y);
   return { bounds, region: { min: floor.min.toArray(), max: floor.max.toArray(),
@@ -264,8 +265,9 @@ export function createProjectStage(container, options = {}) {
         model.update(state.model, modelOptions);
         restoreMaterials = applyRoomEnvironments(model.root, environment.get);
         environment.finishUpdate();
-        if (!roomId) return;
-        const { bounds, region, sampleObjects } = roomViewBounds(model.root, state.model, roomId, state.roomContext);
+        if (!roomId && !options.authored && !state.source && !state.roomContext?.length) return;
+        const { bounds, region, sampleObjects } = roomId
+          ? roomViewBounds(model.root, state.model, roomId, state.roomContext,state.roomViewOptions?.[roomId]) : {};
         selectedBounds = bounds;
         const wallMeshes = new Map((state.model.meshes ?? []).filter(mesh => mesh.replaces?.group === 'walls')
           .map(mesh => [mesh.id, mesh.replaces.id]));

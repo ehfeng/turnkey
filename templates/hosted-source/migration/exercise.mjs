@@ -1,7 +1,7 @@
 // Exercise an imported capture on a private working copy, preserving every accepted head.
 export async function exerciseSource(env,stub,manifest) {
   const {branch,roomId,partId}=JSON.parse(env.MIGRATION_EXERCISE);
-  const revisionId=manifest.heads[branch],prefix='migration-check-'+revisionId;
+  const revisionId=manifest.heads[branch],prefix='migration-check-'+revisionId+'-'+env.SOURCE_RUNTIME_SHA256;
   const origin='https://staged-project.invalid',base=origin+'/api/projects/'+encodeURIComponent(manifest.project);
   const headers={'Authorization':'Bearer '+env.MIGRATION_MEMBERSHIP,'Content-Type':'application/json','Accept':'application/json, text/event-stream'};
   const tool=async(name,args,allowError=false)=>{
@@ -30,7 +30,8 @@ export async function exerciseSource(env,stub,manifest) {
   const edited=await tool('edit_working_files',{workingCopyId:valid.workingCopyId,expectedDraftVersion:valid.draftVersion,operationId:prefix+'-color',
     edits:[{op:'replace',path:part.path,oldText:'  return document;',newText:text}]});
   const review=await tool('review_working_copy',{workingCopyId:valid.workingCopyId,draftVersion:edited.draftVersion});
-  if(review.diagnostics?.length || !review.roomIds?.includes(roomId) || !review.viewerUrl)throw Error('Ordinary room material edit did not produce its checked review.');
+  if(review.diagnostics?.length || review.roomIds?.length!==1 || review.roomIds[0]!==roomId || !review.viewerUrl)
+    throw Error('Ordinary room material edit must affect just '+roomId+'. Reported rooms: '+JSON.stringify(review.roomIds));
   const result={rejectedOutOfBounds:true,reviewedSourceEdit:true,roomIds:review.roomIds,reportId:review.reportId};
   const pending=binding.pendingPlacements?.[0];
   if(pending) {

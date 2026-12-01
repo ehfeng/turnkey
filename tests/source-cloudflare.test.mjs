@@ -18,11 +18,13 @@ test('private source preview binds a retained inventory to an authorized actor, 
   let revoked=false;
   const repo={info:async()=>({id:'private',remote:'https://example.invalid/private'}),createToken:async()=>({id:'t',plaintext:'ephemeral'}),
     revokeToken:async id=>{assert.equal(id,'t');revoked=true;}};
+  const runtimeDigest=digest('turnkey-release');
+  let runningRelease=runtimeDigest;
   const compute={async fetch(req){
     const path=new URL(req.url).pathname;
     if(path.endsWith('/build')) {
       assert.equal((await req.json()).token,'ephemeral');
-      return Response.json({status:'ready',manifest:{files:inventory},outputId,roomFingerprints:{atelier:digest('room')}});
+      return Response.json({status:'ready',runtimeDigest:runningRelease,manifest:{files:inventory},outputId,roomFingerprints:{atelier:digest('room')}});
     }
     if(path.includes('/output/')) {
       const bytes=files[path.split('/').at(-1)];
@@ -32,9 +34,11 @@ test('private source preview binds a retained inventory to an authorized actor, 
   }};
   const previewOrigin='https://preview.invalid';
   const host=createCloudflareSourceHost({projectId:'atelier',artifacts:{get:async()=>repo},name:'house',id:'private',initialCommit:'c'.repeat(40),compute,
-    bucket,retained:{get:async()=>null},previewOrigin,previewSecret:secret});
+    runtimeDigest,bucket,retained:{get:async()=>null},previewOrigin,previewSecret:secret});
   const result=await host.build({projectId:'atelier',sourceCommit:'c'.repeat(40),state:{}});
   assert.equal(result.outputId,outputId);assert.ok(revoked);
+  runningRelease=digest('previous release');
+  await assert.rejects(host.build({projectId:'atelier',sourceCommit:'c'.repeat(40),state:{}}),/configured Turnkey release/);
   const start=new Request('https://app.invalid'+result.viewerUrl);
   const auth={canView:(id,actor)=>id===outputId && actor==='invited'};
   assert.equal((await host.previewRoute(start,auth,'other')).status,404);

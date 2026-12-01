@@ -76,13 +76,20 @@ export function prepareCapturedSource({projectDirectory,projectId,revisionId,bra
       if(!capture.rooms || Array.isArray(capture.rooms) || typeof capture.rooms!=='object') throw Error('Expected room scopes keyed by room ID.');
       for(const [id,scope] of Object.entries(capture.rooms)) {
         if(!rooms.has(id)) throw Error('Unknown scoped room '+id);
+        const options=scope.viewOptions??{};
+        if([options.contentOnly,options.mixedSamples].some(value=>value!==undefined && typeof value!=='boolean') ||
+            (options.sampleRoomIds!==undefined && (!Array.isArray(options.sampleRoomIds) || options.sampleRoomIds.some(r=>rooms.get(r)?.levelId!==rooms.get(id).levelId)))) throw Error('Invalid standalone room presentation options for '+id);
+        for(const [meshId,baselineSha256] of Object.entries(scope.omittedMeshes??{})) {
+          const mesh=meshes.get(meshId);
+          if(!mesh || mesh.levelId!==rooms.get(id).levelId || mesh.assetRevision.replace(/^sha256:/,'')!==baselineSha256) throw Error('Invalid omitted standalone mesh '+meshId+' for '+id);
+        }
         for(const [key,values] of Object.entries(scope.selectors??{})) {
           if(!['roomId','featureId','itemId','wallId','openingId'].includes(key) || !Array.isArray(values) || !values.every(value=>typeof value==='string' && value.length)) throw Error('Invalid room scope selector '+key);
         }
         for(const [group,surfaces] of [['walls',scope.walls],['rooms',scope.floors],[undefined,scope.parts]]) {
           for(const [meshId,surface] of Object.entries(surfaces??{})) {
             const mesh=meshes.get(meshId);
-            if(!mesh || mesh.replaces?.group!==group || mesh.levelId!==rooms.get(id).levelId || (mesh.roomId && mesh.roomId!==id) ||
+            if(!mesh || mesh.replaces?.group!==group || mesh.levelId!==rooms.get(id).levelId || (mesh.roomId && mesh.roomId!==id && !(group==='rooms' && options.sampleRoomIds?.includes(mesh.roomId))) ||
                 mesh.assetRevision.replace(/^sha256:/,'')!==surface.baselineSha256 || !/^[a-f0-9]{64}$/.test(surface.sha256)) throw Error('Invalid scoped surface '+meshId+' for '+id);
             const bytes=readFileSync(join(projectDirectory,'blobs',surface.sha256));
             if(digest(bytes)!==surface.sha256 || !JSON.parse(bytes)?.object) throw Error('Invalid scoped surface bytes for '+meshId);
