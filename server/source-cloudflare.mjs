@@ -35,7 +35,9 @@ function assetInputs(state) {
   for(const asset of assets.values()) if(sha.test(asset.sha256)) hashes.add(asset.sha256);
   for(const value of Object.values(state.importProvenance?.sourceBindings?.presentationAssets??{})) if(sha.test(value)) hashes.add(value);
   for(const scope of Object.values(state.importProvenance?.sourceBindings?.roomScopes??{})) {
-    for(const wall of Object.values(scope.walls??{})) if(sha.test(wall.sha256)) hashes.add(wall.sha256);
+    for(const surfaces of [scope.walls,scope.floors,scope.parts]) {
+      for(const surface of Object.values(surfaces??{})) if(sha.test(surface.sha256)) hashes.add(surface.sha256);
+    }
   }
   for(const row of [...state.model?.meshes??[],...state.design?.instances??[]]) {
     const digest=(assets.get(row.assetRevision)?.sha256??row.assetRevision)?.replace(/^sha256:/,'');

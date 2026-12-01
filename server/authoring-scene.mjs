@@ -7,6 +7,7 @@ import { runSourceBuilders } from './authoring-runtime.mjs';
 import { measuredProceduralPlacements, validateProceduralPlacements } from './authored-placements.mjs';
 import { retainedPartJobs } from './authoring-retained.mjs';
 import { roomProjection } from './room-projection.mjs';
+import {validateRoomEnvironment} from '../shared/room-environment.mjs';
 import { validatePendingPlacements } from './retained-placements.mjs';
 
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -87,6 +88,11 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
     if (!doc?.object || doc.images?.some(img => [img.url].flat().some(u => typeof u === 'string' && !u.startsWith('data:')))) {
       throw Error('A preview mesh must include its own image resources.');
     }
+    function check(node) {
+      if(node.userData?.turnkeyRoomEnvironment!=null) validateRoomEnvironment(node.userData.turnkeyRoomEnvironment);
+      node.children?.forEach(check);
+    }
+    check(doc.object);
   }
   for (const [i,job] of jobs.entries()) {
     const doc = documents[i];
@@ -135,9 +141,10 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
     }
     if (!instances.has(entry)) {
       const document=JSON.parse(blobs.get(authored));
-      placements.push(...measuredProceduralPlacements(model,entry,document));
-      if (!entry.roomId) {
-        for(const room of model.rooms.filter(room=>room.levelId===entry.levelId)) {
+      const pending=state.importProvenance?.sourceBindings?.pendingPlacements?.filter(row=>row.meshId===entry.id);
+      placements.push(...measuredProceduralPlacements(model,entry,document,pending));
+      if (!entry.roomId || entry.replaces?.group==='rooms') {
+        for(const room of model.rooms.filter(room=>room.levelId===entry.levelId && (!entry.roomId || room.id===entry.roomId))) {
           const scope=roomScopes[room.id];
           let projected;
           const represented=scope?.representedWalls?.[entry.id];
@@ -146,11 +153,12 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
             (preview.roomContext??=[]).push({roomId:room.id,meshId:entry.id,representedBy:represented.meshId});
             continue;
           }
-          const wall=entry.replaces?.group==='walls' && scope?.walls?.[entry.id];
-          if(wall && wall.baselineSha256===hash) {
-            if(!sha(wall.sha256)) throw Error('Invalid room surface digest for '+entry.id);
-            const bytes=await readAsset(wall.sha256);
-            if(!bytes || digest(bytes)!==wall.sha256) throw Error('Missing scoped wall geometry for '+room.id+' / '+entry.id);
+          const surface=entry.replaces?.group==='walls' ? scope?.walls?.[entry.id] :
+            entry.replaces?.group==='rooms' ? scope?.floors?.[entry.id] : scope?.parts?.[entry.id];
+          if(surface && surface.baselineSha256===hash) {
+            if(!sha(surface.sha256)) throw Error('Invalid room surface digest for '+entry.id);
+            const bytes=await readAsset(surface.sha256);
+            if(!bytes || digest(bytes)!==surface.sha256) throw Error('Missing scoped surface geometry for '+room.id+' / '+entry.id);
             validateDocument(JSON.parse(bytes));
             projected=retain(bytes);
           } else if(!entry.replaces) {

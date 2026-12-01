@@ -8,7 +8,7 @@ def encoded(value):
 def digest(value):
     return hashlib.sha256(value).hexdigest()
 
-def export(root, project, dest,previous=None):
+def export(root, project, dest,previous=()):
     db=sqlite3.connect('file:'+str(root.resolve()/'project.sqlite')+'?mode=ro',uri=True)
     db.execute('BEGIN')
     tables=json.loads((Path(__file__).parent/'tables.json').read_bytes())
@@ -54,11 +54,16 @@ def export(root, project, dest,previous=None):
             file=source/path
             paths[pref+'/files/'+sha]=(file,sha,file.stat().st_size)
     if previous:
-        prior_raw=previous.read_bytes();prior=json.loads(prior_raw)
-        if prior['project']!=project or prior.get('reuseManifest'):raise ValueError('Reuse a sealed full transfer for this project.')
-        stored={k:h for pack in prior['packs'] for k,h,_,_ in pack['files']}
+        stored={};prior_hash=None
+        for file in reversed(previous):
+            prior_raw=file.read_bytes();prior=json.loads(prior_raw)
+            if prior['project']!=project or prior.get('reuseManifest',{}).get('sha256')!=prior_hash:
+                raise ValueError('Supply the sealed transfer chain for this project, newest first.')
+            for pack in prior['packs']:
+                stored.update((key,sha) for key,sha,_,_ in pack['files'])
+            prior_hash=digest(prior_raw)
         keep={key:item for key,item in paths.items() if stored.get(key)!=item[1]}
-        manifest['reuseManifest']={'sha256':digest(prior_raw),'unchangedObjects':len(paths)-len(keep)}
+        manifest['reuseManifest']={'sha256':prior_hash,'unchangedObjects':len(paths)-len(keep)}
         paths=keep
     entries=[];pack=bytearray()
     def flush():
@@ -77,4 +82,4 @@ def export(root, project, dest,previous=None):
     (dest/'manifest.sha256').write_text(sha)
     print('Manifest',sha,'rows',{k:sum(c['count'] for c in v) for k,v in manifest['tables'].items()},'packs',len(manifest['packs']))
     return sha
-if __name__=='__main__':export(Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3]),Path(sys.argv[4]) if len(sys.argv)>4 else None)
+if __name__=='__main__':export(Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3]),[Path(p) for p in sys.argv[4:]])

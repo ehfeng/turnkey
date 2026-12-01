@@ -140,7 +140,7 @@ async function verifyApi(env,m,stub) {
     links.push({outputId:source.build.outputId,url:link});
   }
   await env.MIGRATION_TRANSFER.put('exports/'+env.MIGRATION_SHA256+'/preview-links.json',JSON.stringify(links));
-  return {branches:listed.length,sourceHeads:result,unsignedProjectDenied:true};
+  return {durableObjectId:stub.id.toString(),branches:listed.length,sourceHeads:result,unsignedProjectDenied:true};
 }
 
 export class MigrationRehearsal extends WorkflowEntrypoint {
