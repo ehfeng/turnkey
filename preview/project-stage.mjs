@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createHouseModelScene, viewAssetRevisions } from '../lib/house-model.mjs';
 import { planToScene } from '../lib/frame.mjs';
 import { createWallTransparency } from './wall-transparency.mjs';
+import {applyRoomEnvironments,roomEnvironmentTextures} from './room-environment.mjs';
 
 export function roomViewBounds(root, model, roomId, roomContext = []) {
   // Retained meshes can have frozen local transforms. Propagate those through
@@ -37,6 +38,7 @@ export function roomViewBounds(root, model, roomId, roomContext = []) {
 
 export function createProjectStage(container, options = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  const environment = roomEnvironmentTextures(renderer);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const background = '#edf0e9';
   renderer.setClearColor(background);
@@ -86,7 +88,7 @@ export function createProjectStage(container, options = {}) {
   scene.add(model.root);
   const frames = new Set();
   let displayedState, displayedRoom;
-  let cutaway, selectedBounds;
+  let cutaway, selectedBounds, restoreMaterials;
   let disposed = false;
   function status() {
     const unavailableAssetIds = [...(model.root.userData.unavailableAssetIds ?? [])];
@@ -240,8 +242,12 @@ export function createProjectStage(container, options = {}) {
       function updateScene() {
         cutaway?.dispose();
         cutaway = undefined;
+        restoreMaterials?.();
+        restoreMaterials = undefined;
         selectedBounds = undefined;
         model.update(state.model, modelOptions);
+        restoreMaterials = applyRoomEnvironments(model.root, environment.get);
+        environment.finishUpdate();
         if (!roomId) return;
         const { bounds, region } = roomViewBounds(model.root, state.model, roomId, state.roomContext);
         selectedBounds = bounds;
@@ -301,6 +307,8 @@ export function createProjectStage(container, options = {}) {
       frames.clear();
       controls.dispose();
       cutaway?.dispose();
+      restoreMaterials?.();
+      environment.dispose();
       model.dispose();
       renderer.dispose();
     },

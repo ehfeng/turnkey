@@ -19,7 +19,7 @@ test('captured fixtures retain their physical identity until a new shape or tran
   delete stool.userData.itemId;
   assert.throws(()=>validatePendingPlacements(retained,doc()),/mapped identity.*bench/);
   furniture.userData={itemId:'bench',turnkeyRemovedPlacement:'bench'};
-  assert.throws(()=>validatePendingPlacements(retained,doc()),/support.*bench/);
+  assert.throws(()=>validatePendingPlacements(retained,doc()),/Remove all geometry.*bench/);
   furniture.remove(stool);
   assert.doesNotThrow(()=>validatePendingPlacements(retained,doc()));
 });

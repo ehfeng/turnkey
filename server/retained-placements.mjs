@@ -43,6 +43,7 @@ function measurements(document, pending) {
         signature.update(bytes);
       }
     });
+    if(meshes && node.userData.turnkeyRemovedPlacement===id) throw Error('Remove all geometry before marking retained placement '+id+' as removed.');
     result.set(id,{signature:signature.digest('hex'),tag:node.userData.turnkeyPlacement,
       removed:!meshes && node.userData.turnkeyRemovedPlacement===id});
   });

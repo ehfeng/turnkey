@@ -1,14 +1,15 @@
 // Measure explicitly identified procedural placeables in the geometry the
 // preview actually renders. Checks also include native placements in that room.
 import {Box3, Matrix4, ObjectLoader, Quaternion, Vector3} from 'three';
-import {validateProjectModel} from '../shared/project-model.mjs';
+import {modelRelationships,validateProjectModel} from '../shared/project-model.mjs';
 
 function hasPlacement(obj) {
   return obj?.userData?.turnkeyPlacement != null || obj?.children?.some(hasPlacement);
 }
 
-export function measuredProceduralPlacements(model, mesh, document) {
-  if (!hasPlacement(document.object)) return [];
+export function measuredProceduralPlacements(model, mesh, document, pending=[]) {
+  if (!pending.length && !hasPlacement(document.object)) return [];
+  const captured=new Map(pending.map(row=>[row.itemId,row]));
   // Measurement has no need to instantiate materials, animations or images.
   const obj=structuredClone(document.object);
   function strip(node) {
@@ -25,7 +26,9 @@ export function measuredProceduralPlacements(model, mesh, document) {
   const rooms=new Map(model.rooms.map(room=>[room.id,room]));
   const results=[];
   root.traverse(node=>{
-    const tag=node.userData.turnkeyPlacement;
+    const retained=captured.get(node.userData.itemId);
+    const obstacle=retained && !node.userData.turnkeyPlacement && node.userData.turnkeyRemovedPlacement!==retained.itemId;
+    const tag=obstacle ? {id:'captured-obstacle:'+mesh.id+':'+retained.itemId,roomId:retained.roomId,support:'floor'} : node.userData.turnkeyPlacement;
     if(tag==null)return;
     const room=rooms.get(tag.roomId??mesh.roomId);
     if (!room || (mesh.levelId && mesh.levelId!==room.levelId) || typeof tag.id!=='string' || !tag.id || !['floor','wall'].includes(tag.support)) {
@@ -57,6 +60,7 @@ export function measuredProceduralPlacements(model, mesh, document) {
     const [ox,oy]=room.originMm??[0,0],dx=position.x*1000-ox,dy=-position.z*1000-oy;
     const assetRevision='procedural:'+tag.id;
     results.push({
+      ...(obstacle?{obstacle:true}:{}),
       instance:{id:tag.id,roomId:room.id,assetRevision,xMm:dx*Math.cos(angle)+dy*Math.sin(angle),
         yMm:-dx*Math.sin(angle)+dy*Math.cos(angle),zMm:position.y*1000,yawDeg:yaw*180/Math.PI-(room.yawDeg??0),
         ...(tag.wallMount?{wallMount:tag.wallMount}:{}),...(tag.supportInstanceId?{supportInstanceId:tag.supportInstanceId}:{})},
@@ -73,7 +77,19 @@ export function validateProceduralPlacements(preview, placements, draftDiagnosti
     if(ids.has(instance.id)) throw Error('Duplicate physical instance '+instance.id);
     ids.add(instance.id);
   }
-  validateProjectModel(preview.model,preview.records,
-    {...preview.design,instances:[...preview.design.instances,...placements.map(row=>row.instance)]},
-    {...preview.catalog,assets:[...preview.catalog.assets,...placements.map(row=>row.asset)]},draftDiagnostics);
+  const declared=placements.filter(row=>!row.obstacle);
+  const design=rows=>({...preview.design,instances:[...preview.design.instances,...rows.map(row=>row.instance)]});
+  const catalog=rows=>({...preview.catalog,assets:[...preview.catalog.assets,...rows.map(row=>row.asset)]});
+  if(declared.length) validateProjectModel(preview.model,preview.records,design(declared),catalog(declared),draftDiagnostics);
+  const obstacles=new Set(placements.filter(row=>row.obstacle).map(row=>row.instance.id));
+  if(!obstacles.size) return;
+  // A historical fixture with unresolved support still occupies real space.
+  // Only its intersection with a declared or newly placed object matters here.
+  const overlaps=modelRelationships(preview.model,preview.records,design(placements),catalog(placements)).filter(issue=>{
+    if(issue.kind!=='solid_overlap') return false;
+    const owners=issue.entities.filter(entity=>entity.group==='instances');
+    return owners.some(entity=>obstacles.has(entity.id)) && owners.some(entity=>!obstacles.has(entity.id));
+  });
+  if(overlaps.length && !draftDiagnostics) throw Object.assign(Error(overlaps[0].message),{details:overlaps[0]});
+  draftDiagnostics?.push(...overlaps);
 }

@@ -20,4 +20,10 @@ test('procedural couch actual transforms are validated alongside other visible f
   validateProceduralPlacements(state,[make('sofa',0.7),make('bench',0.7)],diagnostics);
   assert.deepEqual(diagnostics.map(issue=>issue.kind),['floor_contact','floor_contact','solid_overlap']);
   assert.throws(()=>validateProceduralPlacements(state,[valid,valid],[]),/Duplicate physical instance/);
+  const captured=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshStandardMaterial());
+  captured.userData.itemId='unmeasured-bench';captured.position.set(.5,.502,-.5);captured.updateMatrixWorld(true);
+  const pending=measuredProceduralPlacements(model,{id:'capture',roomId:'loft',positionMm:[1000,2000,0],yawDeg:90},
+    captured.toJSON(),[{roomId:'loft',itemId:'unmeasured-bench'}]);
+  validateProceduralPlacements(state,pending);
+  assert.throws(()=>validateProceduralPlacements(state,[valid,...pending]),error=>error.details.kind==='solid_overlap');
 });
