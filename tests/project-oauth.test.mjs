@@ -47,8 +47,11 @@ for (const [provider,uri,method] of [['Claude',claude,'client_secret_post'],['Ch
     const fields=f.fields(c,uri);
     assert.equal(new URL((await f.call('/oauth/authorize?'+fields)).headers.get('Location'),origin).pathname,'/edit');
     const consentPage=await f.call('/oauth/authorize?'+fields,{headers:{Cookie:'session=owner'}});
+    assert.equal(consentPage.headers.get('Referrer-Policy'),'strict-origin');
     assert.match(await consentPage.text(),/Allow access/);
-    const codeUrl=new URL((await f.consent(fields)).headers.get('Location'));
+    const approval=await f.consent(fields);
+    assert.equal(approval.headers.get('Referrer-Policy'),'no-referrer');
+    const codeUrl=new URL(approval.headers.get('Location'));
     assert.equal(codeUrl.origin+codeUrl.pathname,uri);assert.equal(codeUrl.searchParams.get('iss'),origin);assert.equal(codeUrl.searchParams.get('state'),'xyz');
     const code=codeUrl.searchParams.get('code');assert.ok(code);
     assert.equal((await f.exchange(c,uri,code,{code_verifier:'b'.repeat(64)})).status,400);
@@ -87,6 +90,7 @@ test('restricts callbacks, project, scope, consent origin and token clients',asy
   assert.equal((await f.register(claude+'?outside')).status,400);
   const c=await(await f.register(chatgpt)).json(),fields=f.fields(c,chatgpt);
   assert.equal((await f.post('/oauth/authorize',fields,{Cookie:'session=owner',Origin:'https://other.example'})).status,403);
+  assert.equal((await f.post('/oauth/authorize',fields,{Cookie:'session=owner',Origin:'null'})).status,403);
   fields.set('scope','turnkey:read owner');
   const scopeFailure=new URL((await f.consent(fields)).headers.get('Location'));
   assert.equal(scopeFailure.searchParams.get('error'),'invalid_scope');assert.equal(scopeFailure.searchParams.get('iss'),origin);
