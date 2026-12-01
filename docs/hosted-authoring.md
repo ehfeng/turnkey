@@ -1,0 +1,160 @@
+# Hosted projects and local Three.js authoring
+
+## Storage and publication decision
+
+Use **Cloudflare Artifacts** for a Turnkey-managed Git repository per source-backed project. A homeowner connects their Turnkey account in Claude Cowork or ChatGPT Work. Turnkey provisions the repository in its own Cloudflare account. Creating a house requires no customer GitHub repository or account. Existing projects that contain only typed data can continue using the native renderer.
+
+| Owner | Responsibility |
+| --- | --- |
+| Git in Artifacts | Store Three.js modules, project helpers, manifests, checks, and dependency locks. Git supplies file blobs, trees, source commits, refs and ancestry. Use standard Git to diff and merge source or clone a working copy for offline editing. |
+| Turnkey project coordinator | Authorize access, track private drafts and visual selections, and own the accepted project branch heads. A project revision pins its source repository and commit, typed model and placements, build inputs, and verified output. A placement-only save can reuse a source commit. |
+| Turnkey build service and viewer | Build the pinned candidate in isolation, return an actual 3D preview and diagnostics, validate the complete design, and capture a person's fixture or furniture placement in its coordinate frame. |
+| Private R2 storage | Retain large textures, meshes, evidence, dependency archives, renders and frozen viewer files by digest. The source or project revision records the corresponding references. |
+
+Use the Artifacts Worker binding for repository management and path, tree, and history reads. Use a Git client over smart HTTP in a Turnkey-controlled execution environment for multi-file commits and pushes. The documented binding exposes reads and repository operations. The design uses ordinary Git for writes. Cloudflare currently requires Workers Paid and limits new repositories to 1 GB, with a 64 MiB maximum push. Size the imported Git history as well as the current tree before migration. [Workers binding](https://developers.cloudflare.com/artifacts/api/workers-binding/) · [Git protocol](https://developers.cloudflare.com/artifacts/api/git-protocol/) · [Limits](https://developers.cloudflare.com/artifacts/platform/limits/) · [Product availability](https://developers.cloudflare.com/artifacts/)
+
+## The experience in chat
+
+A person connects their Turnkey account in their preferred assistant, then pastes a house link or chooses an accessible project. Both clients call one authenticated remote MCP service over HTTPS. Its tools act on private working copies and return preview links, placement results, and commit receipts. The viewer and local CLI call the same underlying Turnkey services. Turnkey owns the draft files, rendering, validation, and accepted revisions.
+
+| Assistant | Proposed connection |
+| --- | --- |
+| ChatGPT Work | Distribute a Turnkey plugin using the hosted MCP service. [Work plugin connections](https://learn.chatgpt.com/docs/plugins) |
+| Claude Cowork | Connect the same service through a remote MCP connector. Return a Turnkey preview link. An interactive connector could also display the viewer in Claude after testing. [Claude remote connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) |
+
+1. A person asks, “Show me three lighting options for the reading nook.” The assistant resolves the current design revision once and creates three named project branches from that same revision. It experiments in a private draft on each branch, then submits a validated, annotated revision to each. The original design stays available for comparison.
+2. One comparison link opens all three room views at the same camera, with each option's intent and room summary. The person drags the second option’s sconce higher and clicks **Use this placement**. Turnkey records the exact comparison, option, version, and wall-relative pose so the assistant can retrieve the choice on the next turn. The person can save the adjustment to that option, preview the combined result, and accept it into the intended target branch.
+3. The branch tree lets the person return to the original, compare or continue any alternative, and delete discarded branches. Each client applies its own permissions to its connector actions. Both clients use the same Turnkey revisions and viewer URLs.
+
+**Acceptance test.** Run this workflow independently in ordinary ChatGPT Work and Claude Cowork. During review, move unrelated furniture on the target branch. Accept the second option and verify both changes, its annotation, and both merge parents. Try it again after deleting the sconce's support wall on the target. Verify the conflict names the room and fixture and the original draft remains available. Open the comparison on a fresh browser session and continue even when live chat notifications are unavailable.
+
+## Working copies and commits
+
+### Proposed MCP tools
+
+These are proposed additions to the [existing project service](project-api.md). Every call includes `projectId` and checks the signed-in user's access to the project and draft. The signatures below omit that common argument. The three file tools adapt Git to a chat client that can call remote tools without installing Git. The other operations combine source with design state that Turnkey owns.
+
+Reuse the existing project tools for listing branches, opening revisions, comparing designs, checkpoints, and reviewed merges. Keep one set of those operations across the website, CLI, and both assistants. Git handles the underlying source diffs and ancestry; the project tools also include changes such as a chair moving while the source commit stays the same.
+
+Opening a working copy records the accepted revision and its source commit. An immutable `draftVersion` identifies the source commit plus the typed inputs, placements and asset references for that iteration. Two versions can have identical JavaScript and different sconce positions. Chat reads return only the requested paths or text. The build worker materializes dependencies as needed, and the human's browser fetches preview assets separately.
+
+| Tool and arguments | Result |
+| --- | --- |
+| `open_working_copy(branch, fromRevisionId, operationId)` | Bind a private draft to that exact accessible revision on the branch’s ancestry. Preserve it as the immutable base. Return `workingCopyId`, `baseRevisionId`, `sourceCommit`, `draftVersion`, and the project entry points. Repeating the same request returns the original copy. |
+| `get_working_copy(workingCopyId)` | Resume the draft. Return its branch, base, source commit, latest version, changed paths, and any confirmed visual selection with its instance, pose, frame, and draft version. |
+| `list_working_files(workingCopyId, draftVersion, directory?, cursor?)` | List entries from the pinned Git tree, with pagination. |
+| `read_working_file(workingCopyId, draftVersion, path, startLine?, maxLines?)` | Read the Git blob at that path and commit. Return the requested text range or metadata for a binary asset. |
+| `edit_working_files(workingCopyId, expectedDraftVersion, edits, operationId)` | Apply one atomic file batch, write the resulting Git tree and private draft commit to Artifacts, and return the new draft version, source commit and changed paths. A failed edit identifies its index and path and leaves the prior version available. |
+| `preview_working_copy(workingCopyId, draftVersion, view?)` | Build the exact snapshot. Return `previewId`, `draftVersion`, and `status`. A ready result includes the access-controlled 3D viewer URL and a rendered still for the agent. A failed result includes build diagnostics. Reissue with the same snapshot and view to check a pending build. |
+| `review_working_copy(workingCopyId, draftVersion)` | Compute the semantic diff and placement diagnostics against the draft's pinned base. Return a report ID bound to the inputs, affected rooms, shared or unattributed changes, measurements and file evidence. This can run without opening the viewer. |
+| `reconcile_working_copy(workingCopyId, draftVersion, ontoRevisionId, operationId)` | Three-way compare the original base, draft and new branch head. Produce a successor draft pinned to the new base, or return explicit conflicts; preserve the old draft and its review. |
+| `commit_working_copy(workingCopyId, expectedDraftVersion, expectedHeadRevisionId, reportId, intent, summaries, operationId)` | Require a matching report and annotations covering its affected rooms and any shared scope. The expected head must equal the draft base and the actual branch head. Validate that exact candidate, reusing verified output for identical inputs. On success, atomically advance the Turnkey project branch and return `revisionId`, `sourceCommit`, branch and permanent preview URL. A prior preview is optional. |
+
+Batch entries use project-relative paths. Their shapes are `write(path, text)`, `replace(path, oldText, newText)`, `move(from, to)`, `delete(path)`, and `attach(path, sha256)`, with the operation name in the JSON field `op`. Reject paths outside the working copy. An exact replacement must match once. A write can replace a whole file or add a new module.
+
+For example, a synthetic project's sconce builder contains `const shade = new THREE.ConeGeometry(0.12, 0.18, 32);`. After reading it, the assistant could send this tool call to change the actual construction of the shade:
+
+```json
+{
+  "name": "edit_working_files",
+  "arguments": {
+    "projectId": "studio",
+    "workingCopyId": "wc_7",
+    "expectedDraftVersion": 0,
+    "operationId": "curve-shade-1",
+    "edits": [{
+      "op": "replace",
+      "path": "assets/sconce/model/build.mjs",
+      "oldText": "new THREE.ConeGeometry(0.12, 0.18, 32)",
+      "newText": "new THREE.LatheGeometry([new THREE.Vector2(0.03, 0), new THREE.Vector2(0.09, 0.06), new THREE.Vector2(0.12, 0.18)], 48)"
+    }]
+  }
+}
+```
+
+On success the tool returns draft version 1. Previewing version 1 leaves branch history untouched. If a person confirms a new pose in that preview, Turnkey applies the pose against its draft version and returns a new version. The assistant can read the pose and preview or commit that version. A stale draft or branch head returns a conflict and the current version or head. Retry an identical mutation with its original operation ID after a lost response. A validation error returns diagnostics and preserves the draft.
+
+### From a Git commit to an accepted design
+
+1. **Prepare the private source.** Turnkey writes each source edit batch as a Git commit. Keep the proposed commit reachable under a service-owned ref, then advance the draft version in the coordinator only if the previous version still matches. A browser placement advances the draft version with the same Git commit and the new placement data. For three alternatives, create three named project branches from one exact accepted revision and open a draft on each. A preview link records its draft and version.
+2. **Build and validate.** Resolve the exact Git commit, typed inputs, R2 digests and toolchain, run the project in an isolated build environment, and store verified outputs by digest. Bind the build receipt to all of those inputs. A preview can cache the build. A subsequent placement or source change requires validation of the resulting candidate.
+3. **Accept the design.** Ensure the source commit is reachable under a retention ref for the accepted design and the referenced R2 objects exist. Then compare the draft version and branch head and commit the revision, branch update, operation receipt and event in one coordinator transaction. An interrupted Git push or R2 write cannot advance the branch. An identical retry returns its original receipt. Unused prepared objects may be collected after checking draft, revision, checkpoint and release references. Artifacts push events can schedule work; only the coordinator can publish a design.
+4. **Reconcile a changed head.** Use Git's three-way merge for source files and Turnkey's stable-ID merge for typed records and placements. Validate their combination against the new head. Surface overlapping source edits or invalid placements with their file or object IDs. Keep the original draft so the agent can resolve the conflict or publish an alternative.
+
+Turnkey mediates access to private drafts. Artifacts Git tokens grant access at repository scope. A local checkout can use an authenticated Turnkey export and submit changed files, or a short-lived token to an isolated repository seeded only with the authorized revision and its permitted history. Keep shared-repository write credentials inside Turnkey. Both paths submit to the same acceptance transaction. [Artifacts authentication](https://developers.cloudflare.com/artifacts/guides/authentication/)
+
+### Local authoring workflow
+
+The agent authors in a private working copy. The hosted Turnkey project owns accepted revisions, their editable source, and their history. The following workflow also applies when a developer or local agent uses a filesystem checkout. Dayst Git is an input to the migration and can be archived after acceptance.
+
+1. **Open a branch locally.** Select the hosted project and branch. Turnkey downloads the exact revision, its typed model, editable source files, and required assets. The working copy records the project, branch, and base revision. A project revision remains reproducible after the branch advances.
+2. **Author locally.** The agent can rewrite the whole Three.js scene, reorganize modules, add dependencies or assets, change measurements, or implement new interactions. The working copy can be incomplete between edits. Once dependencies and assets are available, the agent can iterate offline and preview locally whenever the project builds.
+3. **Commit an iteration.** An authorized agent can commit directly to its chosen branch. Turnkey builds and validates the submitted candidate against the expected branch head. On success it accepts the source and matching outputs as one revision and returns a preview link. On failure it returns diagnostics identifying the failing build step, file, or object and leaves the working copy available for another attempt. Human review is optional. A design commit requires no site deployment.
+4. **Reopen or merge.** A second editor can open the saved revision in a fresh directory and continue editing the same JavaScript. Merge independent changes by stable object ID and source path. If a browser edit changes an input used by a modified builder, rebuild and validate with the merged inputs. Surface conflicts for incompatible edits and keep the local work available.
+
+## What a revision owns
+
+| Part | Stored with the revision |
+| --- | --- |
+| Typed house data | Levels, room footprints, walls, openings, finishes, furniture instances, and their stable IDs. Existing browser and agent edits continue to use these records. |
+| Editable source | The Artifacts repository ID and exact Git commit resolve the complete source tree. Project manifests in that tree identify builder entry points, object IDs, schedules, required external asset digests, checks and toolchain pins. Retain the dependencies required to rebuild. |
+| Built output | Renderable geometry, materials and textures for each build, the exact input and source revisions, and the compatible viewer version. Retain required interaction modules for elements such as operable doors. |
+| Project records | Evidence, decisions, permits, drawings, frozen deliverables, boards, and catalog revisions. Preserve recorded links to the relevant model revision. |
+
+Expose a stable identity, asset choice, and placement frame for objects the project makes movable in the viewer. A sconce builder can generate every surface in Three.js and use the saved placement to mount it on the selected wall. A sculpture or staircase can be entirely procedural. Typed records and builder dependency declarations are useful where the project uses them. Turnkey can rebuild the whole project when affected objects cannot be determined. Existing source-free projects continue to use the typed renderer.
+
+A browser save that changes a builder input triggers the same rebuild on the host. Verify the outputs against the submitted source and inputs before advancing the project branch. If a build fails, keep the last published revision available and return the error to the editor with its draft intact.
+
+Validation applies to the candidate as a whole: it must build with the submitted inputs, resolve the assets and viewer it references, and satisfy the applicable model, placement, and project checks. Run executable project output in an isolated viewer. Custom geometry and interactions can evolve without adding a Turnkey edit command for each new design technique.
+
+## Commit intent and room summaries
+
+Local edits, Git scratch commits, and draft previews can be incomplete or unannotated. Every newly published design revision on every branch carries the author’s **intent** (why) and a brief **TL;DR** for each affected room (what changed). Agents can draft both from the conversation and review report. A homeowner making a visual edit can reuse their instruction or add a short reason; Turnkey can prefill the measured change. Never invent a motive. Preserve the author and the immutable report used at acceptance. For a source-only refactor, summarize the source change and state what the build comparison found. Legacy revisions without recorded intent display that fact.
+
+Turnkey computes impact from the candidate and its base. Compare stable objects, asset instances, world geometry and material or behavior changes by room, including both rooms for a move between rooms. Use stable content fingerprints that exclude transient Three.js UUIDs. Follow shared asset usage across rooms. Where arbitrary code prevents reliable attribution, identify the affected scope as shared or unknown and require a summary there. Show the evidence and coverage to the author; never infer the reason from a mesh diff. A stale report or missing room entry returns a specific correction before publication. Keep intended scope and observed impact visible when they differ. The host can check coverage and measured values; the meaning of an author's prose remains their assertion.
+
+For example, the intent might be “Keep the reading light clear of the new headboard.” The bedroom TL;DR might read “Raised the left sconce 80 mm on the same wall. The right sconce stayed in place.” Bind that note to the measured instance change. If the edit also modified a shared fixture used in the hall, the report asks for a hall summary too. For a merge, summarize the accepted result relative to the target parent, record both parents, and link the option's original intent. A restore records its own reason and the changes from the previous head.
+
+## Spatial validation at commit
+
+Turnkey runs physical placement checks on the assembled candidate, including placement-only saves and merges. Projects expose stable instance IDs, support contacts, mounting frames and collision shapes for physical objects. Resolve these after parent and room transforms. Compare the couch's feet to the actual supporting surface and the sconce's mounting face to its wall. Check for interpenetration of distinct physical objects, allowing intended contacts such as a sofa on a rug or a mounting plate against a wall. Use broad bounding boxes to find pairs and check the relevant shapes before rejecting a placement. Version the contact and penetration tolerances. An unmeasured support or collider for a changed placeable gets an actionable missing-data result; a guessed bound cannot certify placement.
+
+For a floating couch, identify the couch, floor, and measured gap. For two superimposed sconces, identify both instances, their room and mount, and the measured overlap. The editor can open that diagnostic at the offending object and correct the private draft. A rejected commit keeps its branch head. Check a fixture's geometry and attachment again after a shared builder or wall changes, even if nobody edited the fixture's pose. Record validation coverage for older imported designs.
+
+## Branch tree and three-way visual comparison
+
+**Versions** shows named alternative branches growing from the revision where they forked. Select a node to open its exact house, associated Git source commit, intent and room summaries. Show both parents on a merge. **Back** follows the parent on the selected branch, with the other merge parent available. **Forward** follows the path just visited or lets the person choose a child at a fork. Browsing has no write effect. **Branch from here** starts work at a historical revision; **Restore** creates a new annotated revision on the selected branch. Multiple design revisions can share a Git SHA when only placements changed. Show the pinned Git source history in revision details and distinguish private scratch commits from published, viewable designs.
+
+A comparison pins three option revisions from a common starting point, their room ID and a synchronized camera. Show a labelled pane per option side by side, with a selectable pane on narrow screens. Keep independent changes elsewhere in each branch visible in the summaries. A person can return to the same comparison even after a branch advances.
+
+```mermaid
+flowchart LR
+  Base["Bedroom before lighting change"] --> A["A · Pair of sconces"]
+  Base --> B["B · Reading lights"]
+  Base --> C["C · Pendant"]
+  Base --> Main["Main · Chair moved"]
+  Main --> Merged["Main · Chair move and reading lights"]
+  B --> Merged
+```
+
+- **Accept option** names the source revision and target branch and shows the complete change to that target, including other rooms. Prepare a merge against both expected heads, rebuild, check placements, and annotate the result. If a tip moved, keep the original comparison and offer the updated merge preview or a new branch from the exact older option. Never silently substitute its latest version.
+- **Delete branch** removes its active pointer after checking the branch identity and expected tip. Protect the default branch, indicate unmerged changes, and keep historical revisions, checkpoints, merges, and pinned comparison links accessible under their existing permissions. Surface draft work on a deleted branch and let its owner continue from a retained revision on a new branch.
+- The MCP service reuses branch creation, checkpoint, comparison, merge, and restore operations. Add a paginated graph read across branch tips and retained forks, plus an idempotent branch-deletion operation. Index parent and child edges by design revision ID. The website and both chat clients use the same branch lifecycle and commit annotations.
+
+## Human preview and placement
+
+Open the selected iterations at the same room and camera so a person can inspect what changed. For a visual adjustment, choose an item or swap its variant, point at the intended surface, then drag, nudge, or rotate it in context. For a sconce, preserve its wall attachment, height, offset along the wall, and orientation. For a chair, preserve its room, floor position, and yaw. Preview the result immediately and allow undo. An explicit save submits the placement through the same Turnkey validation as an agent commit. Architectural redesign stays in the local authoring workflow.
+
+**Future MCP interaction.** An agent could ask the person to “choose a sconce and show me where it goes.” Turnkey would return the choice and exact pose from the viewer as a placement event, including the request ID, project, branch, base revision, instance or selected asset, and reference surface or coordinate frame. The agent could also propose a placement through MCP for the person to refine visually. A confirmed gesture can return a draft result and its preview session ID to the requesting agent without saving the design. A saved placement carries the accepted revision and event ID so reconnecting agents can pick it up once. Intermediate pointer motion belongs to the preview. The transport for live draft events is an implementation choice. Test the round trip by having the person tilt a sconce visually and the agent reproduce the identical placement from the returned event.
+
+The Turnkey service owns deployment, project routing, identity, access checks, and viewer releases. Project-specific model code and evidence belong to the hosted project. Existing public links retain their viewing access and camera or room selection. Editor access, private drafts, source downloads, and saves use project permissions.
+
+For the existing house, keep the public root URL and its room, wall, camera, and version parameters as aliases for the hosted project. Map existing editor identities and branch permissions before testing saves. Keep deployment credentials in the host's secret store and exclude them from downloadable project files.
+
+## Dayst migration
+
+Dayst already has accepted native design revisions as well as procedural Git source. Preserve both. Take a verified backup of the live coordinator and blobs and archive the original Git objects and refs. From an authorized Dayst checkout, push the project-owned source into a private Artifacts repository, relocate large assets to R2 with digest references, and map the new commit to its original source revision. Cloudflare's hosted import accepts public HTTPS remotes. The private transfer runs under operator control. [Artifacts import documentation](https://developers.cloudflare.com/artifacts/guides/import-repositories/)
+
+Reconcile each active project branch against its own recorded source baseline and current native placements, validate it, and attach the new source as a child of that exact head. Preserve historical revision IDs, frozen viewers, and existing public URLs. Rehearse editing, previewing and saving with the original checkout and GitHub offline. Restore Git objects, coordinator history and R2 data together in a fresh installation. The final handoff keeps one active writer, preserves rollback, and retires the Dayst deployment workflow after verification. [Dayst migration steps and acceptance criteria](migration-plan.md#dayst-source-migration-to-cloudflare-artifacts)
+
+The [coordinator](project-coordinator.md) and [revision API](project-api.md) already exist. The Artifacts integration, working-copy MCP tools and cross-client tests described here are design work awaiting implementation.

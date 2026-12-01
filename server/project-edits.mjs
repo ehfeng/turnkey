@@ -1,4 +1,4 @@
-import { normalizeDesignSnapshot } from '../shared/design.mjs';
+import { normalizeDesignSnapshot, normalizeWallMount } from '../shared/design.mjs';
 import { furnitureDependencies as roomFrame, requirePlacementFrame } from '../shared/project-model.mjs';
 import { copy, equal, normalizeProjectState, projectError, required } from '../shared/project.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
@@ -10,7 +10,7 @@ function fields(object, allowed) {
   }
 }
 
-const poseFields = ['roomId', 'xMm', 'yMm', 'zMm', 'yawDeg'];
+const poseFields = ['roomId', 'xMm', 'yMm', 'zMm', 'yawDeg', 'wallMount','supportInstanceId'];
 const itemFields = ['id', 'assetRevision', ...poseFields];
 
 function furnitureIndex(state, id) {
@@ -41,6 +41,8 @@ export const furnitureEditTypes = {
       if (!Object.keys(edit.pose).length) throw projectError(400, 'invalid_edit', 'Supply at least one pose field.');
       for (const [field,value] of Object.entries(edit.pose)) {
         if (field === 'roomId') required(value,'room ID');
+        else if (field === 'wallMount') normalizeWallMount(value);
+        else if (field === 'supportInstanceId') { if (value!==null) required(value,'support instance ID'); }
         else if (!Number.isFinite(value)) throw projectError(400,'invalid_edit','Pose coordinates must be finite.',{field});
       }
       const instance=state.design.instances[furnitureIndex(state, edit.id)];

@@ -1,5 +1,6 @@
 import { DesignError, normalizeDesignSnapshot, requiredDesignString } from './design.mjs';
 import { validateRoomPolygon } from './project-board.mjs';
+import { placementRelationships, validPlacementEnvelope } from './placement-geometry.mjs';
 
 const groups = ['levels', 'rooms', 'walls', 'openings', 'finishes', 'meshes', 'calibrations'];
 const recordGroups = ['decisions', 'measurements', 'evidence', 'permits', 'validations'];
@@ -102,7 +103,7 @@ export function requirePlacementFrame(state,instance) {
   if (!room.polygonMm) invalid('/model/rooms/'+room.id+'/polygonMm','A measured room footprint is required to validate this placement.');
   if (state.catalog) {
     const asset=state.catalog.assets?.find(a=>a.id===instance.assetRevision);
-    if (!asset || !positive(asset.widthMm)||!positive(asset.depthMm)) invalid('/catalog/assets','A measured asset footprint is required to validate this placement.',{assetRevision:instance.assetRevision});
+    if (!asset || ((!positive(asset.widthMm)||!positive(asset.depthMm)) && !validPlacementEnvelope(asset.placementEnvelope))) invalid('/catalog/assets','A measured asset footprint is required to validate this placement.',{assetRevision:instance.assetRevision});
   }
 }
 
@@ -117,12 +118,14 @@ export function calibratedPlanPoint(calibration, u, v) {
 export function modelRelationships(model, records = {}, design = {instances:[]}, catalog) {
   if (!record(model) || model.schemaVersion !== 1) invalid('/model/schemaVersion','Expected model schema version 1.');
   if (!record(records)) invalid('/records','Expected a records object.');
+  if (model.placementValidationVersion!==undefined && model.placementValidationVersion!==1) invalid('/model/placementValidationVersion','Supported placement validation version is 1.');
   const tables = {};
   for (const group of groups) tables[group] = indexed(model[group] ?? (['finishes','meshes','calibrations'].includes(group) ? [] : null), '/model/'+group);
   for (const group of recordGroups) tables[group] = indexed(records[group] ?? [], '/records/'+group);
   const assets = indexed(catalog?.assets ?? [], '/catalog/assets');
   for (const asset of assets.values()) {
     if (asset.widthMm!=null&&!positive(asset.widthMm) || asset.depthMm!=null&&!positive(asset.depthMm) || asset.offsetMm!=null&&!point(asset.offsetMm)) invalid('/catalog/assets/'+asset.id,'Asset footprint dimensions must be positive millimeters, with optional center offset.');
+    if (asset.placementEnvelope!==undefined && !validPlacementEnvelope(asset.placementEnvelope)) invalid('/catalog/assets/'+asset.id+'/placementEnvelope','Provide floor or wall support and finite solid bounds in asset-local millimetres.');
   }
   const problems = [];
   const add = (kind,message,entities,details={}) => problems.push({kind,message,entities,...details});
@@ -223,10 +226,22 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
     references('instances',instance.id,'roomId','rooms',instance.roomId);
     const asset = assets.get(instance.assetRevision);
     if (catalog && !asset) add('missing_reference','Furniture must identify a retained catalog asset.',[ref('instances',instance.id),ref('assets',instance.assetRevision)]);
-    if (room?.polygonMm && asset?.widthMm && asset.depthMm) {
+    if (room?.polygonMm && asset?.placementEnvelope) {
+      const envelope=asset.placementEnvelope;
+      for (const box of envelope.solids??[envelope]) {
+        const shape={widthMm:box.maxMm[0]-box.minMm[0],depthMm:box.maxMm[1]-box.minMm[1],
+          offsetMm:[(box.maxMm[0]+box.minMm[0])/2,(box.maxMm[1]+box.minMm[1])/2]};
+        if (!footprintFits(room,instance,shape)) {
+          add('placement_bounds','A measured placement solid extends outside the room.',[ref('instances',instance.id),ref('rooms',room.id),ref('assets',asset.id)],{field:'roomId'});
+          break;
+        }
+      }
+    } else if (room?.polygonMm && asset?.widthMm && asset.depthMm) {
       if (!footprintFits(room,instance,asset)) add('placement_bounds','The furniture footprint extends outside the room.',[ref('instances',instance.id),ref('rooms',room.id),ref('assets',asset.id)],{field:'roomId'});
     } else if (room?.polygonMm && !insideRoom(roomToLevel(room,instance.xMm,instance.yMm),room.polygonMm)) add('placement_bounds','Furniture origin is outside the room polygon.',[ref('instances',instance.id),ref('rooms',room.id)],{field:'roomId'});
   }
+  problems.push(...placementRelationships({design,assets,rooms:tables.rooms,walls:tables.walls,openings:byWall,roomToLevel,
+    requireEnvelopes:model.placementValidationVersion===1}));
   for (const group of recordGroups) for (const row of tables[group].values()) {
     for (const field of ['objectIds','affectedObjectIds']) if (row[field]!=null && (!Array.isArray(row[field]) || !row[field].every(text))) invalid('/records/'+group+'/'+row.id+'/'+field,'Expected stable record IDs.');
     if (row.roomId!=null) references(group,row.id,'roomId','rooms',row.roomId);
@@ -416,7 +431,7 @@ function editFurniture(state,edit) {
     }
     checkFields(edit,['type','id','pose']);
     if (!record(edit.pose) || !Object.keys(edit.pose).length) invalid('/operations/pose','Supply furniture pose fields.');
-    checkFields(edit.pose,['xMm','yMm','zMm','yawDeg','roomId']);
+    checkFields(edit.pose,['xMm','yMm','zMm','yawDeg','roomId','wallMount','supportInstanceId']);
     Object.assign(instance,edit.pose);
   }
   const id=edit.type==='place_furniture'?edit.instance.id:edit.id;

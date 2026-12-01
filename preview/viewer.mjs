@@ -117,6 +117,33 @@ function fitReviewView(frame) {
 let applyingRemote = false;
 let collaboration;
 let canSteer = true;
+// An embedded revision can share its camera with the other comparison panes.
+const comparing = window.parent !== window && new URL(location.href).searchParams.get('compareCamera') === '1';
+let receivingComparisonPose = false;
+function sendComparisonPose(ready = false) {
+  if (!comparing || receivingComparisonPose || !controls || !camera.isPerspectiveCamera) return;
+  window.parent.postMessage({type:'turnkey.compare.camera', ready, pose:{
+    position:camera.position.toArray(), target:controls.target.toArray(), zoom:camera.zoom,
+  }}, '*');
+}
+if (comparing) {
+  document.body.classList.add('comparison-viewport');
+  window.addEventListener('message', event => {
+    const pose = event.data?.pose;
+    if (event.source !== window.parent || event.data?.type !== 'turnkey.compare.setCamera' || !controls ||
+        !camera.isPerspectiveCamera || ![pose?.position,pose?.target].every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)) ||
+        !Number.isFinite(pose.zoom) || pose.zoom <= 0 || pose.zoom > 1000) return;
+    receivingComparisonPose = true;
+    try {
+      camera.position.fromArray(pose.position);
+      controls.target.fromArray(pose.target);
+      camera.zoom = pose.zoom;
+      camera.updateProjectionMatrix();
+      controls.update();
+      invalidate();
+    } finally { receivingComparisonPose = false; }
+  });
+}
 const remoteCamera = createRemoteCameraMotion();
 const floorCache = new Map();
 const frames = createRenderScheduler({ render: renderFrame });
@@ -221,6 +248,7 @@ function initializeRenderer() {
   controls = new OrbitControls(camera, canvas);
   controls.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
   controls.listenToKeyEvents(canvas);
+  if (comparing) controls.addEventListener('change', () => sendComparisonPose());
   controls.enabled = canSteer;
   controls.addEventListener('change', () => { floorPicker.clear(); updateClipping(); invalidate(); if (!applyingRemote) collaboration?.publish(); });
   canvas.addEventListener('webglcontextrestored', () => {
@@ -588,6 +616,7 @@ async function showScope() {
     navigation.hidden = false;
     fitButton.disabled = false;
     collaboration?.viewerReady?.();
+    sendComparisonPose(true);
     lastFrame = 0;
     modelKey = key;
     editor.attach(renovation.condition === 'design' && option !== 'existing-measured' ? id : '', group, renderer.domElement);

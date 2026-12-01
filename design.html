@@ -25,7 +25,7 @@
             <select id="room">
               <option value="">Whole house</option>
             </select></label
-          ><button id="fit">Fit view</button>
+          ><button id="fit">Fit view</button><button id="compare-options" hidden>Compare options</button>
         </div>
         <details id="walkthrough" hidden>
           <summary>Live walkthrough</summary>
@@ -37,6 +37,15 @@
         <div id="stage" aria-label="3D house design"></div>
         <p id="model-info"></p>
       </section>
+      <dialog id="comparison" aria-labelledby="comparison-title">
+        <div class="actions comparison-heading">
+          <h2 id="comparison-title">Compare design options</h2>
+          <button id="close-comparison" aria-label="Close comparison">Close</button>
+        </div>
+        <label>Room to compare <select id="compare-room"></select></label>
+        <div id="comparison-cards"></div>
+        <p id="comparison-status" role="status"></p>
+      </dialog>
       <aside>
         <nav aria-label="Project tools" class="tabs">
           <button data-pane="model-pane" aria-pressed="true">Model</button>
@@ -107,6 +116,14 @@
               <button>Preview window</button>
             </form>
             <div id="model-controls"></div>
+            <button id="resume-source-save" hidden>Resume design review</button>
+            <dialog id="source-review" aria-labelledby="source-review-heading">
+              <h2 id="source-review-heading">Review design changes</h2>
+              <div id="source-review-notes"></div>
+              <div class="actions"><button id="submit-source-save" class="primary">Save reviewed design</button>
+                <button id="close-source-review">Back to model</button></div>
+              <p id="source-review-status" role="status"></p>
+            </dialog>
             <div class="actions">
               <button id="undo">Undo edit</button><button id="save" class="primary">Save edits</button>
             </div>
@@ -125,6 +142,11 @@
           <section>
             <h2>Design versions</h2>
             <p id="revision"></p>
+            <nav aria-label="Branch tree" id="branch-tree">
+              <h3>Branch tree</h3>
+              <ul id="branch-heads"></ul>
+              <div id="revision-neighbors"></div>
+            </nav>
             <form id="checkpoint">
               <label>Checkpoint name<input name="name" required maxlength="128" /></label
               ><button>Save checkpoint</button>
@@ -142,8 +164,8 @@
             <form id="restore" hidden>
               <label
                 >Restore this version onto
-                <select name="target" required></select></label
-              ><button>Restore as a new revision</button>
+                <select name="target" required></select></label>
+              <div id="restore-notes"></div><button>Restore as a new revision</button>
             </form>
           </section>
           <section id="merging">
@@ -159,7 +181,7 @@
               <p id="plan-summary"></p>
               <ul id="diff"></ul>
               <div id="conflicts"></div>
-              <button id="resolve">Apply resolutions</button
+              <div id="merge-notes"></div><button id="resolve">Apply resolutions</button
               ><button id="publish" class="primary">Merge into this branch</button>
             </div>
           </section>

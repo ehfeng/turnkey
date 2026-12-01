@@ -346,6 +346,23 @@
         "roomId"
       ]
     },
+    "WallMount": {
+      "type":"object","required":["wallId","side"],"additionalProperties":false,
+      "properties":{"wallId":{"$ref":"#/$defs/identifier"},"side":{"enum":["left","right"]}},
+      "description":"Side of the wall when looking from its start to its end. The local negative-y face of the asset mounts against this surface."
+    },
+    "PlacementBox": {
+      "type":"object","required":["minMm","maxMm"],
+      "properties":{
+        "minMm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}},
+        "maxMm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}
+      }
+    },
+    "PlacementEnvelope": {
+      "allOf":[{"$ref":"#/$defs/PlacementBox"}],"required":["support"],
+      "properties":{"support":{"enum":["floor","wall"]},"solids":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/PlacementBox"}}},
+      "description":"Measured asset-local collision and support geometry in plan x, plan y and upward z, in millimetres. With solids omitted the bounds describe one solid cuboid. With solids present the bounds enclose their union. Contact tolerance is 1 mm in version 1."
+    },
     "FurnitureInstance": {
       "type": "object",
       "properties": {
@@ -367,6 +384,8 @@
         "zMm": {
           "type": "number"
         },
+        "wallMount": {"$ref":"#/$defs/WallMount"},
+        "supportInstanceId": {"$ref":"#/$defs/identifier"},
         "yawDeg": {
           "type": "number"
         }
@@ -1094,6 +1113,8 @@
             "zMm": {
               "type": "number"
             },
+            "wallMount": {"$ref":"#/$defs/WallMount"},
+            "supportInstanceId": {"anyOf":[{"$ref":"#/$defs/identifier"},{"type":"null"}]},
             "yawDeg": {
               "type": "number"
             }
@@ -1233,6 +1254,7 @@
       "type":"object",
       "required":["schemaVersion","levels","rooms","walls","openings"],
       "properties":{
+        "placementValidationVersion":{"const":1,"description":"Require measured placement envelopes for all placed instances. Older projects can opt in incrementally by describing individual assets."},
         "schemaVersion":{"const":1},
         "levels":{"type":"array","items":{"type":"object","required":["id","name","elevationMm"]}},
         "rooms":{"type":"array","items":{"type":"object","required":["id","name","levelId","polygonMm"]}},
@@ -1252,6 +1274,7 @@
       "type": "object",
       "description": "Immutable resolved component values. The model and project records are stored as versioned database components. A legacy repository reference identifies historical source. Imported partial records may omit unavailable components.",
       "properties": {
+        "catalog":{"type":["object","null"],"properties":{"assets":{"type":"array","items":{"type":"object","properties":{"placementEnvelope":{"$ref":"#/$defs/PlacementEnvelope"}}}}}},
         "model": {"$ref":"#/$defs/HouseModel"},
         "records": {"$ref":"#/$defs/ProjectRecords"},
         "repository": {
@@ -1330,6 +1353,8 @@
               "zMm": {
                 "type": "number"
               },
+              "wallMount": {"$ref":"#/$defs/WallMount"},
+              "supportInstanceId": {"$ref":"#/$defs/identifier"},
               "yawDeg": {
                 "type": "number"
               }

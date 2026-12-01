@@ -1,3 +1,4 @@
+import { summaryFields } from './source-tools.mjs';
 import schema from '../schemas/project-v1.json' with { type: 'json' };
 
 export const projectSchema = schema;
@@ -19,8 +20,12 @@ function standalone(value) {
 }
 
 const editContext = standalone(schema.$defs.EditContext);
+Object.assign(editContext.properties,summaryFields);
 const checkpointId = id('Stable design checkpoint ID. Resolves to one exact revision.');
 export const storeToolMethods = {
+  get_revision_neighbors: 'revisionNeighbors',
+  get_branch_tree:'branchTree',
+  delete_branch: 'deleteBranch',
   create_design_checkpoint: 'createCheckpoint',
   list_design_checkpoints: 'listCheckpoints',
   get_design_checkpoint: 'getCheckpoint',
@@ -34,20 +39,23 @@ const tools = [
   ['get_project_revision', 'Read an immutable whole-project revision with its pinned component state, source provenance and completeness.', input({ revisionId }), false],
   ['list_project_history', 'Browse ancestry from an explicit project revision. Continue using the returned cursor; imported incomplete states remain marked.', input({ head: revisionId, ...pagination }, ['head']), false],
   ['list_branches', 'List project alternatives and their exact head revision IDs.', input({}), false],
+  ['get_branch_tree', 'Browse branches and checkpoints with their fork and merge points. Linear runs are condensed. Use revision neighbors to step to a direct parent or child.', input({}), false],
+  ['get_revision_neighbors', 'Read the immediate parents and children of this revision, including both sides of a merge and retained revisions of deleted branches.', input({revisionId}), false],
+  ['delete_branch', 'Remove a named alternative at its expected head. Its revisions and checkpoints remain readable. The default branch is protected.', input({branch,expectedHeadRevisionId,operationId}), true],
   ['create_branch', 'Create a named alternative from a retained project revision. Does not alter its source branch.', input({ name: branch, fromRevisionId: revisionId, operationId }), true],
   ['create_design_checkpoint', 'Name an acknowledged immutable design revision. Returns a checkpoint and records a retry receipt.', input({revisionId, name:id('Human-readable design name.'), operationId}), true],
   ['list_design_checkpoints', 'List the saved names, checkpoint IDs and exact project revision IDs.', input({}), false],
   ['get_design_checkpoint', 'Resolve a stable checkpoint link to the exact design revision to open, branch or restore.', input({checkpointId}), false],
-  ['apply_project_edits', 'Apply an atomic batch of supported typed edits to the selected branch. Supply the observed base and operation ID. Returns the resulting revision and affected object IDs. See edits for installed edit types.', standalone(schema.$defs.ProjectEditRequest), true],
+  ['apply_project_edits', 'Apply an atomic batch of supported typed edits to the selected branch. Supply the observed base and operation ID. Returns the resulting revision and affected object IDs. See edits for installed edit types.', {...standalone(schema.$defs.ProjectEditRequest), properties:{...standalone(schema.$defs.ProjectEditRequest).properties,...summaryFields}}, true],
   ['get_branch_snapshot', 'Read the branch head, complete revision and its opaque sync cursor at one committed point.', input({branch}), false],
   ['get_branch_changes', 'Catch up from a cursor issued for this project and branch. Fetch each exact resulting revision, and take a new snapshot on cursor_expired.', input({branch,cursor:standalone(schema.$defs.BranchSnapshot.properties.cursor),limit:pagination.limit,includePatch:{type:'boolean',description:'Include field changes and immutable revision metadata for each change.'}},['branch','cursor']), false],
   ['compare_revisions', 'Compare two project states using stable entity IDs. Returns a semantic diff; does not write.', input({ from: revisionId, to: revisionId }), false],
-  ['commit_changes', 'Save a complete supported project state against the explicit branch head. Preserve untouched components. Repository geometry changes require the project adapter and validation.', input({ branch, expectedHeadRevisionId, operationId, message, state: { type: 'object', description: 'Complete resolved state returned by get_project_revision, with supported edits applied.' } }, ['branch', 'expectedHeadRevisionId', 'operationId', 'state']), true],
+  ['commit_changes', 'Save a complete supported project state against the explicit branch head. Preserve untouched components. Repository geometry changes require the project adapter and validation.', input({ branch, expectedHeadRevisionId, operationId, message, ...summaryFields, state: { type: 'object', description: 'Complete resolved state returned by get_project_revision, with supported edits applied.' } }, ['branch', 'expectedHeadRevisionId', 'operationId', 'state']), true],
   ['prepare_merge', 'Prepare a three-way merge pinned to both heads. Returns conflicts and validation without publishing the candidate.', input({ sourceBranch: branch, targetBranch: branch, expectedSourceHeadRevisionId: revisionId, expectedTargetHeadRevisionId: revisionId, operationId }), true],
   ['get_merge_plan', 'Inspect an immutable merge plan, candidate, conflicts and validation before accepting it.', input({ planId: id('Immutable merge plan ID.') }), false],
   ['resolve_merge_conflicts', 'Create a new immutable plan version with explicit resolutions. Inspect its validation and use its new ID to commit.', input({ planId: id('Plan being resolved.'), resolutions: { type: 'object', description: 'Map each conflict ID to {choice: base|target|source|value|delete, value?: JSON}. JSON null differs from delete.', additionalProperties: { type: 'object', required: ['choice'], properties: { choice: { type: 'string', enum: ['base', 'target', 'source', 'value', 'delete'] }, value: {} }, additionalProperties: false } }, operationId }), true],
-  ['commit_merge', 'Publish a reviewed plan only if all conflicts are resolved, validation passes and both branch heads still match. This changes the target branch.', input({ planId: id('Exact reviewed plan version.'), operationId, message }, ['planId', 'operationId']), true],
-  ['revert_revision', 'Restore an exact saved state through a new child of the expected head. Later frozen permits remain readable in preceding revisions and their immutable files remain available.', input({ branch, expectedHeadRevisionId, revisionId, operationId, message }, ['branch', 'expectedHeadRevisionId', 'revisionId', 'operationId']), true],
+  ['commit_merge', 'Publish a reviewed plan only if all conflicts are resolved, validation passes and both branch heads still match. This changes the target branch.', input({ planId: id('Exact reviewed plan version.'), operationId, message, ...summaryFields }, ['planId', 'operationId']), true],
+  ['revert_revision', 'Restore an exact saved state through a new child of the expected head. Later frozen permits remain readable in preceding revisions and their immutable files remain available.', input({ branch, expectedHeadRevisionId, revisionId, operationId, message, ...summaryFields }, ['branch', 'expectedHeadRevisionId', 'revisionId', 'operationId']), true],
   ['list_project_events', 'Read committed durable project events. Delivery may be repeated; deduplicate by event ID.', input({ cursor: { type: 'integer', minimum: 0 }, limit: pagination.limit }, []), false],
   ['get_operation_receipt', 'Recover the recorded result of an operation after a lost response. Absence does not grant permission to overwrite a moved branch.', input({ operationId }), false],
 ];
@@ -88,9 +96,11 @@ export function semanticEditTools(store) {
         type:'object', additionalProperties:false, properties:{...editContext.properties,...fields},
         required:[...editContext.required,...operation.required.filter(key => key !== 'type')],
       },
-      execute({branch,baseRevisionId,operationId,actor,dependsOnOperationIds,message,...parameters}) {
+      execute({branch,baseRevisionId,operationId,actor,dependsOnOperationIds,message,intent,summaries,...parameters}) {
         const request = {branch,baseRevisionId,operationId,actor,edits:[{type:name,...parameters}]};
         if (message !== undefined) request.message = message;
+        if (intent !== undefined) request.intent = intent;
+        if (summaries !== undefined) request.summaries = summaries;
         if (dependsOnOperationIds !== undefined) request.dependsOnOperationIds = dependsOnOperationIds;
         return store.applyEdits(request);
       },

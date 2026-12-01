@@ -1,0 +1,31 @@
+const id={type:'string',minLength:1,maxLength:1024};
+const number={type:'integer',minimum:0};
+const positive={type:'integer',minimum:1,maximum:10000000};
+const sourceText={type:'string',format:'source-text',maxLength:1024*1024};
+const version={workingCopyId:id,draftVersion:number};
+const mutation={workingCopyId:id,expectedDraftVersion:number,operationId:id};
+export const summaryFields={
+  intent:{type:'string',minLength:1,maxLength:4096},
+  summaries:{type:'array',maxItems:1000,items:{type:'object',properties:{roomId:{},text:{type:'string',minLength:1,maxLength:4096}},required:['roomId','text'],additionalProperties:false}}
+};
+export function sourceWorkingTools(service) {
+  const definitions=[
+    ['open_working_copy','open',true,'Open a private working copy of an exact revision on this branch.',{branch:id,fromRevisionId:id,operationId:id}],
+    ['get_working_copy','get',false,'Resume your private working copy and inspect its base and version.',{workingCopyId:id}],
+    ['list_working_files','list',false,'List one directory in a pinned authoring snapshot.',{...version,directory:{type:'string'},cursor:id},Object.keys(version)],
+    ['read_working_file','read',false,'Read file lines or binary metadata from an exact working version.',{...version,path:id,startLine:positive,maxLines:{type:'integer',minimum:1,maximum:1000}},[...Object.keys(version),'path']],
+    ['edit_working_files','edit',true,'Atomically write, replace, move, delete or attach project files in a private Git snapshot.',{...mutation,
+      edits:{type:'array',minItems:1,maxItems:100,items:{type:'object',properties:{op:{type:'string',enum:['write','replace','move','delete','attach']},
+        path:id,from:id,to:id,sha256:id,text:sourceText,oldText:sourceText,newText:sourceText},additionalProperties:false,required:['op']}}}],
+    ['edit_working_model','updateModel',true,'Apply typed model or placement changes to the same private design snapshot.',{...mutation,edits:{type:'array',minItems:1,maxItems:100,items:{type:'object'}},selection:{type:'object'}},[...Object.keys(mutation),'edits']],
+    ['preview_working_copy','preview',true,'Build an exact source and model snapshot and return its private 3D preview, or build diagnostics.',{...version,view:{type:'object'}},Object.keys(version)],
+    ['review_working_copy','review',true,'Review the exact build, affected rooms and unattributed source changes before publication.',version],
+    ['reconcile_working_copy','reconcile',true,'Merge a pinned working version onto the current branch head into a separate working copy.',{...version,ontoRevisionId:id,operationId:id}],
+    ['commit_working_copy','commit',true,'Publish the verified design, review ID, intent and room summaries at its exact expected branch head.',{...mutation,expectedHeadRevisionId:id,reportId:id,...summaryFields}],
+  ];
+  return definitions.map(([name,method,mutates,description,fields,required=Object.keys(fields)])=>({
+    name,mutates,description,inputSchema:{type:'object',properties:{projectId:id,...fields},required:['projectId',...required],additionalProperties:false},
+    annotations:{readOnlyHint:!mutates,destructiveHint:name==='commit_working_copy',idempotentHint:true,openWorldHint:false},
+    execute:(input,ctx)=>service[method](input,ctx)
+  }));
+}

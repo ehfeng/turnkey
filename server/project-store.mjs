@@ -3,7 +3,8 @@ import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.m
 
 import { modelEditTypes } from '../shared/project-model.mjs';
 import { applyTypedBatch, editConflict, furnitureEditTypes } from './project-edits.mjs';
-import { projectChangeGroups } from './project-change-groups.mjs';
+import { projectChangeGroups } from '../shared/project-change-groups.mjs';
+import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
 import { projectBranchSync } from './project-branch-sync.mjs';
 
 // Both node:sqlite and Durable Object SQLite supply synchronous transactions.
@@ -170,7 +171,10 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const diff = diffProjectStates(parent.state,state);
     const groups = projectChangeGroups(parent.state,state,diff);
     fields.affectedObjectIds = [...new Set([...fields.affectedObjectIds,...groups.map(group=>group.objectId).filter(Boolean)])];
-    const roomIds = [...new Set([...(eventDetails.roomIds ?? []),...groups.flatMap(group=>group.roomIds)])].sort();
+    const annotated = state.source || parent.state.source || input.intent !== undefined || input.summaries !== undefined;
+    const impact = annotated ? reviewDesignChanges(parent.state,state,diff) : null;
+    if (impact) Object.assign(fields,validateRevisionAnnotation(input,impact));
+    const roomIds = [...new Set([...(eventDetails.roomIds ?? []),...(impact?.roomIds ?? groups.flatMap(group=>group.roomIds))])].sort();
     const rev={schemaVersion:1,id,projectId,parentRevisionIds:parents,createdAt:now(),actor:input.actor,...fields,operationId:input.operationId,completeness:'complete',components:storeComponents(state),...extra};
     sql.exec('INSERT INTO project_revisions(project,id,document) VALUES(?,?,?)',projectId,id,canonical(rev));
     sql.exec('UPDATE project_branches SET head=? WHERE project=? AND name=? AND head=?',id,projectId,input.branch,parents[0]);
@@ -179,6 +183,61 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     return {projectId,branch:input.branch,headRevisionId:id,revisionId:id};
   }
   function listBranches() {return rows('SELECT name,head AS headRevisionId FROM project_branches WHERE project=? ORDER BY name',projectId).map(row=>({...row}));}
+  function defaultBranch() {
+    const firstSetup = first("SELECT json_extract(document,'$.branch') AS name FROM project_events WHERE project=? AND json_extract(document,'$.type')='project.initialized' ORDER BY ordinal LIMIT 1", projectId);
+    return firstSetup?.name ?? (head('main') ? 'main' : first('SELECT name FROM project_branches WHERE project=? ORDER BY rowid LIMIT 1', projectId)?.name ?? null);
+  }
+  function deleteBranch(input) {
+    return operation('delete_branch', input, op => {
+      checkHead(op.branch, op.expectedHeadRevisionId);
+      if (op.branch === defaultBranch()) throw projectError(409, 'protected_branch', 'The default project branch must remain available.');
+      sql.exec('DELETE FROM project_branches WHERE project=? AND name=? AND head=?', projectId, op.branch, op.expectedHeadRevisionId);
+      sql.exec('DELETE FROM project_branch_changes WHERE project=? AND branch=?', projectId, op.branch);
+      emit('branch.deleted', op.operationId, op.actor, op.branch, op.expectedHeadRevisionId, null);
+      return {projectId, branch:op.branch, deletedHeadRevisionId:op.expectedHeadRevisionId};
+    });
+  }
+  function branchTree() {
+    const branches = listBranches(), checkpoints = listCheckpoints();
+    const records = rows(`SELECT id, json_extract(document,'$.parentRevisionIds') AS parents,
+      coalesce(json_extract(document,'$.intent'),json_extract(document,'$.message'),'') AS label
+      FROM project_revisions WHERE project=? ORDER BY ordinal`, projectId);
+    const all = new Map(records.map(row => [row.id, {...row, parents:JSON.parse(row.parents)}]));
+    const tips = branches.map(branch => branch.headRevisionId);
+    const salient = new Set([...tips, ...checkpoints.map(cp => cp.revisionId)]);
+    const stack = [...salient], visible = new Set(), childCounts = new Map();
+    while (stack.length) {
+      const id = stack.pop();
+      if (visible.has(id)) continue;
+      visible.add(id);
+      const parents = all.get(id).parents;
+      if (parents.length !== 1) salient.add(id);
+      for (const parent of parents) {
+        const count = (childCounts.get(parent) ?? 0) + 1;
+        childCounts.set(parent, count);
+        if (count > 1) salient.add(parent);
+        stack.push(parent);
+      }
+    }
+    // Contract linear runs in the overview. Exact revision neighbors are always
+    // available for traversing every step between the displayed junctions.
+    function displayedAncestor(id) {
+      while (!salient.has(id)) id = all.get(id).parents[0];
+      return id;
+    }
+    const nodes = [...all.values()].filter(row => salient.has(row.id)).map(row => ({
+      id:row.id, label:row.label, ancestors:row.parents.map(displayedAncestor)
+    }));
+    return {projectId, branches, checkpoints, nodes};
+  }
+  function revisionNeighbors({revisionId}) {
+    const selected = getRevision(revisionId, {includeState:false});
+    const parents = selected.parentRevisionIds.map(id => getRevision(id, {includeState:false}));
+    const children = rows(`SELECT document FROM project_revisions WHERE project=? AND EXISTS
+      (SELECT 1 FROM json_each(project_revisions.document, '$.parentRevisionIds') WHERE value=?)
+      ORDER BY ordinal DESC`, projectId, revisionId).map(row => JSON.parse(row.document));
+    return {projectId, revisionId, parents, children};
+  }
   function createBranch(input) {
     return operation('create_branch',input,op=>{
       required(op.name,'branch name'); getRevision(op.fromRevisionId);
@@ -367,7 +426,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const row=first('SELECT document FROM project_merge_plans WHERE project=? AND id=?',projectId,required(id,'merge plan ID'));
     if(!row) throw missing('Merge plan');return JSON.parse(row.document);
   }
-  function savePlan(op,details,resolutions={},previousPlanId=null) {
+  function savePlan(op,details,resolutions={},previousPlanId=null,sourcePreparation=null) {
     const base=getRevision(details.baseRevisionId),target=getRevision(details.targetHeadRevisionId),source=getRevision(details.sourceHeadRevisionId);
     assertComplete(target);
     assertComplete(source);
@@ -376,30 +435,30 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const baseState = base.completeness === 'source-only'
       ? Object.fromEntries(Object.entries(base.state).filter(([, value]) => value !== null))
       : base.state;
-    const merged=mergeProjectStates(baseState,target.state,source.state,resolutions);
+    const merged=sourcePreparation?.merged ?? mergeProjectStates(baseState,target.state,source.state,resolutions);
     let validation={valid:false,errors:[]};
     if(!merged.conflicts.length) {
       try {merged.candidate=normalizeProjectState(merged.candidate);validate(merged.candidate,target.state,{kind:'merge-preview',sourceRevisionId:source.id,baseRevisionId:base.id},source.state);validation={valid:true,errors:[]};}
       catch(error) {validation={valid:false,errors:[{code:error.code??'validation_failed',message:error.message,details:error.details??{}}]};}
     }
     const plan={schemaVersion:1,id:makeId(),projectId,createdAt:now(),actor:op.actor,operationId:op.operationId,previousPlanId,...details,
-      resolutions,...merged,validation,diff:diffProjectStates(target.state,merged.candidate),preview:{status:'not-generated',revisionIds:[target.id,source.id]}};
+      resolutions,...merged,validation,diff:diffProjectStates(target.state,merged.candidate),preview:sourcePreparation?.preview ?? {status:'not-generated',revisionIds:[target.id,source.id]}};
     plan.groups = projectChangeGroups(target.state,merged.candidate,plan.diff);
     sql.exec('INSERT INTO project_merge_plans VALUES(?,?,?)',projectId,plan.id,canonical(plan));
     return plan;
   }
-  function prepareMerge(input) {return operation('prepare_merge',input,op=>{
+  function prepareMerge(input,sourcePreparation=null) {return operation('prepare_merge',input,op=>{
     if(op.sourceBranch===op.targetBranch) throw projectError(400,'same_branch','Choose two different branches.');
     checkHead(op.sourceBranch,op.expectedSourceHeadRevisionId);checkHead(op.targetBranch,op.expectedTargetHeadRevisionId);
     return savePlan(op,{sourceBranch:op.sourceBranch,targetBranch:op.targetBranch,sourceHeadRevisionId:op.expectedSourceHeadRevisionId,targetHeadRevisionId:op.expectedTargetHeadRevisionId,
-      baseRevisionId:commonBase(op.expectedSourceHeadRevisionId,op.expectedTargetHeadRevisionId)});
+      baseRevisionId:commonBase(op.expectedSourceHeadRevisionId,op.expectedTargetHeadRevisionId)},{},null,sourcePreparation);
   });}
-  function resolveMerge(input) {return operation('resolve_merge',input,op=>{
+  function resolveMerge(input,sourcePreparation=null) {return operation('resolve_merge',input,op=>{
     const plan=getMergePlan(op.planId);
     if(!op.resolutions||Array.isArray(op.resolutions)||typeof op.resolutions!=='object') throw projectError(400,'invalid_resolution','Provide a conflict-ID to resolution map.');
     // Deliberately permit resolving a stale plan: drafts survive, publication still guards both heads.
     return savePlan(op,{sourceBranch:plan.sourceBranch,targetBranch:plan.targetBranch,sourceHeadRevisionId:plan.sourceHeadRevisionId,targetHeadRevisionId:plan.targetHeadRevisionId,baseRevisionId:plan.baseRevisionId},
-      {...plan.resolutions,...op.resolutions},plan.id);
+      {...plan.resolutions,...op.resolutions},plan.id,sourcePreparation);
   });}
   function commitMerge(input) {return operation('commit_merge',input,op=>{
     const plan=getMergePlan(op.planId);
@@ -503,6 +562,6 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const row=first('SELECT result FROM project_operations WHERE project=? AND id=?',projectId,required(operationId,'operation ID'));
     if(!row) throw missing('Operation receipt'); return JSON.parse(row.result);
   }
-  return {projectId,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,applyEdits,createProposal,updateBoards,
-    branchChanges:sync.branchChanges,branchSnapshot:sync.branchSnapshot,getRevision,listBranches,createBranch,commit,history,compare,prepareMerge,getMergePlan,resolveMerge,commitMerge,revert,events,importHistory,receipt,hydrate};
+  return {projectId,commonBase,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,applyEdits,createProposal,updateBoards,
+    branchChanges:sync.branchChanges,branchSnapshot:sync.branchSnapshot,getRevision,listBranches,defaultBranch,createBranch,deleteBranch,revisionNeighbors,branchTree,commit,history,compare,prepareMerge,getMergePlan,resolveMerge,commitMerge,revert,events,importHistory,receipt,hydrate};
 }

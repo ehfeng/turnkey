@@ -1,7 +1,7 @@
 // Serve an application database and private asset directory on loopback. The
 // web root contains only the compiled editor, even when the backup has source files.
 import { createServer } from 'node:http';
-import { createReadStream } from 'node:fs';
+import {existsSync, createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { build } from 'vite';
 import { WebSocketServer } from 'ws';
+import {createGitSourceRepository,localSourceHead} from './source-git-node.mjs';
+import {createSourceWorkingCopies,guardSourcePublication} from './source-working-copies.mjs';
 import { createProjectStore } from './project-store.mjs';
 import { createProjectService, handleProjectRequest } from './project-api.mjs';
 import { handleProjectMcpRequest } from './project-mcp.mjs';
@@ -39,12 +41,12 @@ const inlineTypes = new Set([
 ]);
 const missing = () => new Response('Not found', { status: 404 });
 
-export async function startLocalProject({ directory, projectId, port = 4173 }) {
+export async function startLocalProject({ directory, projectId, port = 4173, sourceAuthoring: sourceConfig }) {
   if (!projectId || typeof projectId !== 'string' || /[/\\\x00-\x1f]/.test(projectId))
     throw new Error('Supply a valid --project-id.');
   const webRoot = await mkdtemp(join(tmpdir(), 'turnkey-web-'));
   const blobRoot = join(directory, 'blobs');
-  let database, server, ws, maintenance;
+  let database, server, ws, maintenance, sourceAuthoring, sourcePreview;
   async function close() {
     clearInterval(maintenance);
     for (const peer of ws?.clients ?? []) peer.terminate();
@@ -54,6 +56,7 @@ export async function startLocalProject({ directory, projectId, port = 4173 }) {
       server.closeAllConnections();
       await done;
     }
+    await sourcePreview?.close();
     database?.close();
     database = null;
     await rm(webRoot, { recursive: true, force: true });
@@ -98,6 +101,7 @@ export async function startLocalProject({ directory, projectId, port = 4173 }) {
       projectId,
       editTypes: modelEditTypes,
       validateState(state, parent, context) {
+        guardSourcePublication(sourceAuthoring,state,parent,context);
         if (
           (state.viewer?.buildId && state.viewer.buildId !== parent?.viewer?.buildId &&
             !viewer.lookup(state.viewer.buildId, 'design.html')) ||
@@ -186,7 +190,20 @@ export async function startLocalProject({ directory, projectId, port = 4173 }) {
     });
     const roomLink = ({ revisionId, roomId }) =>
       '/design.html?' + new URLSearchParams({ projectId, revision: revisionId, room: roomId });
+    const repositoryPath=join(directory,'source.git');
+    if (sourceConfig || (sourceConfig!==false && existsSync(join(repositoryPath,'HEAD')))) {
+      let config=sourceConfig;
+      if (!config?.repository) {
+        const {startLocalSourcePreview}=await import('./authoring-local.mjs');
+        sourcePreview=await startLocalSourcePreview({directory,repositoryPath,projectId});
+        const repository=createGitSourceRepository({directory:repositoryPath,id:projectId,initialCommit:await localSourceHead(repositoryPath),
+          attachment:async hash=>blobInfo(hash) ? readFile(join(blobRoot,hash)) : null});
+        config={repository,build:sourcePreview.build};
+      }
+      sourceAuthoring=createSourceWorkingCopies({store,sql,transaction,...config});
+    }
     const service = createProjectService({
+      sourceAuthoring,
       store,
       authorize,
       boardTools: {
@@ -227,6 +244,7 @@ export async function startLocalProject({ directory, projectId, port = 4173 }) {
         });
       }
       if (path === root + '/mcp' || path === '/mcp') return handleProjectMcpRequest(request, service);
+      if (sourcePreview && path.startsWith(root+'/source-previews/')) return await sourcePreview.route(request);
       const asset = await assets(request);
       if (asset) return asset;
       if (path.startsWith(root + '/blobs/') && request.method === 'GET') {
