@@ -1,3 +1,4 @@
+import { createAuthoredStage } from './authored-stage.mjs';
 import { sourceEditReview } from './source-edit-review.mjs';
 import { createProjectComparison, showBranchTree, showRevisionNeighbors } from './project-comparison.mjs';
 import { reviewDesignChanges } from '../shared/revision-annotation.mjs';
@@ -11,6 +12,7 @@ import { attachBoardPresence } from './board-presence.mjs';
 import { createBranchSession } from './branch-session.mjs';
 
 const el = (id) => document.getElementById(id);
+const authoredStage = createAuthoredStage(el('authored-stage'));
 const page = new URL(location.href);
 const projectId = page.searchParams.get('projectId');
 const root = '/api/projects/' + encodeURIComponent(projectId);
@@ -78,6 +80,8 @@ async function write(path, body) {
 function href(selector) {
   const url = new URL(location.href);
   if (selector.branch || selector.revision || selector.checkpoint) url.pathname = '/design.html';
+  if (roomId) url.searchParams.set('room', roomId);
+  else url.searchParams.delete('room');
   for (const key of ['revision', 'branch', 'checkpoint']) url.searchParams.delete(key);
   for (const [key, value] of Object.entries(selector)) {
     if (value) url.searchParams.set(key, value);
@@ -112,11 +116,20 @@ function action(id, fn, event = 'click') {
     }
   });
 }
-function showModel(state, { fit = false, room } = {}) {
+function showModel(state, { fit = false, room, trial = dirty } = {}) {
   pendingDisplays++;
   renderTail = renderTail
     .catch(() => {})
     .then(async () => {
+      if (room !== undefined && room !== roomId) return;
+      const preview = state?.source?.build?.viewerUrl;
+      const authored = authoredStage.show(trial ? null : preview, roomId);
+      el('stage').hidden = authored;
+      if (authored) {
+        el('walkthrough').hidden = true;
+        el('model-info').textContent = 'Verified source build · ' + (roomId || 'Whole house');
+        return;
+      }
       if (!stage && state?.model) {
         const { createProjectStage } = await stageModule;
         stage = createProjectStage(el('stage'), { assetBase: root + '/blobs/' });
@@ -178,10 +191,12 @@ function updateForm(state) {
 function updateModelInfo(state, loadingDetails = false) {
   const walls = state.model?.walls.filter(w => !roomId || w.roomIds.includes(roomId)) ?? [];
   const missing = stage?.isDisplaying(state, roomId) ? stage.status() : null;
+  if (authoredStage.visible()) { el('model-info').textContent = 'Verified source build · ' + (roomId || 'Whole house'); return; }
   const parts = state.model ? [state.model.rooms.length + ' rooms', walls.length + ' walls in view'] : ['This revision uses the retained historical viewer.'];
   if (loadingDetails) parts.push('Loading model details…');
   if (missing?.unavailableAssetIds.length) parts.push(missing.unavailableAssetIds.length + ' asset(s) unavailable at this revision');
   if (missing?.unmeasuredRoomIds.length) parts.push(missing.unmeasuredRoomIds.length + ' unmeasured room(s)');
+  if (state.source) parts.unshift('Local model edits · review to rebuild the authored design');
   el('model-info').textContent = parts.join(' · ');
 }
 const currentState = () => modelDraft?.readOnlyState() ?? revision?.state;
@@ -273,7 +288,7 @@ function displayRevision({ revision: next, pending: queue = [] }) {
         branch,
         immutableRenderer: true,
         isDisplayed: (state) => !pendingDisplays && stage?.canCapture(state, roomId),
-        render: (state) => showModel(state),
+        render: (state) => showModel(state, {trial:true}),
         waitForFrame: () => new Promise((resolve) => requestAnimationFrame(resolve)),
         capture: () => stage?.capture(),
       })
@@ -546,7 +561,7 @@ action(
     ]),
   'submit',
 );
-action('fit', () => stage?.fit(roomId));
+action('fit', () => authoredStage.visible() ? authoredStage.fit() : stage?.fit(roomId));
 action(
   'room',
   (select) => {
@@ -598,6 +613,17 @@ async function openSourceReview(snapshot) {
   el('resume-source-save').hidden = false;
   notice('Checking the design and building the proposed changes…');
   sourceSubmission = await worker.review(record);
+  const previewLink = el('review-preview-link');
+  const verifiedUrl = sourceSubmission.report?.viewerUrl;
+  previewLink.hidden = true;
+  if (verifiedUrl) {
+    const destination = new URL(verifiedUrl, location.href);
+    if (['http:', 'https:'].includes(destination.protocol)) {
+      destination.searchParams.set('scope', roomId ? 'room/' + roomId : 'house');
+      previewLink.href = destination.href;
+      previewLink.hidden = false;
+    }
+  }
   const notes = el('source-review-notes');
   notes.replaceChildren();
   showReviewNotes(notes, sourceSubmission.report, sourceSubmission.annotation?.intent ?? '', sourceSubmission.annotation?.summaries);
@@ -806,6 +832,13 @@ function registerSiteTools() {
           throw new Error('Inspect the current draft again.');
         if (!exactViewerAvailable) throw new Error('The original viewer is unavailable for this revision.');
         const current = modelDraft;
+        if (authoredStage.visible()) {
+          const image = await authoredStage.capture();
+          if (modelDraft !== current || current.status().revision !== expectedDraftRevision || !authoredStage.visible()) {
+            throw new Error('The draft changed before capture.');
+          }
+          return {revision:expectedDraftRevision,baseRevisionId,branch,image,complete:true,unavailableAssetIds:[],unmeasuredRoomIds:[]};
+        }
         const capture = await current.capture();
         if (modelDraft !== current || capture.revision !== expectedDraftRevision)
           throw new Error('The draft changed before capture.');
@@ -1002,6 +1035,7 @@ async function start() {
     'pagehide',
     () => {
       comparison.dispose();
+      authoredStage.dispose();
       boards.dispose();
       presence?.dispose();
       controls?.dispose();

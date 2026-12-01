@@ -22,7 +22,8 @@ try {
     const oid = files.get(sourcePath(path));
     return oid ? git(['cat-file','blob',oid]) : null;
   };
-  const result = await compileSourceScene({state,read,readAsset:hash => readFile(join(blobRoot,hash))});
+  const changedPathsSince=baseline=>git(['diff','--no-renames','--name-only','-z',baseline,sourceCommit,'--']).toString().split('\0').filter(Boolean);
+  const result = await compileSourceScene({state,read,changedPathsSince,readAsset:hash => readFile(join(blobRoot,hash))});
   parentPort.postMessage({result});
 } catch (error) {
   parentPort.postMessage({error:String(error.message).slice(0,2048),details:error.details});

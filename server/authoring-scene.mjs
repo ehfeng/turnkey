@@ -4,6 +4,8 @@ import { parseFurniture, resolveFurniture } from '../lib/furniture.mjs';
 import { validateProjectModel } from '../shared/project-model.mjs';
 import { sourcePath } from './source-paths.mjs';
 import { runSourceBuilders } from './authoring-runtime.mjs';
+import { measuredProceduralPlacements, validateProceduralPlacements } from './authored-placements.mjs';
+import { retainedPartJobs } from './authoring-retained.mjs';
 
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const sha = id => /^(?:sha256:)?([a-f0-9]{64})$/.exec(id)?.[1];
@@ -46,15 +48,16 @@ function checkEnvelope(document, envelope, id) {
   }
 }
 
-export async function compileSourceScene({state, read, readAsset}) {
+export async function compileSourceScene({state, read, readAsset, changedPathsSince}) {
   if (!state.model) throw Error('A native room and level model is required for a source-backed preview.');
   const {model,design,catalog,records} = structuredClone(state);
   const preview = {model,design,catalog:catalog ?? {assets:[]},records:records ?? {}};
   model.placementValidationVersion = 1;
   validateProjectModel(model,preview.records,design,preview.catalog);
   const manifest = JSON.parse(read('turnkey.source.json')?.toString('utf8') ?? '{}');
-  const jobs = [];
-  for (const room of model.rooms) {
+  const captured = await retainedPartJobs({state,preview,readAsset,changedPathsSince,read});
+  const jobs = captured ?? [];
+  for (const room of captured ? [] : model.rooms) {
     const path = sourcePath(manifest.rooms?.[room.id]?.path ?? 'rooms/' + room.id + '/model/build.mjs');
     if (!read(path)) {
       if (manifest.rooms?.[room.id]) throw Error('Missing room builder ' + path);
@@ -64,12 +67,12 @@ export async function compileSourceScene({state, read, readAsset}) {
     const schedule = read('rooms/' + room.id + '/furniture.csv');
     jobs.push({roomId:room.id,path,method:'buildRoom',option,furniture:schedule ? resolveFurniture(parseFurniture(schedule.toString('utf8')),option) : []});
   }
-  for (const [assetId,path] of Object.entries(manifest.assets ?? {})) {
+  for (const [assetId,path] of Object.entries(captured ? {} : manifest.assets ?? {})) {
     if (!preview.catalog.assets.some(a => a.id === assetId)) throw Error('Unknown catalog asset ' + assetId);
     jobs.push({assetId,path:sourcePath(path),method:'buildAsset'});
   }
-  if (!jobs.length) throw Error('No source builders were found. Add a room builder or bind an asset in turnkey.source.json.');
-  const documents = await runSourceBuilders({jobs,read,state});
+  if (!captured && !jobs.length) throw Error('No source builders were found. Add a room builder or bind an asset in turnkey.source.json.');
+  const documents = jobs.length ? await runSourceBuilders({jobs,read,state,runtime:manifest.runtime,imports:manifest.imports}) : [];
   const blobs = new Map();
   const roomAssets = new Map(model.rooms.map(room => [room.id,[]]));
   function retain(bytes) {
@@ -85,8 +88,14 @@ export async function compileSourceScene({state, read, readAsset}) {
   for (const [i,job] of jobs.entries()) {
     const doc = documents[i];
     validateDocument(doc);
-    const hash = retain(stableDocument(doc));
-    if (job.roomId) {
+    const bytes=stableDocument(doc);
+    if (job.retained && bytes.equals(stableDocument(job.retained.document))) continue;
+    const hash = retain(bytes);
+    if (job.retained) {
+      const {kind,id}=job.retained;
+      if (kind==='mesh') model.meshes.find(row=>row.id===id).assetRevision=hash;
+      else preview.catalog.assets.find(row=>row.id===id).sha256=hash;
+    } else if (job.roomId) {
       const room = model.rooms.find(row => row.id === job.roomId);
       (model.meshes ??= []).push({id:'source-room:' + room.id,roomId:room.id,assetRevision:hash,
         editableParameters:[],positionMm:[...(room.originMm ?? [0,0]),0],yawDeg:room.yawDeg ?? 0});
@@ -96,6 +105,8 @@ export async function compileSourceScene({state, read, readAsset}) {
   }
   const assets = new Map(preview.catalog.assets.map(row => [row.id,row]));
   const measured = new Set();
+  const placements = [];
+  const instances = new Set(design.instances);
   for (const entry of [...model.meshes ?? [], ...design.instances]) {
     const asset = assets.get(entry.assetRevision);
     const hash = sha(asset?.sha256 ?? entry.assetRevision);
@@ -106,13 +117,15 @@ export async function compileSourceScene({state, read, readAsset}) {
       validateDocument(JSON.parse(bytes));
       retain(bytes);
     }
-    if (design.instances.includes(entry) && !measured.has(entry.assetRevision)) {
+    if (!instances.has(entry)) placements.push(...measuredProceduralPlacements(model,entry,JSON.parse(blobs.get(hash))));
+    if (instances.has(entry) && !measured.has(entry.assetRevision)) {
       checkEnvelope(JSON.parse(blobs.get(hash)),asset?.placementEnvelope,entry.assetRevision);
       measured.add(entry.assetRevision);
     }
     if (entry.roomId) roomAssets.get(entry.roomId).push([entry.id,hash]);
   }
   validateProjectModel(model,preview.records,design,preview.catalog);
+  validateProceduralPlacements(preview,placements);
   const roomFingerprints = Object.fromEntries([...roomAssets].map(([id,items]) => [id,digest(encode(items))]));
   const sharedFingerprint = digest(encode((model.meshes ?? []).filter(row => !row.roomId)));
   return {state:preview,blobs,roomFingerprints,sharedFingerprint};

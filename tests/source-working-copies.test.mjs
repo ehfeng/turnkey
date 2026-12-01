@@ -86,6 +86,11 @@ test('MCP edits an isolated exact Git tree, retains failed drafts, and requires 
   const receipt=await accept(fixed,'publish');
   assert.equal(store.getRevision(receipt.revisionId).state.source.commit,fixed.sourceCommit);
   const tampered=store.getRevision(receipt.revisionId).state;
+  await assert.rejects(call('revert_revision',{branch:'main',expectedHeadRevisionId:receipt.revisionId,revisionId:base,
+    intent:'Restore the early model',summaries:[],operationId:'unbound-restore'}),/source_history_unbound/);
+  assert.throws(()=>store.importHistory({operationId:'fake-import',actor:'owner',branches:[],revisions:[{
+    id:'forged',actor:'owner',createdAt:new Date().toISOString(),parentRevisionIds:[],completeness:'complete',state:tampered
+  }]}),/verified working copy/);
   delete tampered.source;
   await assert.rejects(call('commit_changes',{branch:'main',expectedHeadRevisionId:receipt.revisionId,operationId:'bad',state:tampered}),/source_build_required/);
 });

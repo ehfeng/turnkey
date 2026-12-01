@@ -5,8 +5,8 @@ const sourceText={type:'string',format:'source-text',maxLength:1024*1024};
 const version={workingCopyId:id,draftVersion:number};
 const mutation={workingCopyId:id,expectedDraftVersion:number,operationId:id};
 export const summaryFields={
-  intent:{type:'string',minLength:1,maxLength:4096},
-  summaries:{type:'array',maxItems:1000,items:{type:'object',properties:{roomId:{},text:{type:'string',minLength:1,maxLength:4096}},required:['roomId','text'],additionalProperties:false}}
+  intent:{type:'string',minLength:1,maxLength:2048},
+  summaries:{type:'array',maxItems:1000,items:{type:'object',properties:{roomId:{},text:{type:'string',minLength:1,maxLength:2048}},required:['roomId','text'],additionalProperties:false}}
 };
 export function sourceWorkingTools(service) {
   const definitions=[

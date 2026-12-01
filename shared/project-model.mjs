@@ -97,6 +97,40 @@ function footprintFits(room, instance, asset) {
   });
 }
 
+// The surveyed floor finish may end a few mm before its wall face. Extend
+// only the evidenced room edge to the actual mounting plane, and only for a
+// fixture whose width lies within that edge's recorded wall span.
+function wallMountFootprint(room,instance,wall,envelope) {
+  if (envelope.support!=='wall' || !wall?.boundaryAttachments?.length) return room;
+  const length=wallLength(wall), along=wall.endMm.map((v,i)=>(v-wall.startMm[i])/length);
+  const sign=instance.wallMount.side==='left'?1:-1;
+  const normal=[-sign*along[1],sign*along[0]];
+  const project=(p,axis)=>(p[0]-wall.startMm[0])*axis[0]+(p[1]-wall.startMm[1])*axis[1];
+  const origin=roomToLevel(room,instance.xMm,instance.yMm);
+  const angle=((room.yawDeg??0)+instance.yawDeg)*Math.PI/180;
+  const spans=[];
+  for (const x of [envelope.minMm[0],envelope.maxMm[0]]) {
+    for (const y of [envelope.minMm[1],envelope.maxMm[1]]) {
+      spans.push(project([origin[0]+x*Math.cos(angle)-y*Math.sin(angle),origin[1]+x*Math.sin(angle)+y*Math.cos(angle)],along));
+    }
+  }
+  const poly=room.polygonMm;
+  const winding=Math.sign(poly.reduce((sum,a,i)=>{const b=poly[(i+1)%poly.length];return sum+a[0]*b[1]-b[0]*a[1];},0));
+  for(const edge of wall.boundaryAttachments) {
+    if(edge.roomId!==room.id || Math.min(...spans)<edge.fromMm-1e-7 || Math.max(...spans)>edge.toMm+1e-7) continue;
+    const a=poly[edge.edgeIndex], b=poly[(edge.edgeIndex+1)%poly.length];
+    if(!a || winding*((a[1]-b[1])*normal[0]+(b[0]-a[0])*normal[1])<=0) continue;
+    const face=wall.thicknessMm/2;
+    const shifted=poly.slice();
+    for(const index of [edge.edgeIndex,(edge.edgeIndex+1)%poly.length]) {
+      const point=poly[index], gap=project(point,normal)-face;
+      if (gap>=0) shifted[index]=point.map((v,i)=>v-(gap+1e-7)*normal[i]);
+    }
+    return {...room,polygonMm:shifted};
+  }
+  return room;
+}
+
 export function requirePlacementFrame(state,instance) {
   if (!state.model) return;
   const room=findRecord(state.model,'rooms',instance.roomId);
@@ -228,10 +262,11 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
     if (catalog && !asset) add('missing_reference','Furniture must identify a retained catalog asset.',[ref('instances',instance.id),ref('assets',instance.assetRevision)]);
     if (room?.polygonMm && asset?.placementEnvelope) {
       const envelope=asset.placementEnvelope;
+      const boundary=wallMountFootprint(room,instance,tables.walls.get(instance.wallMount?.wallId),envelope);
       for (const box of envelope.solids??[envelope]) {
         const shape={widthMm:box.maxMm[0]-box.minMm[0],depthMm:box.maxMm[1]-box.minMm[1],
           offsetMm:[(box.maxMm[0]+box.minMm[0])/2,(box.maxMm[1]+box.minMm[1])/2]};
-        if (!footprintFits(room,instance,shape)) {
+        if (!footprintFits(boundary,instance,shape)) {
           add('placement_bounds','A measured placement solid extends outside the room.',[ref('instances',instance.id),ref('rooms',room.id),ref('assets',asset.id)],{field:'roomId'});
           break;
         }

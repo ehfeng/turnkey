@@ -1,5 +1,3 @@
-import { createProjectStage } from './project-stage.mjs';
-
 function element(tag, text) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -117,6 +115,8 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
     viewport.append(frame);
   }
   async function addNativeView(viewport, state, room, version, status) {
+    const {createProjectStage} = await import('./project-stage.mjs');
+    if (version !== generation) return;
     const stage = createProjectStage(viewport, {assetBase:root + '/blobs/'});
     try {
       await stage.update(state, room);

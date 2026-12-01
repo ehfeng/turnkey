@@ -52,7 +52,7 @@ export function createProjectResourceMetadata({ resource, authorizationServers, 
     scopes_supported: ['turnkey:read', 'turnkey:write'], bearer_methods_supported: ['header'] };
 }
 
-export const projectErrorHeaders = error => error?.status === 401 && typeof error.headers?.['WWW-Authenticate'] === 'string' ? { 'WWW-Authenticate': error.headers['WWW-Authenticate'] } : {};
+export const projectErrorHeaders = error => [401,403].includes(error?.status) && typeof error.headers?.['WWW-Authenticate'] === 'string' ? { 'WWW-Authenticate': error.headers['WWW-Authenticate'] } : {};
 
 function topicForError(code) {
   if (code === 'branch_conflict' || code === 'operation_reused') return 'branches';
@@ -186,7 +186,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
         return {projectId:store.projectId,editorId:editorIdentity(actor),canEdit:Boolean(writeIdentity)};
       }
       case 'get_model_documentation': {
-        const result = getProjectDocumentation({ projectId: store.projectId, topic: args.topic, capabilities:{...capabilities,editTypes}, tools: descriptors });
+        const result = getProjectDocumentation({ projectId: store.projectId, topic: args.topic, capabilities:{...capabilities,editTypes,sourceAuthoring:Boolean(sourceAuthoring)}, tools: descriptors });
         if (!result) fail(404, 'unknown_topic', 'Documentation topic was not found.');
         return result;
       }
@@ -209,7 +209,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       case 'get_merge_plan': return documented(store.getMergePlan(input.planId), 'MergePlan');
       case 'resolve_merge_conflicts': return documented(sourceAuthoring ? await sourceAuthoring.prepareMerge(input,context,true) : store.resolveMerge(input), 'MergePlan');
       case 'commit_merge': return store.commitMerge(input);
-      case 'revert_revision': return store.revert(input);
+      case 'revert_revision': return sourceAuthoring ? sourceAuthoring.restore(input,context) : store.revert(input);
       case 'list_project_events': return store.events(input);
       case 'get_operation_receipt': return store.receipt(input.operationId);
       case 'get_room_context': {

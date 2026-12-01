@@ -2,6 +2,23 @@
 
 Turnkey opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. A project owns its source material, design choices, room and level geometry, custom checks, and publishing configuration. The public helper modules keep project builders independent of the viewer implementation.
 
+## Edit a source-backed design
+
+Open a working copy on a named design branch. A connected assistant can read and edit individual Three.js files, build an exact preview, review the rooms that changed, and commit the result with an intent and a TL;DR for each affected room. In the browser, **Versions** lets you compare three pinned options, accept one into a branch, browse its parents, or delete an alternative.
+
+For a local filesystem checkout, point the CLI at the project's MCP endpoint. A loopback editor supplies local authorization. For a hosted editor, supply its access token in `TURNKEY_MCP_TOKEN` and set `TURNKEY_MCP_URL` to the same endpoint.
+
+```sh
+export TURNKEY_MCP_URL=http://127.0.0.1:4173/mcp
+turnkey worktree open --directory ./lighting --project-id my-house --branch main --path rooms/study
+# Edit the files under ./lighting using an ordinary editor.
+turnkey worktree preview --directory ./lighting
+turnkey worktree review --directory ./lighting
+turnkey worktree commit --directory ./lighting --annotation ./lighting-change.json
+```
+
+For an edit affecting only the study, the annotation file could contain `{"intent":"Give the reading chair its own light","summaries":[{"roomId":"study","text":"Moved the wall light beside the chair."}]}`. The review lists the required room IDs and indicates when a shared summary with `"roomId":null` is needed. The optional `--path` selects one file or directory. Other files and binary assets stay pinned remotely. Further edits in the checkout start from its last accepted revision. [Hosted authoring design and migration](docs/hosted-authoring.md)
+
 ## Work on a database-backed project
 
 Use Node 22.12 or newer. For a new local project, create its directory and run the editor. A restored project uses the same command with its existing project ID.

@@ -90,3 +90,15 @@ test('rejected exact-state saves and intersecting branch merges preserve the acc
   assert.throws(()=>store.commitMerge({actor,operationId:'merge',planId:plan.id}),error=>error.code==='merge_blocked');
   assert.equal(store.listBranches().find(branch=>branch.name==='main').headRevisionId,main.revisionId);
 });
+
+test('wall fixtures use the measured mounting plane along a surveyed inset floor edge',()=>{
+  const base=fixture();
+  const room=base.model.rooms[0];
+  room.polygonMm=[[0,55],[4000,55],[4000,4000],[0,4000]];
+  const wall=base.model.walls[0];
+  wall.boundaryAttachments=[{id:'nook-edge',roomId:room.id,edgeIndex:0,fromMm:0,toMm:4000,toleranceMm:60,sourceRef:'measured edge'}];
+  assert.doesNotThrow(()=>applyModelOperations(base,[place(sconce)]));
+  assert.throws(()=>applyModelOperations(base,[place({...sconce,xMm:-1050,yawDeg:90,wallMount:{wallId:'front',side:'right'}})]));
+  const floorItem={...couch,yawDeg:-90,xMm:-749,zMm:100};
+  assert.throws(()=>applyModelOperations(base,[place(floorItem)]),problem('placement_bounds'));
+});

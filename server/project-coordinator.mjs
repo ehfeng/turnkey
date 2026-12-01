@@ -122,7 +122,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       // project selection, never the user credential presented to a socket.
       sql.exec('CREATE TABLE IF NOT EXISTS project_coordinator_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), project TEXT NOT NULL)');
       sql.exec('INSERT OR IGNORE INTO project_coordinator_identity VALUES(1,?)',projectId);
-      this.runtime={store,service,assets,retained,uploads,hub,workflows,viewer};
+      this.runtime={store,service,assets,retained,uploads,hub,workflows,viewer,sourceAuthoring,sourcePreview:sourceConfig?.previewRoute};
       return this.runtime;
     }
 
@@ -145,6 +145,11 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
           server.accept();
           attach(server);
           return new Response(null,{status:101,webSocket:client});
+        }
+        if (target.path.startsWith('source-previews/')) {
+          if(!runtime.sourcePreview) return missing();
+          const identity=await service.authenticate(request,'read','source_preview');
+          return runtime.sourcePreview(request,runtime.sourceAuthoring,identity);
         }
         if (target.path.startsWith('viewers/')) {
           await service.authenticate(request,'read','get_project_viewer');

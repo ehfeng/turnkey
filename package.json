@@ -52,7 +52,11 @@
     "./source-git-node": "./server/source-git-node.mjs",
     "./source-working-copies": "./server/source-working-copies.mjs",
     "./authoring-scene": "./server/authoring-scene.mjs",
-    "./authoring-output": "./server/authoring-output.mjs"
+    "./authoring-output": "./server/authoring-output.mjs",
+    "./source-cloudflare": "./server/source-cloudflare.mjs",
+    "./source-container": "./server/source-container.mjs",
+    "./source-compute-node": "./server/source-compute-node.mjs",
+    "./project-oauth": "./server/project-oauth.mjs"
   },
   "files": [
     "bin",
@@ -76,6 +80,7 @@
   },
   "dependencies": {
     "image-in-browser": "3.8.0",
+    "playwright-core": "1.65.1",
     "quickjs-emscripten": "0.32.0",
     "three": "0.187.0",
     "vite": "8.3.8",

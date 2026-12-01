@@ -10,7 +10,7 @@ import { sourceOid, sourcePath, applyFileEdits } from './source-paths.mjs';
 function runGit(directory, args, {input, env = {}, allowFailure = false} = {}) {
   return new Promise((resolve,reject) => {
     const proc = spawn('git', ['-c','core.hooksPath=/dev/null','--git-dir',directory,...args], {
-      env:{PATH:process.env.PATH,LC_ALL:'C',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',...env},
+      env:{PATH:process.env.PATH,LC_ALL:'C',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_NO_REPLACE_OBJECTS:'1',...env},
       stdio:['pipe','pipe','pipe']
     });
     const out=[], err=[];
@@ -116,4 +116,17 @@ export function createArtifactsGitWorker({allowedRemote,resolveAttachment}) {
       return result;
     } finally {await rm(directory,{recursive:true,force:true});}
   };
+}
+
+// The private compiler receives a new empty directory for each build. Only the
+// pinned commit is read by the VM; no repository configuration or hooks run.
+export async function fetchArtifactsSource(directory,{remote,token,commit},allowed) {
+  assertCommit(commit);
+  const url=new URL(remote);
+  if (url.protocol!=='https:' || url.username || url.password || url.search || url.hash || !allowed(remote) ||
+      typeof token!=='string' || /[\r\n]/.test(token)) throw new Error('Unexpected Artifacts repository.');
+  await runGit(directory,['init','--bare']);
+  const env={GIT_CONFIG_COUNT:'2',GIT_CONFIG_KEY_0:'http.extraHeader',GIT_CONFIG_VALUE_0:'Authorization: Bearer '+token,GIT_CONFIG_KEY_1:'http.followRedirects',GIT_CONFIG_VALUE_1:'false'};
+  await runGit(directory,['fetch','--no-tags',remote,commit],{env});
+  if(textResult(await runGit(directory,['rev-parse','FETCH_HEAD^{commit}']))!==commit) throw new Error('Remote source did not match the requested commit.');
 }

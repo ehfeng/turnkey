@@ -249,3 +249,6 @@ summary {
 #branch-tree [aria-current="page"] { font-weight: 700; }
 #source-review { width: min(36rem, 92vw); border: 1px solid var(--line); border-radius: .5rem; }
 #source-review label, #merge-notes label { margin-block: .7rem; }
+#authored-stage { height: clamp(20rem, 68vh, 66rem); margin-top: 1rem; border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; }
+#authored-stage iframe { width: 100%; height: 100%; border: 0; display: block; }
+@media (max-width: 760px) { #authored-stage { height: 52vh; } }

@@ -1,0 +1,149 @@
+// Runs in the authenticated application Worker. RPC/HTTP to compute uses a
+// private Worker service or container binding; none of these calls are exposed
+// by the project HTTP API.
+import {createArtifactsSourceRepository} from './source-artifacts.mjs';
+import {projectError} from '../shared/project.mjs';
+
+const sha=/^[a-f0-9]{64}$/;
+const safeFile=name=>/^(index\.html|viewer\.(?:css|js)|scene\.json|blobs\/[a-f0-9]{64})$/.test(name);
+const keyPrefix=project=>'turnkey-source/'+encodeURIComponent(project)+'/';
+const encode=new TextEncoder();
+async function hexDigest(bytes) {
+  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  return Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
+}
+const missing=()=>new Response(null,{status:404});
+function tokenBody(value) {
+  return btoa(String.fromCharCode(...new TextEncoder().encode(value))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+}
+async function signingKey(secret) {
+  if(typeof secret!=='string'||secret.length<32) throw new Error('Configure a dedicated preview signing key of at least 32 characters.');
+  return crypto.subtle.importKey('raw',encode.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+}
+function assetInputs(state) {
+  const hashes=new Set();
+  const catalog=state.catalog?.assets??[];
+  const assets=new Map(Array.isArray(catalog)?catalog.map(a=>[a.id,a]):Object.entries(catalog));
+  for(const row of [...state.model?.meshes??[],...state.design?.instances??[]]) {
+    const digest=(assets.get(row.assetRevision)?.sha256??row.assetRevision)?.replace(/^sha256:/,'');
+    if(sha.test(digest)) hashes.add(digest);
+  }
+  return hashes;
+}
+export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],compute,bucket,retained,previewOrigin,previewSecret}) {
+  const origin=new URL(previewOrigin);
+  if(origin.protocol!=='https:' || origin.origin!==previewOrigin || origin.username || origin.password) throw new TypeError('Configure a dedicated HTTPS preview origin.');
+  if(!compute?.fetch || !bucket?.put || !retained?.get || typeof previewSecret!=='string' || previewSecret.length<32) throw new TypeError('Configure private compute, preview storage and signing credentials.');
+  const prefix=keyPrefix(projectId);
+  const base='/api/projects/'+encodeURIComponent(projectId)+'/source-previews/';
+  async function call(path,body,method='POST') {
+    const init={method};
+    if(body!=null) {
+      const json=typeof body==='object' && typeof body?.getReader!=='function' && !(body instanceof Uint8Array);
+      init.body=json?JSON.stringify(body):body;
+      if(json) init.headers={'Content-Type':'application/json'};
+      else if (typeof body?.getReader==='function') init.duplex='half';
+    }
+    const response=await compute.fetch(new Request('http://private-compute/'+path,init));
+    if(!response.ok) throw projectError(502,'source_compute_failed',(await response.text()).slice(0,1500));
+    return response;
+  }
+  const repository=createArtifactsSourceRepository({artifacts,name,id,initialCommit,entrypoints,git:async request=>{
+    const attachments=new Set((request.args.edits??[]).filter(e=>e.op==='attach').map(e=>e.sha256));
+    if(!attachments.size) return (await call('git',request)).json();
+    const attachmentJob=crypto.randomUUID();
+    await call('jobs/'+attachmentJob,{repositoryId:id});
+    try {
+      for(const hash of attachments) {
+        if(!sha.test(hash)) throw projectError(400,'invalid_source_edit','Invalid attachment digest.');
+        const asset=await retained.get(hash);
+        if(!asset) throw projectError(400,'invalid_source_edit','The attachment has not been retained by this project.');
+        await call('jobs/'+attachmentJob+'/assets/'+hash,asset.body,'PUT');
+      }
+      return await (await call('git',{...request,attachmentJob})).json();
+    } finally {await call('jobs/'+attachmentJob,null,'DELETE').catch(()=>{});}
+  }});
+  async function build(input) {
+    const job=crypto.randomUUID();
+    const repo=await artifacts.get(name);
+    try {
+      const info=await repo.info();
+      if(info.id!==id || input.projectId!==projectId) throw new Error('Project source identity mismatch.');
+      await call('jobs/'+job,{repositoryId:id});
+      for (const hash of assetInputs(input.state)) {
+        const asset=await retained.get(hash);
+        if(asset) await call('jobs/'+job+'/assets/'+hash,asset.body,'PUT');
+      }
+      const credential=await repo.createToken('read',300);
+      let result;
+      try {
+        result=await (await call('jobs/'+job+'/build',{state:input.state,repositoryId:id,remote:info.remote,token:credential.plaintext,commit:input.sourceCommit})).json();
+      } finally {await repo.revokeToken(credential.id);}
+      if(result.status==='failed') return result;
+      const entries=Object.entries(result.manifest?.files??{}).sort(([a],[b])=>a<b?-1:a>b?1:0);
+      if(!['scene.json','viewer.js','viewer.css','index.html'].every(name=>entries.some(([path])=>path===name))
+          ||entries.some(([name,hash])=>!safeFile(name)||!sha.test(hash))
+          ||await hexDigest(encode.encode(JSON.stringify(Object.fromEntries(entries))))!==result.outputId) throw Error('The build returned an invalid output inventory.');
+      for(const [name,hash] of entries) {
+        const key=prefix+'files/'+hash;
+        if(await bucket.head(key)) continue;
+        const file=await call('jobs/'+job+'/output/'+name,null,'GET');
+        const length=Number(file.headers.get('content-length'));
+        if(!Number.isSafeInteger(length)||length<=0) throw new Error('The output must have a known length.');
+        // R2 independently checks the digest on the streamed write.
+        await bucket.put(key,file.body,{sha256:hash});
+      }
+      await bucket.put(prefix+'manifests/'+result.outputId,JSON.stringify({files:Object.fromEntries(entries)}));
+      return {status:'ready',outputId:result.outputId,viewerUrl:base+result.outputId+'/index.html',roomFingerprints:result.roomFingerprints,sharedFingerprint:result.sharedFingerprint};
+    } finally {
+      repo[Symbol.dispose]?.();
+      await call('jobs/'+job,null,'DELETE').catch(()=>{});
+    }
+  }
+  async function previewRoute(request,authoring,identity) {
+    const url=new URL(request.url);
+    const match=/^([0-9a-f]{64})\/index\.html$/.exec(url.pathname.slice(base.length));
+    if(!['GET','HEAD'].includes(request.method)||!match||url.origin===origin.origin||!authoring.canView(match[1],identity)) return missing();
+    const token=tokenBody(JSON.stringify([projectId,match[1],Math.floor(Date.now()/1000)+900]));
+    const signature=new Uint8Array(await crypto.subtle.sign('HMAC',await signingKey(previewSecret),encode.encode(token)));
+    const mac=Array.from(signature,b=>b.toString(16).padStart(2,'0')).join('');
+    return new Response(null,{status:302,headers:{Location:origin.origin+'/'+token+'/'+mac+'/index.html'+url.search,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
+  }
+  return {repository,build,previewRoute};
+}
+
+export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin}) {
+  const url=new URL(request.url);
+  if(!['GET','HEAD'].includes(request.method)||url.origin!==allowedOrigin) return missing();
+  const match=/^\/([A-Za-z0-9_-]{1,3000})\/([a-f0-9]{64})\/(.+)$/.exec(url.pathname);
+  if(!match || !safeFile(match[3])) return missing();
+  const [,token,mac,name]=match;
+  const signature=Uint8Array.from(mac.match(/../g),h=>parseInt(h,16));
+  if(!await crypto.subtle.verify('HMAC',await signingKey(previewSecret),signature,encode.encode(token))) return missing();
+  let projectId,outputId,expires;
+  try {
+    const bytes=Uint8Array.from(atob(token.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
+    [projectId,outputId,expires]=JSON.parse(new TextDecoder().decode(bytes));
+  } catch{return missing();}
+  if(typeof projectId!=='string'||!sha.test(outputId)||!Number.isSafeInteger(expires)||expires<Math.floor(Date.now()/1000)) return missing();
+  const root=keyPrefix(projectId),document=await bucket.get(root+'manifests/'+outputId);
+  if(!document) return missing();
+  const id=(await document.json()).files[name];
+  if(!sha.test(id)) return missing();
+  const item=await bucket.get(root+'files/'+id);
+  if(!item) return missing();
+  const types={'index.html':'text/html; charset=utf-8','viewer.js':'application/javascript','viewer.css':'text/css'};
+  return new Response(request.method==='HEAD'?null:item.body,{headers:{'Content-Type':types[name]??'application/json','Cache-Control':'no-store',
+    'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Access-Control-Allow-Origin':'*',
+    'Content-Security-Policy':"default-src 'none'; script-src "+allowedOrigin+"; style-src "+allowedOrigin+"; connect-src "+allowedOrigin+"; img-src data: blob:; base-uri 'none'; form-action 'none'" }});
+}
+
+// The deployment, not a tool argument, selects its project and authority.
+// Existing project hosts may use this factory with their own account/legacy routes.
+export function sourceHostFromBindings({env,projectId,retained}) {
+  if(projectId!==env.SOURCE_PROJECT_ID || !env.SOURCE_ARTIFACTS) return null;
+  return createCloudflareSourceHost({projectId,artifacts:env.SOURCE_ARTIFACTS,name:env.SOURCE_REPOSITORY_NAME,
+    id:env.SOURCE_REPOSITORY_ID,initialCommit:env.SOURCE_INITIAL_COMMIT,entrypoints:env.SOURCE_ENTRYPOINTS??[],
+    compute:env.SOURCE_COMPUTE.get(env.SOURCE_COMPUTE.idFromName(projectId)),
+    bucket:env.SOURCE_OUTPUTS,retained,previewOrigin:env.SOURCE_PREVIEW_ORIGIN,previewSecret:env.SOURCE_PREVIEW_SECRET});
+}

@@ -109,6 +109,9 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     if(parent && !validateState && (!equal(state.repository ?? null,parent.repository ?? null)||(!state.model && state.design.geometryRevision!==parent.design.geometryRevision))) {
       throw projectError(409,'geometry_validation_required','Repository or geometry changes require project validation.');
     }
+    if (!validateState && (state.source || parent?.source)) {
+      throw projectError(409,'source_build_required','Configure a verified source build service before publishing a source-backed design.');
+    }
     if(!validateState) return;
     let result;
     try { result=validateState(copy(state),parent?copy(parent):null,context); }
@@ -124,7 +127,15 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const message=input.message??'', affectedObjectIds=input.affectedObjectIds??[];
     if(typeof message!=='string'||!Array.isArray(affectedObjectIds)||new Set(affectedObjectIds).size!==affectedObjectIds.length) throw projectError(400,'invalid_revision','Revision message must be text and affectedObjectIds must be a unique ID list.');
     affectedObjectIds.forEach(id=>required(id,'affected object ID'));
-    return {message,affectedObjectIds};
+    const fields={message,affectedObjectIds};
+    if (input.intent!==undefined || input.summaries!==undefined) {
+      // Archive replay retains the original approval scopes. Publication also
+      // checks this annotation against the trusted, freshly measured changes.
+      const ids=Array.isArray(input.summaries) ? input.summaries.map(row=>row?.roomId) : [];
+      if (ids.some(id=>id!==null && (typeof id!=='string' || !id))) throw projectError(400,'invalid_summary','Identify a room by ID or use null for shared changes.');
+      Object.assign(fields,validateRevisionAnnotation(input,{roomIds:ids.filter(id=>id!==null),shared:ids.includes(null)}));
+    }
+    return fields;
   }
   function operation(kind,input,fn,legacyReceipt) {
     const op=copy(input); required(op.operationId,'operation ID');
@@ -466,9 +477,9 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     if(plan.conflicts.length||!plan.validation.valid) throw projectError(409,'merge_blocked','Resolve conflicts and validation failures before publishing.',{planId:plan.id,conflicts:plan.conflicts,validation:plan.validation});
     return publish({...op,branch:plan.targetBranch},plan.candidate,[plan.targetHeadRevisionId,plan.sourceHeadRevisionId],'project.merged',{mergePlanId:plan.id,resolutions:plan.resolutions});
   });}
-  function revert(input) {return operation('revert',input,op=>{
+  function revert(input,verifiedState=null) {return operation('revert',input,op=>{
     checkHead(op.branch,op.expectedHeadRevisionId);const desired=getRevision(op.revisionId);assertComplete(desired);
-    return publish(op,desired.state,[op.expectedHeadRevisionId],'project.reverted',{restoredRevisionId:desired.id});
+    return publish(op,verifiedState??desired.state,[op.expectedHeadRevisionId],'project.reverted',{restoredRevisionId:desired.id});
   });}
   function hydrate(input) {return operation('hydrate',input,op=>{
     checkHead(op.branch,op.expectedHeadRevisionId);
@@ -546,6 +557,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
       }
       // Imports preserve historical validation status. They do not assert that an
       // old accepted design passes today's geometry/permit rules.
+      if (state.source) validate(state,null,{kind:'project.source_imported',parentRevisionIds:raw.parentRevisionIds});
       const document={...metadata,components:storeComponents(state)};
       sql.exec('INSERT INTO project_revisions(project,id,document) VALUES(?,?,?)',projectId,raw.id,canonical(document));imported++;
     }

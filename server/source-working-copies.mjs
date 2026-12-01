@@ -11,8 +11,11 @@ import { readSourceText, sourceOid, sourcePath } from './source-paths.mjs';
 const error = (status,code,message,details={}) => { throw projectError(status,code,message,details); };
 const notFound = () => error(404,'working_copy_not_found','The working copy or version is unavailable.');
 export function guardSourcePublication(authoring,state,parent,context) {
+  if (parent && context.kind==='project.revision_committed' &&
+      !equal(parent.importProvenance?.sourceBindings??null,state.importProvenance?.sourceBindings??null)) {
+    error(409,'unverified_source_binding','Captured source bindings require a trusted project migration.');
+  }
   if (authoring) return authoring.guard(state,parent,context);
-  if (context.kind === 'project.reverted') return;
   if ((state.source || parent?.source) && !equal(state,parent??null)) {
     error(409,'source_build_required','This installation needs the project source build service to publish this change.');
   }
@@ -72,9 +75,12 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     sql.exec('UPDATE source_drafts SET version=? WHERE project=? AND id=? AND version=?',n,projectId,row.id,row.version);
     return describe({...row,version:n},value);
   }
+  sql.exec('CREATE TABLE IF NOT EXISTS source_seeds (project TEXT,repository TEXT,commit_id TEXT NOT NULL,PRIMARY KEY(project,repository))');
+  sql.exec('INSERT OR IGNORE INTO source_seeds VALUES(?,?,?)',projectId,repository.id,repository.initialCommit);
+  const seed=first('SELECT commit_id FROM source_seeds WHERE project=? AND repository=?',repository.id).commit_id;
   const sourceOf = state => {
     if (state.source && state.source.repositoryId!==repository.id) error(409,'source_repository_mismatch','The revision belongs to a different source repository.');
-    const commit=state.source?.commit??repository.initialCommit;
+    const commit=state.source?.commit??seed;
     if (!sourceOid(commit)) error(409,'invalid_source_commit','The revision has no usable source commit.');
     return commit;
   };
@@ -202,17 +208,44 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     return {state,report:JSON.parse(retained.document),reportId:retained.id};
   }
   async function review(input,ctx) {
-    const {report,reportId}=await reviewed(input,ctx);
-    return {...report,reportId,draftVersion:input.draftVersion};
+    const {report,reportId,state}=await reviewed(input,ctx);
+    return {...report,reportId,draftVersion:input.draftVersion,viewerUrl:state.source.build.viewerUrl};
   }
   let approved=null;
   function guard(state,parent,context) {
     if (!state.source && !parent?.source) return;
-    if (context.kind==='project.reverted') return;
     if (approved===canonical(state)) return;
     if(context.kind==='project.merged' && first('SELECT 1 FROM source_merge_builds WHERE project=? AND plan=? AND candidate=?',context.mergePlanId,canonical(state))) return;
     if (parent && equal(state,parent)) return;
     error(409,'source_build_required','Publish source and model changes from a verified working copy.');
+  }
+  async function restore(input,ctx) {
+    const parent=store.getRevision(input.expectedHeadRevisionId).state;
+    const desired=store.getRevision(input.revisionId);
+    if(!parent.source && !desired.state.source) return store.revert(input);
+    return mutate('restore',input,ctx,async ()=>{
+      currentHead(input.branch,input.expectedHeadRevisionId);
+      if(desired.completeness!=='complete') error(409,'incomplete_revision','Restore a complete historical design.');
+      const target=desired.state;
+      // A pre-source revision can have a different repository tree from the
+      // installation seed. Require a retained historical pin for this revision.
+      const historical=target.source ? sourceOf(target) :
+        (target.importProvenance?.sourceBindings?.baselineCommit ??
+          (sourceOid(target.repository?.commit) && target.repository.commit===seed ? seed : await repository.historicalCommit?.(desired.id)));
+      if(!sourceOid(historical)) error(409,'source_history_unbound','Bind this historical design to its retained source commit before restoring it.');
+      const state=enforcePhysicalCoverage({...target,source:{repositoryId:repository.id,commit:historical,entrypoints:repository.entrypoints??[]}});
+      const ready=await build({projectId,repositoryId:repository.id,sourceCommit:historical,state,workingCopyId:'restore-'+input.operationId,draftVersion:0,view:{}});
+      if(ready?.status!=='ready') error(409,'source_build_incomplete','The restored design needs a verified build.',{diagnostics:ready?.diagnostics??[]});
+      if(target.source && target.source.build?.outputId!==ready.outputId) error(409,'source_rebuild_mismatch','The rebuilt preview differs from the historical output.');
+      const candidate=builtState(state,ready);
+      const diagnostics=candidate.model ? modelRelationships(candidate.model,candidate.records,candidate.design,candidate.catalog) : [];
+      if(diagnostics.length) error(409,'placement_validation_failed','The restored design failed placement validation.',{diagnostics});
+      return ()=>{
+        approved=canonical(candidate);
+        try { return store.revert(input,candidate); }
+        finally { approved=null; }
+      };
+    });
   }
   function commit(input,ctx) {
     return mutate('commit',input,ctx,async owner=>{
@@ -295,5 +328,12 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       };
     });
   }
-  return {projectId,guard,open,get,list,read,edit,updateModel,preview,review,reconcile,commit,prepareMerge};
+  function canView(outputId,ctx) {
+    if(first("SELECT 1 FROM project_components WHERE project=? AND kind='source' AND json_extract(content,'$.build.outputId')=? LIMIT 1",outputId)) return true;
+    const owner=editorIdentity(ctx.actor);
+    if(!owner) return false;
+    if(first("SELECT 1 FROM source_builds b JOIN source_drafts d ON b.project=d.project AND b.draft=d.id WHERE b.project=? AND d.owner=? AND json_extract(b.result,'$.outputId')=? LIMIT 1",owner,outputId)) return true;
+    return Boolean(first("SELECT 1 FROM source_merge_builds b JOIN project_merge_plans p ON b.project=p.project AND b.plan=p.id WHERE b.project=? AND json_extract(b.candidate,'$.source.build.outputId')=? AND json_extract(p.document,'$.actor')=? LIMIT 1",outputId,typeof ctx.actor==='string'?ctx.actor:canonical(ctx.actor)));
+  }
+  return {projectId,guard,open,get,list,read,edit,updateModel,preview,review,reconcile,commit,restore,prepareMerge,canView};
 }

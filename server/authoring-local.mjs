@@ -5,7 +5,7 @@ import { mkdir,mkdtemp,readFile,rename,rm,writeFile } from 'node:fs/promises';
 import { dirname,join } from 'node:path';
 import { sourcePreviewOutput } from './authoring-output.mjs';
 
-function compile(inputs) {
+export function compileSourceInWorker(inputs) {
   return new Promise((resolve,reject) => {
     const worker = new Worker(new URL('./authoring-child.mjs',import.meta.url),{
       workerData:inputs,execArgv:[],resourceLimits:{maxOldGenerationSizeMb:384}
@@ -45,7 +45,7 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
   return {
     async build({sourceCommit,state}) {
       try {
-        const result = await compile({repositoryPath,sourceCommit,state,blobRoot:join(directory,'blobs')});
+        const result = await compileSourceInWorker({repositoryPath,sourceCommit,state,blobRoot:join(directory,'blobs')});
         const output = await sourcePreviewOutput(result);
         const temp = await mkdtemp(join(root,'.build-'));
         try {

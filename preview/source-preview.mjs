@@ -17,7 +17,13 @@ try {
     let applying = false;
     const send = ready => parent.postMessage({type:'turnkey.compare.camera',pose:stage.readPose(),ready},'*');
     window.addEventListener('message',event => {
-      if (event.source !== parent || event.data?.type !== 'turnkey.compare.setCamera') return;
+      if (event.source !== parent) return;
+      if (event.data?.type === 'turnkey.preview.fit') { stage.fit(roomId); return; }
+      if (event.data?.type === 'turnkey.preview.capture' && typeof event.data.id === 'string') {
+        parent.postMessage({type:'turnkey.preview.image',id:event.data.id,image:stage.capture()},'*');
+        return;
+      }
+      if (event.data?.type !== 'turnkey.compare.setCamera') return;
       applying = true;
       try { stage.applyPose(event.data.pose); } finally { applying = false; }
     });

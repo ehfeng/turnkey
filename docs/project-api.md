@@ -51,6 +51,14 @@ The resolved revision has `id`, `projectId`, `parentRevisionIds`, `components`, 
 
 The trusted migration path can hydrate a source-only revision by filling its missing or null components. Hydration preserves every recorded component and identifies retained boards as `supplied-recorded`. Two complete branch heads can merge across a source-only ancestor. If their versions of an unrecorded component differ, the plan reports an add/add conflict for that component.
 
+## Connect a chat client
+
+The optional `turnkey/project-oauth` implementation serves OAuth discovery, client registration, project consent, token exchange and revocation. A host creates it with a canonical HTTPS origin, project ID, project SQLite storage, a synchronous transaction, a browser session lookup, a membership lookup and its existing sign-in URL. Mount the paths returned by `matches(path)` on that origin, use `authorize(request,context)` for MCP requests, and pass `withProjectOAuthTools(service)` to the MCP transport. The browser session must identify the same project member across sign-in and return to the original consent URL. Keep administrative routes under their existing owner authorization.
+
+For an enabled host, add its `/api/mcp` URL as a custom connector, choose automatic OAuth registration, and sign in with the project's invited account. Turnkey displays the connector name and requested access before approval. A workspace administrator may need to enable the connector. The implementation supports the stable issuer-identified ChatGPT callback and the Claude connector callback. [OpenAI connector authentication](https://developers.openai.com/plugins/build/auth) and [Claude custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
+
+The server binds each authorization code to its registered client, resource, redirect and S256 PKCE challenge. Access tokens expire in one hour. Refresh tokens rotate, expire after 30 days, and are subject to a 90-day grant lifetime. Reusing a consumed refresh credential revokes that grant. Each MCP request checks current project membership and the required read or write scope.
+
 ## MCP transport
 
 The endpoint implements stateless Streamable HTTP. Send POST with `Content-Type: application/json`, `Accept: application/json, text/event-stream`, and normal host authentication. It supports protocol versions `2025-06-18` and `2025-03-26`; initialize negotiates a supported version. Include the negotiated `MCP-Protocol-Version` on subsequent requests. The compatibility default for missing headers is `2025-03-26`.
