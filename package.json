@@ -1,6 +1,6 @@
 {
   "name": "turnkey",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "description": "Local viewer and validation tools for versioned house projects",
   "type": "module",
@@ -47,7 +47,12 @@
     "./local-editor-access": "./server/local-editor-access.mjs",
     "./project-coordinator": "./server/project-coordinator.mjs",
     "./project-backup": "./server/project-backup.mjs",
-    "./project-viewer-plugin": "./server/project-viewer-plugin.mjs"
+    "./project-viewer-plugin": "./server/project-viewer-plugin.mjs",
+    "./source-artifacts": "./server/source-artifacts.mjs",
+    "./source-git-node": "./server/source-git-node.mjs",
+    "./source-working-copies": "./server/source-working-copies.mjs",
+    "./authoring-scene": "./server/authoring-scene.mjs",
+    "./authoring-output": "./server/authoring-output.mjs"
   },
   "files": [
     "bin",

@@ -46,12 +46,12 @@ export function createRetainedProjectBlobs({projectId,sql,bucket}) {
   return {put,info,get,resolveAsset};
 }
 
-export function retainedBlobResponse(blob,headOnly=false) {
+export function retainedBlobResponse(blob,headOnly=false,headers={}) {
   const {mimeType,byteLength} = blob;
   return new Response(headOnly?null:blob.body,{headers:{'Content-Type':mimeType,
     ...(byteLength===undefined?{}:{'Content-Length':String(byteLength)}),'X-Content-Type-Options':'nosniff',
     'Content-Security-Policy':"default-src 'none'; sandbox",'Content-Disposition':inline.has(mimeType)?'inline':'attachment',
-    'Cache-Control':'private, no-cache',Vary:'Authorization, Cookie'}});
+    'Cache-Control':'private, no-cache',Vary:'Authorization, Cookie',...headers}});
 }
 
 export function validatePublishedAssets(state,{parent,resolveAsset,info,store}) {
