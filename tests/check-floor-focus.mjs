@@ -46,6 +46,11 @@ test('a retained room cuts camera-facing walls and ceiling while preserving the 
   ceiling.userData.ceiling = true;
   ceiling.position.y = 3;
   room.add(ceiling);
+  const mounted=new THREE.Group(),authoredFace=new THREE.Group();
+  mounted.userData={kind:'furniture',itemId:'lamp',wallId:'shared-survey-wall'};
+  authoredFace.userData={itemId:'lamp',wallId:'boundary-1'};
+  const fixture=new THREE.Mesh(new THREE.BoxGeometry(.1,.2,.15),plaster);
+  authoredFace.add(fixture);mounted.add(authoredFace);room.add(mounted);
   const region = { min: [-2, 0, -2], max: [2, 3, 2], footprint: [[-2,-2],[2,-2],[2,2],[-2,2]] };
   const cutaway = createWallTransparency(room, { roomRegion: region, wallFor: node => node.userData.entityId });
   const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100);
@@ -57,6 +62,7 @@ test('a retained room cuts camera-facing walls and ceiling while preserving the 
   }
   orbit(4, 8);
   assert(cutaway.isCutAway(walls[1]));
+  assert(cutaway.isCutAway(fixture));
   assert.equal(walls[0].material[1].opacity, 0.42);
   orbit(4, -8);
   assert(cutaway.isCutAway(walls[0]));

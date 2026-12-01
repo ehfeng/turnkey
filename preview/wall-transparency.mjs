@@ -39,8 +39,17 @@ export function createWallTransparency(model, { roomRegion, sampleObjects, wallF
     return map.get(key);
   }
 
+  // A standalone room may represent a shared structural wall using its own
+  // authored face ID. Use a native fixture's mounting ID only if that wall
+  // is present, otherwise its authored attachment can follow the room face.
+  const structureIds=new Set();
+  model.traverse(object=>{
+    const wallId=wallFor?.(object)??object.userData.wallId;
+    if(wallId && !object.userData.itemId) structureIds.add(wallId);
+  });
   model.traverse((object) => {
-    const wallId = wallFor?.(object) ?? object.userData.wallId;
+    const id=wallFor?.(object)??object.userData.wallId;
+    const wallId=object.userData.kind==='furniture' && !structureIds.has(id) ? undefined : id;
     if (wallId || object.userData.ceiling) {
       const barrier = barrierFor(object, wallId);
       barrier.objects.push(object);
