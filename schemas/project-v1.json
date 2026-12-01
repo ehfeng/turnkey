@@ -1235,6 +1235,17 @@
         "source": {
           "type": "object"
         },
+        "sourceReview": {
+          "type": "object",
+          "properties": {
+            "outputId": { "$ref": "#/$defs/identifier" },
+            "roomIds": { "type": "array", "items": { "$ref": "#/$defs/identifier" }, "uniqueItems": true },
+            "shared": { "type": "boolean" },
+            "coverage": { "enum": ["recorded", "unattributed-source"] }
+          },
+          "required": ["outputId", "roomIds", "shared", "coverage"],
+          "additionalProperties": false
+        },
         "affectedObjectIds": {
           "type": "array",
           "items": {

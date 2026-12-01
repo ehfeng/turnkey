@@ -133,7 +133,9 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     optional.push(...sourceWorkingTools(sourceAuthoring));
   }
   if (workflows) optional.push(...workflowTools(workflows));
-  if (typeof store.updateBoards === 'function') optional.push(...projectBoardTools(store,boardTools));
+  if (typeof store.updateBoards === 'function') {
+    optional.push(...projectBoardTools(store,{...boardTools,preparePinSave:sourceAuthoring?.preparePinSave}));
+  }
   const adapterNames = new Set(adapters.map(tool => tool.name));
   if (renderRoom || nativeModel) optional.push({...roomContextTool, name:'render_room',
     description:'Inspect an image of the room at an exact saved revision. The native floor plan shows real wall openings and furniture positions in a 640 × 480 PNG.'});

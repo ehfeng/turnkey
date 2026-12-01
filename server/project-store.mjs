@@ -22,6 +22,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
   sql.exec('CREATE TABLE IF NOT EXISTS project_events (ordinal INTEGER PRIMARY KEY,project TEXT NOT NULL,id TEXT NOT NULL,document TEXT NOT NULL,UNIQUE(project,id))');
   const missing=what=>projectError(404,'not_found',what+' was not found.');
   const head=name=>first('SELECT head FROM project_branches WHERE project=? AND name=?',projectId,name)?.head;
+  const prepareOutsideTransaction = Symbol();
   sql.exec('CREATE TABLE IF NOT EXISTS project_checkpoints (project TEXT NOT NULL,id TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(project,id))');
   const handlers = new Map(Object.entries({...modelEditTypes,...furnitureEditTypes,...editTypes}));
   const sync = projectBranchSync({sql, rows, first, projectId, head, getRevision, getPatch, transaction, retention:changeRetention});
@@ -142,35 +143,45 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     if(op.projectId!==undefined&&op.projectId!==projectId) throw projectError(400,'project_mismatch','Operation project disagrees with the bound store.');
     if(op.actor===undefined||op.actor===null) throw projectError(401,'actor_required','A trusted actor is required for new operations.');
     const request=canonical({kind,input:op});
-    let advance;
-    const receipt = transaction(()=>{
-      const prior=first('SELECT request,result FROM project_operations WHERE project=? AND id=?',projectId,op.operationId);
-      if(prior) {
-        if(prior.request!==request && legacyReceipt) {
-          const recovered = legacyReceipt(JSON.parse(prior.request),JSON.parse(prior.result),op);
-          if (recovered) return recovered;
+    function apply(prepared) {
+      let advance, prepare;
+      const receipt = transaction(()=>{
+        const prior=first('SELECT request,result FROM project_operations WHERE project=? AND id=?',projectId,op.operationId);
+        if(prior) {
+          if(prior.request!==request && legacyReceipt) {
+            const recovered = legacyReceipt(JSON.parse(prior.request),JSON.parse(prior.result),op);
+            if (recovered) return recovered;
+          }
+          if(prior.request!==request) throw projectError(409,'operation_reused','This operation ID identifies a different request or actor.');
+          return JSON.parse(prior.result);
         }
-        if(prior.request!==request) throw projectError(409,'operation_reused','This operation ID identifies a different request or actor.');
-        return JSON.parse(prior.result);
-      }
-      const result=fn(op);
-      if (onBranchAdvance && result.revisionId && result.branch) {
-        const revision = getRevision(result.revisionId,{includeState:false});
-        if (revision.operationId === op.operationId) advance = {projectId,branch:result.branch,revisionId:revision.id};
-      }
-      sql.exec('INSERT INTO project_operations VALUES(?,?,?,?)',projectId,op.operationId,request,canonical(result));
-      return copy(result);
-    });
-    // Outer host transactions may still roll back after a nested store call.
-    // The wake is advisory. Defer past the transaction and verify publication.
-    if (advance) queueMicrotask(() => {
-      try {
-        if (first('SELECT id FROM project_operations WHERE project=? AND id=?',projectId,op.operationId)) {
-          Promise.resolve(onBranchAdvance(advance)).catch(() => {});
+        const result=fn(op,prepared);
+        if (result?.[prepareOutsideTransaction]) {
+          prepare = result[prepareOutsideTransaction];
+          return null;
         }
-      } catch { /* Durable catch-up remains available even if notification fails. */ }
-    });
-    return receipt;
+        if (onBranchAdvance && result.revisionId && result.branch) {
+          const revision = getRevision(result.revisionId,{includeState:false});
+          if (revision.operationId === op.operationId) advance = {projectId,branch:result.branch,revisionId:revision.id};
+        }
+        sql.exec('INSERT INTO project_operations VALUES(?,?,?,?)',projectId,op.operationId,request,canonical(result));
+        return copy(result);
+      });
+      // Do async work outside SQLite, then re-enter the receipt transaction.
+      // The operation rechecks the pinned head before applying prepared output.
+      if (prepare) return prepare().then(apply);
+      // Outer host transactions may still roll back after a nested store call.
+      // The wake is advisory. Defer past the transaction and verify publication.
+      if (advance) queueMicrotask(() => {
+        try {
+          if (first('SELECT id FROM project_operations WHERE project=? AND id=?',projectId,op.operationId)) {
+            Promise.resolve(onBranchAdvance(advance)).catch(() => {});
+          }
+        } catch { /* Durable catch-up remains available even if notification fails. */ }
+      });
+      return receipt;
+    }
+    return apply();
   }
   function publish(input,state,parents,type='project.revision_committed',extra={},allowIncompleteParent=false,eventDetails={}) {
     state=normalizeProjectState(state);
@@ -374,42 +385,54 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
       return publish({...edit,affectedObjectIds},state,[source.id],'model.proposal_created',origin,false,{...origin,roomIds:[roomId]});
     });
   }
-  function updateBoards(input,apply,replayLegacy) {
-    return operation('update_boards',input,op=>{
-      if (Object.hasOwn(op,'expectedHeadRevisionId') === Object.hasOwn(op,'baseRevisionId')) {
-        throw projectError(400,'invalid_edit','Supply an expected head or a base revision.');
+  function planBoardUpdate(op,apply) {
+    if (Object.hasOwn(op,'expectedHeadRevisionId') === Object.hasOwn(op,'baseRevisionId')) {
+      throw projectError(400,'invalid_edit','Supply an expected head or a base revision.');
+    }
+    let base,live;
+    if (Object.hasOwn(op,'expectedHeadRevisionId')) {
+      checkHead(op.branch,op.expectedHeadRevisionId);
+      base = live = getRevision(op.expectedHeadRevisionId);
+      assertComplete(base);
+    } else ({base,live} = editBase(op));
+    const timestamp = now(), state = copy(live.state);
+    if (base.id !== live.id) {
+      const authored = copy(base.state);
+      apply(authored,timestamp);
+      const merged = mergeProjectStates(base.state,live.state,authored);
+      if (merged.conflicts.length) throw editConflict(op,live.id,merged.conflicts);
+    }
+    let outcome;
+    try { outcome = apply(state,timestamp); }
+    catch (error) {
+      if (base.id !== live.id && Number.isInteger(error.status) && error.status < 500) {
+        throw editConflict(op,live.id,[{kind:'dependency',code:error.code,message:error.message}]);
       }
-      let base,live;
-      if (Object.hasOwn(op,'expectedHeadRevisionId')) {
-        checkHead(op.branch,op.expectedHeadRevisionId);
-        base = live = getRevision(op.expectedHeadRevisionId);
-        assertComplete(base);
-      } else ({base,live} = editBase(op));
-      const timestamp = now(), state = copy(live.state);
-      if (base.id !== live.id) {
-        const authored = copy(base.state);
-        apply(authored,timestamp);
-        const merged = mergeProjectStates(base.state,live.state,authored);
-        if (merged.conflicts.length) throw editConflict(op,live.id,merged.conflicts);
+      throw error;
+    }
+    if (outcome?.then || !outcome) throw projectError(500,'invalid_board_handler','Board operations must finish synchronously.');
+    if (base.id !== live.id) {
+      // A live replay can derive new ranks or reuse an existing matching pin.
+      // Disallow changing a peer's fields back to values from the old base.
+      const checked = mergeProjectStates(base.state,live.state,state);
+      if (checked.conflicts.length || !equal(checked.candidate,state)) throw editConflict(op,live.id,
+        checked.conflicts.length ? checked.conflicts : diffProjectStates(state,checked.candidate));
+    }
+    return {live,state,outcome,changed:!equal(state,live.state)};
+  }
+  function updateBoards(input,apply,replayLegacy,prepareSource) {
+    return operation('update_boards',input,(op,prepared)=>{
+      const plan = prepared ?? planBoardUpdate(op,apply);
+      const {live,state,outcome,changed,verified} = plan;
+      if (prepared) checkHead(op.branch,live.id);
+      else if (prepareSource && changed && hasProjectSource(live.state)) {
+        return {[prepareOutsideTransaction]: async () => ({...plan,verified:await prepareSource(state,live,op.operationId)})};
       }
-      let outcome;
-      try { outcome = apply(state,timestamp); }
-      catch (error) {
-        if (base.id !== live.id && Number.isInteger(error.status) && error.status < 500) {
-          throw editConflict(op,live.id,[{kind:'dependency',code:error.code,message:error.message}]);
-        }
-        throw error;
-      }
-      if (outcome?.then || !outcome) throw projectError(500,'invalid_board_handler','Board operations must finish synchronously.');
-      if (base.id !== live.id) {
-        // A live replay can derive new ranks or reuse an existing matching pin.
-        // Disallow changing a peer's fields back to values from the old base.
-        const checked = mergeProjectStates(base.state,live.state,state);
-        if (checked.conflicts.length || !equal(checked.candidate,state)) throw editConflict(op,live.id,
-          checked.conflicts.length ? checked.conflicts : diffProjectStates(state,checked.candidate));
-      }
-      const receipt = equal(state,live.state) ? currentResult(op,live.id) :
-        publish({...op,message:'Update room references',affectedObjectIds:outcome.affectedObjectIds ?? []},state,[live.id]);
+      if (!changed) return {...outcome.result,...currentResult(op,live.id)};
+      const publishBoard = (candidate,annotation={},metadata={}) => publish({
+        ...op,message:'Update room references',affectedObjectIds:outcome.affectedObjectIds ?? [],...annotation
+      },candidate,[live.id],'project.revision_committed',metadata);
+      const receipt = verified ? verified(publishBoard) : publishBoard(state);
       return {...outcome.result,...receipt};
     },(saved,oldResult,op)=>{
       const {branch,expectedHeadRevisionId,operationId,actor,tool,arguments:args} = op;
@@ -426,10 +449,12 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     return seen;
   }
   function commonBase(a,b) {
-    const aa=ancestors(a),bb=ancestors(b),common=[...aa.keys()].filter(id=>bb.has(id));
-    const older=new Set();
-    for(const id of common) for(const parent of aa.get(id).parentRevisionIds) for(const ancestor of ancestors(parent).keys()) older.add(ancestor);
-    const bases=common.filter(id=>!older.has(id));
+    const target=ancestors(a),source=ancestors(b);
+    const common=[...target.values()].filter(revision=>source.has(revision.id));
+    // Every parent of a common revision is also common. A common revision is
+    // a merge base only if it has no child in this shared history.
+    const parents=new Set(common.flatMap(revision=>revision.parentRevisionIds));
+    const bases=common.filter(revision=>!parents.has(revision.id)).map(revision=>revision.id);
     if(bases.length!==1) throw projectError(409,'ambiguous_merge_base','A merge needs one unambiguous common ancestor.',{baseRevisionIds:bases});
     return bases[0];
   }
@@ -560,7 +585,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     for(const id of pending.keys())visit(id);
     let imported=0;
     for(const {raw,state,completeness} of ordered) {
-      const metadata={schemaVersion:1,id:raw.id,projectId,parentRevisionIds:raw.parentRevisionIds,createdAt:raw.createdAt,actor:raw.actor,...revisionFields(raw),operationId:raw.operationId??null,completeness,...(raw.source!==undefined?{source:raw.source}:{})};
+      const metadata={schemaVersion:1,id:raw.id,projectId,parentRevisionIds:raw.parentRevisionIds,createdAt:raw.createdAt,actor:raw.actor,...revisionFields(raw),operationId:raw.operationId??null,completeness,...(raw.source!==undefined?{source:raw.source}:{}),...(raw.sourceReview!==undefined?{sourceReview:raw.sourceReview}:{})};
       const existing=first('SELECT id FROM project_revisions WHERE project=? AND id=?',projectId,raw.id);
       if(existing) {
         const old=getRevision(raw.id),{state:oldState,components,...oldMetadata}=old;
