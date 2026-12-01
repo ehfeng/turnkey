@@ -192,7 +192,19 @@ export function mountModelControls({container,getState,getRoomId,apply,onError,o
     const instances=s.design.instances.filter(i=>!view||i.roomId===view);
     const allAssets=s.catalog?.assets??[];
     const assets=model.placementValidationVersion===1 ? allAssets.filter(row=>row.placementEnvelope) : allAssets;
-    choices(place.target,assets);choices(move.target,instances.map(item=>({...item,name:item.name??s.catalog?.assets?.find(asset=>asset.id===item.assetRevision)?.name??item.id})));choices(move.room,model.rooms);choices(place.room,model.rooms);choices(room,model.rooms);
+    const names=new Map(allAssets.map(asset=>[asset.id,asset.name]));
+    const labels=instances.map(item=>item.name??names.get(item.assetRevision)??item.id);
+    const counts=new Map();
+    for(const name of labels) counts.set(name,(counts.get(name)??0)+1);
+    const ordinals=new Map();
+    const targets=instances.map((item,index)=>{
+      const name=labels[index];
+      if(counts.get(name)===1) return {...item,name};
+      const number=(ordinals.get(name)??0)+1;
+      ordinals.set(name,number);
+      return {...item,name:name+' '+number};
+    });
+    choices(place.target,assets);choices(move.target,targets);choices(move.room,model.rooms);choices(place.room,model.rooms);choices(room,model.rooms);
     if (view && selectedRoom!==view) {place.room.value=view;room.value=view;}
     selectedRoom=view;
     place.f.hidden=!assets.length;move.f.hidden=!instances.length;furnitureSection.hidden=!assets.length&&!instances.length;

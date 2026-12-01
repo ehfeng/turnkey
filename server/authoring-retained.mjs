@@ -56,19 +56,24 @@ export async function retainedPartJobs({state,preview,readAsset,changedPathsSinc
     const baseline=row && (part.kind==='mesh'?row.assetRevision:row.sha256);
     const hash=/^(?:sha256:)?([a-f0-9]{64})$/.exec(baseline)?.[1];
     if (!hash || hash!==part.baselineSha256) throw Error('The retained native part differs from its source binding: '+part.id);
-    if (!changed.size) continue;
+    const pendingPlacements=(binding.pendingPlacements??[]).filter(item=>item.meshId===part.id && part.kind==='mesh');
+    const poseChanged=pendingPlacements.some(item=>(item.positionMm && JSON.stringify(item.positionMm)!==JSON.stringify(row.positionMm??[0,0,0])) ||
+      (item.yawDeg!=null && item.yawDeg!==(row.yawDeg??0)) || (row.roomId && item.roomId && item.roomId!==row.roomId));
+    if (!changed.size && !poseChanged) continue;
     const path=sourcePath(part.path), inputs=dependencies(path,read,imports,cache);
     for(const extra of part.inputs??[]) inputs.add(sourcePath(extra));
     if (part.furniturePath) inputs.add(sourcePath(part.furniturePath));
     const paths=[...changed].filter(p=>inputs.has(p));
-    if (!paths.length) continue;
+    if (!paths.length && !poseChanged) continue;
     for (const p of paths) affected.add(p);
-    const bytes=await readAsset(hash);
-    if (!bytes || createHash('sha256').update(bytes).digest('hex')!==hash) throw Error('Missing original geometry for '+part.id);
+    const authored=binding.presentationAssets?.[hash]??hash;
+    if(!/^[a-f0-9]{64}$/.test(authored)) throw Error('Invalid captured presentation asset for '+part.id);
+    const bytes=await readAsset(authored);
+    if (!bytes || createHash('sha256').update(bytes).digest('hex')!==authored) throw Error('Missing original geometry for '+part.id);
     const schedule=part.furniturePath && read(part.furniturePath);
     if (part.furniturePath && !schedule) throw Error('Missing furniture schedule '+part.furniturePath);
     const furniture=schedule?resolveFurniture(parseFurniture(schedule.toString('utf8')),part.option??''):[];
-    jobs.push({path,method:'editRetainedPart',furniture,retained:{kind:part.kind,id:part.id,paths,document:JSON.parse(bytes)}});
+    jobs.push({path,method:'editRetainedPart',furniture,retained:{kind:part.kind,id:part.id,paths,document:JSON.parse(bytes),pendingPlacements,poseChanged}});
   }
   const workspaceRoot=binding.workspaceRoot && sourcePath(binding.workspaceRoot)+'/';
   const unbound=[...changed].filter(path=>!affected.has(path) && !(workspaceRoot && path.startsWith(workspaceRoot)));

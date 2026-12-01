@@ -49,7 +49,7 @@ export async function worktree(argv) {
     const head=branches.find(row=>row.name===session.branch)?.headRevisionId;
     if (!head) throw Error('Unknown branch '+session.branch);
     Object.assign(session,await call('open_working_copy',{branch:session.branch,fromRevisionId:head,operationId:randomUUID()}));
-    async function loadFile(path) {
+    async function loadFile(path,mode) {
       const chunks=[];
       for(let start=1;;start+=1000) {
         const row=await call('read_working_file',{...version(),path,startLine:start,maxLines:1000});
@@ -59,7 +59,7 @@ export async function worktree(argv) {
       }
       const bytes=Buffer.from(chunks.join('\n'));
       await mkdir(dirname(join(root,path)),{recursive:true});
-      await writeFile(join(root,path),bytes,{flag:'wx'});
+      await writeFile(join(root,path),bytes,{flag:'wx',mode:mode==='100755'?0o700:0o600});
       session.files[path]=digest(bytes);
     }
     async function walk(directory) {
@@ -69,7 +69,7 @@ export async function worktree(argv) {
         for(const entry of page.entries) {
           const name=sourcePath(directory?directory+'/'+entry.name:entry.name);
           if(entry.type==='tree') await walk(name);
-          else if(entry.type==='blob' && ['100644','100755'].includes(entry.mode)) await loadFile(name);
+          else if(entry.type==='blob' && ['100644','100755'].includes(entry.mode)) await loadFile(name,entry.mode);
         }
         cursor=page.nextCursor;
       }while(cursor);
@@ -84,10 +84,10 @@ export async function worktree(argv) {
       }while(!entry && cursor);
       if(!entry) throw Error('Unknown checkout path '+session.path);
       if(entry.type==='tree') await walk(session.path);
-      else if(['100644','100755'].includes(entry.mode)) await loadFile(session.path);
+      else if(['100644','100755'].includes(entry.mode)) await loadFile(session.path,entry.mode);
       else throw Error('Select a regular source file or directory.');
     } else await walk('');
-    git('add','--all');git('-c','user.name=Turnkey','-c','user.email=checkout@turnkey.invalid','commit','--allow-empty','-m','Open '+session.branch+' at '+session.baseRevisionId);
+    git('add','--force','--all');git('-c','user.name=Turnkey','-c','user.email=checkout@turnkey.invalid','commit','--allow-empty','-m','Open '+session.branch+' at '+session.baseRevisionId);
     await save();return {directory:root,...version(),baseRevisionId:session.baseRevisionId,sourceCommit:session.sourceCommit};
   }
   // Journal an entire batch before sending it. A lost response replays the

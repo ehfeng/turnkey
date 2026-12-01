@@ -146,3 +146,18 @@ test('a restored head retains its source entrypoints when the host has no projec
   const receipt=await accept(reopened,'save-restored');
   assert.deepEqual(store.getRevision(receipt.revisionId).state.source.entrypoints,reopened.entrypoints);
 });
+
+test('a draft can introduce catalog geometry and repair incomplete typed inputs before acceptance',async t=>{
+  const {call,base,store,accept}=await fixture(t);
+  const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open-edit-inputs'});
+  const mutation={workingCopyId:draft.workingCopyId,expectedDraftVersion:0,operationId:'input1'};
+  await assert.rejects(call('set_working_inputs',{...mutation,components:{source:{commit:'invalid'}}}));
+  const catalog={assets:[{id:'seat',name:'Seat',placementEnvelope:{support:'floor',minMm:[-100,-100,0],maxMm:[100,100,400]}}]};
+  const changed=await call('set_working_inputs',{...mutation,components:{catalog}});
+  const read=await call('read_working_input',{workingCopyId:draft.workingCopyId,draftVersion:changed.draftVersion,component:'catalog',group:'assets',id:'seat'});
+  assert.equal(read.value.name,'Seat');
+  assert.equal((await call('read_working_input',{workingCopyId:draft.workingCopyId,draftVersion:0,component:'catalog'})).value,null);
+  assert.equal(store.getRevision(base).state.catalog,undefined);
+  const receipt=await accept(changed,'publish-inputs');
+  assert.equal(store.getRevision(receipt.revisionId).state.catalog.assets[0].id,'seat');
+});

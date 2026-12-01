@@ -152,6 +152,32 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       };
     });
   }
+  function readInput(input,ctx) {
+    const row=draft(input.workingCopyId,ownerOf(ctx));
+    const state=workingState(row,version(row,input.draftVersion));
+    const component=input.component;
+    if(!['model','design','catalog','records'].includes(component)) error(400,'invalid_working_inputs','Unknown design component.');
+    const value=state[component]??null;
+    if(!input.group && !input.id) return {component,value,draftVersion:input.draftVersion};
+    if(!value || !input.group || !Object.hasOwn(value,input.group) || !Array.isArray(value[input.group])) error(404,'input_group_missing','The working copy does not contain this collection.');
+    const group=value[input.group],found=input.id ? group.find(record=>record.id===input.id) : group;
+    if(found===undefined) error(404,'input_record_missing','The working copy does not contain this record.');
+    return {component,group:input.group,value:found,draftVersion:input.draftVersion};
+  }
+  function replaceInputs(input,ctx) {
+    return mutate('replace_inputs',input,ctx,owner=>()=>{
+      const row=draft(input.workingCopyId,owner);
+      expect(row,input.expectedDraftVersion);
+      const components=input.components;
+      const keys=Object.keys(components??{});
+      if(!keys.length || keys.some(k=>!['model','design','catalog','records'].includes(k) ||
+          !components[k] || typeof components[k]!=='object' || Array.isArray(components[k]))) {
+        error(400,'invalid_working_inputs','Supply one or more model, design, catalog or records components.');
+      }
+      const previous=version(row,row.version);
+      return advance(row,{...previous,inputs:{...previous.inputs,...components}});
+    });
+  }
   function updateModel(input,ctx) {
     return mutate('edit_model',input,ctx,owner=>()=>{
       const row=draft(input.workingCopyId,owner);
@@ -351,5 +377,5 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(first("SELECT 1 FROM source_builds b JOIN source_drafts d ON b.project=d.project AND b.draft=d.id WHERE b.project=? AND d.owner=? AND json_extract(b.result,'$.outputId')=? LIMIT 1",owner,outputId)) return true;
     return Boolean(first("SELECT 1 FROM source_merge_builds b JOIN project_merge_plans p ON b.project=p.project AND b.plan=p.id WHERE b.project=? AND json_extract(b.candidate,'$.source.build.outputId')=? AND json_extract(p.document,'$.actor')=? LIMIT 1",outputId,typeof ctx.actor==='string'?ctx.actor:canonical(ctx.actor)));
   }
-  return {projectId,guard,open,get,list,read,edit,updateModel,preview,review,reconcile,commit,restore,prepareMerge,canView};
+  return {projectId,guard,open,get,list,read,edit,readInput,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,canView};
 }

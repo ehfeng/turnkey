@@ -1,15 +1,13 @@
 // The local project server writes immutable blobs before publishing their SQLite
 // references. Read the file list from the consistent copy, never from the live DB.
 import {createHash} from 'node:crypto';
-import {createReadStream, createWriteStream} from 'node:fs';
-import {access, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {constants, createReadStream} from 'node:fs';
+import {access, chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {basename, dirname, join, resolve} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {sourcePath} from './source-paths.mjs';
-import {Transform} from 'node:stream';
-import {pipeline} from 'node:stream/promises';
 import {fileURLToPath} from 'node:url';
 
 const execute=promisify(execFile);
@@ -19,14 +17,13 @@ async function hashFile(path, destination) {
   if (!(await lstat(path)).isFile()) throw Error('Expected a regular file: '+basename(path));
   const digest = createHash('sha256');
   let size = 0;
-  const count = chunk => {digest.update(chunk);size+=chunk.length;};
-  const stream = createReadStream(path);
   if (destination) {
-    const verify = new Transform({transform(chunk,_encoding,next){count(chunk);next(null,chunk);}});
-    await pipeline(stream,verify,createWriteStream(destination,{flags:'wx',mode:0o600}));
-  } else {
-    for await (const chunk of stream) count(chunk);
+    // Prefer an independent copy-on-write file for large immutable assets.
+    // Filesystems without cloning support perform an ordinary exclusive copy.
+    await copyFile(path,destination,constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+    await chmod(destination,0o600);
   }
+  for await (const chunk of createReadStream(destination ?? path)) {digest.update(chunk);size+=chunk.length;}
   return {sha256:digest.digest('hex'),size};
 }
 
