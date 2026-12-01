@@ -13,7 +13,7 @@ import { createProjectService } from '../server/project-api.mjs';
 import { handleProjectMcpRequest } from '../server/project-mcp.mjs';
 import { reviewDesignChanges } from '../shared/revision-annotation.mjs';
 
-async function fixture(t) {
+async function fixture(t,buildExtras=()=>({})) {
   const dir=await mkdtemp(join(tmpdir(),'turnkey-source-test-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const git=args=>execFileSync('git',args,{cwd:dir,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -40,11 +40,11 @@ async function fixture(t) {
     model:{schemaVersion:1,levels:[{id:'loft',name:'Loft',elevationMm:0}],rooms:[{id:'observatory',name:'Observatory',levelId:'loft',polygonMm:[[0,0],[4000,0],[0,4000]]}],walls:[],openings:[]},
     boards:{},viewer:{},design:{schemaVersion:1,geometryRevision:'fixture',instances:[]}
   }}).revisionId;
-  source=createSourceWorkingCopies({store,sql,transaction,repository,async build({sourceCommit,state}) {
+  source=createSourceWorkingCopies({store,sql,transaction,repository,async build({sourceCommit,state,workingCopyId,draftPreview}) {
     const bytes=await repository.read(sourceCommit,'design/vessel.mjs');
     if(bytes.toString().includes('broken')) return {status:'failed',diagnostics:['vessel syntax error']};
     const outputId=createHash('sha256').update(bytes).update(JSON.stringify(state)).digest('hex');
-    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')}};
+    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...buildExtras(workingCopyId,draftPreview)};
   }});
   const service=createProjectService({store,authorize:(req)=>({actor:req.headers.get('x-user')}),sourceAuthoring:source});
   const call=async(name,input,user='owner')=>{
@@ -160,4 +160,27 @@ test('a draft can introduce catalog geometry and repair incomplete typed inputs 
   assert.equal(store.getRevision(base).state.catalog,undefined);
   const receipt=await accept(changed,'publish-inputs');
   assert.equal(store.getRevision(receipt.revisionId).state.catalog.assets[0].id,'seat');
+});
+
+
+test('merge and restore refuse a provider that returns a draft preview to their strict build request',async t=>{
+  const strictRequests=[];
+  const {call,base,accept,store}=await fixture(t,(id,draftPreview)=>{
+    if (!id.startsWith('merge-') && !id.startsWith('restore-')) return {};
+    strictRequests.push([id,draftPreview]);
+    return {draftPreview:true};
+  });
+  const first=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open-strict'});
+  const main=await accept(first,'strict-initial');
+  await call('create_branch',{name:'draft-option',fromRevisionId:main.revisionId,operationId:'strict-fork'});
+  const opened=await call('open_working_copy',{branch:'draft-option',fromRevisionId:main.revisionId,operationId:'strict-open-option'});
+  const edited=await call('edit_working_files',{workingCopyId:opened.workingCopyId,expectedDraftVersion:0,operationId:'strict-edit',
+    edits:[{op:'write',path:'design/vessel.mjs',text:'export const segments=16;'}]});
+  const option=await accept(edited,'strict-option');
+  await assert.rejects(call('prepare_merge',{sourceBranch:'draft-option',targetBranch:'main',expectedSourceHeadRevisionId:option.revisionId,
+    expectedTargetHeadRevisionId:main.revisionId,operationId:'strict-merge'}),/strict build/);
+  await assert.rejects(call('revert_revision',{branch:'draft-option',revisionId:main.revisionId,expectedHeadRevisionId:option.revisionId,
+    operationId:'strict-restore',intent:'Restore original',summaries:[]}),/strict build/);
+  assert.deepEqual(strictRequests,[['merge-strict-merge',false],['restore-strict-restore',false]]);
+  assert.equal(store.listBranches().find(branch=>branch.name==='draft-option').headRevisionId,option.revisionId);
 });

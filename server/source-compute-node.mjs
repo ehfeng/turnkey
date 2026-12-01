@@ -90,14 +90,14 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
         return send(200,{sha});
       }
       if(action==='build'&&req.method==='POST') {
-        const {repositoryId,remote,token,commit,state,view={}}=await json(req);
+        const {repositoryId,remote,token,commit,state,view={},draftPreview=false}=await json(req);
         if(job.repositoryId!==repositoryId || !remoteAllowed(repositoryId,remote) || job.building) return send(409,{error:'Invalid job binding.'});
         job.building=true;
         try {
           const repositoryPath=join(directory,'source.git'),blobRoot=join(directory,'blobs');
           await mkdir(repositoryPath,{mode:0o700});
           await fetchArtifactsSource(repositoryPath,{remote,token,commit},url=>remoteAllowed(repositoryId,url));
-          const compiled=await compileSourceInWorker({repositoryPath,sourceCommit:commit,state,blobRoot});
+          const compiled=await compileSourceInWorker({repositoryPath,sourceCommit:commit,state,blobRoot,draftPreview});
           const {files,...output}=await sourcePreviewOutput(compiled);
           for(const [path,bytes] of files) {
             const file=join(directory,'output',path);
@@ -105,7 +105,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           }
           job.ready=true;
           const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(files,view.roomId) : null;
-          return send(200,{status:'ready',...(still?{still}:{}),...output,runtimeDigest});
+          return send(200,{status:'ready',...(draftPreview ? {draftPreview:true} : {}),...(still?{still}:{}),...output,runtimeDigest});
         } catch(error) {return send(200,{status:'failed',diagnostics:[{message:String(error.message).slice(0,1500),details:error.details??{}}]});}
       }
       if(action?.startsWith('output/')&&req.method==='GET'&&job.ready) {

@@ -19,9 +19,11 @@ function measurements(document, pending) {
     if (!pending.has(id)) return;
     if (result.has(id)) throw Error('Ambiguous retained placement ' + id);
     const signature = createHash('sha256');
+    let meshes=0;
     for (let parent = node; parent; parent = parent.parent) signature.update(parent.visible ? '1' : '0');
     node.traverse(child => {
       if (!child.isMesh) return;
+      meshes++;
       if (child.isInstancedMesh || child.isSkinnedMesh || child.morphTargetInfluences?.some(Boolean)) {
         throw Error('Supply static measured geometry for retained placement ' + id);
       }
@@ -41,7 +43,8 @@ function measurements(document, pending) {
         signature.update(bytes);
       }
     });
-    result.set(id,{signature:signature.digest('hex'),tag:node.userData.turnkeyPlacement});
+    result.set(id,{signature:signature.digest('hex'),tag:node.userData.turnkeyPlacement,
+      removed:!meshes && node.userData.turnkeyRemovedPlacement===id});
   });
   return result;
 }
@@ -53,6 +56,7 @@ export function validatePendingPlacements(retained, document) {
   for (const [id,row] of pending) {
     const before = prior.get(id), after = next.get(id);
     if (!before || !after) throw Error('Keep the mapped identity of retained placement ' + id + ' when editing its captured part.');
+    if (after.removed) continue;
     if (before.signature === after.signature && !retained.poseChanged) continue;
     if (after.tag?.id !== id || (row.roomId && after.tag.roomId && row.roomId !== after.tag.roomId)) {
       throw Error('Declare measured floor or wall support with turnkeyPlacement for ' + id + ' before changing its captured shape or position.');

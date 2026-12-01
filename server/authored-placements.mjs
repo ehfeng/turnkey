@@ -66,7 +66,7 @@ export function measuredProceduralPlacements(model, mesh, document) {
   return results;
 }
 
-export function validateProceduralPlacements(preview, placements) {
+export function validateProceduralPlacements(preview, placements, draftDiagnostics) {
   if(!placements.length) return;
   const ids=new Set(preview.design.instances.map(row=>row.id));
   for(const {instance} of placements) {
@@ -75,5 +75,5 @@ export function validateProceduralPlacements(preview, placements) {
   }
   validateProjectModel(preview.model,preview.records,
     {...preview.design,instances:[...preview.design.instances,...placements.map(row=>row.instance)]},
-    {...preview.catalog,assets:[...preview.catalog.assets,...placements.map(row=>row.asset)]});
+    {...preview.catalog,assets:[...preview.catalog.assets,...placements.map(row=>row.asset)]},draftDiagnostics);
 }

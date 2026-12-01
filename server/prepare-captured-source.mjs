@@ -15,7 +15,7 @@ function partName(id) {
 
 // Prepare off to the side. The output contains a new Git commit and the
 // coordinator metadata to attach to a child of this exact native revision.
-export function prepareCapturedSource({projectDirectory,projectId,revisionId,branch,repository,sourceCommit,output}) {
+export function prepareCapturedSource({projectDirectory,projectId,revisionId,branch,repository,sourceCommit,output,roomScopes}) {
   if (!projectId || !(revisionId||branch) || (revisionId&&branch) || !sourceOid(sourceCommit)) throw Error('Provide a project ID, one branch or revision, and the exact source commit.');
   const target=resolve(output);
   if (existsSync(target)) throw Error('Choose a new output directory.');
@@ -69,6 +69,25 @@ export function prepareCapturedSource({projectDirectory,projectId,revisionId,bra
     const baselineCommit=git(['commit-tree',tree,'-p',sourceCommit,'-m','Prepare editable Three.js entries for '+head]);
     git(['update-ref','refs/heads/workspace',baselineCommit]);git(['symbolic-ref','HEAD','refs/heads/workspace']);
     const binding={version:1,baselineCommit,workspaceRoot,parts};
+    if(roomScopes) {
+      const capture=JSON.parse(readFileSync(roomScopes,'utf8'));
+      if(!sourceOid(capture.sourceRevision) || ![sourceCommit,provenance?.sourceRevision].includes(capture.sourceRevision)) throw Error('Room scopes must identify the original project source revision.');
+      const rooms=new Map(model.rooms.map(row=>[row.id,row])),meshes=new Map(model.meshes.map(row=>[row.id,row]));
+      if(!capture.rooms || Array.isArray(capture.rooms) || typeof capture.rooms!=='object') throw Error('Expected room scopes keyed by room ID.');
+      for(const [id,scope] of Object.entries(capture.rooms)) {
+        if(!rooms.has(id)) throw Error('Unknown scoped room '+id);
+        for(const [key,values] of Object.entries(scope.selectors??{})) {
+          if(!['roomId','featureId','itemId','wallId','openingId'].includes(key) || !Array.isArray(values) || !values.every(value=>typeof value==='string' && value.length)) throw Error('Invalid room scope selector '+key);
+        }
+        for(const [meshId,wall] of Object.entries(scope.walls??{})) {
+          const mesh=meshes.get(meshId);
+          if(mesh?.replaces?.group!=='walls' || mesh.levelId!==rooms.get(id).levelId || mesh.assetRevision.replace(/^sha256:/,'')!==wall.baselineSha256 || !/^[a-f0-9]{64}$/.test(wall.sha256)) throw Error('Invalid scoped wall '+meshId+' for '+id);
+          const bytes=readFileSync(join(projectDirectory,'blobs',wall.sha256));
+          if(digest(bytes)!==wall.sha256 || !JSON.parse(bytes)?.object) throw Error('Invalid scoped wall bytes for '+meshId);
+        }
+      }
+      binding.roomScopes=capture.rooms;
+    }
     const result={projectId,revisionId:head,originalSourceRevision:provenance?.sourceRevision??null,sourceCommit,baselineCommit,
       meshes:model.meshes?.length??0,assets:catalog?.assets?.length??0,repository:join(target,'source.git'),bindings:join(target,'source-bindings.json')};
     writeFileSync(join(temp,'source-bindings.json'),JSON.stringify(binding,null,2)+'\n',{mode:0o600});
@@ -78,8 +97,8 @@ export function prepareCapturedSource({projectDirectory,projectId,revisionId,bra
 }
 
 export function prepareSourceCommand(args) {
-  const {values:v}=parseArgs({args,options:Object.fromEntries(['project','project-id','revision','branch','repository','source-commit','output'].map(k=>[k,{type:'string'}]))});
+  const {values:v}=parseArgs({args,options:Object.fromEntries(['project','project-id','revision','branch','repository','source-commit','output','room-scopes'].map(k=>[k,{type:'string'}]))});
   if (!v.project || !v.repository || !v.output) throw Error('Usage: turnkey prepare-source --project DIR --project-id ID (--branch NAME | --revision ID) --repository LOCAL_GIT --source-commit SHA --output NEW_DIR');
   return prepareCapturedSource({projectDirectory:resolve(v.project),projectId:v['project-id'],revisionId:v.revision,branch:v.branch,
-    repository:v.repository,sourceCommit:v['source-commit'],output:v.output});
+    repository:v.repository,sourceCommit:v['source-commit'],output:v.output,roomScopes:v['room-scopes']});
 }

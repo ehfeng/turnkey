@@ -320,12 +320,18 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
   return problems;
 }
 
-export function validateProjectModel(model, records, design, catalog) {
-  const issue = modelRelationships(model,records,design,catalog)[0];
+const renderablePlacementIssues = new Set(['placement_bounds','invalid_support','mount_contact','support_contact','floor_contact','wall_penetration','solid_overlap']);
+
+// A private draft can display physically misplaced solids. Structural failures
+// (missing references, invalid geometry, etc.) always stop the build.
+export function validateProjectModel(model, records, design, catalog, draftDiagnostics) {
+  const issues = modelRelationships(model,records,design,catalog);
+  const issue = draftDiagnostics ? issues.find(item => !renderablePlacementIssues.has(item.kind)) : issues[0];
   if (issue) {
     const [{component,group,id}] = issue.entities;
     invalid('/'+component+'/'+group+'/@'+id+(issue.field?'/'+issue.field:''),issue.message,{...issue,documentationTopic:group==='openings'?'wall_openings':'model'});
   }
+  if (draftDiagnostics) draftDiagnostics.push(...issues);
   return model;
 }
 
@@ -500,7 +506,7 @@ export function createImmutableModelState(state) {
   return retainState(isolated);
 }
 
-function applyOperations(state,operations,immutable) {
+function applyOperations(state,operations,immutable,draftDiagnostics) {
   requireModel(state);
   if (!Array.isArray(operations) || !operations.length || operations.length>100) invalid('/operations','Supply 1–100 typed edits.');
   const next=immutable ? {...state} : structuredClone(state);
@@ -514,15 +520,15 @@ function applyOperations(state,operations,immutable) {
     else editFurniture(next,edit);
   }
   next.design=normalizeDesignSnapshot(next.design);
-  validateProjectModel(next.model,next.records,next.design,next.catalog);
+  validateProjectModel(next.model,next.records,next.design,next.catalog,draftDiagnostics);
   return immutable ? retainState(next) : next;
 }
 export function applyImmutableModelOperations(state,operations) {
   if (!immutableStates.has(state)) throw new TypeError('An isolated, validated model state is required.');
   return applyOperations(state,operations,true);
 }
-export function applyModelOperations(state,operations) {
-  return applyOperations(state,operations,false);
+export function applyModelOperations(state,operations,draftDiagnostics) {
+  return applyOperations(state,operations,false,draftDiagnostics);
 }
 
 export function getModelRoomContext(state,roomId) {

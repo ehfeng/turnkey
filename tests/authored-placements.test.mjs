@@ -16,4 +16,8 @@ test('procedural couch actual transforms are validated alongside other visible f
   const valid=make('sofa',0.5);validateProceduralPlacements(state,[valid]);
   assert.throws(()=>validateProceduralPlacements(state,[make('sofa',0.7)]),error=>error.details.kind==='floor_contact'&&Math.round(error.details.gapMm)===200);
   assert.throws(()=>validateProceduralPlacements(state,[valid,make('bench',0.5)]),error=>error.details.kind==='solid_overlap');
+  const diagnostics=[];
+  validateProceduralPlacements(state,[make('sofa',0.7),make('bench',0.7)],diagnostics);
+  assert.deepEqual(diagnostics.map(issue=>issue.kind),['floor_contact','floor_contact','solid_overlap']);
+  assert.throws(()=>validateProceduralPlacements(state,[valid,valid],[]),/Duplicate physical instance/);
 });

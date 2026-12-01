@@ -137,5 +137,31 @@ test('the workspace opens exact authored room pixels and submits typed edits thr
   await page.goto(entry+'&revision='+option.revisionId);
   await renderedColor('#authored-stage iframe',1);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  const draft=await mcp('open_working_copy',{branch:'main',fromRevisionId:saved.id,operationId:'hover-inspection'});
+  const workingCopyId=draft.workingCopyId;
+  async function moveStool(draftVersion,zMm,xMm) {
+    return mcp('edit_working_model',{workingCopyId,expectedDraftVersion:draftVersion,operationId:'move-'+draftVersion,
+      edits:[{type:'move_furniture',id:placed.id,pose:{zMm,xMm}}]});
+  }
+  const invalid=await moveStool(0,300,2500);
+  const pinned={workingCopyId,draftVersion:invalid.draftVersion};
+  // Exercise the same default view formerly shared by preview and review caches.
+  const draftImage=await mcp('preview_working_copy',pinned);
+  assert.equal(draftImage.status,'ready');
+  assert(draftImage.diagnostics.some(d=>d.kind==='floor_contact' && d.gapMm===300));
+  await page.goto(draftImage.viewerUrl);
+  await page.locator('#status').waitFor({state:'hidden'});
+  await page.getByText('1 placement issue',{exact:true}).click();
+  assert.match(await page.locator('.placement-issues li').textContent(),/floor/i);
+  await assert.rejects(mcp('review_working_copy',pinned),/floor_contact/);
+  await assert.rejects(mcp('commit_working_copy',{workingCopyId,expectedDraftVersion:invalid.draftVersion,expectedHeadRevisionId:saved.id,
+    reportId:draftImage.previewId,intent:'Review placement',summaries:[],operationId:'reject-hover'}),/floor_contact/);
+  assert.equal((await http('/branches/main/snapshot')).revision.id,saved.id);
+  const corrected=await moveStool(invalid.draftVersion,0,2500);
+  const report=await mcp('review_working_copy',{workingCopyId,draftVersion:corrected.draftVersion});
+  assert.deepEqual(report.diagnostics,[]);
+  const accepted=await mcp('commit_working_copy',{workingCopyId,expectedDraftVersion:corrected.draftVersion,expectedHeadRevisionId:saved.id,
+    reportId:report.reportId,intent:'Set the stool on the floor',summaries:report.roomIds.map(roomId=>({roomId,text:'Moved the stool on the floor.'})),operationId:'accept-repaired'});
+  assert.equal((await http('/branches/main/snapshot')).revision.id,accepted.revisionId);
   assert.deepEqual(errors,[]);
 });

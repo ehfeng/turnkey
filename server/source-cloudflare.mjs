@@ -20,10 +20,23 @@ async function signingKey(secret) {
   if(typeof secret!=='string'||secret.length<32) throw new Error('Configure a dedicated preview signing key of at least 32 characters.');
   return crypto.subtle.importKey('raw',encode.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
 }
+async function transferBatch(items,transfer) {
+  const values=[...items];
+  for(let index=0;index<values.length;index+=4) {
+    const results=await Promise.allSettled(values.slice(index,index+4).map(transfer));
+    const failure=results.find(row=>row.status==='rejected');
+    if(failure) throw failure.reason;
+  }
+}
 function assetInputs(state) {
   const hashes=new Set();
   const catalog=state.catalog?.assets??[];
   const assets=new Map(Array.isArray(catalog)?catalog.map(a=>[a.id,a]):Object.entries(catalog));
+  for(const asset of assets.values()) if(sha.test(asset.sha256)) hashes.add(asset.sha256);
+  for(const value of Object.values(state.importProvenance?.sourceBindings?.presentationAssets??{})) if(sha.test(value)) hashes.add(value);
+  for(const scope of Object.values(state.importProvenance?.sourceBindings?.roomScopes??{})) {
+    for(const wall of Object.values(scope.walls??{})) if(sha.test(wall.sha256)) hashes.add(wall.sha256);
+  }
   for(const row of [...state.model?.meshes??[],...state.design?.instances??[]]) {
     const digest=(assets.get(row.assetRevision)?.sha256??row.assetRevision)?.replace(/^sha256:/,'');
     if(sha.test(digest)) hashes.add(digest);
@@ -80,31 +93,31 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       const info=await repo.info();
       if(info.id!==id || input.projectId!==projectId) throw new Error('Project source identity mismatch.');
       await call('jobs/'+job,{repositoryId:id});
-      for (const hash of assetInputs(input.state)) {
+      await transferBatch(assetInputs(input.state),async hash=>{
         const asset=await retained.get(hash);
         if(asset) await call('jobs/'+job+'/assets/'+hash,asset.body,'PUT');
-      }
+      });
       const credential=await repo.createToken('read',300);
       let result;
       try {
-        result=await (await call('jobs/'+job+'/build',{state:input.state,view:input.view??{},repositoryId:id,remote:info.remote,token:credential.plaintext,commit:input.sourceCommit})).json();
+        result=await (await call('jobs/'+job+'/build',{state:input.state,draftPreview:input.draftPreview===true,view:input.view??{},repositoryId:id,remote:info.remote,token:credential.plaintext,commit:input.sourceCommit})).json();
       } finally {await repo.revokeToken(credential.id);}
       if(result.status==='failed') return result;
       const entries=Object.entries(result.manifest?.files??{}).sort(([a],[b])=>a<b?-1:a>b?1:0);
       if(!['scene.json','viewer.js','viewer.css','index.html'].every(name=>entries.some(([path])=>path===name))
           ||entries.some(([name,hash])=>!safeFile(name)||!sha.test(hash))
           ||await hexDigest(encode.encode(JSON.stringify(Object.fromEntries(entries))))!==result.outputId) throw Error('The build returned an invalid output inventory.');
-      for(const [name,hash] of entries) {
+      await transferBatch(entries,async ([name,hash])=>{
         const key=prefix+'files/'+hash;
-        if(await bucket.head(key)) continue;
+        if(await bucket.head(key)) return;
         const file=await call('jobs/'+job+'/output/'+name,null,'GET');
         const length=Number(file.headers.get('content-length'));
         if(!Number.isSafeInteger(length)||length<=0) throw new Error('The output must have a known length.');
         // R2 independently checks the digest on the streamed write.
         await bucket.put(key,file.body,{sha256:hash});
-      }
+      });
       await bucket.put(prefix+'manifests/'+result.outputId,JSON.stringify({files:Object.fromEntries(entries)}));
-      return {status:'ready',...(result.still?{still:result.still}:{}),outputId:result.outputId,viewerUrl:base+result.outputId+'/index.html',sceneFingerprint:result.manifest.files['scene.json'],roomFingerprints:result.roomFingerprints,sharedFingerprint:result.sharedFingerprint,...(sha.test(result.runtimeDigest)?{runtimeDigest:result.runtimeDigest}:{})};
+      return {status:'ready',...(result.draftPreview ? {draftPreview:true} : {}),...(result.diagnostics?.length ? {diagnostics:result.diagnostics} : {}),...(result.still?{still:result.still}:{}),outputId:result.outputId,viewerUrl:base+result.outputId+'/index.html',sceneFingerprint:result.manifest.files['scene.json'],roomFingerprints:result.roomFingerprints,sharedFingerprint:result.sharedFingerprint,...(sha.test(result.runtimeDigest)?{runtimeDigest:result.runtimeDigest}:{})};
     } finally {
       repo[Symbol.dispose]?.();
       await call('jobs/'+job,null,'DELETE').catch(()=>{});

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { sourceOid,sourcePath } from './source-paths.mjs';
 import { compileSourceScene } from './authoring-scene.mjs';
 
-const {repositoryPath,sourceCommit,blobRoot,state} = workerData;
+const {repositoryPath,sourceCommit,blobRoot,state,draftPreview} = workerData;
 try {
   if (!sourceOid(sourceCommit)) throw Error('A pinned Git commit is required.');
   const git = args => execFileSync('git',['--git-dir',repositoryPath,...args],{
@@ -23,7 +23,7 @@ try {
     return oid ? git(['cat-file','blob',oid]) : null;
   };
   const changedPathsSince=baseline=>git(['diff','--no-renames','--name-only','-z',baseline,sourceCommit,'--']).toString().split('\0').filter(Boolean);
-  const result = await compileSourceScene({state,read,changedPathsSince,readAsset:hash => readFile(join(blobRoot,hash))});
+  const result = await compileSourceScene({state,read,draftPreview,changedPathsSince,readAsset:hash => readFile(join(blobRoot,hash))});
   parentPort.postMessage({result});
 } catch (error) {
   parentPort.postMessage({error:String(error.message).slice(0,2048),details:error.details});

@@ -8,7 +8,7 @@ test('captured fixtures retain their physical identity until a new shape or tran
   const stool=new Mesh(new BoxGeometry(.4,.5,.4),new MeshBasicMaterial());
   stool.userData.itemId='bench';
   furniture.add(stool);room.add(furniture);
-  const doc=()=>{room.updateMatrixWorld(true);return room.toJSON();};
+  const doc=()=>{room.updateMatrixWorld(true);return structuredClone(room.toJSON());};
   const retained={document:doc(),pendingPlacements:[{meshId:'gallery',itemId:'bench',roomId:'gallery'}]};
   stool.material.color.set(0x224455);
   assert.doesNotThrow(()=>validatePendingPlacements(retained,doc()));
@@ -18,4 +18,8 @@ test('captured fixtures retain their physical identity until a new shape or tran
   assert.doesNotThrow(()=>validatePendingPlacements(retained,doc()));
   delete stool.userData.itemId;
   assert.throws(()=>validatePendingPlacements(retained,doc()),/mapped identity.*bench/);
+  furniture.userData={itemId:'bench',turnkeyRemovedPlacement:'bench'};
+  assert.throws(()=>validatePendingPlacements(retained,doc()),/support.*bench/);
+  furniture.remove(stool);
+  assert.doesNotThrow(()=>validatePendingPlacements(retained,doc()));
 });

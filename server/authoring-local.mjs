@@ -50,9 +50,9 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
         return createHash('sha256').update(JSON.stringify(files)).digest('hex')===outputId ? files['scene.json'] : null;
       }catch{return null;}
     },
-    async build({sourceCommit,state,view={}}) {
+    async build({sourceCommit,state,view={},draftPreview=false}) {
       try {
-        const result = await compileSourceInWorker({repositoryPath,sourceCommit,state,blobRoot:join(directory,'blobs')});
+        const result = await compileSourceInWorker({repositoryPath,sourceCommit,state,draftPreview,blobRoot:join(directory,'blobs')});
         const output = await sourcePreviewOutput(result);
         const temp = await mkdtemp(join(root,'.build-'));
         try {
@@ -67,7 +67,7 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
         } finally {await rm(temp,{recursive:true,force:true});}
         const {outputId,roomFingerprints,sharedFingerprint}=output;
         const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(output.files,view.roomId) : null;
-        return {status:'ready',...(still?{still}:{}),outputId,viewerUrl:routeBase+outputId+'/index.html',sceneFingerprint:output.manifest.files['scene.json'],roomFingerprints,sharedFingerprint};
+        return {status:'ready',...(output.diagnostics ? {diagnostics:output.diagnostics} : {}),...(draftPreview ? {draftPreview:true} : {}),...(still?{still}:{}),outputId,viewerUrl:routeBase+outputId+'/index.html',sceneFingerprint:output.manifest.files['scene.json'],roomFingerprints,sharedFingerprint};
       } catch(error) {return {status:'failed',diagnostics:[{message:error.message,...error.details}]};}
     },
     async route(request) {

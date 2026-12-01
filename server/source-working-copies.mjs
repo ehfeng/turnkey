@@ -20,6 +20,7 @@ function enforcePhysicalCoverage(state) {
   return state.model ? {...state,model:{...state.model,placementValidationVersion:1}} : state;
 }
 function builtState(state,ready) {
+  if (ready.draftPreview || ready.diagnostics?.length) error(409,'placement_validation_failed','A strict build is required for publication.',{diagnostics:ready.diagnostics??[]});
   const {outputId,viewerUrl,roomFingerprints,sharedFingerprint,spatial,runtimeDigest,sceneFingerprint}=ready;
   if(typeof outputId!=='string' || !outputId || typeof viewerUrl!=='string' || !viewerUrl) throw new Error('A verified source build must return its output ID and viewer URL.');
   return {...state,source:{...state.source,build:{outputId,viewerUrl,...(roomFingerprints?{roomFingerprints}:{}),...(sharedFingerprint?{sharedFingerprint}:{}),...(spatial?{spatial}:{}),...(runtimeDigest?{runtimeDigest}:{}),...(sceneFingerprint?{sceneFingerprint}:{})}}};
@@ -182,7 +183,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     return mutate('edit_model',input,ctx,owner=>()=>{
       const row=draft(input.workingCopyId,owner);
       expect(row,input.expectedDraftVersion);
-      const v=version(row,row.version),before=workingState(row,v),after=applyModelOperations(before,input.edits);
+      const v=version(row,row.version),before=workingState(row,v),after=applyModelOperations(before,input.edits,[]);
       const inputs={...v.inputs};
       for(const key of ['model','design','records']) if(!equal(before[key]??null,after[key]??null)) inputs[key]=after[key];
       return advance(row,{...v,inputs,...(input.selection?{selection:input.selection}:{})});
@@ -211,21 +212,25 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     return {path,sourceCommit:v.commit,startLine:start,text:slice.join('\n'),totalLines:lines.length};
   }
   const building=new Map();
-  async function preview(input,ctx) {
+  async function preview(input,ctx,draftPreview=true) {
     const row=draft(input.workingCopyId,ownerOf(ctx)),v=version(row,input.draftVersion);
-    const view=canonical(input.view??{}),key=canonical([row.id,input.draftVersion,view]);
+    // The default camera on a private preview can show invalid geometry.
+    // Review must never reuse that response as its strict build receipt.
+    const view=canonical({draftPreview,view:input.view??{}}),key=canonical([row.id,input.draftVersion,view]);
     const prior=first('SELECT result FROM source_builds WHERE project=? AND draft=? AND version=? AND view=?',row.id,input.draftVersion,view);
     if(prior) return JSON.parse(prior.result);
     if(building.has(key)) return building.get(key);
     const task=(async()=>{
       const state=workingState(row,v);
-      const raw=await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,workingCopyId:row.id,draftVersion:input.draftVersion,view:input.view??{}});
+      const raw=await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,draftVersion:input.draftVersion,view:input.view??{}});
       if(!['ready','failed','pending'].includes(raw?.status)) throw new Error('The source builder returned an invalid build result.');
       if(raw.status==='ready' && (!raw.outputId||typeof raw.viewerUrl!=='string')) throw new Error('The builder did not return retained render output.');
       if (input.view?.roomId && !state.model?.rooms?.some(room=>room.id===input.view.roomId)) error(400,'invalid_view','Select a room in this working copy.');
       const scoped=raw.viewerUrl && input.view?.roomId ? {viewerUrl:raw.viewerUrl+(raw.viewerUrl.includes('?')?'&':'?')+new URLSearchParams({scope:'room/'+input.view.roomId})} : {};
       const result={...raw,...scoped,previewId:raw.previewId??makeId(),draftVersion:input.draftVersion};
-      if(raw.status==='ready') sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,view,canonical(result));
+      if(raw.status==='ready' && (draftPreview || (!raw.draftPreview && !raw.diagnostics?.length))) {
+        sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,view,canonical(result));
+      }
       return result;
     })();
     building.set(key,task);
@@ -233,7 +238,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   }
   async function reviewed(input,ctx) {
     const row=draft(input.workingCopyId,ownerOf(ctx)),v=version(row,input.draftVersion);
-    const ready=await preview({workingCopyId:row.id,draftVersion:input.draftVersion},ctx);
+    const ready=await preview({workingCopyId:row.id,draftVersion:input.draftVersion},ctx,false);
     if(ready.status!=='ready') error(409,'source_build_incomplete','A successful build is required for review.',{status:ready.status,diagnostics:ready.diagnostics??[]});
     const state=builtState(workingState(row,v),ready);
     const report=reviewDesignChanges(store.getRevision(row.base).state,state);
@@ -270,15 +275,15 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
           (sourceOid(target.repository?.commit) && target.repository.commit===seed ? seed : await repository.historicalCommit?.(desired.id)));
       if(!sourceOid(historical)) error(409,'source_history_unbound','Bind this historical design to its retained source commit before restoring it.');
       const state=enforcePhysicalCoverage({...target,source:{repositoryId:repository.id,commit:historical,entrypoints:entrypoints(target)}});
-      const ready=await build({projectId,repositoryId:repository.id,sourceCommit:historical,state,workingCopyId:'restore-'+input.operationId,draftVersion:0,view:{}});
+      const ready=await build({projectId,repositoryId:repository.id,sourceCommit:historical,state,workingCopyId:'restore-'+input.operationId,draftVersion:0,view:{},draftPreview:false});
       if(ready?.status!=='ready') error(409,'source_build_incomplete','The restored design needs a verified build.',{diagnostics:ready?.diagnostics??[]});
+      const candidate=builtState(state,ready);
       if (target.source && target.source.build?.outputId!==ready.outputId) {
         // Viewer code may have upgraded since this revision. Compare the
         // frozen serialized scene, which pins every material and mesh digest.
         const oldScene=target.source.build?.sceneFingerprint ?? await retainedSceneFingerprint?.(target.source.build?.outputId);
         if(!oldScene || oldScene!==ready.sceneFingerprint) error(409,'source_rebuild_mismatch','The rebuilt scene differs from the historical revision.');
       }
-      const candidate=builtState(state,ready);
       const diagnostics=candidate.model ? modelRelationships(candidate.model,candidate.records,candidate.design,candidate.catalog) : [];
       if(diagnostics.length) error(409,'placement_validation_failed','The restored design failed placement validation.',{diagnostics});
       return ()=>{
@@ -355,7 +360,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       if(!merged.conflicts.length) {
         const selectedSource=sourceChoice ? {base,target,source}[sourceChoice.choice].source : target.source??source.source;
         const state=enforcePhysicalCoverage({...merged.candidate,source:{repositoryId:repository.id,commit:gitMerge.commit,entrypoints:entrypoints({...merged.candidate,source:selectedSource})}});
-        const ready=await build({projectId,repositoryId:repository.id,sourceCommit:gitMerge.commit,state,view:{},workingCopyId:'merge-'+input.operationId,draftVersion:0});
+        const ready=await build({projectId,repositoryId:repository.id,sourceCommit:gitMerge.commit,state,view:{},draftPreview:false,workingCopyId:'merge-'+input.operationId,draftVersion:0});
         if(ready?.status!=='ready') error(409,'source_build_incomplete','The merged design needs a successful verified build.',{status:ready?.status??'failed',diagnostics:ready?.diagnostics??[]});
         merged.candidate=builtState(state,ready);
         preview={status:'ready',viewerUrl:ready.viewerUrl,outputId:ready.outputId,revisionIds:[targetId,sourceId]};

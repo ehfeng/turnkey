@@ -6,6 +6,8 @@ import { sourcePath } from './source-paths.mjs';
 import { runSourceBuilders } from './authoring-runtime.mjs';
 import { measuredProceduralPlacements, validateProceduralPlacements } from './authored-placements.mjs';
 import { retainedPartJobs } from './authoring-retained.mjs';
+import { roomProjection } from './room-projection.mjs';
+import { validatePendingPlacements } from './retained-placements.mjs';
 
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const sha = id => /^(?:sha256:)?([a-f0-9]{64})$/.exec(id)?.[1];
@@ -48,12 +50,12 @@ function checkEnvelope(document, envelope, id) {
   }
 }
 
-export async function compileSourceScene({state, read, readAsset, changedPathsSince}) {
+export async function compileSourceScene({state, read, readAsset, changedPathsSince, draftPreview = false}) {
   if (!state.model) throw Error('A native room and level model is required for a source-backed preview.');
   const {model,design,catalog,records} = structuredClone(state);
   const preview = {model,design,catalog:catalog ?? {assets:[]},records:records ?? {}};
   model.placementValidationVersion = 1;
-  validateProjectModel(model,preview.records,design,preview.catalog);
+  validateProjectModel(model,preview.records,design,preview.catalog,draftPreview ? [] : undefined);
   const manifest = JSON.parse(read('turnkey.source.json')?.toString('utf8') ?? '{}');
   const captured = await retainedPartJobs({state,preview,readAsset,changedPathsSince,read});
   const jobs = captured ?? [];
@@ -75,6 +77,7 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
   const documents = jobs.length ? await runSourceBuilders({jobs,read,state,runtime:manifest.runtime,imports:manifest.imports}) : [];
   const blobs = new Map();
   const roomAssets = new Map(model.rooms.map(room => [room.id,[]]));
+  const roomScopes=state.importProvenance?.sourceBindings?.roomScopes??manifest.roomScopes??{};
   function retain(bytes) {
     const hash = digest(bytes);
     blobs.set(hash,bytes);
@@ -87,6 +90,7 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
   }
   for (const [i,job] of jobs.entries()) {
     const doc = documents[i];
+    if(job.retained?.pendingPlacements?.length) validatePendingPlacements(job.retained,doc);
     validateDocument(doc);
     const bytes=stableDocument(doc);
     if (job.retained && bytes.equals(stableDocument(job.retained.document))) continue;
@@ -104,9 +108,11 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
     }
   }
   const assets = new Map(preview.catalog.assets.map(row => [row.id,row]));
+  const meshHashes=new Map((model.meshes??[]).map(mesh=>[mesh.id,sha(mesh.assetRevision)]));
   const measured = new Set();
   const placements = [];
   const instances = new Set(design.instances);
+  const presentationAssets=state.importProvenance?.sourceBindings?.presentationAssets??{};
   for (const entry of [...model.meshes ?? [], ...design.instances]) {
     const asset = assets.get(entry.assetRevision);
     const hash = sha(asset?.sha256 ?? entry.assetRevision);
@@ -117,15 +123,56 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
       validateDocument(JSON.parse(bytes));
       retain(bytes);
     }
-    if (!instances.has(entry)) placements.push(...measuredProceduralPlacements(model,entry,JSON.parse(blobs.get(hash))));
+    const authored=presentationAssets[hash]??hash;
+    if(authored!==hash) {
+      if(!/^[a-f0-9]{64}$/.test(authored)) throw Error('Invalid presentation asset for '+entry.id);
+      if(!blobs.has(authored)) {
+        const bytes=await readAsset(authored);
+        if(!bytes || digest(bytes)!==authored) throw Error('Missing captured presentation asset for '+entry.id);
+        validateDocument(JSON.parse(bytes));retain(bytes);
+      }
+      (preview.presentationAssets??={})[hash]=authored;
+    }
+    if (!instances.has(entry)) {
+      const document=JSON.parse(blobs.get(authored));
+      placements.push(...measuredProceduralPlacements(model,entry,document));
+      if (!entry.roomId) {
+        for(const room of model.rooms.filter(room=>room.levelId===entry.levelId)) {
+          const scope=roomScopes[room.id];
+          let projected;
+          const represented=scope?.representedWalls?.[entry.id];
+          if(entry.replaces?.group==='walls' && represented?.baselineSha256===hash &&
+              meshHashes.get(represented.meshId)===represented.sha256) {
+            (preview.roomContext??=[]).push({roomId:room.id,meshId:entry.id,representedBy:represented.meshId});
+            continue;
+          }
+          const wall=entry.replaces?.group==='walls' && scope?.walls?.[entry.id];
+          if(wall && wall.baselineSha256===hash) {
+            if(!sha(wall.sha256)) throw Error('Invalid room surface digest for '+entry.id);
+            const bytes=await readAsset(wall.sha256);
+            if(!bytes || digest(bytes)!==wall.sha256) throw Error('Missing scoped wall geometry for '+room.id+' / '+entry.id);
+            validateDocument(JSON.parse(bytes));
+            projected=retain(bytes);
+          } else if(!entry.replaces) {
+            const selected=roomProjection(document,room.id,scope?.selectors);
+            if(selected) projected=retain(stableDocument(selected));
+          }
+          if(!projected) continue;
+          (preview.roomContext??=[]).push({roomId:room.id,meshId:entry.id,assetRevision:projected});
+          roomAssets.get(room.id).push([entry.id,projected]);
+        }
+      }
+    }
     if (instances.has(entry) && !measured.has(entry.assetRevision)) {
       checkEnvelope(JSON.parse(blobs.get(hash)),asset?.placementEnvelope,entry.assetRevision);
       measured.add(entry.assetRevision);
     }
-    if (entry.roomId) roomAssets.get(entry.roomId).push([entry.id,hash]);
+    if (entry.roomId) roomAssets.get(entry.roomId).push([entry.id,authored]);
   }
-  validateProjectModel(model,preview.records,design,preview.catalog);
-  validateProceduralPlacements(preview,placements);
+  const diagnostics = draftPreview ? [] : undefined;
+  if (placements.length) validateProceduralPlacements(preview,placements,diagnostics);
+  else validateProjectModel(model,preview.records,design,preview.catalog,diagnostics);
+  if (diagnostics?.length) preview.draftPlacementDiagnostics = diagnostics;
   const roomFingerprints = Object.fromEntries([...roomAssets].map(([id,items]) => [id,digest(encode(items))]));
   const sharedFingerprint = digest(encode((model.meshes ?? []).filter(row => !row.roomId)));
   return {state:preview,blobs,roomFingerprints,sharedFingerprint};
