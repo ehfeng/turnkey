@@ -6,7 +6,7 @@ const SAMPLE_POSITIONS = [0.05, 0.25, 0.5, 0.75, 0.95];
 const VIEW_MARGIN = 0.08;
 
 /** Camera policy belongs here; builders supply only wall IDs, room bounds/floors and ceilings. */
-export function createWallTransparency(model, { roomRegion, wallFor } = {}) {
+export function createWallTransparency(model, { roomRegion, sampleObjects, wallFor } = {}) {
   model.updateWorldMatrix(true, true);
   const rooms = [], barriers = [], meshBarrier = new Map(), materials = [];
   const occluderSources = new Map();
@@ -84,7 +84,7 @@ export function createWallTransparency(model, { roomRegion, wallFor } = {}) {
     }
     // A scoped editor may supply its measured footprint. Shared walls can
     // extend into adjoining rooms, which must not influence this cutaway.
-    if (roomRegion && object !== model) return;
+    if ((sampleObjects && !sampleObjects.has(object)) || (roomRegion && object !== model)) return;
     const region = roomRegion ?? object.userData.roomRegion;
     if (!region && !object.userData.roomSurface) return;
     const box = region

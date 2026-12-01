@@ -11,26 +11,42 @@ export function roomViewBounds(root, model, roomId, roomContext = []) {
   root.updateWorldMatrix(true, true, true);
   const room = model.rooms.find(row => row.id === roomId);
   const footprint = room?.polygonMm;
-  if (!footprint?.length) return { bounds: new THREE.Box3().setFromObject(root) };
-  const elevation = model.levels.find(level => level.id === room.levelId).elevationMm;
-  const bounds = new THREE.Box3();
-  for (const [x, y] of footprint) bounds.expandByPoint(new THREE.Vector3(...planToScene(x, y, elevation)));
-  const floor = bounds.clone();
-  for (const wall of model.walls) {
-    if (wall.roomIds.includes(roomId)) bounds.max.y = Math.max(bounds.max.y, (elevation + wall.heightMm) / 1000);
-  }
   // Keep a pitched ceiling or authored fixture in the frame without fitting
   // the neighboring room at the other end of a shared structural wall.
   const roomMeshes = new Set((model.meshes ?? []).filter(mesh => mesh.roomId === roomId).map(mesh => mesh.id));
   for (const projected of roomContext) {
     if (projected.roomId === roomId) roomMeshes.add(projected.meshId);
   }
+  const regions = new Set(), surfaces = new Set();
+  function belongsToRoom(node) {
+    for (let owner = node; owner; owner = owner.parent) {
+      if (owner.userData.roomId) return owner.userData.roomId === roomId;
+      if (owner.userData.kind === 'mesh') return roomMeshes.has(owner.userData.entityId);
+    }
+    return false;
+  }
+  const bounds = new THREE.Box3(), floor = new THREE.Box3();
+  if (footprint?.length) {
+    const elevation = model.levels.find(level => level.id === room.levelId).elevationMm;
+    for (const [x, y] of footprint) floor.expandByPoint(new THREE.Vector3(...planToScene(x,y,elevation)));
+    bounds.copy(floor);
+    for (const wall of model.walls) {
+      if (wall.roomIds.includes(roomId)) bounds.max.y = Math.max(bounds.max.y, (elevation + wall.heightMm) / 1000);
+    }
+  } else bounds.setFromObject(root);
   root.traverse(node => {
     const { kind, entityId } = node.userData;
+    if ((node.userData.roomRegion || node.userData.roomSurface) && belongsToRoom(node)) {
+      (node.userData.roomRegion ? regions : surfaces).add(node);
+    }
     if (node.userData.roomId === roomId || kind === 'furniture' || (kind === 'mesh' && roomMeshes.has(entityId))) {
       bounds.union(new THREE.Box3().setFromObject(node));
     }
   });
+  // Keep the author's cutaway even when the measured camera fit includes a
+  // tall gable. Traced floors use the classic viewer's lower sightlines.
+  if (regions.size || surfaces.size) return {bounds,sampleObjects:regions.size ? regions : surfaces};
+  if (floor.isEmpty()) return {bounds};
   floor.max.y = Math.max(floor.min.y, bounds.max.y);
   return { bounds, region: { min: floor.min.toArray(), max: floor.max.toArray(),
     footprint: footprint.map(([x, y]) => [x / 1000, -y / 1000]) } };
@@ -249,11 +265,11 @@ export function createProjectStage(container, options = {}) {
         restoreMaterials = applyRoomEnvironments(model.root, environment.get);
         environment.finishUpdate();
         if (!roomId) return;
-        const { bounds, region } = roomViewBounds(model.root, state.model, roomId, state.roomContext);
+        const { bounds, region, sampleObjects } = roomViewBounds(model.root, state.model, roomId, state.roomContext);
         selectedBounds = bounds;
         const wallMeshes = new Map((state.model.meshes ?? []).filter(mesh => mesh.replaces?.group === 'walls')
           .map(mesh => [mesh.id, mesh.replaces.id]));
-        cutaway = createWallTransparency(model.root, { roomRegion: region, wallFor(node) {
+        cutaway = createWallTransparency(model.root, { roomRegion: region, sampleObjects, wallFor(node) {
           const { kind, entityId } = node.userData;
           if (kind === 'wall') return entityId;
           if (kind === 'mesh') return wallMeshes.get(entityId);
