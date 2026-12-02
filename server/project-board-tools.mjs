@@ -102,7 +102,7 @@ function updateFloorPlan(boards, floorPlan, resolveAsset) {
   requireProjectFloorPlan(boards);
 }
 
-export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,initialViewer} = {}) {
+export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,initialViewer,preparePinSave} = {}) {
   const tools = [];
   const add = (name,description,inputSchema,mutates,execute) => tools.push({name,description,inputSchema,mutates,execute,
     annotations:{readOnlyHint:!mutates,destructiveHint:mutates,idempotentHint:true,openWorldHint:false}});
@@ -123,8 +123,10 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,in
         const {createdAt} = store.getRevision(original.revisionId,{includeState:false});
         // The old tool only accepted assets already attached to its base.
         return {...original,...apply(base.state,createdAt,undefined).result};
-      });
-    return input.roomId ? {...receipt,roomLink:roomLink({projectId:store.projectId,revisionId:receipt.revisionId,roomId:input.roomId})} : receipt;
+      },tool==='save_pins' ? preparePinSave : undefined);
+    if (!input.roomId) return receipt;
+    const withRoomLink = result => ({...result,roomLink:roomLink({projectId:store.projectId,revisionId:result.revisionId,roomId:input.roomId})});
+    return receipt?.then ? receipt.then(withRoomLink) : withRoomLink(receipt);
   }
   add('list_boards','List mapped rooms and room reference boards at an exact revision.',schema(read),false,input=>{
     const state=boards(input.revisionId),rooms=new Map();

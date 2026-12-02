@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { createProjectStore } from '../server/project-store.mjs';
 import { createGitSourceRepository } from '../server/source-git-node.mjs';
 import { createSourceWorkingCopies,guardSourcePublication } from '../server/source-working-copies.mjs';
-import { createProjectService } from '../server/project-api.mjs';
+import { createProjectService, handleProjectRequest } from '../server/project-api.mjs';
 import { handleProjectMcpRequest } from '../server/project-mcp.mjs';
 import { reviewDesignChanges } from '../shared/revision-annotation.mjs';
 
@@ -44,7 +44,7 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest) {
     const bytes=await repository.read(sourceCommit,'design/vessel.mjs');
     if(bytes.toString().includes('broken')) return {status:'failed',diagnostics:['vessel syntax error']};
     const outputId=createHash('sha256').update(bytes).update(JSON.stringify(state)).digest('hex');
-    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...buildExtras(workingCopyId,draftPreview)};
+    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...await buildExtras(workingCopyId,draftPreview,state)};
   }});
   const service=createProjectService({store,authorize:(req)=>({actor:req.headers.get('x-user')}),sourceAuthoring:source});
   const call=async(name,input,user='owner')=>{
@@ -54,6 +54,9 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest) {
     if(error || result?.isError) throw Object.assign(new Error(JSON.stringify(error??result.structuredContent)),{details:result?.structuredContent?.error});
     return result.structuredContent;
   };
+  const http = (name,input,user='owner') => handleProjectRequest(new Request('http://localhost/api/projects/moss/tools/'+name,{
+    method:'POST',headers:{'Content-Type':'application/json','x-user':user},body:JSON.stringify(input),
+  }),service);
   async function accept(draft,operationId) {
     const {workingCopyId,draftVersion,baseRevisionId}=draft;
     const report=await call('review_working_copy',{workingCopyId,draftVersion});
@@ -63,8 +66,89 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest) {
     assert.deepEqual(await call('commit_working_copy',input),receipt);
     return receipt;
   }
-  return {call,base,store,repository,accept,sql};
+  return {call,http,base,store,repository,accept,sql};
 }
+
+const pinRequest = (revisionId,operationId,title) => ({branch:'main',roomId:'observatory',baseRevisionId:revisionId,operationId,
+  items:[{title,role:'inspiration',sourceUrl:`https://fixture.example/${operationId}`}]});
+
+test('HTTP and MCP save board references through the exact source build and replay the same receipt',async t=>{
+  const builds = [];
+  const {http,call,base,store,accept}=await fixture(t,(workingCopyId,draftPreview,state)=>{
+    const titles = state.boards.pins?.map(pin=>pin.title) ?? [];
+    builds.push({workingCopyId,draftPreview,titles});
+    return {roomFingerprints:{observatory:createHash('sha256').update(JSON.stringify(titles)).digest('hex')}};
+  });
+  const native = await call('save_pins',pinRequest(base,'native-ref','Native reference'));
+  assert.equal(native.results[0].status,'created');
+  assert.deepEqual(builds,[]);
+  const draft = await call('open_working_copy',{branch:'main',fromRevisionId:native.revisionId,operationId:'open'});
+  const accepted = await accept(draft,'attach');
+  const request = pinRequest(accepted.revisionId,'source-ref','Source reference');
+  const response = await http('save_pins',request);
+  const original = await response.json();
+  assert.equal(response.status,200,JSON.stringify(original));
+  assert.equal(original.results[0].status,'created');
+  const {roomLink,...storedReceipt} = original;
+  assert.equal(roomLink,`/design.html?projectId=moss&revision=${original.revisionId}&room=observatory`);
+  assert.deepEqual(await call('save_pins',request),original);
+  assert.deepEqual(store.receipt(request.operationId),storedReceipt);
+  await assert.rejects(call('save_pins',{...request,items:[{...request.items[0],title:'Different request'}]}),/operation_reused/);
+  assert.deepEqual(builds.map(({draftPreview,titles})=>({draftPreview,titles})),[
+    {draftPreview:false,titles:['Native reference']},{draftPreview:false,titles:['Native reference','Source reference']},
+  ]);
+  const historical = store.getRevision(accepted.revisionId);
+  const revision = store.getRevision(original.revisionId);
+  assert.deepEqual(revision.parentRevisionIds,[historical.id]);
+  assert.deepEqual(historical.state.boards.pins.map(pin=>pin.title),['Native reference']);
+  assert.deepEqual(revision.state.boards.pins.map(pin=>pin.title),['Native reference','Source reference']);
+  assert.equal(revision.state.source.commit,historical.state.source.commit);
+  assert.notEqual(revision.state.source.build.outputId,historical.state.source.build.outputId);
+  assert.deepEqual(revision.sourceReview,{outputId:revision.state.source.build.outputId,coverage:'recorded',roomIds:['observatory'],shared:false});
+  assert.ok(revision.summaries.some(row=>row.roomId==='observatory' && row.text.includes('Changed built room')));
+  assert.equal(store.events().events.filter(event=>event.operationId===request.operationId).length,1);
+  const duplicate = await call('save_pins',{...request,baseRevisionId:revision.id,operationId:'no-change'});
+  assert.equal(duplicate.results[0].status,'existing');
+  assert.equal(duplicate.revisionId,revision.id);
+  assert.equal(builds.length,2);
+});
+
+test('a failed or stale source pin build leaves the request retryable without advancing the branch',async t=>{
+  const start = Promise.withResolvers(), release = Promise.withResolvers();
+  let fail = true, pause = true;
+  const {http,call,base,store,accept}=await fixture(t,async workingCopyId=>{
+    if (workingCopyId==='save-pins-left' && fail) return {status:'failed',diagnostics:[{message:'Fixture build rejected the pin'}]};
+    if (workingCopyId==='save-pins-left' && pause) {start.resolve();await release.promise;}
+    return {};
+  });
+  const native = await call('save_pins',pinRequest(base,'native-ref','Native reference'));
+  const draft = await call('open_working_copy',{branch:'main',fromRevisionId:native.revisionId,operationId:'open'});
+  const source = await accept(draft,'attach');
+  const leftRequest = pinRequest(source.revisionId,'left','Left reference');
+  const failure = await http('save_pins',leftRequest);
+  assert.equal(failure.status,409);
+  const {error:buildError} = await failure.json();
+  assert.equal(buildError.code,'source_build_incomplete');
+  assert.deepEqual(buildError.details.diagnostics,[{message:'Fixture build rejected the pin'}]);
+  assert.equal(store.listBranches()[0].headRevisionId,source.revisionId);
+  assert.throws(()=>store.receipt('left'),{code:'not_found'});
+
+  fail = false;
+  const inFlight = call('save_pins',leftRequest);
+  const rejected = assert.rejects(inFlight,/branch_conflict/);
+  await start.promise;
+  const right = await call('save_pins',pinRequest(source.revisionId,'right','Right reference'));
+  pause = false;
+  release.resolve();
+  await rejected;
+  assert.equal(store.listBranches()[0].headRevisionId,right.revisionId);
+  assert.throws(()=>store.receipt('left'),{code:'not_found'});
+
+  const left = await call('save_pins',leftRequest);
+  assert.deepEqual(store.getRevision(left.revisionId).parentRevisionIds,[right.revisionId]);
+  assert.deepEqual(store.getRevision(left.revisionId).state.boards.pins.map(pin=>pin.title),['Native reference','Right reference','Left reference']);
+  assert.equal(store.events().events.filter(event=>event.operationId==='left').length,1);
+});
 
 test('a runtime upgrade rebuilds a saved draft and replaces its earlier strict report',async t=>{
   const current='e'.repeat(64),older='d'.repeat(64);
