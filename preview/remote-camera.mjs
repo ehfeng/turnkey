@@ -41,8 +41,14 @@ export function createRemoteCameraMotion() {
         currentOrbit.theta += angle * blend;
         currentOrbit.phi += (nextOrbit.phi - currentOrbit.phi) * blend;
         currentOrbit.radius += (nextOrbit.radius - currentOrbit.radius) * blend;
-        controls.target.lerp(focus, blend);
-        camera.position.copy(controls.target).add(offset.setFromSpherical(currentOrbit));
+        offset.setFromSpherical(currentOrbit);
+        if (target.walk === 'inside') {
+          camera.position.lerp(focus.fromArray(target.position), blend);
+          controls.target.copy(camera.position).sub(offset);
+        } else {
+          controls.target.lerp(focus, blend);
+          camera.position.copy(controls.target).add(offset);
+        }
       }
       if (camera.isOrthographicCamera && Number.isFinite(target.planHeight) && target.planHeight > 0) {
         const currentHeight = camera.top - camera.bottom;

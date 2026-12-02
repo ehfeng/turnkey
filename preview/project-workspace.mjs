@@ -132,7 +132,7 @@ function showModel(state, { fit = false, room, trial = dirty } = {}) {
       }
       if (!stage && state?.model) {
         const { createProjectStage } = await stageModule;
-        stage = createProjectStage(el('stage'), { assetBase: root + '/blobs/' });
+        stage = createProjectStage(el('stage'), { assetBase: root + '/blobs/', floorNavigation: true });
       }
       // A queued room selection may have been superseded while meshes loaded.
       if (room !== undefined && room !== roomId) return;

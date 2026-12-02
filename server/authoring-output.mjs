@@ -4,7 +4,7 @@ import {build} from 'vite';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Design preview</title><link rel="stylesheet" href="./viewer.css"></head><body><main aria-label="3D design preview"></main><p id="status" role="status">Loading design…</p><script defer src="./viewer.js"></script></body></html>`;
-const css = 'html,body,main,canvas{width:100%;height:100%;margin:0;display:block}body{background:#e8ede7;color:#202923;font:16px system-ui}#status{position:fixed;inset:45% auto auto 50%;transform:translateX(-50%);padding:.65em 1em;border-radius:.5em;background:white}.placement-issues{position:fixed;left:.75rem;bottom:.75rem;max-width:min(32rem,85vw);max-height:35vh;overflow:auto;padding:.65em 1em;background:white;color:#472f13;border:1px solid #9d7948;border-radius:.5em}.placement-issues summary{cursor:pointer}';
+const css = 'html,body,main,canvas{width:100%;height:100%;margin:0;display:block}body{background:#e8ede7;color:#202923;font:16px system-ui}#status{position:fixed;inset:45% auto auto 50%;transform:translateX(-50%);padding:.65em 1em;border-radius:.5em;background:white}.stage-floor-navigation{position:absolute;top:.75rem;left:.75rem;padding:.45em .7em;border:1px solid #b6c2b8;border-radius:.4rem;background:white;color:inherit;font:inherit;cursor:pointer}.placement-issues{position:fixed;left:.75rem;bottom:.75rem;max-width:min(32rem,85vw);max-height:35vh;overflow:auto;padding:.65em 1em;background:white;color:#472f13;border:1px solid #9d7948;border-radius:.5em}.placement-issues summary{cursor:pointer}';
 let bundle;
 function viewerScript() {
   if (!bundle) {

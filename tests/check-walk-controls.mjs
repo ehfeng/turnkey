@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { PerspectiveCamera, Vector3 } from 'three';
+import { createWalkControls } from '../preview/walk-controls.mjs';
+
+function eventTarget() {
+  const handlers = new Map();
+  return {
+    addEventListener(type, fn) { handlers.set(type, fn); },
+    removeEventListener(type) { handlers.delete(type); },
+    fire(type, args) { handlers.get(type)?.(args); },
+  };
+}
+
+function fixture({ runAction, reduced = true, destinationZoom, canEnter } = {}) {
+  const win = eventTarget();
+  const doc = Object.assign(eventTarget(), { defaultView: win });
+  const captures = new Set();
+  const canvas = Object.assign(eventTarget(), {
+    ownerDocument: doc, focus() {},
+    setPointerCapture: id => captures.add(id), hasPointerCapture: id => captures.has(id),
+    releasePointerCapture: id => captures.delete(id),
+  });
+  const target = new Vector3(), camera = new PerspectiveCamera();
+  camera.position.set(0, 5, 10);
+  camera.lookAt(target);
+  const state = { floor: new Vector3(1, -3, 2), steer: true, now: 100, reduced };
+  win.performance = { now: () => state.now };
+  const controls = createWalkControls(canvas, { getCamera: () => camera, target,
+    canSteer: () => state.steer, canEnter, pickFloor: () => state.floor, onChange() {}, runAction,
+    reducedMotion: () => state.reduced, destinationZoom,
+    onExit: () => controls.stop(),
+  });
+  const fire = (name, fields = {}, admit = true) => {
+    const event = { target: canvas, pointerId: 1, isPrimary: true, button: 0, isTrusted: true,
+      buttons: name === 'pointerup' ? 0 : 1, clientX: 35, clientY: 60, ...fields };
+    doc.fire(name, event);
+    if (name === 'pointerdown' && admit) canvas.fire(name, event);
+  };
+  const click = () => { fire('pointerdown'); fire('pointerup'); };
+  const drag = (x, y) => {
+    fire('pointerdown'); fire('pointermove', { clientX: x, clientY: y }); fire('pointerup', { clientX: x, clientY: y });
+  };
+  const advance = ms => controls.step(state.now += ms);
+  return { camera, canvas, doc, win, target, state, controls, fire, click, drag, captures, advance };
+}
+
+const closeTo = (a, b) => assert.ok(a.distanceTo(b) < 1e-8, `Expected ${a.toArray()} to be near ${b.toArray()}`);
+
+test('enter at eye height on the selected level and keep gaze when moving to another floor', () => {
+  const { camera, controls, state, click, target } = fixture();
+  const original = camera.position.clone();
+  click();
+  closeTo(camera.position, original);
+  controls.start();
+  click();
+  assert.equal(controls.entered, true);
+  closeTo(camera.position, new Vector3(1, -1.4, 2));
+  const direction = camera.getWorldDirection(new Vector3());
+  assert.ok(direction.y > -0.5 && direction.y < 0);
+  closeTo(new Vector3(direction.x, 0, direction.z).normalize(), new Vector3(1, 0, -8).normalize());
+  state.floor = new Vector3(-1, 3, 3);
+  click();
+  closeTo(camera.position, new Vector3(-1, 4.6, 3));
+  closeTo(camera.getWorldDirection(new Vector3()), direction);
+  closeTo(target, camera.position.clone().add(direction));
+});
+
+test('panning the panorama turns in place, clamps pitch, and never interprets a returning drag as a tap', () => {
+  const { camera, controls, state, click, target, drag, fire } = fixture();
+  controls.start();
+  drag(12, 50);
+  assert.equal(controls.entered, false);
+  click();
+  const start = camera.position.clone(), before = camera.getWorldDirection(new Vector3());
+  state.floor = new Vector3(75, 0, 63);
+  drag(70, 2000);
+  const after = camera.getWorldDirection(new Vector3());
+  assert.ok(after.angleTo(before) > 1);
+  assert.ok(after.y < 1 && after.y > 0.98);
+  closeTo(target, start.clone().add(after));
+  fire('pointerdown'); fire('pointermove', { clientX: 85 }); fire('pointermove'); fire('pointerup');
+  closeTo(camera.position, start);
+  drag(25, -2000);
+  assert.ok(camera.getWorldDirection(new Vector3()).y < -0.98);
+});
+
+test('an isolated floor accepts a tap without arming walkthrough and leaves orbit drags alone', () => {
+  let isolated = false;
+  const { controls, click, drag, camera, state, captures } = fixture({ canEnter: () => isolated });
+  const overview = camera.position.clone();
+  click();
+  assert.equal(controls.active, false);
+  isolated = true;
+  drag(50, 65);
+  closeTo(camera.position, overview);
+  assert.equal(controls.active, false);
+  assert.equal(captures.size, 0);
+  click();
+  assert.equal(controls.entered, true);
+  closeTo(camera.position, state.floor.clone().add(new Vector3(0, 1.6, 0)));
+});
+
+test('touch, cancelled and modified gestures, misses and lost steering', () => {
+  const { controls, fire, canvas, win, captures, state } = fixture();
+  controls.start();
+  const primary = { pointerType: 'touch' };
+  function press() { fire('pointerdown', primary); assert.ok(captures.has(1)); }
+  function release() { fire('pointerup', primary); assert.ok(!controls.entered); assert.equal(captures.size, 0); }
+  press(); fire('pointercancel'); release();
+  press(); canvas.fire('lostpointercapture', { pointerId: 1 }); release();
+  press(); win.fire('blur', { target: win }); release();
+  press(); fire('pointerdown', { ...primary, isPrimary: false, pointerId: 2 }); release();
+  fire('pointerdown', { shiftKey: true }); release();
+  fire('pointerdown', { button: 2 }); release();
+  press(); state.steer = false; release(); state.steer = true;
+  const floor = state.floor; state.floor = null;
+  press(); release(); state.floor = floor;
+  press(); win.fire('blur', { target: canvas }); fire('pointermove', { ...primary, clientX: 37 }); fire('pointerup', primary);
+  assert.equal(controls.entered, true);
+});
+
+test('steering admits look gestures and quick taps, and exiting drops an outstanding destination', () => {
+  const pending = [];
+  const { controls, fire, camera, doc, click } = fixture({ runAction: fn => pending.push(fn) });
+  controls.start();
+  fire('pointerdown', {}, false); fire('pointerup');
+  assert.equal(controls.entered, false);
+  pending.shift()();
+  assert.equal(controls.entered, true);
+  const start = camera.quaternion.clone();
+  fire('pointerdown', {}, false); fire('pointermove', { clientX: 65 });
+  assert.ok(camera.quaternion.equals(start));
+  fire('pointerdown', { clientX: 65, isTrusted: false }); fire('pointermove', { clientX: 85 }); fire('pointerup');
+  assert.ok(camera.quaternion.angleTo(start) > 0.05);
+  click(); doc.fire('keydown', { key: 'Escape' });
+  assert.equal(controls.active, false);
+  controls.start(); pending.shift()();
+  assert.equal(controls.entered, false);
+  controls.dispose(); click();
+  assert.equal(pending.length, 0);
+});
+
+test('taking over a shared walk keeps the live camera orientation and skips initial placement', () => {
+  const { controls, camera, state, drag, click } = fixture();
+  controls.start();
+  camera.lookAt(new Vector3(6, 8, 4));
+  const orientation = camera.quaternion.clone();
+  controls.start({ entered: true });
+  assert.equal(controls.entered, true);
+  click();
+  assert.ok(camera.quaternion.equals(orientation));
+  closeTo(camera.position, state.floor.clone().add(new Vector3(0, 1.6, 0)));
+  drag(37, 67);
+  assert.ok(camera.quaternion.angleTo(orientation) < 0.05);
+});
+
+test('the entry glides from the displayed pose, turns and widens its lens over one second', async () => {
+  let action;
+  const { camera, controls, click, state, advance, target } = fixture({ reduced: false,
+    destinationZoom: () => 0.54, runAction: fn => { action = fn(); },
+  });
+  controls.start();
+  const from = camera.position.clone(), orientation = camera.quaternion.clone(), focus = target.clone();
+  const to = state.floor.clone().add(new Vector3(0, 1.6, 0));
+  click();
+  assert.ok(controls.entered && controls.moving);
+  closeTo(camera.position, from);
+  closeTo(target, focus);
+  assert.ok(camera.quaternion.equals(orientation));
+  assert.equal(camera.zoom, 1);
+  let previous = 0;
+  for (const delta of [50, 200, 250, 250, 200, 49]) {
+    assert.ok(advance(delta));
+    const progress = camera.position.distanceTo(from) / to.distanceTo(from);
+    assert.ok(progress > previous && progress < 1, 'motion stays between the start and finish');
+    closeTo(camera.position, from.clone().lerp(to, progress));
+    assert.ok(Math.abs(camera.zoom - (1 - 0.46 * progress)) < 1e-7);
+    if (delta === 50) assert.ok(progress < 0.04, 'ease away from rest');
+    if (state.now === 850) assert.ok(progress > 0.75, 'ease into the destination');
+    previous = progress;
+  }
+  assert.equal(advance(1), false);
+  await action;
+  assert.equal(controls.moving, false);
+  closeTo(camera.position, to);
+  assert.equal(camera.zoom, 0.54);
+  assert.ok(camera.quaternion.angleTo(orientation) > 0.05);
+  closeTo(target, to.clone().add(camera.getWorldDirection(new Vector3())));
+});
+
+test('a drag takes over entry rotation; retargeting starts at the displayed pose and lens', async () => {
+  const actions = [];
+  const { camera, controls, click, advance, drag, state } = fixture({ reduced: false,
+    runAction: fn => actions.push(fn()), destinationZoom: () => 0.55,
+  });
+  controls.start(); click(); advance(200);
+  drag(90, 70);
+  const turned = camera.quaternion.clone();
+  advance(200);
+  assert.ok(camera.quaternion.equals(turned));
+  const from = camera.position.clone(), zoom = camera.zoom;
+  state.floor.set(3, 1, -5);
+  click(); await actions[0];
+  closeTo(camera.position, from);
+  assert.equal(camera.zoom, zoom);
+  assert.ok(advance(600));
+  assert.ok(camera.quaternion.equals(turned));
+  assert.ok(camera.zoom < zoom && camera.zoom > 0.55);
+  assert.equal(advance(400), false); await actions[1];
+  closeTo(camera.position, new Vector3(3, 2.6, -5));
+  assert.equal(camera.zoom, 0.55);
+});
+
+test('stopping, cancelling, and losing steering release the action and discard later frames', async () => {
+  let action;
+  const { controls, camera, click, state, advance } = fixture({ reduced: false, runAction: fn => { action = fn(); } });
+  for (const reason of ['exit', 'remote', 'steering']) {
+    controls.start(); click(); advance(300);
+    const from = camera.position.clone();
+    if (reason === 'exit') controls.stop();
+    if (reason === 'remote') controls.cancelMotion();
+    if (reason === 'steering') state.steer = false;
+    assert.equal(advance(1000), false);
+    await action;
+    closeTo(camera.position, from);
+    controls.stop(); state.steer = true;
+  }
+});
+
+test('reduced motion and hiding the page finish exactly at the eye point and settle the lease', async () => {
+  let action;
+  const { controls, camera, doc, click, state, advance } = fixture({ reduced: true,
+    runAction: fn => { action = fn(); }, destinationZoom: () => 0.6,
+  });
+  controls.start(); click(); await action;
+  assert.equal(controls.moving, false);
+  assert.equal(camera.zoom, 0.6);
+  closeTo(camera.position, new Vector3(1, -1.4, 2));
+  state.reduced = false; state.floor.set(8, 3, 5);
+  click(); advance(300);
+  assert.ok(controls.moving);
+  doc.hidden = true; doc.fire('visibilitychange'); await action;
+  assert.equal(controls.moving, false);
+  closeTo(camera.position, new Vector3(8, 4.6, 5));
+});

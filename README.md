@@ -59,6 +59,8 @@ The [starter directories](templates/) show the asset, room, and level layouts. A
 
 The viewer discovers model entries and schedules under the selected root. A project can supply its own viewer integration in `project/viewer.mjs` and Vite plugins from `turnkey.project.mjs`. The build includes the selected project revision in `build-info.json`.
 
+In the 3D whole-house view, click a floor to isolate it, then click the floor surface to start a walkthrough. Click another spot to move, drag to look around, or press Escape to return to the floor overview. The viewer recognizes a level’s `<levelId>-slab` mesh and room floors marked with `userData.roomSurface = true`. Builders can mark additional floor surfaces with `userData.walkable = true` or exclude a surface with `userData.walkable = false`.
+
 ### Shared furniture layouts
 
 **Place furniture** edits a draft across rooms. Choose **Collaborate** and start a shared design to work on the same draft. An invitation carries the session UUID, project, branch and saved `HEAD`. Joining synchronizes the current revision and completed edits. **Save shared layout** commits the whole draft. **Save as branch** starts a new branch at that design. Open an exact version with `?designVersion=<commit-id>` or the latest version of a branch with `?designBranch=<branch-name>`.
