@@ -358,11 +358,11 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
         if (session && state?.peerId && state.lease?.peerId === state.peerId) { lastView = getView(); session.sendSnapshot(lastView); }
       } finally { actionCount--; releaseIfIdle(); }
     },
-    publish() {
+    publish({ duringAction = false } = {}) {
       if (!session || !state?.peerId || state.lease?.peerId !== state.peerId || state.lease.epoch === releasedEpoch) return;
       // Zoom and keyboard pan can change the surface under a stationary pointer.
       schedulePointer();
-      if (!actionCount) { lastView = getView(); session.sendSnapshot(lastView); }
+      if (!actionCount || duringAction) { lastView = getView(); session.sendSnapshot(lastView); }
     },
     render: renderCursors,
   };

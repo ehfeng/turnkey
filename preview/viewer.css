@@ -495,6 +495,7 @@ body:has(#preview-gallery.expanded:not([hidden])) #navigation { display: none; }
 }
 #floor-pick-hint[data-active="true"] { background: #294a37; color: white; }
 #back-to-house { pointer-events: auto; box-shadow: 0 2px 8px #243a3124; }
+#scene:not(.remote-steering) canvas[data-walk-target],
 #scene:not(.remote-steering) canvas[data-floor-hover] { cursor: pointer !important; }
 
 /* Shared control baselines and consistent page edges. */

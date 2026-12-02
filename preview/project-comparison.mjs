@@ -112,6 +112,7 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
     target.searchParams.set('scope', room ? 'room/' + room : 'house');
     target.searchParams.set('view', 'perspective');
     target.searchParams.set('compareCamera', '1');
+    target.searchParams.set('floorNavigation', 'off');
     const frame = element('iframe');
     frame.title = 'Design preview for ' + name;
     frame.setAttribute('sandbox', 'allow-scripts');

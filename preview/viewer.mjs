@@ -7,6 +7,7 @@ import { loadCatalog, selectDesignGeometry } from './active-geometry.mjs';
 import { openDesign } from './open-design.mjs';
 import { enableFloorPicking } from './floor-picking.mjs';
 import { createFloorFocus } from './floor-focus.mjs';
+import { createWalkView } from './walk-view.mjs';
 import { createPreviewGallery } from './gallery.mjs';
 import { createRemoteCameraMotion } from './remote-camera.mjs';
 import { setupCollaboration } from './collaboration-ui.mjs';
@@ -20,6 +21,7 @@ const fullscreenTarget = document.querySelector('#viewport');
 const fullscreenButton = document.querySelector('#fullscreen');
 const scopeSelect = document.querySelector('#scope');
 const fitButton = document.querySelector('#fit');
+const exitWalkButton = document.querySelector('#exit-walk');
 const backToHouse = document.querySelector('#back-to-house');
 const floorHint = document.querySelector('#floor-pick-hint');
 const optionSelect = document.querySelector('#option');
@@ -82,6 +84,7 @@ let lastFrame = 0;
 let wallTransparency;
 let wallPanel;
 let floorFocus, floorPicker, floorFrameTime;
+let walkView;
 let editing = false;
 let animated = false;
 let modelKey;
@@ -169,6 +172,10 @@ const editorOptions = {
   dispose: releaseModel,
   onOpenChange(open) {
     editing = open;
+    if (open) {
+      setWalkStage(null);
+      walkView?.clearMarker();
+    }
     floorPicker?.clear();
     wallPanel?.setEditing(open);
     updateFloorNavigation();
@@ -242,7 +249,8 @@ function initializeRenderer() {
   });
   wallPanel = createWallPanel({
     getWallRoom: project.getWallRoom,
-    canvas, viewport, getCamera: () => camera, canNavigate: () => canSteer && !canPickFloor() && !floorFocus?.transitioning,
+    canvas, viewport, getCamera: () => camera,
+    canNavigate: () => canSteer && !walkView?.stage && !canPickFloor() && !floorFocus?.transitioning,
     openRoom: roomId => changeScope('room/' + roomId), invalidate,
   });
   controls = new OrbitControls(camera, canvas);
@@ -250,7 +258,24 @@ function initializeRenderer() {
   controls.listenToKeyEvents(canvas);
   if (comparing) controls.addEventListener('change', () => sendComparisonPose());
   controls.enabled = canSteer;
-  controls.addEventListener('change', () => { floorPicker.clear(); updateClipping(); invalidate(); if (!applyingRemote) collaboration?.publish(); });
+  controls.addEventListener('change', () => {
+    floorPicker.clear();
+    walkView?.clearMarker();
+    updateClipping();
+    invalidate();
+    if (!applyingRemote) collaboration?.publish();
+  });
+  walkView = createWalkView({
+    canvas, scene, controls, camera: perspectiveCamera, canSteer: () => canSteer, canEnter: canEnterWalk,
+    runAction: action => collaboration.runAction(action), onExit: exitWalk, invalidate,
+    onChange() {
+      if (exitWalkButton.hidden) syncWalkMode();
+      updateClipping();
+      invalidate();
+      if (!applyingRemote) collaboration.publish({ duringAction: walkView.moving });
+      sendComparisonPose();
+    },
+  });
   canvas.addEventListener('webglcontextrestored', () => {
     disposeRendererResources(renderer);
     clearFloorCache();
@@ -280,11 +305,13 @@ function updateClipping() {
 
 function applyWallCutaway() {
   const isPlan = viewSelect.value === 'plan';
-  wallCutaway.disabled = isPlan || !canSteer;
-  if (!model || floorFocus?.transitioning) return;
+  const inside = walkView?.stage === 'inside';
+  wallCutaway.disabled = isPlan || inside || !canSteer;
+  if (!model || inside || floorFocus?.transitioning) return;
   if (floorFocus?.hoveredId) floorPicker.clear();
   if (isPlan || wallCutaway.checked) {
     wallTransparency ??= createWallTransparency(focusedGroup() ?? model);
+    wallTransparency.reveal(0);
   } else {
     wallTransparency?.dispose();
     wallTransparency = undefined;
@@ -294,6 +321,7 @@ function applyWallCutaway() {
 
 function fitView() {
   if (!bounds || !controls) return;
+  setWalkStage(null);
   applyWallCutaway();
   const isPlan = viewSelect.value === 'plan';
   camera = isPlan ? planCamera : perspectiveCamera;
@@ -320,7 +348,7 @@ function fitView() {
   controls.enableRotate = !isPlan;
   controls.mouseButtons.LEFT = isPlan ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
   controls.touches.ONE = isPlan ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
-  renderer.domElement.setAttribute('aria-label', isPlan ? 'Floor plan, south up. Drag or use arrow keys to pan.' : '3D design. Drag to orbit. Drag with the middle mouse button or use arrow keys to pan.');
+  updateFloorNavigation();
   controls.minDistance = radius / 1000;
   controls.maxDistance = distance * 100;
   controls.update();
@@ -367,14 +395,29 @@ function stepRemoteCamera(time) {
   finally { applyingRemote = previous; }
 }
 
+function updateWalls(delta) {
+  if (!wallTransparency || floorFocus?.hoveredId) return false;
+  if (walkView.stage === 'inside') {
+    const reveal = walkView.wallReveal;
+    if (reveal < 1) wallTransparency.reveal(reveal);
+    else {
+      wallTransparency.dispose();
+      wallTransparency = undefined;
+    }
+    return false;
+  }
+  return wallTransparency.update({ camera, target: controls.target, delta: delta > 0.1 ? 1 / 60 : delta, plan: viewSelect.value === 'plan' });
+}
+
 function renderFrame(time) {
   if (!renderer || !model) return;
   const delta = lastFrame ? (time - lastFrame) / 1000 : 0;
   lastFrame = time;
   const cameraMoving = stepRemoteCamera(time);
+  const walkMoving = walkView.step(time);
   // Model hooks and viewer-owned wall transitions run before the displayed frame.
   for (const object of frameHooks) object.userData.onFrame({ camera, renderer, scene, delta, object, invalidate });
-  const fading = !floorFocus?.hoveredId && wallTransparency?.update({ camera, target: controls.target, delta: delta > 0.1 ? 1 / 60 : delta, plan: viewSelect.value === 'plan' });
+  const fading = updateWalls(delta);
   const wasMoving = floorFocus?.transitioning;
   // The renderer sleeps when idle. Start the transition clock with its first
   // displayed frame, and keep intermediate frames visible on slower devices.
@@ -388,7 +431,7 @@ function renderFrame(time) {
   renderer.render(scene, camera);
   wallPanel.update();
   collaboration?.render();
-  if (animated || fading || cameraMoving || floorMoving) invalidate();
+  if (animated || fading || cameraMoving || floorMoving || walkMoving) invalidate();
 }
 
 function updateConditionLegend(condition, drawing) {
@@ -454,6 +497,8 @@ function clearFloorCache() {
 }
 
 function clearView({ nextScope } = {}) {
+  setWalkStage(null);
+  walkView?.setModel(null);
   floorPicker?.clear();
   wallTransparency?.dispose();
   wallTransparency = undefined;
@@ -489,6 +534,7 @@ function clearView({ nextScope } = {}) {
 }
 
 async function showScope() {
+  setWalkStage(null);
   const request = ++requestNumber;
   const url = new URL(location.href);
   const params = url.searchParams;
@@ -593,6 +639,7 @@ async function showScope() {
     initializeRenderer();
     bounds = box.getBoundingSphere(new THREE.Sphere());
     scene.add(group);
+    walkView.setModel(group);
     group.traverse(object => object.userData.onActivate?.());
     group.traverse((object) => {
       if (typeof object.userData.onFrame === 'function') frameHooks.push(object);
@@ -601,7 +648,7 @@ async function showScope() {
     wallPanel.setModel(renovation.condition === 'design' ? group : null, renovation.condition === 'design' ? id : '', option);
     applyFixtureLights();
     displayedScope = id;
-    if (id === 'house' && group.children.filter(child => child.userData.levelId).length > 1) {
+    if (id === 'house' && group.children.some(child => child.userData.levelId)) {
       floorFocus = createFloorFocus({ THREE, root: group, invalidate,
         reducedMotion: () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) });
     }
@@ -631,7 +678,7 @@ async function showScope() {
 }
 
 function canPickFloor() {
-  return floorFocus && viewSelect.value === 'perspective' && !floorFocus.focusedId &&
+  return !walkView?.stage && floorFocus && viewSelect.value === 'perspective' && !floorFocus.focusedId &&
     !floorFocus.transitioning && canSteer && !editing;
 }
 
@@ -643,6 +690,37 @@ function focusedGroup() {
   const id = floorFocus?.focusedId;
   return id ? model.children.find(group => group.userData.levelId === id) : null;
 }
+
+function canEnterWalk() {
+  return canSteer && !editing && viewSelect.value === 'perspective' && walkView?.available &&
+    Boolean(floorFocus?.focusedId || displayedScope?.startsWith('level/'));
+}
+
+function syncWalkMode() {
+  const walking = Boolean(walkView.stage);
+  controls.enabled = canSteer && !walking;
+  wallPanel.setEditing(editing || walking);
+  applyWallCutaway();
+  updateFloorNavigation();
+  invalidate();
+}
+
+function setWalkStage(stage) {
+  if (!walkView || walkView.stage === stage) return;
+  if (stage && (!walkView.available || viewSelect.value !== 'perspective' || editing)) return;
+  floorPicker.clear();
+  walkView.setStage(stage);
+  syncWalkMode();
+}
+
+function exitWalk() {
+  return collaboration.runAction(() => {
+    setWalkStage(null);
+    renderer.domElement.focus({ preventScroll: true });
+  });
+}
+
+exitWalkButton.addEventListener('click', exitWalk);
 
 function showFloorHover(id, event) {
   floorFocus?.hover(id);
@@ -660,14 +738,20 @@ function showFloorHover(id, event) {
 
 function updateFloorNavigation() {
   const plan = viewSelect.value === 'plan';
+  const walking = Boolean(walkView?.stage);
   let hint = plan ? 'Drag to pan · Scroll to zoom · South up' : 'Drag to orbit · Middle- or right-drag to pan · Scroll to zoom';
   if (floorFocus && !floorFocus.focusedId && !plan) hint += ' · Click a floor to isolate it';
-  else if (renovation.condition === 'design' && (floorFocus?.focusedId || displayedScope?.startsWith('level/') || (displayedScope === 'house' && plan))) {
+  else if (canEnterWalk()) hint += ' · Click the floor to start a walkthrough';
+  if (renovation.condition === 'design' && (floorFocus?.focusedId || displayedScope?.startsWith('level/') || (displayedScope === 'house' && plan))) {
     hint += ' · Click a room name for wall references';
   }
-  navigation.textContent = hint;
+  navigation.textContent = walking ? 'Click the floor to move · Drag to look around · Esc to exit' : hint;
+  const cameraLabel = plan ? 'Floor plan. Use arrow keys to pan.' : '3D design. Use arrow keys to pan.';
+  renderer?.domElement.setAttribute('aria-label', walking ? navigation.textContent : cameraLabel + ' ' + hint);
+  exitWalkButton.hidden = !walking;
+  exitWalkButton.disabled = !canSteer;
   floorHint.hidden = !canPickFloor();
-  backToHouse.hidden = plan || !(floorFocus?.focusedId || displayedScope?.startsWith('level/'));
+  backToHouse.hidden = plan || walking || !(floorFocus?.focusedId || displayedScope?.startsWith('level/'));
   backToHouse.disabled = !canSteer;
 }
 
@@ -675,6 +759,7 @@ function applyFloorSelection(id, immediate = false) {
   if (!floorFocus) return false;
   const selected = viewSelect.value === 'perspective' && model.children.some(child => child.userData.levelId === id) ? id : null;
   if (selected === floorFocus.focusedId && !(immediate && floorFocus.transitioning)) return false;
+  setWalkStage(null);
   const fromHover = floorFocus.hoveredId;
   floorPicker.clear();
   // The cutaway controller caches world-space wall planes. Rebuild its index
@@ -686,6 +771,7 @@ function applyFloorSelection(id, immediate = false) {
   assemblySelect.hidden = assemblyLabel.hidden = !hasMultipleLevels || Boolean(selected);
   const scope = selected ? 'level/' + selected : 'house';
   const group = focusedGroup() ?? model;
+  walkView.setModel(group);
   acceptedRender.hidden = !acceptedPhoto || Boolean(selected && !group.getObjectByName(acceptedPhoto.room_id));
   const option = optionSelect.value, condition = renovation.condition;
   wallPanel.setModel(condition === 'design' ? group : null, scope, option);
@@ -870,6 +956,7 @@ collaboration = setupCollaboration({
       view: viewSelect.value, assembly: assemblySelect.value, condition: renovation.condition,
       modelView: params.get('view') === 'plan' ? 'plan' : 'perspective', modelAssembly: params.get('assembly') ?? 'stacked',
       drawing: renovation.drawing, compare: renovation.compare,
+      walk: walkView?.stage ?? null, walkMoving: Boolean(walkView?.moving),
       cutaway: wallCutaway.checked, position: camera.position.toArray(), target: controls?.target.toArray(),
       zoom: camera.zoom, planHeight: planCamera.top - planCamera.bottom };
   },
@@ -910,8 +997,14 @@ collaboration = setupCollaboration({
       if (!controls || !Array.isArray(view.position) || !Array.isArray(view.target) ||
           view.position.length !== 3 || view.target.length !== 3 ||
           ![...view.position, ...view.target].every(Number.isFinite)) return;
+      walkView.cancelMotion();
+      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (animate && reducedMotion && view.walkMoving) return;
+      const walkStage = view.walk === 'inside' ? 'inside' : null;
+      if (walkStage && floorFocus?.transitioning) applyFloorSelection(view.floor, true);
+      setWalkStage(walkStage);
       remoteCamera.set(view, performance.now());
-      if (!animate || !sameDesign || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      if (!animate || !sameDesign || reducedMotion) {
         stepRemoteCamera(Infinity);
       }
       invalidate();
@@ -920,14 +1013,18 @@ collaboration = setupCollaboration({
   finishCameraMotion() { stepRemoteCamera(Infinity); },
   setSteering(enabled) {
     canSteer = enabled;
-    if (!enabled) floorPicker?.clear();
+    if (!enabled) {
+      floorPicker?.clear();
+      walkView?.clearMarker();
+      walkView?.cancelMotion();
+    }
     updateFloorNavigation();
-    if (controls) controls.enabled = enabled;
+    if (controls) controls.enabled = enabled && !walkView?.stage;
     updateReviewControls(scopeSelect.value?.startsWith('asset/'));
     for (const element of [scopeSelect, optionSelect, viewSelect, assemblySelect, wallCutaway, fitButton]) element.disabled = !enabled;
     if (enabled && model) {
       fitButton.disabled = false;
-      wallCutaway.disabled = viewSelect.value === 'plan';
+      wallCutaway.disabled = viewSelect.value === 'plan' || walkView?.stage === 'inside';
       viewSelect.disabled = Boolean(renovation.drawing);
     }
   },

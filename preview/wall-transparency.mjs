@@ -185,6 +185,11 @@ export function createWallTransparency(model, { roomRegion, sampleObjects, wallF
   return {
     get activeRoom() { return activeRoom?.object; },
     isCutAway(object) { return (meshBarrier.get(object)?.factor ?? 1) <= FADED_OPACITY; },
+    reveal(amount) {
+      for (const barrier of barriers) {
+        if (barrier.factor < 1) applyFactor(barrier, THREE.MathUtils.lerp(barrier.factor, 1, amount));
+      }
+    },
     // Return true only while interpolation needs another frame; static views can stop rendering.
     update({ camera, target, delta = 0, plan = camera.isOrthographicCamera }) {
       camera.updateMatrixWorld();

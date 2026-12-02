@@ -7,7 +7,8 @@ try {
   const room = (params.get('scope') ?? '').replace(/^room\//,'');
   const state = await (await fetch('./scene.json')).json();
   const issues = state.draftPlacementDiagnostics ?? [];
-  const stage = createProjectStage(document.querySelector('main'),{assetBase:'./blobs/',authored:true,draftPreview:issues.length > 0});
+  const stage = createProjectStage(document.querySelector('main'),{assetBase:'./blobs/',authored:true,
+    draftPreview:issues.length > 0,floorNavigation:params.get('floorNavigation') !== 'off'});
   const roomId = room && room !== 'house' ? room : null;
   if (roomId && !state.model.rooms.some(row => row.id === roomId)) throw Error('This room is unavailable in this revision.');
   await stage.update(state,roomId);
