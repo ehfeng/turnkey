@@ -150,3 +150,19 @@ test('only the canonical origin can dispatch the allowed OAuth and editor operat
   assert.equal(await (await get('/oauth/unknown')).text(),'archived /oauth/unknown');
   assert.equal(calls.length,3);
 });
+
+test('signing in resumes the original private wall and pinned project revision', async () => {
+  const {env, get, testToken} = await fixture();
+  env.COMPATIBILITY.fetch = async () => Response.redirect(site + '/edit?returnTo=%2Fdesign.html', 302);
+  const query = '?branch=draft&revision=option-private&scope=wall%2Fstudio%2Fnorth';
+  const response = await get('/index.html' + query);
+  assert.equal(response.status, 302);
+  const login = new URL(response.headers.get('Location'), site);
+  assert.equal(login.pathname, '/edit');
+  assert.equal(login.searchParams.get('returnTo'), '/' + query);
+  assert.equal(login.searchParams.get('publicView'), '/');
+  const signedIn = await get(login.searchParams.get('returnTo'), {headers:{Cookie:'__Host-turnkey-editor=' + testToken}});
+  assert.match(await signedIn.text(), /data-project-revision="option-private"/);
+  env.COMPATIBILITY.fetch = async () => Response.redirect(site + '/history/retained/', 302);
+  assert.equal((await get('/' + query)).headers.get('Location'), site + '/history/retained/');
+});
