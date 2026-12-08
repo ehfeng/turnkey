@@ -19,6 +19,12 @@ turnkey worktree commit --directory ./lighting --annotation ./lighting-change.js
 
 For an edit affecting only the study, the annotation file could contain `{"intent":"Give the reading chair its own light","summaries":[{"roomId":"study","text":"Moved the wall light beside the chair."}]}`. The review lists the required room IDs and indicates when a shared summary with `"roomId":null` is needed. The optional `--path` selects one file or directory. Other files and binary assets stay pinned remotely. Further edits in the checkout start from its last accepted revision. [Hosted authoring design and migration](docs/hosted-authoring.md)
 
+## Embed a house review
+
+A host can import `mountHouseReview` and `reviewLocation` from `turnkey/house-review`. Resolve the requested branch or checkpoint once, then pass the resulting `revisionId`, render `state`, geometry `assetBase`, and the DOM elements `host` and `tools`. Use `onLocation` to publish a link pinned to that revision. A link can identify a whole house, floor, room or room-facing wall. Switching views keeps its model revision.
+
+The viewer derives room plans and wall measurements from the model. Project-supplied wall labels, door and light metadata, and an optional `evidenceUrl` add named controls, photographs, panoramas and revision-linked comparisons. Hosts can enable shared review sessions and supply an authenticated `furnitureService` for catalog, review and save operations. Without those hooks, visitors can still navigate and measure the house.
+
 ## Work on a database-backed project
 
 Use Node 22.12 or newer. For a new local project, create its directory and run the editor. A restored project uses the same command with its existing project ID.

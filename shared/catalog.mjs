@@ -72,3 +72,29 @@ export function normalizeCatalogDraft(draft) {
       offset_x_mm: 0, offset_y_mm: anchor === 'rear-centre' ? size[1] / 2 : 0 },
   };
 }
+
+export const maxModelBytes = 768 * 1024;
+
+export function reviewedModel(model) {
+  if (!model) return null;
+  if (model.format !== 'glb' || !['+Z', '-Z', '+X', '-X'].includes(model.front) ||
+      typeof model.base64 !== 'string' || model.base64.length > 4 * Math.ceil(maxModelBytes / 3)) {
+    throw new Error('Choose an embedded GLB of at most 768 KiB and its front axis.');
+  }
+  let bytes;
+  try { bytes = Uint8Array.from(atob(model.base64), c => c.charCodeAt(0)); } catch { throw new Error('Invalid GLB encoding.'); }
+  if (bytes.length < 24 || bytes.length > maxModelBytes) throw new Error('Invalid GLB size.');
+  const data = new DataView(bytes.buffer);
+  if (data.getUint32(0, true) !== 0x46546c67 || data.getUint32(4, true) !== 2 ||
+      data.getUint32(8, true) !== bytes.length || data.getUint32(16, true) !== 0x4e4f534a) throw new Error('Expected a glTF 2.0 binary file.');
+  const jsonBytes = data.getUint32(12, true);
+  if (20 + jsonBytes > bytes.length) throw new Error('Invalid GLB manifest.');
+  let manifest;
+  try { manifest = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonBytes))); } catch { throw new Error('Invalid GLB manifest.'); }
+  if (manifest.asset?.version !== '2.0' || !manifest.scenes?.length || !manifest.meshes?.length ||
+      [...(manifest.buffers ?? []), ...(manifest.images ?? [])].some(item => item.uri != null) ||
+      (manifest.extensionsRequired ?? []).length || (manifest.extensionsUsed ?? []).some(name => /compression|basisu|texture_webp|texture_avif/i.test(name))) {
+    throw new Error('Use a self-contained GLB with embedded mesh data and textures and no required extensions.');
+  }
+  return { format: 'glb', front: model.front, base64: model.base64 };
+}
