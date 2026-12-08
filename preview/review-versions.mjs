@@ -1,4 +1,5 @@
 import {createProjectComparison} from './project-comparison.mjs';
+import {historicalReviewLocation} from './review-location.mjs';
 
 export function createReviewVersions({host,projectId,state,stage,revisionId}) {
   const root='/api/projects/'+encodeURIComponent(projectId);
@@ -9,17 +10,11 @@ export function createReviewVersions({host,projectId,state,stage,revisionId}) {
   host.append(dialog);
   async function request(path){
     const response=await fetch(root+path);
-    if([401,403].includes(response.status))throw Error('Sign in through Browse versions to compare project branches.');
+    if([401,403].includes(response.status))throw Error('Sign in to compare project branches.');
     if(!response.ok)throw Error('The selected project version is unavailable.');
     return response.json();
   }
-  const href=({revision,branch,room})=>{
-    const url=new URL('/',location.href);
-    if(revision)url.searchParams.set('revision',revision);
-    if(branch)url.searchParams.set('branch',branch);
-    if(room)url.searchParams.set('scope','room/'+room);
-    return url.href;
-  };
+  const href=({revision,room})=>historicalReviewLocation(location.href,revision,room?'room/'+room:'house').href;
   const comparison=createProjectComparison({dialog,root,href,request});
   async function open(scope) {
     const {branches}=await request('/branches');

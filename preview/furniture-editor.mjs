@@ -1,3 +1,4 @@
+import { isExistingConditionOption } from './project-options.mjs';
 import * as THREE from 'three';
 import { placeFromRow } from '../lib/furniture.mjs';
 import project from 'virtual:turnkey-project';
@@ -162,7 +163,7 @@ export function furnitureEditor({ openRoom, getCamera, scene, dispose, onModelCh
     const target = attached, pass = ++projectionPass;
     const roomGroups = [];
     target.traverse(node => {
-      if (node.userData.placementRoomId && node.userData.designOption !== 'existing-measured') roomGroups.push(node);
+      if (node.userData.placementRoomId && !isExistingConditionOption(node.userData.designOption)) roomGroups.push(node);
     });
     const drops = [], placements = [], additions = [];
     try {

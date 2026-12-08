@@ -1,3 +1,4 @@
+import { isExistingConditionOption } from './project-options.mjs';
 import { bundledAssetRevision } from '../shared/catalog.mjs';
 import { importedPlacementAssets } from './catalog-runtime.mjs';
 import { highlightDemolition } from './demolition-materials.mjs';
@@ -7,7 +8,7 @@ import project from 'virtual:turnkey-project';
 
 const placementRooms = project.placementRooms ?? new Map();
 const DRAWING_STATES = ['existing', 'demolition', 'proposed'];
-const EMPTY_SCHEDULE = FURNITURE_COLUMNS.join(',') + '\n';
+const EMPTY_SCHEDULE = project.emptyFurnitureSchedule ?? FURNITURE_COLUMNS.join(',') + '\n';
 
 const levelFiles = import.meta.glob('/house/levels/*/model/build.mjs');
 const roomFiles = import.meta.glob('/rooms/*/model/build.mjs');
@@ -15,12 +16,7 @@ const roomMetadataFiles = import.meta.glob('/rooms/*/model/metadata.mjs', { eage
 const assetFiles = import.meta.glob('/assets/*/model/build.mjs');
 const assetMetadata = import.meta.glob('/assets/*/model/metadata.mjs', { eager: true, import: 'catalogEntry' });
 const furnitureFiles = import.meta.glob('/rooms/*/furniture.csv', { query: '?raw', import: 'default', eager: true });
-const planFiles = import.meta.glob('/house/levels/*/model/plan.mjs');
-const baselineFiles = import.meta.glob('/rooms/*/existing-conditions.json', { import:'default', eager:true });
-const changeFiles = import.meta.glob('/rooms/*/permit-changes.json', { import:'default', eager:true });
-const levelRecords = import.meta.glob('/house/levels/*/permit.json', { import:'default', eager:true });
-const acceptedFiles = import.meta.glob('/rooms/*/accepted-target.json', { import:'default', eager:true });
-const acceptedRenderFiles = import.meta.glob('/rooms/*/preview/*accepted*.png', { query:'?url', import:'default', eager:true });
+const acceptedFiles = import.meta.glob('/rooms/*/accepted-target.json', { query:'?turnkey-public-target', import:'default', eager:true });
 
 const galleryFiles = import.meta.glob(['/house/preview/gallery.mjs', '/house/levels/*/preview/gallery.mjs', '/rooms/*/preview/gallery.mjs', '/assets/*/preview/gallery.mjs'], { eager: true });
 
@@ -135,11 +131,11 @@ async function buildRoomGroup(module, roomId, THREE, option, { withShell }) {
   for (const row of furniture) {
     const load = assetFiles['/' + row.asset_path];
     if (!load || !isPlaced(row) || row.phase === 'demolition') continue;
-    if ((context.option === 'existing-measured' || option === 'existing-measured') && row.phase !== 'existing') continue;
+    if ((isExistingConditionOption(context.option) || isExistingConditionOption(option)) && row.phase !== 'existing') continue;
     const asset = await (await load()).buildAsset({ THREE });
     room.add(placeFromRow(asset, row));
   }
-  if (design && context.option !== 'existing-measured' && option !== 'existing-measured') {
+  if (design && !isExistingConditionOption(context.option) && !isExistingConditionOption(option)) {
     for (const instance of design.byRoom.get(roomId) ?? []) {
       const entry = design.assets.get(instance.assetRevision);
       if (!entry) throw new Error('Missing furniture asset revision ' + instance.assetRevision);
@@ -179,12 +175,14 @@ export async function loadCatalog() {
   // Metadata is optional for new rooms: builders without it still work through the original import path.
   const roomDetails = new Map([...rooms].map(([id, load]) => [id, metadata.has(id) ? async () => metadata.get(id) : load]));
   const virtualRooms = new Set();
-  const plans = await Promise.all(Object.values(planFiles).map(load => load()));
-  for (const { plan } of plans) {
-    const zoneIds = new Set((plan.zones ?? []).map(zone => zone.id));
+  if (project.placementRoomModule) {
+    const byLevel = new Map();
     for (const record of placementRooms.values()) {
-      if (rooms.has(record.id) || record.levelId !== plan.id || !zoneIds.has(record.zone.id)) continue;
-      const module = project.placementRoomModule({ ...record, existingPlan: plan });
+      if (rooms.has(record.id) || !levels.has(record.levelId)) continue;
+      if (!byLevel.has(record.levelId)) byLevel.set(record.levelId, await project.levelPlan?.(record.levelId));
+      const existingPlan = byLevel.get(record.levelId) ?? record.plan;
+      const module = await project.placementRoomModule({ ...record, existingPlan });
+      if (!module) continue;
       const loadRoom = async () => module;
       rooms.set(record.id, loadRoom);
       roomDetails.set(record.id, loadRoom);
@@ -223,10 +221,12 @@ export async function loadCatalog() {
     if (kind === 'house' || kind === 'level') {
       void loadModules([...levels].filter(([levelId]) => kind === 'house' || id === levelId)).catch(() => {});
     }
-    const accepted = await acceptedTargetFor(scopeId);
+    const members = await roomsInScope(scopeId);
+    const {target:accepted, targets} = selectOptions(members);
     if (accepted?.sole_design) return [{ id: accepted.option_id, label: accepted.display_name }];
     const found = new Map();
-    for (const [roomId, module] of await roomsInScope(scopeId)) {
+    for (const [roomId, module] of members) {
+      if (targets.get(roomId)?.sole_design) continue;
       for (const id of furnitureOptions(furnitureByRoom.get(roomId) ?? [])) if (!found.has(id)) found.set(id, id);
       for (const option of module.options ?? []) {
         const id = typeof option === 'string' ? option : option.id;
@@ -236,16 +236,36 @@ export async function loadCatalog() {
     return [...found].map(([id, label]) => ({ id, label }));
   }
 
-  // The recorded owner selection drives both the room and its shared level shell.
-  // Explicit options remain available only where the owner has retained multiple designs.
-  // A sole_design target takes precedence over stale or empty option links.
-  async function acceptedTargetFor(scopeId) {
-    for (const [roomId, module] of await roomsInScope(scopeId)) {
+  // A single room selection also drives legacy level shells. When several rooms
+  // have recorded decisions, apply each one within its room and level.
+  function selectOptions(members, requested) {
+    const targets = new Map(), roomOptions = new Map(), levelOptions = new Map();
+    for (const [roomId, module] of members) {
       const target = acceptedFiles[`/rooms/${roomId}/accepted-target.json`];
-      if (target?.status !== 'accepted' || !roomOptionIds(furnitureByRoom.get(roomId) ?? [], module).has(target.option_id)) continue;
-      return { ...target, renderUrl: acceptedRenderFiles[`/${target.render}`] };
+      if (target?.status !== 'accepted') continue;
+      const supported = roomOptionIds(furnitureByRoom.get(roomId) ?? [], module);
+      if (!supported.has(target.option_id)) continue;
+      targets.set(roomId, target);
+      const selected = !target.sole_design && requested && supported.has(requested) ? requested : target.option_id;
+      roomOptions.set(roomId, selected);
+      if (!levelOptions.has(module.levelId)) levelOptions.set(module.levelId, new Set());
+      levelOptions.get(module.levelId).add(selected);
     }
-    return null;
+    const target = targets.size === 1 ? targets.values().next().value : null;
+    const option = target?.sole_design ? target.option_id : requested ?? target?.option_id ?? '';
+    return {
+      targets, target, option,
+      forRoom(roomId) { return targets.size > 1 ? roomOptions.get(roomId) ?? option : option; },
+      forLevel(levelId) {
+        const choices = levelOptions.get(levelId);
+        if (targets.size <= 1 || !choices) return option;
+        return choices.size === 1 ? choices.values().next().value : '';
+      },
+    };
+  }
+
+  async function acceptedTargetFor(scopeId) {
+    return selectOptions(await roomsInScope(scopeId)).target;
   }
 
   async function defaultOptionFor(scopeId) {
@@ -268,13 +288,14 @@ export async function loadCatalog() {
   async function previewsFor(scopeId, { option, condition = 'design' } = {}) {
     if (!['design', 'existing'].includes(condition)) return [];
     const [kind, id] = scopeId.split('/');
-    const target = condition === 'design' ? await acceptedTargetFor(scopeId) : null;
-    const selected = target?.sole_design ? target.option_id : option ?? target?.option_id ?? '';
+    const members = await roomsInScope(scopeId);
+    const selection = selectOptions(condition === 'design' ? members : [], option);
+    const {target, option:selected} = selection;
     const images = [];
     function addGallery(directory, ownerOption) {
       const gallery = galleryFiles[`/${directory}/preview/gallery.mjs`];
       if (!gallery) return;
-      const existing = condition === 'existing' || ownerOption === 'existing-measured';
+      const existing = condition === 'existing' || isExistingConditionOption(ownerOption);
       for (const entry of gallery.images) {
         if (existing !== (entry.kind === 'existing')) continue;
         if (entry.option !== undefined && entry.option !== ownerOption) continue;
@@ -287,53 +308,52 @@ export async function loadCatalog() {
     } else {
       if (kind === 'house') addGallery('house', selected);
       for (const levelId of levels.keys()) {
-        if (kind === 'house' || (kind === 'level' && id === levelId)) addGallery(`house/levels/${levelId}`, selected);
+        if (kind === 'house' || (kind === 'level' && id === levelId)) addGallery(`house/levels/${levelId}`, selection.forLevel(levelId));
       }
-      const members = await roomsInScope(scopeId);
       // Lead with the accepted room in an assembled design.
       if (target) members.sort(([a], [b]) => Number(b === target.room_id) - Number(a === target.room_id));
-      for (const [roomId, module] of members) addGallery(`rooms/${roomId}`, roomOptionFor(roomId, selected, module));
+      for (const [roomId, module] of members) addGallery(`rooms/${roomId}`, roomOptionFor(roomId, selection.forRoom(roomId), module));
     }
     // Preserve each owner's order within each group while bringing photographic renders to the front.
     return images.sort((a, b) => Number(b.kind === 'render') - Number(a.kind === 'render'));
   }
 
-  async function buildConditions(scopeId,THREE,{option,assembly,condition}) {
+  async function buildConditions(scopeId,THREE,{option,selection,assembly,condition}) {
     const [kind,id]=scopeId.split('/');
     if (kind==='asset') throw new Error('Condition drawings apply to a house, level or room. Choose Design for assets.');
     if (!DRAWING_STATES.includes(condition)) throw new Error(`Unknown condition ${condition}`);
     const root=new THREE.Group();
+    const records = project.drawings.records;
     const scopedRooms=await roomsInScope(scopeId);
     const roomLevel=kind==='room' ? scopedRooms[0]?.[1].levelId : null;
     if (kind==='room') root.userData.levelId=roomLevel;
     for (const [levelId,load] of levels) {
       if ((kind==='level' && id!==levelId) || (kind==='room' && roomLevel!==levelId)) continue;
-      const loadPlan=planFiles[`/house/levels/${levelId}/model/plan.mjs`];
-      const record=levelRecords[`/house/levels/${levelId}/permit.json`];
-      if (!loadPlan || !record) throw new Error(`${levelId}: condition baseline metadata is missing`);
+      const record=records?.level?.(levelId) ?? {blockers:[]};
       const inputs=[];
       const warnings=[`DRAFT ${condition}: incomplete evidence; missing geometry is omitted. Black retained; red removal (demolition); blue proposed; amber unresolved.`];
-      warnings.push(...record.blockers.map(b=>`${levelId}: ${b.description}`));
+      warnings.push(...(record.blockers ?? []).map(b=>`${levelId}: ${b.description}`));
       // Use lightweight metadata to choose the rooms before loading builders for their placement exports.
       const selectedRooms=scopedRooms.filter(([roomId,detail])=>detail.levelId===levelId && !virtualRooms.has(roomId));
-      const targets = selectedRooms.map(([roomId]) => acceptedFiles[`/rooms/${roomId}/accepted-target.json`]).filter(Boolean);
+      const targets = selectedRooms.map(([roomId]) => records?.target?.(roomId)).filter(Boolean);
       const roomModules=await loadModules(selectedRooms.map(([roomId])=>[roomId,rooms.get(roomId)]));
       for (const [roomId,module] of roomModules) {
-        const baseline=baselineFiles[`/rooms/${roomId}/existing-conditions.json`];
-        const changes=changeFiles[`/rooms/${roomId}/permit-changes.json`];
+        const baseline=records?.baseline?.(roomId);
+        const changes=records?.changes?.(roomId);
         if (!baseline || !changes) { warnings.push(`${roomId}: existing inventory missing; omitted`); continue; }
         const supported=roomOptionIds(furnitureByRoom.get(roomId) ?? [], module);
-        const selected=supported.has(option)?option:(module.DEFAULT_OPTION??'');
+        const requested=selection?.forRoom(roomId) ?? option;
+        const selected=supported.has(requested)?requested:(module.DEFAULT_OPTION??'');
         const p=module.placement;
         inputs.push({baseline,changes,furniture:furnitureByRoom.get(roomId)??[],option:selected,
           placement:p===undefined?{xMm:0,yMm:0,yawDeg:0}:p===null?null:{xMm:p.xMm,yMm:p.yMm,yawDeg:p.yawDeg}});
-        warnings.push(...baseline.blockers.map(b=>`${roomId}: ${b.description}`),...changes.blockers.map(b=>`${roomId}: ${b.description}`));
+        warnings.push(...(baseline.blockers ?? []).map(b=>`${roomId}: ${b.description}`),...(changes.blockers ?? []).map(b=>`${roomId}: ${b.description}`));
       }
-      const {plan}=await loadPlan();
+      const levelModule=await load();
+      const plan=await project.levelPlan?.(levelId) ?? levelModule.plan;
       const model=project.drawings.buildLevel({plan, levelRecord:record, rooms:inputs, state:condition, targets, warnings});
       if (kind==='room') model.warnings.unshift('Room condition drawing shown with its level shell for context.');
       const group=project.drawings.buildPreview({THREE,model});
-      const levelModule=await load();
       if (scopeId==='house') group.position.y=(levelModule.elevationMm??0)/1000;
       // A standalone room design uses its own origin. Keep the level linework in
       // that same frame so a camera parked on a fixture stays there across phases.
@@ -357,17 +377,15 @@ export async function loadCatalog() {
 
   async function build(scopeId, THREE, { option, assembly = 'stacked', condition = 'design', view = 'perspective' } = {}) {
     if (condition !== 'design' && !DRAWING_STATES.includes(condition)) throw new Error(`Unknown condition ${condition}`);
-    if (condition === 'proposed' && option === 'existing-measured') option = undefined;
+    if (condition === 'proposed' && isExistingConditionOption(option)) option = undefined;
     const before = condition === 'existing' || condition === 'demolition';
-    if (!before) {
-      const accepted = await acceptedTargetFor(scopeId);
-      if (accepted?.sole_design || option == null) option = accepted?.option_id ?? '';
-    }
-    if (condition !== 'design' && view === 'plan' && project.drawings) return buildConditions(scopeId,THREE,{option,assembly,condition});
+    const selection = before ? null : selectOptions(await roomsInScope(scopeId), option);
+    if (selection) option = selection.option;
+    if (condition !== 'design' && view === 'plan' && project.drawings) return buildConditions(scopeId,THREE,{option,selection,assembly,condition});
     const [kind, id] = scopeId.split('/');
     const warnings = [];
     async function roomForView(module, roomId, withShell) {
-      if (!before) return buildRoomGroup(module, roomId, THREE, option, { withShell });
+      if (!before) return buildRoomGroup(module, roomId, THREE, selection.forRoom(roomId), { withShell });
       const builder = condition === 'demolition' && module.buildDemolitionRoom ? 'buildDemolitionRoom' : 'buildExistingRoom';
       if (typeof module[builder] === 'function') {
         const context = roomContext(THREE, roomId, option, module, !withShell);
@@ -414,7 +432,7 @@ export async function loadCatalog() {
         loadModules(entries.map(([roomId]) => [roomId, rooms.get(roomId)]))),
     ]);
     for (const [levelId, module] of levelModules) {
-      const floor = await buildGroup(module, 'buildLevel', levelId, { THREE, option, scope:scopeId, condition });
+      const floor = await buildGroup(module, 'buildLevel', levelId, { THREE, option:selection?.forLevel(levelId) ?? option, scope:scopeId, condition });
       if (kind === 'house') {
         // The exterior view should not have detached floor titles floating over the entrance.
         if (assembly !== 'compare') {

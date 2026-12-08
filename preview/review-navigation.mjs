@@ -1,4 +1,4 @@
-import {clearSpan,dimension,faceLength,fixturesOnFace,footprint,inInches,levelWallData,roomFaces,wallPoint} from './review-geometry.mjs';
+import {clearSpan,faceLength,fixturesOnFace,footprint,reviewLengths,levelWallData,roomFaces,wallPoint} from './review-geometry.mjs';
 
 const ns='http://www.w3.org/2000/svg';
 const element=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
@@ -15,7 +15,6 @@ function select(label,rows,value,action) {
   picker.replaceChildren(...rows.map(([id,name])=>new Option(name,id)));
   picker.value=value;picker.onchange=()=>action(picker.value);return picker;
 }
-function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
 function nameOf(face){return [face.id,face.alias&&'Wall '+face.alias,face.landmark||face.label!==face.id&&face.label].filter(Boolean).join(' · ');}
 function svgPoint(drawing,event) {
   const matrix=drawing.getScreenCTM();
@@ -55,7 +54,9 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,state,params=new URLSearchParams(),revisionId,onChange}) {
+export function mountReviewNavigation({host,stage,state,params=new URLSearchParams(),revisionId,onChange,lengthUnit=state.review?.lengthUnit}) {
+  const {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
+  function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
   const savedViews=new Map(), poses=new Map(), modes=new Map(), wallGeometry=new Map();
   const bar=element('nav');bar.className='tk-review-nav';bar.setAttribute('aria-label','House navigation');
@@ -241,17 +242,17 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
     function distanceInput(label){
       const wrap=element('label',label),input=element('input');input.type='number';input.step='any';input.min='0';wrap.append(input);form.append(wrap);return input;
     }
-    const x=distanceInput('From left (in)'),z=distanceInput('Above floor (in)');
+    const x=distanceInput('From left ('+unit+')'),z=distanceInput('Above floor ('+unit+')');
     const mark=svg('circle',{r:Math.max(width,height)*.012,fill:'#ba5537',stroke:'white','stroke-width':4,visibility:'hidden'},drawing);
     let point;
     function display() {
-      point=wallPoint(f,x.valueAsNumber*25.4,z.valueAsNumber*25.4);
+      point=wallPoint(f,x.valueAsNumber*mmPerUnit,z.valueAsNumber*mmPerUnit);
       copyPoint.disabled=!point;
       mark.setAttribute('visibility',point?'visible':'hidden');
       if(point){mark.setAttribute('cx',point.alongMm);mark.setAttribute('cy',height-point.heightMm);}
       message.textContent=point?'From left '+dimension(point.alongMm)+' · above floor '+dimension(point.heightMm):x.value&&z.value?'Choose a point on solid wall.':'';
     }
-    function place(a,h,fixtureName){x.value=inInches(a);z.value=inInches(h);display();
+    function place(a,h,fixtureName){x.value=input(a);z.value=input(h);display();
       if(fixtureName&&point)message.textContent=fixtureName+' · '+message.textContent;
     }
     for(const fixture of fixturesOnFace(state,room,f)){
@@ -266,8 +267,8 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
       const chosen=withPoint?point:null;
       const lines=[level.id+' / '+room.id+' / '+nameOf(f)+' · '+f.featureId,
         'Inside face · '+dimension(width)+' wide × '+dimension(height)+' high.',
-        'Room XY endpoints ('+f.startMm.map(inInches).join(', ')+') to ('+f.endMm.map(inInches).join(', ')+') in.'];
-      if(chosen)lines.push('From left '+inInches(chosen.alongMm)+' in, '+inInches(chosen.heightMm)+' in above finished floor. Room XYZ ('+chosen.xyz.map(inInches).join(', ')+') in.');
+        'Room XY endpoints ('+f.startMm.map(input).join(', ')+') to ('+f.endMm.map(input).join(', ')+') '+unit+'.'];
+      if(chosen)lines.push('From left '+input(chosen.alongMm)+' '+unit+', '+input(chosen.heightMm)+' '+unit+' above finished floor. Room XYZ ('+chosen.xyz.map(input).join(', ')+') '+unit+'.');
       if(revisionId)lines.push('Revision '+revisionId);
       const text=lines.join('\n');
       try{await navigator.clipboard.writeText(text);message.textContent='Reference copied.';}
@@ -276,7 +277,7 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
     const copyPoint=button('Copy point reference',()=>copy(true));copyPoint.disabled=true;
     form.append(button('Copy wall reference',()=>copy(false)),copyPoint);
     x.oninput=z.oninput=display;
-    drawing.addEventListener('click',e=>{const v=svgPoint(drawing,e);if(v)place(Math.round(v[0]/25.4*16)*25.4/16,Math.round((height-v[1])/25.4*16)*25.4/16);});
+    drawing.addEventListener('click',e=>{const v=svgPoint(drawing,e);if(v)place(Math.round(v[0]/pickStepMm)*pickStepMm,Math.round((height-v[1])/pickStepMm)*pickStepMm);});
     message.textContent=dimension(width)+' wide × '+dimension(height)+' high';
   }
   let press;

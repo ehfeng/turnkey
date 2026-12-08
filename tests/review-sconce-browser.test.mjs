@@ -20,7 +20,7 @@ test('a room-facing sconce reference survives a shared wall link, a Plan visit a
       xMm:3200,yMm:0,zMm:1600,yawDeg:0,wallMount:{wallId:'stone-back',side:'left'}}]},
     catalog:{assets:[{id:'task-lamp-v2',name:'Reading sconce',sha256:hash,widthMm:120,depthMm:85,heightMm:180,offsetMm:[0,42.5],
       placementEnvelope:{support:'wall',minMm:[-60,0,-90],maxMm:[60,85,90]}}]},
-    review:{wallRooms:{[room.id]:{walls:[{id:'W7',featureId:'stone-back',alias:'G',landmark:'Reading sconces',startMm:[4000,0],endMm:[0,0],heightMm:2600,
+    review:{lengthUnit:'in',wallRooms:{[room.id]:{walls:[{id:'W7',featureId:'stone-back',alias:'G',landmark:'Reading sconces',startMm:[4000,0],endMm:[0,0],heightMm:2600,
       openings:[{id:'book-window',fromMm:3000,toMm:3500,bottomMm:900,topMm:1800}]}]}}}};
   const {files}=await sourcePreviewOutput({state,blobs:new Map([[hash,bytes]])});
   const server=createServer((req,res)=>{

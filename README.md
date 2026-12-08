@@ -23,7 +23,7 @@ For an edit affecting only the study, the annotation file could contain `{"inten
 
 A host can import `mountHouseReview` and `reviewLocation` from `turnkey/house-review`. Resolve the requested branch or checkpoint once, then pass the resulting `revisionId`, render `state`, geometry `assetBase`, and the DOM elements `host` and `tools`. Use `onLocation` to publish a link pinned to that revision. A link can identify a whole house, floor, room or room-facing wall. Switching views keeps its model revision.
 
-The viewer derives room plans and wall measurements from the model. Project-supplied wall labels, door and light metadata, and an optional `evidenceUrl` add named controls, photographs, panoramas and revision-linked comparisons. Hosts can enable shared review sessions and supply an authenticated `furnitureService` for catalog, review and save operations. Without those hooks, visitors can still navigate and measure the house.
+The viewer derives room plans and wall measurements from the model. Measurements use millimetres by default. Pass `lengthUnit: 'in'` to `mountHouseReview` for feet-and-inch labels and inch inputs, or set `state.review.lengthUnit` for a standalone preview. Project-supplied wall labels, door and light metadata, and an optional `evidenceUrl` add named controls, photographs, panoramas and revision-linked comparisons. Hosts can enable shared review sessions and supply an authenticated `furnitureService` for catalog, review and save operations. Without those hooks, visitors can still navigate and measure the house.
 
 ## Work on a database-backed project
 
@@ -63,6 +63,8 @@ The project argument identifies the directory containing the house files. Edit t
 
 The [starter directories](templates/) show the asset, room, and level layouts. A project builder returns a Three.js group. Asset modules export `buildAsset({ THREE })`; levels export `buildLevel({ THREE })` and their elevation; rooms export `buildRoom({ THREE, option, furniture })` and their level ID. Use `turnkey/frame` for plan coordinates and `turnkey/furniture` for schedules and placement. Project-specific rules may use additional files beside the builder.
 
+Version 0.7 accepts project-defined columns on furniture and finish schedules. `FURNITURE_COLUMNS` from `turnkey/furniture` and `FINISH_COLUMNS` from `turnkey/validate` list the shared columns. Projects upgrading from 0.6 that used `TRADES` or `SCOPE_FLAGS` should define their own lists and pass their rules to `validateProject`. The [room starter](templates/room/README.md#furniture) documents the validation hook and CSV format.
+
 The viewer discovers model entries and schedules under the selected root. A project can supply its own viewer integration in `project/viewer.mjs` and Vite plugins from `turnkey.project.mjs`. The build includes the selected project revision in `build-info.json`.
 
 In the 3D whole-house view, click a floor to isolate it, then click the floor surface to start a walkthrough. Click another spot to move, drag to look around, or press Escape to return to the floor overview. The viewer recognizes a level’s `<levelId>-slab` mesh and room floors marked with `userData.roomSurface = true`. Builders can mark additional floor surfaces with `userData.walkable = true` or exclude a surface with `userData.walkable = false`.
@@ -78,6 +80,10 @@ Each design pins a geometry revision and immutable furniture revisions. To reope
 For **Extract with AI**, configure `OPENAI_API_KEY` on the server. `TURNKEY_IMPORT_MODEL` and `TURNKEY_IMPORT_BASE_URL` select the model and Responses API endpoint. Paste manufacturer specifications or enter a product URL, review the evidence and units for each dimension, then approve the asset. Room position and orientation are assigned in the editor.
 
 ### Design history
+
+In 0.7 the viewer publishes the selected option from a room’s `accepted-target.json` and the image named by its `render` path under that room’s `preview/` directory. A project that uses an option to show an existing condition sets `existingConditionOption` to that option’s ID in `project/viewer.mjs`. Without it, every option is a design option.
+
+Projects with custom drawing builders can supply `levelPlan(levelId)` and `drawings.records` from `project/viewer.mjs`. The optional records accessors are `level(levelId)`, `baseline(roomId)`, `changes(roomId)`, and `target(roomId)`. On upgrading a drawing project, have these accessors return the records you intend to publish. `drawings.buildLevel` receives the same `{ plan, levelRecord, rooms, state, targets, warnings }` arguments. With no records, builders receive an empty level record and no room inputs. A level builder may export its own `plan`, and virtual placement rooms default to their record’s `plan`.
 
 The viewer opens a revision in its Design model. **Before renovation** in history opens the original condition of the selected space. **Display → Show planned removals** highlights the recorded removals in the model. **Back to design** restores the selected room option. For projects with drawing builders, **Construction drawings** opens Existing, Demolition or Proposed plans. The lower-left viewport controls hold the floor layout alongside the view and camera controls. Whole-house drawings start side by side.
 
