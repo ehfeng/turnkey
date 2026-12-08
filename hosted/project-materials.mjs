@@ -43,7 +43,7 @@ export async function serveProjectMaterial(request, {bucket, projectId, revision
     if (!source) return failure(404);
     if (query.get('history') === '1' && parts.length === 0) {
       const revisions = Object.entries(index.revisions).map(([id,{parents,date,title}]) => ({id,parents,date,title}));
-      return request.method === 'HEAD' ? new Response(null,{headers:privateHeaders}) : json({branches:index.branches,revisions});
+      return request.method === 'HEAD' ? new Response(null,{headers:privateHeaders}) : json({branches:index.branches,tags:index.tags ?? {},revisions});
     }
     function info(id) {
       if (!validDigest(id)) throw new Error('Invalid project content digest.');

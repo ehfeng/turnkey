@@ -79,7 +79,8 @@
     "dev": "node bin/turnkey.mjs dev",
     "build": "node bin/turnkey.mjs build",
     "build:worker": "node hosted/build-worker.mjs",
-    "test": "node --test tests/*.mjs"
+    "test": "node --test tests/*.mjs",
+    "deploy:worker": "node hosted/deploy-worker.mjs"
   },
   "engines": {
     "node": ">=22.12"

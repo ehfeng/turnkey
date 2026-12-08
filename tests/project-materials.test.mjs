@@ -18,7 +18,7 @@ function collection() {
   };
   const newer=add([['site note.txt','file',add(Buffer.from('measured'))],['empty','file',add(Buffer.alloc(0))]]);
   const older=add([['site note.txt','file',add(Buffer.from('estimate'))]]);
-  const index={schemaVersion:1,defaultRevision:'final',branches:{main:'final'},revisions:{
+  const index={schemaVersion:1,defaultRevision:'final',branches:{main:'final'},tags:{sketch:{revision:'draft'}},revisions:{
     draft:{title:'Draft',parents:[],tree:older}, final:{title:'Measured',parents:['draft'],tree:newer},
   },objects};
   const digest=hash(encode(index)); store.set(base+digest,encode(index));
@@ -38,7 +38,7 @@ test('lists private project materials and retrieves exact original or historical
   const {route}=collection();
   const index=await (await route('')).json();
   assert.equal(index.sourceRevision,'final'); assert.deepEqual(index.entries.map(row=>row.name),['site note.txt','empty']);
-  const history=await (await route('','?history=1')).json(); assert.equal(history.revisions.length,2);
+  const history=await (await route('','?history=1')).json(); assert.equal(history.revisions.length,2); assert.equal(history.tags.sketch.revision,'draft');
   const file=await route('site note.txt','?sourceRevision=draft');
   assert.equal(await file.text(),'estimate'); assert.match(file.headers.get('Content-Disposition'),/attachment/);
   assert.match(file.headers.get('Cache-Control'),/private/);

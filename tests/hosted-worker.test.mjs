@@ -115,3 +115,38 @@ test('a build profile supplies all project-specific deployment resources',()=>{
   assert.deepEqual(config.routes,[]);
   assert.throws(()=>workerConfig({...profile,compatibilityWorker:profile.name}),/different Worker/);
 });
+test('Collaboration creates only authorised rooms and leaves socket sessions with the existing namespace',async()=>{
+  const {env,get,testToken}=await fixture();
+  const calls=[];
+  env.REVIEW_ROOMS={newUniqueId:()=>'new-room', idFromString:text=>{if(text!=='kept')throw Error('invalid');return text;},
+    get:id=>({fetch:async(request,init)=>{calls.push({id,request,init});return Response.json({id});}})};
+  const invite=(revision,branch,headers={})=>get('/api/rooms',{method:'POST',headers:{Origin:site,...headers},
+    body:JSON.stringify({revision,branch,view:{revision},protocolVersion:1})});
+  assert.equal((await invite('first','main',{Origin:'https://elsewhere.example'})).status,403);
+  assert.equal((await invite('option-private','draft')).status,404);
+  assert.equal(calls.length,0);
+  assert.equal((await invite('first','main')).status,200);
+  assert.deepEqual(JSON.parse(calls[0].init.body),{revision:'first',view:{revision:'first'},access:'invite'});
+  const cookie='__Host-turnkey-editor='+testToken;
+  assert.equal((await invite('option-private','draft',{Cookie:cookie})).status,200);
+  assert.equal(JSON.parse(calls[1].init.body).access,'members');
+  assert.equal((await get('/api/rooms/ws?room=kept',{headers:{Origin:site,Upgrade:'websocket',Cookie:cookie}})).status,200);
+  assert.equal(calls[2].id,'kept');assert.equal(calls[2].request.headers.get('Cookie'),cookie);
+  assert.equal((await get('/api/rooms/ws?room=invalid',{headers:{Origin:site,Upgrade:'websocket'}})).status,400);
+  assert.equal((await invite('first','main',{Origin:'null'})).status,403);
+});
+test('only the canonical origin can dispatch the allowed OAuth and editor operations to identity storage',async()=>{
+  const {env,get}=await fixture();env.IDENTITY_ORIGIN=site;
+  const calls=[];
+  env.SESSION_DIRECTORY=binding({fetch:async request=>{calls.push(request);return new Response('identity');}});
+  const mcp=await get('/api/mcp',{method:'POST',headers:{Authorization:'Bearer example-token'},body:'{}'});
+  assert.equal(await mcp.text(),'identity');
+  assert.equal(calls[0].headers.get('Authorization'),'Bearer example-token');
+  assert.equal(await calls[0].text(),'{}');
+  assert.equal(await (await get('/.well-known/oauth-protected-resource')).text(),'identity');
+  assert.equal((await fetchProject(new Request('https://preview.example/api/mcp'),env)).status,404);
+  assert.equal((await get('/api/editor/sign-out')).status,405);
+  assert.equal(await (await get('/api/editor/sign-in',{method:'POST',headers:{Origin:site},body:'fixture'})).text(),'identity');
+  assert.equal(await (await get('/oauth/unknown')).text(),'archived /oauth/unknown');
+  assert.equal(calls.length,3);
+});

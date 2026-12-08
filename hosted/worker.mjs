@@ -1,3 +1,4 @@
+import {routeReviewRoom} from './worker-rooms.mjs';
 import {routeWorkspace} from './worker-workspace.mjs';
 import {serveProjectMaterial} from './project-materials.mjs';
 import {reviewPage} from './browser-page.mjs';
@@ -10,6 +11,10 @@ function compatibility(request, env) {
   return env.COMPATIBILITY ? env.COMPATIBILITY.fetch(request) : missing();
 }
 
+const identityPaths=new Set(['/api/mcp','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/api/mcp',
+  '/.well-known/oauth-authorization-server','/oauth/authorize','/oauth/register','/oauth/token','/oauth/revoke']);
+const editorCallbacks=new Set(['/api/editor/sign-in','/api/editor/sign-out']);
+function directory(env) {return env.SESSION_DIRECTORY.get(env.SESSION_DIRECTORY.idFromName(env.SESSION_OBJECT));}
 async function session(request,env) {
   if (!env.SESSION_DIRECTORY) return null;
   const tokens=(request.headers.get('Cookie') || '').split(';').map(part=>part.trim())
@@ -17,8 +22,7 @@ async function session(request,env) {
   if (tokens.length!==1) return null;
   const token=tokens[0].slice('__Host-turnkey-editor='.length);
   if (!digestPattern.test(token)) return null;
-  const directory=env.SESSION_DIRECTORY.get(env.SESSION_DIRECTORY.idFromName(env.SESSION_OBJECT));
-  return directory.getEditorSession(await digest(encoder.encode(token)),null);
+  return directory(env).getEditorSession(await digest(encoder.encode(token)),null);
 }
 
 function selection(url) {
@@ -82,6 +86,15 @@ export async function fetchProject(request,env) {
   const project=()=>env.PROJECTS.get(env.PROJECTS.idFromName(id));
   let pendingSession;
   const member=()=>pendingSession??=session(request,env);
+  if (env.IDENTITY_ORIGIN && (identityPaths.has(path) || editorCallbacks.has(path))) {
+    if (url.origin!==env.IDENTITY_ORIGIN || !env.SESSION_DIRECTORY) return missing();
+    if (editorCallbacks.has(path) && request.method!=='POST') return new Response(null,{status:405,headers:{Allow:'POST'}});
+    // Consent, OAuth scopes, callback challenges and session revocation all stay
+    // in the existing identity authority. Forward the original credentials.
+    return directory(env).fetch(request);
+  }
+  if ((path==='/api/rooms' || path==='/api/rooms/ws') && env.REVIEW_ROOMS)
+    return routeReviewRoom(request,env.REVIEW_ROOMS,project(),member);
   if (path.startsWith('/api/review-layout/')) return routeLayoutRequest(request,project(),member);
   const materials='/api/projects/'+id+'/materials/';
   if (path.startsWith(materials)) {

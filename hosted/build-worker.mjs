@@ -29,6 +29,13 @@ export function workerConfig(profile, output=resolve(root,'dist/hosted')) {
     bindings.push(binding(profile.sessionDirectory,'SESSION_DIRECTORY'));
     vars.SESSION_OBJECT=check(profile.sessionDirectory.objectName,/^[^\x00-\x1f\x7f]{1,256}$/u,'sessionDirectory.objectName');
   }
+  if(profile.reviewRooms) bindings.push(binding(profile.reviewRooms,'REVIEW_ROOMS'));
+  if(profile.identityOrigin) {
+    const origin=new URL(profile.identityOrigin);
+    if(!profile.sessionDirectory || origin.protocol!=='https:' || origin.origin!==profile.identityOrigin)
+      throw Error('identityOrigin requires the canonical HTTPS origin and its session directory.');
+    vars.IDENTITY_ORIGIN=origin.origin;
+  }
   if(profile.compatibilityWorker===name)throw Error('The compatibility service must be a different Worker.');
   const services = profile.compatibilityWorker?[{binding:'COMPATIBILITY',service:check(profile.compatibilityWorker,resourceName,'compatibilityWorker')}]:[];
   if(profile.routes && !Array.isArray(profile.routes))throw Error('routes must be an array.');

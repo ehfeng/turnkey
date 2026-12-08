@@ -8,6 +8,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {sourcePath} from './source-paths.mjs';
+import {collectionRoots,directoryCollectionStore,transferCollections} from './project-collections.mjs';
 import {fileURLToPath} from 'node:url';
 
 const execute=promisify(execFile);
@@ -55,7 +56,7 @@ function inventory(db, pruneStaging) {
       files.push({key,sha256:metadata.sha256,byte_length:null});
     }
   }
-  const frozen=[];
+  const frozen=[],collections=[];
   const builds=new Set();
   const commits=new Set(), outputs=new Set();
   function sourceCommit(oid) {
@@ -116,6 +117,7 @@ function inventory(db, pruneStaging) {
       if(data.buildId && !builds.has(JSON.stringify([project,data.buildId]))) throw Error('Missing retained viewer build manifest.');
     }
     if (kind==='records') {
+      collections.push(...collectionRoots(project,data));
       for(const e of data.evidence??[]) {
         if(e.sha256) requireBlob(project,e.sha256,true);
         const image=/^image:([a-f0-9]{64})$/.exec(e.assetId);
@@ -141,7 +143,7 @@ function inventory(db, pruneStaging) {
       for(const [kind,content] of Object.entries(candidate)) checkComponent(row.project,kind,content);
     }
   }
-  return {projects,files,frozen,requireBlob,commits:[...commits].sort(),outputs:[...outputs].sort()};
+  return {projects,files,frozen,collections,requireBlob,commits:[...commits].sort(),outputs:[...outputs].sort()};
 }
 
 async function git(args) {
@@ -210,7 +212,9 @@ async function verifyFiles(snapshot, blobRoot, dest, pruneStaging = false) {
     bytes += actual.size;
   }
   const source=await sourceFiles(list,dirname(blobRoot),dest&&dirname(dest));
-  return {projects:list.projects,files:list.files.length,bytes,...(source?{source}:{})};
+  const collections=list.collections.length && await transferCollections(list.collections,
+    directoryCollectionStore(dirname(blobRoot)),dest && directoryCollectionStore(dirname(dest)));
+  return {projects:list.projects,files:list.files.length,bytes,...(source?{source}:{}),...(collections?{collections}:{})};
 }
 
 export async function backupProject(source, output) {
@@ -238,7 +242,7 @@ export async function verifyProjectBackup(directory) {
   const database = await hashFile(join(directory,'project.sqlite'));
   if (manifest.schemaVersion !== 1 || database.sha256 !== manifest.database?.sha256 || database.size !== manifest.database?.size) throw Error('Project database differs from its backup manifest.');
   const summary = await verifyFiles(join(directory,'project.sqlite'),join(directory,'blobs'));
-  if (summary.bytes !== manifest.bytes || summary.files !== manifest.files || JSON.stringify(summary.projects)!==JSON.stringify(manifest.projects) || JSON.stringify(summary.source)!==JSON.stringify(manifest.source)) throw Error('Retained file inventory differs from its backup manifest.');
+  if (summary.bytes !== manifest.bytes || summary.files !== manifest.files || JSON.stringify(summary.projects)!==JSON.stringify(manifest.projects) || JSON.stringify(summary.source)!==JSON.stringify(manifest.source) || JSON.stringify(summary.collections)!==JSON.stringify(manifest.collections)) throw Error('Retained file inventory differs from its backup manifest.');
   return manifest;
 }
 
@@ -257,7 +261,7 @@ export async function restoreProject(source,output) {
     if(manifest.schemaVersion!==1 || actual.sha256!==manifest.database?.sha256 || actual.size!==manifest.database?.size) throw Error('Project database differs from its backup manifest.');
     await mkdir(join(temporary,'blobs'),{mode:0o700});
     const summary=await verifyFiles(snapshot,join(original,'blobs'),join(temporary,'blobs'));
-    if(summary.files!==manifest.files || summary.bytes!==manifest.bytes || JSON.stringify(summary.projects)!==JSON.stringify(manifest.projects) || JSON.stringify(summary.source)!==JSON.stringify(manifest.source)) throw Error('Retained file inventory differs from its backup manifest.');
+    if(summary.files!==manifest.files || summary.bytes!==manifest.bytes || JSON.stringify(summary.projects)!==JSON.stringify(manifest.projects) || JSON.stringify(summary.source)!==JSON.stringify(manifest.source) || JSON.stringify(summary.collections)!==JSON.stringify(manifest.collections)) throw Error('Retained file inventory differs from its backup manifest.');
     await rename(temporary,target);
     return manifest;
   } finally {await rm(temporary,{recursive:true,force:true});}
