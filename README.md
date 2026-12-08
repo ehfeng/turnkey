@@ -1,6 +1,8 @@
 # Turnkey
 
-Turnkey opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. A project owns its source material, design choices, room and level geometry, custom checks, and publishing configuration. The public helper modules keep project builders independent of the viewer implementation.
+Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project at a branch, checkpoint, or exact revision. The project stores its house model, furniture, reference material, and design history. A push to the app repository can deploy a new viewer, and a saved project revision can change the house independently. See [deploy the Turnkey app](docs/hosted-worker.md) for the Git build and Worker configuration.
+
+The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
 ## Edit a source-backed design
 

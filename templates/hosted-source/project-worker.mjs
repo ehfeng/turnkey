@@ -1,4 +1,6 @@
-import {createProjectCoordinator,routeProjectRequest} from 'turnkey/project-coordinator';
+import {DurableObject} from 'cloudflare:workers';
+import {createProjectAppCoordinator} from 'turnkey/project-app-coordinator';
+import {routeProjectRequest} from 'turnkey/project-coordinator';
 import {sourceHostFromBindings} from 'turnkey/source-cloudflare';
 
 // Bind PROJECT_IDENTITY to the site's membership provider. It receives the
@@ -15,7 +17,7 @@ async function authorize(request,{env,projectId,action,tool}) {
   return grant?.actor ? grant : null;
 }
 
-export const ProjectCoordinator=createProjectCoordinator({authorize,createSourceAuthoring:sourceHostFromBindings});
+export const ProjectCoordinator=createProjectAppCoordinator(DurableObject,{authorize,createSourceAuthoring:sourceHostFromBindings});
 export default {fetch(request,env) {
   const path=new URL(request.url).pathname;
   const root='/api/projects/'+encodeURIComponent(env.SOURCE_PROJECT_ID);

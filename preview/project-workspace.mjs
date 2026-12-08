@@ -9,12 +9,14 @@ import { mountModelControls } from './model-controls.mjs';
 import { mountProjectBoards, attachFloorPlanMapper } from './project-room-boards.mjs';
 import { attachWalkthroughPresence } from './walkthrough-presence.mjs';
 import { attachBoardPresence } from './board-presence.mjs';
+import { showProjectMaterials } from './project-materials.mjs';
 import { createBranchSession } from './branch-session.mjs';
 
 const el = (id) => document.getElementById(id);
 const authoredStage = createAuthoredStage(el('authored-stage'));
 const page = new URL(location.href);
 const projectId = page.searchParams.get('projectId');
+const hostedReadOnly = document.querySelector('meta[name="turnkey-workspace-mode"]')?.content === 'read-only';
 const root = '/api/projects/' + encodeURIComponent(projectId);
 const branch = page.searchParams.get('branch') || 'main';
 const checkpointId = page.searchParams.get('checkpoint');
@@ -263,6 +265,7 @@ function displayRevision({ revision: next, pending: queue = [] }) {
   const oldId = revision?.id;
   const pendingChanged = JSON.stringify(queue) !== JSON.stringify(pending);
   revision = next;
+  if (hostedReadOnly) showProjectMaterials(el('project-materials'),root,next);
   pending = queue;
   showPending();
   boards?.refresh();
@@ -896,7 +899,7 @@ async function start() {
   if (!projectId) throw new Error('Open the project link containing its project ID.');
   el('title').textContent = projectId;
   const [identity, result] = await Promise.all([request('/session'), request('/branches')]);
-  auth = identity;
+  auth = hostedReadOnly ? {...identity,canEdit:false} : identity;
   if (!result.branches.length && !historical) {
     if (!auth.canEdit) throw new Error('A project editor can set up this project.');
     el('setup').hidden = false;
@@ -951,7 +954,8 @@ async function start() {
       projectId,
       branch,
       editorId: auth.editorId ?? 'reader',
-      storage: auth.editorId ? sessionStorage : undefined,
+      storage: !hostedReadOnly && auth.editorId ? sessionStorage : undefined,
+      WebSocket: hostedReadOnly ? null : globalThis.WebSocket,
       onChange: displayRevision,
       onError: (e) => notice(e.message),
     });
@@ -972,7 +976,7 @@ async function start() {
       },
       { once: true },
     );
-    notice('Editing ' + branch + '.');
+    notice((auth.canEdit ? 'Editing ' : 'Viewing ') + branch + '.');
   }
   if (!historical && auth.canEdit && revision?.state.model)
     controls = mountModelControls({
@@ -1007,7 +1011,7 @@ async function start() {
   const nameKey = 'turnkey:display-name:' + JSON.stringify([projectId, auth.editorId]);
   const name = el('presence-name');
   const getName = () => name.value.trim() || 'Editor';
-  if (session) {
+  if (session && !hostedReadOnly) {
     name.value = sessionStorage.getItem(nameKey) || auth.displayName || '';
     name.onchange = () => {
       sessionStorage.setItem(nameKey, name.value.trim());
@@ -1015,7 +1019,7 @@ async function start() {
       walkthrough?.refresh();
     };
   }
-  if (session && stage) {
+  if (session && stage && !hostedReadOnly) {
     el('walkthrough').hidden = false;
     walkthrough = attachWalkthroughPresence({
       element: el('stage'),
@@ -1027,7 +1031,7 @@ async function start() {
       iceServers,
     });
   }
-  if (session)
+  if (session && !hostedReadOnly)
     presence = attachBoardPresence({
       element: boards.panel,
       getScope: () =>

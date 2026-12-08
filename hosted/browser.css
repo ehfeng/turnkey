@@ -1,0 +1,100 @@
+:root {
+  color-scheme: light;
+  font: 16px system-ui, sans-serif;
+  color: #22352f;
+  background: #e8ede7;
+  --house-gutter: clamp(.75rem, 2.5vw, 2rem);
+}
+* { box-sizing: border-box; }
+body { margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100vh; height: 100dvh; }
+button, select { font: inherit; color: inherit; background: #fff; border: 1px solid #a4b5a8; border-radius: .35rem; padding: .4rem .55rem; }
+button { cursor: pointer; }
+a { color: #254e3d; }
+main, iframe { display: block; width: 100%; height: 100%; border: 0; }
+
+.house-header {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1.5rem;
+  padding: .5rem var(--house-gutter);
+  border-bottom: 1px solid #c8d1c5;
+  background: #fafbf7;
+  --control-height: 2.375rem;
+  font: 500 .875rem/1.25 system-ui, sans-serif;
+}
+.house-project, #review-tools { display: flex; align-items: center; }
+.house-project { flex: none; gap: 1rem; }
+.house-project h1 { margin: 0; font: 650 1.25rem/1.2 system-ui, sans-serif; letter-spacing: -.025em; }
+.house-project > a { position: relative; padding-inline-start: 1rem; }
+.house-project > a::before {
+  content: ""; position: absolute; inset-inline-start: 0; height: 1rem; width: 1px; background: #c8d1c5;
+}
+.house-project > a, #review-tools > :is(a,button), #review-tools > details > summary {
+  display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
+  min-height: var(--control-height); font: inherit; white-space: nowrap; cursor: pointer;
+}
+.house-header a { text-decoration: none; }
+.house-header a:hover { text-decoration: underline; text-underline-offset: .2em; }
+#review-tools { flex-wrap: wrap; justify-content: flex-end; gap: .375rem; min-height: var(--control-height); }
+#review-tools > :is(a,button), #review-tools > details > summary {
+  padding: .35rem .75rem; color: #274639; background: #fff;
+  border: 1px solid #b4c2b6; border-radius: .4rem;
+}
+#review-tools > details { position: relative; }
+#review-tools > details > summary { list-style: none; }
+#review-tools summary::-webkit-details-marker { display: none; }
+#review-tools summary::after {
+  content: ""; width: .42rem; height: .42rem; margin-top: -.16rem;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+#review-tools details[open] > summary::after { transform: rotate(225deg); margin-top: .16rem; }
+#review-tools > :is(button,a):hover, #review-tools summary:hover, #review-tools details[open] > summary {
+  background: #eaf0e9; border-color: #829988;
+}
+.house-header :focus-visible { outline: 2px solid #246649; outline-offset: 2px; }
+
+/* The native disclosure keeps its summary in the toolbar while its content overlays the model. */
+#review-tools .house-menu-panel {
+  position: absolute; inset: calc(100% + .4rem) 0 auto auto;
+  width: min(20rem, calc(100vw - 2 * var(--house-gutter)));
+  max-height: min(28rem, 60dvh); overflow: auto; overscroll-behavior: contain;
+  padding: .65rem; border: 1px solid #bdc9c0; border-radius: .55rem;
+  background: #fff; box-shadow: 0 6px 22px #20372b26;
+}
+#review-tools .house-menu-panel, #review-tools .review-fixtures .house-menu-panel > div { display: grid; gap: .4rem; }
+#review-tools details :is(input,button) { width: 100%; min-width: 0; min-height: 2.25rem; font: inherit; }
+#review-tools details input { padding: .4rem .6rem; border: 1px solid #a4b5a8; border-radius: .35rem; }
+#review-tools details button { text-align: start; }
+#review-tools output { overflow-wrap: anywhere; }
+#review-tools output:empty { display: none; }
+
+@media (max-width: 44rem) {
+  .house-header { flex-direction: column; align-items: stretch; gap: .15rem; padding-block: .25rem .45rem; --control-height: 2.75rem; }
+  .house-project { justify-content: space-between; }
+  .house-project > a { padding: 0 .15rem; }
+  .house-project > a::before { display: none; }
+  #review-tools { justify-content: flex-start; }
+  #review-tools > details { position: static; }
+  #review-tools > :is(a,button), #review-tools > details > summary { padding-inline: .6rem; }
+  #review-tools .house-menu-panel { inset: calc(100% + .25rem) auto auto var(--house-gutter); }
+}
+@media (max-width: 23.5rem) {
+  #review-tools { gap: .25rem; font-size: .8125rem; }
+  #review-tools > :is(a,button), #review-tools > details > summary { gap: .25rem; padding-inline: .25rem; }
+}
+#review-stage { position: relative; min-height: 0; overflow: hidden; }
+#review-stage > canvas { display: block; width: 100%; height: 100%; }
+@media (min-width: 64rem) {
+  #review-stage > .tk-review-nav { left: var(--house-gutter); max-width: calc(100% - 2 * var(--house-gutter) - 10rem); }
+  #review-stage > .tk-review-evidence { top: .65rem; right: var(--house-gutter); }
+}
+#review-status { position: absolute; inset: 45% auto auto 50%; transform: translateX(-50%); padding: .6rem 1rem; background: white; border-radius: .4rem; }
+.review-pointer { position: absolute; pointer-events: none; z-index: 7; background: #164838; color: white; padding: .2rem .4rem; border-radius: .3rem; }
+.review-layout { position: absolute; z-index: 5; inset: auto .6rem 3.7rem auto; max-width: min(90vw,22rem); padding: .7rem; background: white; border: 1px solid #a4b5a8; border-radius: .5rem; max-height: 63%; overflow: auto; }
+.review-layout label { display: grid; margin: .3rem 0; }
+.review-layout button { margin: .16rem; }
+.review-layout output { display: block; }
+.review-fixture-hover { cursor: pointer; }

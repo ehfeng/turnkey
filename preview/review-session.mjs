@@ -1,7 +1,7 @@
 import { createCollaboration } from './collaboration-transport.mjs';
 import { COLLABORATION_PROTOCOL_VERSION } from '../shared/collaboration-protocol.mjs';
 
-export function mountSharedReview({host,tools,stage,revisionId,branch='main',getParams,navigate,furniture,navigation}) {
+export function mountSharedReview({host,tools,stage,revisionId,branch='main',getParams,navigate,furniture,navigation,roomsApi='/api/rooms'}) {
   const panel=document.createElement('details'), title=document.createElement('summary');
   title.textContent='Collaborate';panel.append(title);
   const name=document.createElement('input');name.placeholder='Your name';name.setAttribute('aria-label','Your name');name.maxLength=48;
@@ -84,7 +84,7 @@ export function mountSharedReview({host,tools,stage,revisionId,branch='main',get
     try{
       if(invitation.has('room')&&invitation.has('token'))credentials={room:invitation.get('room'),token:invitation.get('token')};
       else {
-        const result=await fetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+        const result=await fetch(roomsApi,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
           revision:revisionId,branch,protocolVersion:COLLABORATION_PROTOCOL_VERSION,view:snapshot()})});
         if(!result.ok)throw Error('Could not start review ('+result.status+').');
         credentials=await result.json();
@@ -94,7 +94,7 @@ export function mountSharedReview({host,tools,stage,revisionId,branch='main',get
       if(branch!=='main')invite.searchParams.set('branch',branch);
       invite.hash=new URLSearchParams({room:credentials.room,token:credentials.token});
       link.value=invite.href;link.hidden=copy.hidden=false;link.onclick=()=>link.select();
-      const ws=new URL('/api/rooms/ws',location.href); ws.protocol=ws.protocol==='https:'?'wss:':'ws:';
+      const ws=new URL(roomsApi.replace(/\/$/,'')+'/ws',location.href); ws.protocol=ws.protocol==='https:'?'wss:':'ws:';
       connection=createCollaboration({...credentials,revision:revisionId,name:name.value.trim(),signalingUrl:ws.href,
         onSnapshot:receive,onCursor:cursor,onState:next=>{
           peers=next;steer.disabled=!next.peerId || Boolean(next.lease&&next.lease.peerId!==next.peerId);
