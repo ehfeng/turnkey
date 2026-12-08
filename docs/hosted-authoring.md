@@ -87,7 +87,7 @@ Turnkey mediates access to private drafts. Artifacts Git tokens grant access at 
 
 ### Local authoring workflow
 
-The agent authors in a private working copy. The hosted Turnkey project owns accepted revisions, their editable source, and their history. The following workflow also applies when a developer or local agent uses a filesystem checkout. Dayst Git is an input to the migration and can be archived after acceptance.
+The agent authors in a private working copy. The hosted Turnkey project owns accepted revisions, their editable source, and their history. The following workflow also applies when a developer or local agent uses a filesystem checkout.
 
 1. **Open a branch locally.** Select the hosted project and branch. Turnkey downloads the exact revision, its typed model, editable source files, and required assets. The working copy records the project, branch, and base revision. A project revision remains reproducible after the branch advances.
 2. **Author locally.** The agent can rewrite the whole Three.js scene, reorganize modules, add dependencies or assets, change measurements, or implement new interactions. The working copy can be incomplete between edits. Once dependencies and assets are available, the agent can iterate offline and preview locally whenever the project builds.
@@ -151,13 +151,7 @@ Open the selected iterations at the same room and camera so a person can inspect
 
 The Turnkey service owns deployment, project routing, identity, access checks, and viewer releases. Project-specific model code and evidence belong to the hosted project. Existing public links retain their viewing access and camera or room selection. Editor access, private drafts, source downloads, and saves use project permissions.
 
-For the existing house, keep the public root URL and its room, wall, camera, and version parameters as aliases for the hosted project. Map existing editor identities and branch permissions before testing saves. Keep deployment credentials in the host's secret store and exclude them from downloadable project files.
-
-## Dayst migration
-
-Dayst already has accepted native design revisions as well as procedural Git source. Preserve both. Take a verified backup of the live coordinator and blobs and archive the original Git objects and refs. From an authorized Dayst checkout, push the project-owned source into a private Artifacts repository, relocate large assets to R2 with digest references, and map the new commit to its original source revision. Cloudflare's hosted import accepts public HTTPS remotes. The private transfer runs under operator control. [Artifacts import documentation](https://developers.cloudflare.com/artifacts/guides/import-repositories/)
-
-Reconcile each active project branch against its own recorded source baseline and current native placements, validate it, and attach the new source as a child of that exact head. Preserve historical revision IDs, frozen viewers, and existing public URLs. Rehearse editing, previewing and saving with the original checkout and GitHub offline. Restore Git objects, coordinator history and R2 data together in a fresh installation. The final handoff keeps one active writer, preserves rollback, and retires the Dayst deployment workflow after verification. [Dayst migration steps and acceptance criteria](migration-plan.md#dayst-source-migration-to-cloudflare-artifacts)
+When replacing an existing viewer, map its public links, editor identities and branch permissions before switching traffic. The project operator owns those mappings and the recovery record. [Migration and recovery procedure](migration-plan.md)
 
 ## Implementation and verification
 

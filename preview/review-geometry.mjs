@@ -1,13 +1,21 @@
 import {roomToLevel} from '../shared/project-model.mjs';
 
-const inch = 25.4;
-export const inInches = mm => Number((mm / inch).toFixed(4));
-export const dimension = mm => {
-  const sixteenths = Math.round(mm / inch * 16), feet = Math.floor(sixteenths / 192);
+export const inInches = mm => Number((mm / 25.4).toFixed(4));
+export function dimension(mm) {
+  const sixteenths = Math.round(mm / 25.4 * 16), feet = Math.floor(sixteenths / 192);
   const whole = Math.floor(sixteenths % 192 / 16), fraction = sixteenths % 16;
   const divisor = [8,4,2,1].find(d => fraction % d === 0);
   return (feet ? feet + '′ ' : '') + whole + (fraction ? ' ' + fraction/divisor + '/' + 16/divisor : '') + '″';
-};
+}
+
+export function reviewLengths(unit) {
+  if (unit === 'in') {
+    return {unit, mmPerUnit:25.4, pickStepMm:25.4/16,
+      input:inInches, dimension};
+  }
+  const input = mm => Number(mm.toFixed(1));
+  return {unit:'mm', mmPerUnit:1, pickStepMm:1, input, dimension:mm=>input(mm)+' mm'};
+}
 const dot = (a,b) => a[0]*b[0]+a[1]*b[1];
 const difference = (a,b) => [a[0]-b[0],a[1]-b[1]];
 const along = (a,axis,d) => [a[0]+axis[0]*d,a[1]+axis[1]*d];

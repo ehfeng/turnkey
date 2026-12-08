@@ -5,8 +5,24 @@ import {gzipSync} from 'node:zlib';
 import {BoxGeometry, Group, Mesh, MeshBasicMaterial} from 'three';
 import {build} from 'vite';
 import {reviewReferenceModels, reviewScopeMatch} from '../preview/review-evidence.mjs';
+import {historicalReviewLocation, reviewLocation} from '../preview/review-location.mjs';
 
 const rooms=[{id:'workshop',levelId:'ground'},{id:'loft',levelId:'roof'}];
+test('a historical link keeps the host route and project but leaves the previous revision and review session',()=>{
+  const original=new URL('https://viewer.example/embed/house?projectId=fixture&site=north&branch=one&checkpoint=first&revision=old&scope=room/other&view=plan#room=qa&token=invite');
+  for(const key of ['room','projectRevision','designVersion','version','projectBranch','designBranch','projectCheckpoint','designCheckpoint','projectMergePlan','compare','previews','history','token','sessionId'])
+    original.searchParams.set(key,'stale');
+  const next=historicalReviewLocation(original,'v2:roof','level/roof');
+  assert.equal(next.pathname,'/embed/house');
+  assert.deepEqual(Object.fromEntries(next.searchParams),{projectId:'fixture',site:'north',scope:'level/roof',revision:'v2:roof'});
+  assert.equal(next.hash,'');
+  const onRoot=historicalReviewLocation('https://viewer.example/','v2','house');
+  assert.equal(onRoot.pathname,'/');
+  assert.deepEqual(Object.fromEntries(onRoot.searchParams),{scope:'house',revision:'v2'});
+  const sameRevision=reviewLocation(original,new URLSearchParams({scope:'house'}),'old');
+  assert.equal(sameRevision.hash,original.hash);
+  assert.equal(sameRevision.searchParams.get('branch'),'one');
+});
 test('review evidence belongs to the selected floor, room and wall',()=>{
   assert.ok(reviewScopeMatch('level/ground','room/workshop',rooms));
   assert.ok(reviewScopeMatch('wall/workshop/W1','room/workshop',rooms));
@@ -23,7 +39,7 @@ test('room evidence and plans select exact historical assets without replacing t
   const script=bundled[0].output.find(x=>x.type==='chunk').code;
   const file='a'.repeat(64)+'.json.gz',pic='b'.repeat(64)+'.png';
   const group=new Group();group.add(new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial()));
-  const revision='c'.repeat(40),scope='room/workshop';
+  const revision='survey-week-15',scope='room/workshop';
   const manifest={sourceRevision:revision,schemaVersion:1,
     images:[{scope,kind:'original',title:'Original workshop',file:pic}],
     models:[{scope,id:'before',title:'Before renovation',file,plan:pic,bounds:[50,60,200,300]}],
@@ -35,7 +51,8 @@ test('room evidence and plans select exact historical assets without replacing t
     {name:'main',headRevisionId:'current-point'},{name:'Blue wood',headRevisionId:'blue-point'}]})]);
   data.set('/api/projects/fixture/history',['application/json',JSON.stringify({revisions:[
     {id:'blue-point',message:'Changed workshop desk',summaries:[{roomId:'workshop',text:'Desk'}]},
-    {id:'git:'+revision}],nextCursor:null})]);
+    {id:'git:checked',message:'Reviewed workshop roof',summaries:[{roomId:'workshop'}]},
+    {id:'unrendered',completeness:'source-only',message:'Unrendered room',summaries:[{roomId:'workshop'}]}],nextCursor:null})]);
   for(const id of ['current-point','blue-point']){
     data.set('/api/projects/fixture/revisions/'+id,['application/json',JSON.stringify({id,state:{source:{build:{viewerUrl:'/source/'+id}}}})]);
     data.set('/source/'+id,['text/html',`<script>
@@ -56,7 +73,13 @@ test('room evidence and plans select exact historical assets without replacing t
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox']});
   t.after(()=>browser.close());
   const page=await browser.newPage();
-  await page.goto('http://127.0.0.1:'+server.address().port);
+  await page.goto('http://127.0.0.1:'+server.address().port+'/projects/house/view?tenant=fixture&branch=main&checkpoint=latest&view=plan#room=qa&token=invite');
+  async function expectProjectLink(label,revisionId){
+    const url=new URL(await page.getByRole('link',{name:label}).getAttribute('href'));
+    assert.equal(url.pathname,'/projects/house/view');
+    assert.deepEqual(Object.fromEntries(url.searchParams),{tenant:'fixture',scope,revision:revisionId});
+    assert.equal(url.hash,'');
+  }
   await page.getByAltText('Original workshop').waitFor();
   await page.getByLabel('Compare design').selectOption('before');
   await page.waitForFunction(()=>window.reference>0);
@@ -65,13 +88,16 @@ test('room evidence and plans select exact historical assets without replacing t
   await page.getByRole('button',{name:'Compare project versions'}).click();
   const candidate=page.frameLocator('iframe[title="Design preview for Blue wood"]');
   await candidate.locator('body[data-received]').waitFor();
+  await expectProjectLink('Open revision blue-point','blue-point');
   assert.deepEqual(JSON.parse(await candidate.locator('body').getAttribute('data-received')),pose);
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.waitForFunction(()=>window.applied);
   assert.deepEqual(await page.evaluate(()=>window.applied),pose);
   await page.getByRole('button',{name:'Design history'}).click();
   await page.getByRole('link',{name:'Changed workshop desk'}).waitFor();
-  assert.match(await page.getByRole('link',{name:'Workshop enlarged'}).getAttribute('href'),/revision=git%3Ac{40}/);
+  await expectProjectLink('Workshop enlarged','git:'+revision);
+  await expectProjectLink('Reviewed workshop roof','git:checked');
+  assert.equal(await page.getByRole('link',{name:'Unrendered room'}).count(),0);
   await page.evaluate(async()=>{(await window.ready).refresh(new URLSearchParams('scope=room/workshop&view=plan&compare=before'));});
   assert.equal(await page.locator('.tk-reference-image').getAttribute('x'),'50');
   assert.equal(await page.locator('svg').getAttribute('viewBox'),'10 20 300 400');
@@ -84,6 +110,6 @@ test('room evidence and plans select exact historical assets without replacing t
   await page.getByRole('link',{name:'Workshop enlarged'}).waitFor();
   assert.equal(await page.getByRole('link',{name:'Changed workshop desk'}).count(),0);
   await page.getByRole('button',{name:'Compare project versions'}).click();
-  await page.getByText('Sign in through Browse versions to compare project branches.').waitFor();
+  await page.getByText('Sign in to compare project branches.').waitFor();
   assert.equal(await page.locator('dialog[open]').count(),0);
 });

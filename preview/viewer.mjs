@@ -1,3 +1,4 @@
+import { isExistingConditionOption } from './project-options.mjs';
 import project from 'virtual:turnkey-project';
 import { renovationView, writeRenovationView } from './renovation-views.mjs';
 import * as THREE from 'three';
@@ -163,7 +164,7 @@ const editorOptions = {
     url.searchParams.delete('floor');
     url.searchParams.set('view', 'plan');
     writeRenovationView(url.searchParams);
-    if (url.searchParams.get('option') === 'existing-measured') url.searchParams.delete('option');
+    if (isExistingConditionOption(url.searchParams.get('option'))) url.searchParams.delete('option');
     history.pushState(null, '', url);
     await showScope();
   }),
@@ -456,7 +457,7 @@ async function updateOptions(scopeId, request) {
     return '';
   }
   const design = renovation.condition === 'design';
-  const options = (await catalog.optionsFor(scopeId)).filter(option => design || option.id !== 'existing-measured');
+  const options = (await catalog.optionsFor(scopeId)).filter(option => design || !isExistingConditionOption(option.id));
   const target = await catalog.acceptedTargetFor?.(scopeId);
   if (request !== requestNumber) return;
   const requested = new URL(location.href).searchParams.get('option');
@@ -547,7 +548,7 @@ async function showScope() {
     if (renovation.drawing && params.has('condition') && params.has('assembly') && !params.has('sheetLayout')) {
       params.set('sheetLayout', params.get('assembly'));
     }
-    if (params.get('condition') === 'proposed' && params.get('option') === 'existing-measured') params.delete('option');
+    if (params.get('condition') === 'proposed' && isExistingConditionOption(params.get('option'))) params.delete('option');
     writeRenovationView(params, renovation);
     if (url.href !== original) history.replaceState(history.state, '', url);
   }
@@ -666,7 +667,7 @@ async function showScope() {
     sendComparisonPose(true);
     lastFrame = 0;
     modelKey = key;
-    editor.attach(renovation.condition === 'design' && option !== 'existing-measured' ? id : '', group, renderer.domElement);
+    editor.attach(renovation.condition === 'design' && !isExistingConditionOption(option) ? id : '', group, renderer.domElement);
     applyFloorSelection(params.get('floor'), true);
     updateFloorNavigation();
     invalidate();
@@ -775,7 +776,7 @@ function applyFloorSelection(id, immediate = false) {
   acceptedRender.hidden = !acceptedPhoto || Boolean(selected && !group.getObjectByName(acceptedPhoto.room_id));
   const option = optionSelect.value, condition = renovation.condition;
   wallPanel.setModel(condition === 'design' ? group : null, scope, option);
-  editor.attach(condition === 'design' && option !== 'existing-measured' ? scope : '', group, renderer.domElement);
+  editor.attach(condition === 'design' && !isExistingConditionOption(option) ? scope : '', group, renderer.domElement);
   const label = selected ? floorName(selected) : 'Whole house';
   document.querySelector('#current-scope').textContent = label;
   document.title = label + ' · Renovation preview';

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {createReviewVersions} from './review-versions.mjs';
+import {historicalReviewLocation} from './review-location.mjs';
 import {mountReviewPanorama} from './review-panorama.mjs';
 
 const el=(tag,text)=>{const node=document.createElement(tag);if(text)node.textContent=text;return node;};
@@ -47,13 +48,12 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
         if([401,403].includes(res.status))return rows;
         if(!res.ok)throw Error('Version history unavailable.');
         const page=await res.json();
-        let reachedArchive=false;
         for(const item of page.revisions||[]){
-          if(item.id.startsWith('git:')){reachedArchive=true;continue;}
+          if(item.completeness==='source-only')continue;
           const affected=(item.summaries||[]).map(s=>s.roomId).filter(Boolean);
           rows.push({revision:item.id,title:item.message||item.id,date:item.createdAt,scopes:affected.length?affected.map(id=>'room/'+id):['house']});
         }
-        cursor=reachedArchive?null:page.nextCursor;
+        cursor=page.nextCursor;
       } while(cursor);
       return rows;
     };
@@ -82,7 +82,7 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
   try {
     const res=await fetch(base);if(!res.ok)throw Error();
     manifest=await res.json();
-    if(manifest.schemaVersion!==1 || !Array.isArray(manifest.images) || !Array.isArray(manifest.models) || !/^[a-f0-9]{40}$/.test(manifest.sourceRevision))throw Error();
+    if(manifest.schemaVersion!==1 || !Array.isArray(manifest.images) || !Array.isArray(manifest.models) || typeof manifest.sourceRevision!=='string' || !manifest.sourceRevision.trim())throw Error();
   } catch {body.textContent='The review collection is unavailable.';return {refresh(){},dispose(){style.remove();panel.remove();}};}
   const fileUrl=name=>{if(!filePattern.test(name))throw Error('Invalid review asset.');return new URL(name,base).href;};
   const stamp=manifest.sourceRevision.slice(0,7);
@@ -90,9 +90,6 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
   let query,scope,comparison,modelKey='',reference,stopPanorama,shownImage='',galleryScope='room',disposed=false,sequence=0;
   let capturedImage;
   let browserHistory=[],historyLoaded=false,historyPending=false,historyFailure=false;
-  const snapshotHref=(revision,locationScope)=>{
-    const link=new URL('/',location.href);link.searchParams.set('revision',revision);link.searchParams.set('scope',locationScope);return link.href;
-  };
   function change(updates) {
     const next=new URLSearchParams(query);
     for(const [key,value] of Object.entries(updates)){if(value)next.set(key,value);else next.delete(key);}
@@ -180,7 +177,7 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
     const records=[...browserHistory,...manifest.history||[]].filter(e=>scope==='house'||e.scopes?.some(s=>reviewScopeMatch(scope,s,state.model.rooms)));
     const list=el('ol');
     for(const row of [...new Map(records.map(e=>[e.revision,e])).values()]){
-      const li=el('li'),link=el('a',row.title);link.href=snapshotHref(row.revision,scope);
+      const li=el('li'),link=el('a',row.title);link.href=historicalReviewLocation(location.href,row.revision,scope).href;
       li.append(link,el('small',(row.date||'').slice(0,10)+' · '+row.revision.replace(/^git:/,'').slice(0,8)));list.append(li);
     }
     parent.append(el('small','Current revision '+revisionId.slice(0,8)),list);

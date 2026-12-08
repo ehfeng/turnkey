@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {clearSpan,levelWallData,roomFaces,wallPoint} from '../preview/review-geometry.mjs';
+import {clearSpan,levelWallData,reviewLengths,roomFaces,wallPoint} from '../preview/review-geometry.mjs';
 
 test('only a door over continuous measured floor lets the hover guide reach the next wall',()=>{
   const rooms=[{id:'workshop',levelId:'terrace',polygonMm:[[50,0],[1950,0],[1950,2900],[50,2900]]},
@@ -26,4 +26,13 @@ test('a partition has opposing room-local coordinates and a shared opening',()=>
   assert.deepEqual(east.endMm.map(Math.round),[1950,0]);assert.equal(wallPoint(west,2400,1200),null);
   assert.equal(wallPoint(east,600,1200),null);assert.equal(wallPoint(west,600,1200).xyz[1],2400);
   assert.equal(west.id,'partition');
+});
+
+test('review measurements use model millimetres unless a project chooses inches',()=>{
+  assert.equal(reviewLengths().dimension(762),'762 mm');
+  assert.equal(reviewLengths('in').dimension(762),'2′ 6″');
+  for (const unit of ['mm','in']) {
+    const lengths=reviewLengths(unit);
+    assert.equal(lengths.input(762) * lengths.mmPerUnit,762);
+  }
 });

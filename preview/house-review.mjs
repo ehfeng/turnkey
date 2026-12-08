@@ -4,23 +4,11 @@ import {mountReviewEvidence} from './review-evidence.mjs';
 import {mountReviewFurniture} from './review-furniture.mjs';
 import {mountSharedReview} from './review-session.mjs';
 
-const viewKeys = ['scope','view','option','condition','compare','previews','history','floor','cutaway','drawings','assembly','sheetLayout'];
-export function reviewLocation(url, params, revisionId) {
-  const next = new URL(url);
-  for (const key of viewKeys) {
-    if (params.has(key)) next.searchParams.set(key, params.get(key));
-    else next.searchParams.delete(key);
-  }
-  // A room parameter is an older shortcut. Keeping it would shadow a new scope.
-  next.searchParams.delete('room');
-  for (const key of ['designVersion','projectRevision','version']) next.searchParams.delete(key);
-  next.searchParams.set('revision', revisionId);
-  return next;
-}
+export {reviewLocation} from './review-location.mjs';
 
 /** Mount the review tools on a host-selected, immutable model and its blob directory. */
 export async function mountHouseReview({host, tools, state, assetBase, revisionId, branch, projectId,
-  evidenceUrl, furnitureService, reviewSessions, assetUrl, onLocation, params = new URLSearchParams(location.search)}) {
+  lengthUnit, evidenceUrl, furnitureService, reviewSessions, assetUrl, onLocation, params = new URLSearchParams(location.search)}) {
   if (!revisionId) throw Error('Choose an exact house revision.');
   const initial = new URLSearchParams(params);
   if (!initial.has('scope') && initial.get('room')) initial.set('scope','room/'+initial.get('room'));
@@ -34,7 +22,7 @@ export async function mountHouseReview({host, tools, state, assetBase, revisionI
     furniture?.refresh();
     session?.publish();
   };
-  navigation = mountReviewNavigation({host,stage,state,params:initial,revisionId,onChange:updateLocation});
+  navigation = mountReviewNavigation({host,stage,state,params:initial,revisionId,lengthUnit,onChange:updateLocation});
   await navigation.ready;
   evidence = await mountReviewEvidence({host,stage,state,params:activeParams,revisionId,projectId,manifestUrl:evidenceUrl,
     navigate:p=>navigation.navigate(p), onChange:updateLocation});
