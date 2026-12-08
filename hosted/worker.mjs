@@ -161,7 +161,20 @@ export async function fetchProject(request,env) {
   if (sel.branch.length>256 || sel.revision && !validSelector(sel.revision) || sel.checkpoint && !validSelector(sel.checkpoint)) return missing();
   const viewer=await member(),coordinator=project();
   const selected=await coordinator.browserSelection(sel,!viewer);
-  if (!selected?.outputId) return compatibility(request,env);
+  if (!selected?.outputId) {
+    const previous = await compatibility(request, env);
+    const location = previous.headers.get('Location');
+    if (!viewer && previous.status >= 300 && previous.status < 400 && location) {
+      const destination = new URL(location, url);
+      if (destination.origin === url.origin && destination.pathname === '/edit') {
+        // Resume the exact house view (including its wall) after membership is verified.
+        destination.searchParams.set('returnTo', '/' + url.search);
+        destination.searchParams.set('publicView', '/');
+        return new Response(null, {status:302, headers:{...privateHeaders, Location:destination.pathname + destination.search}});
+      }
+    }
+    return previous;
+  }
   if (!digestPattern.test(selected.outputId) || !validSelector(selected.revisionId)) return missing();
   if (!sel.revision && !sel.checkpoint && env.COMPATIBILITY && mayUseArchive(url.searchParams)) {
     const prior=await compatibility(request,env);
