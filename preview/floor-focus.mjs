@@ -9,6 +9,7 @@ export function createFloorFocus({ THREE, root, invalidate, reducedMotion = fals
   const hoverGlow = new THREE.Color().setRGB(0.09, 0.11, 0.10);
   const levels = new Map();
   const floors = [];
+  const materialLayers = new WeakMap();
   for (const group of root.children) {
     const id = group.userData.levelId;
     if (!id && !group.userData.unplaced) continue;
@@ -90,15 +91,31 @@ export function createFloorFocus({ THREE, root, invalidate, reducedMotion = fals
       if (!presentation.copies.has(material)) presentation.copies.set(material, material.clone());
       return presentation.copies.get(material);
     }
+    const copySource = source => Array.isArray(source) ? source.map(copyOf) : copyOf(source);
     floor.group.traverse(object => {
       if (object.isLight) presentation.lights.push([object, object.intensity]);
       if (!object.material || object.userData.floorFocusOverlay) return;
       const original = object.material;
-      const assigned = Array.isArray(original) ? original.map(copyOf) : copyOf(original);
+      const assigned = copySource(original);
       object.material = assigned;
-      presentation.meshes.push([object, original, assigned]);
+      const layer = { object, original, assigned, copySource };
+      materialLayers.set(object, layer);
+      presentation.meshes.push(layer);
     });
     floor.presentation = presentation;
+  }
+
+  // A wall can start fading while its floor already has a presentation material.
+  // Install the cutaway underneath that layer so the two opacities still multiply.
+  function editMaterial(object, edit) {
+    const layer = materialLayers.get(object);
+    if (layer) {
+      layer.original = edit(layer.original);
+      layer.assigned = layer.copySource(layer.original);
+      object.material = layer.assigned;
+    } else {
+      object.material = edit(object.material);
+    }
   }
 
   function applyOpacity(original, copy, factor) {
@@ -114,9 +131,9 @@ export function createFloorFocus({ THREE, root, invalidate, reducedMotion = fals
   function releaseMaterials(floor) {
     const presentation = floor.presentation;
     if (!presentation) return;
-    for (const [mesh, original, assigned] of presentation.meshes) {
-      // A retiring cutaway controller may already have put back the authored material.
-      if (mesh.material === assigned) mesh.material = original;
+    for (const { object, original, assigned } of presentation.meshes) {
+      if (object.material === assigned) object.material = original;
+      materialLayers.delete(object);
     }
     for (const [light, intensity] of presentation.lights) light.intensity = intensity;
     for (const copy of presentation.copies.values()) copy.dispose();
@@ -184,7 +201,11 @@ export function createFloorFocus({ THREE, root, invalidate, reducedMotion = fals
     }
   }
 
-  return { hover, focus, update, dispose,
+  return { hover, focus, update, dispose, editMaterial,
+    // Include arriving floors in sightlines before their first visible frame.
+    willShow(object) {
+      return elapsed < DURATION && floors.some(floor => floor.group === object && floor.visible && floor.toAlpha === 1);
+    },
     get transitioning() { return !disposed && elapsed < DURATION; },
     get focusedId() { return focusedId; },
     get hoveredId() { return hoveredId; },

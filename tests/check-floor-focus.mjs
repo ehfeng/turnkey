@@ -288,3 +288,36 @@ test('reduced motion and immediate navigation settle without an intermediate fra
     assert(floors.every(floor => floor.group.visible));
   }
 });
+
+test('cutaway changes under a fading floor restore the original shared materials on return', () => {
+  const {root,floors,material,controller}=fixture();
+  const [,main]=floors,original=main.mesh.material;
+  main.mesh.userData.ceiling=true;
+  controller.focus('lower');
+  controller.update(.1);
+  const cutaway=createWallTransparency(root,{editMaterial:controller.editMaterial,willShow:controller.willShow});
+  const camera=new THREE.OrthographicCamera();
+
+  cutaway.update({camera,plan:true});
+  controller.update(.02);
+  assert(main.mesh.material.every(m=>m.opacity===0),'the fading floor keeps its ceiling cut away');
+  assert(main.slab.material.opacity>0 && main.slab.material.opacity<material.opacity);
+  cutaway.reveal(.5);
+  controller.update(.04);
+  for(const surface of main.mesh.material)assert(Math.abs(surface.opacity-main.slab.material.opacity*.5)<1e-9,
+    'partially revealed surfaces compose their cutaway with the current floor fade');
+
+  cutaway.dispose();
+  controller.update(.02);
+  assert(main.mesh.material.every(m=>m.opacity===main.slab.material.opacity),'removing cutaway reveals the existing floor opacity');
+  assert.equal(material.opacity,.6,'the shared authored material is intact');
+  controller.update(1);
+  controller.focus(null);
+  assert.equal(main.group.visible,false);
+  assert.equal(controller.willShow(main.group),true,'sightlines include an arriving floor before it is drawn');
+  controller.update(1);
+  assert.equal(controller.willShow(main.group),false);
+  assert.equal(main.mesh.material,original);
+  assert.equal(main.slab.material,material);
+  controller.dispose();
+});
