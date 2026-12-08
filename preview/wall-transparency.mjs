@@ -6,7 +6,10 @@ const SAMPLE_POSITIONS = [0.05, 0.25, 0.5, 0.75, 0.95];
 const VIEW_MARGIN = 0.08;
 
 /** Camera policy belongs here; builders supply only wall IDs, room bounds/floors and ceilings. */
-export function createWallTransparency(model, { roomRegion, sampleObjects, wallFor } = {}) {
+export function createWallTransparency(model, {
+  roomRegion, sampleObjects, wallFor, willShow,
+  editMaterial = (object, edit) => { object.material = edit(object.material); },
+} = {}) {
   model.updateWorldMatrix(true, true);
   const rooms = [], barriers = [], meshBarrier = new Map(), materials = [];
   const occluderSources = new Map();
@@ -24,16 +27,17 @@ export function createWallTransparency(model, { roomRegion, sampleObjects, wallF
   // IDs are scoped to their level, so repeated assets/rooms cannot fade another floor.
   const byOwner = new Map();
   function ownerOf(object) {
-    for (let p = object; p; p = p.parent) if (p.userData.levelId) return p;
+    for (let p = object; p; p = p.parent) if (p.userData.levelId || p.userData.unplaced) return p;
     return model;
   }
   function barrierFor(object, wallId) {
-    const owner = ownerOf(object);
-    if (!byOwner.has(owner)) byOwner.set(owner, new Map());
-    const map = byOwner.get(owner);
+    const group = ownerOf(object);
+    if (!byOwner.has(group)) byOwner.set(group, { walls: new Map(), visible: true });
+    const owner = byOwner.get(group);
+    const map = owner.walls;
     const key = object.userData.ceiling ? object : wallId;
     if (!map.has(key)) {
-      const barrier = { objects: [], meshes: [], occluders: [], faces: [], factor: 1, ceiling: !!object.userData.ceiling };
+      const barrier = { owner, objects: [], meshes: [], occluders: [], faces: [], factor: 1, ceiling: !!object.userData.ceiling };
       map.set(key, barrier); barriers.push(barrier);
     }
     return map.get(key);
@@ -136,7 +140,7 @@ export function createWallTransparency(model, { roomRegion, sampleObjects, wallF
   }
 
   function visible(object) {
-    for (let p = object; p; p = p.parent) if (!p.visible) return false;
+    for (let p = object; p; p = p.parent) if (!p.visible && !willShow?.(p)) return false;
     return true;
   }
 
@@ -153,18 +157,19 @@ export function createWallTransparency(model, { roomRegion, sampleObjects, wallF
     if (barrier.materials) return;
     barrier.materials = [];
     const clones = new Map();
+    const clone = (material) => {
+      if (!clones.has(material)) {
+        const copy = material.clone();
+        const state = { material: copy, opacity: material.opacity, transparent: material.transparent, depthWrite: material.depthWrite };
+        clones.set(material, state); barrier.materials.push(state);
+      }
+      return clones.get(material).material;
+    };
     for (const object of barrier.meshes) {
-      const original = object.material;
-      const clone = (material) => {
-        if (!clones.has(material)) {
-          const copy = material.clone();
-          const state = { material: copy, opacity: material.opacity, transparent: material.transparent, depthWrite: material.depthWrite };
-          clones.set(material, state); barrier.materials.push(state);
-        }
-        return clones.get(material).material;
-      };
-      object.material = Array.isArray(original) ? original.map(clone) : clone(original);
-      materials.push({ object, original });
+      editMaterial(object, original => {
+        materials.push({ object, original });
+        return Array.isArray(original) ? original.map(clone) : clone(original);
+      });
     }
   }
 
@@ -196,6 +201,12 @@ export function createWallTransparency(model, { roomRegion, sampleObjects, wallF
       camera.getWorldPosition(cameraPosition);
       frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       let visibilityChanged = false;
+      for (const [group, owner] of byOwner) {
+        const shown = visible(group);
+        owner.visibilityChanged = shown !== owner.visible;
+        if (owner.visibilityChanged) visibilityChanged = true;
+        owner.visible = shown;
+      }
       for (const room of rooms) {
         const shown = visible(room.object);
         if (room.visible !== shown) visibilityChanged = true;
@@ -230,7 +241,7 @@ export function createWallTransparency(model, { roomRegion, sampleObjects, wallF
             raycaster.far = Math.max(0, direction.length() - 0.025);
             raycaster.set(cameraPosition, direction.normalize());
             for (const barrier of barriers) {
-              if (obstructing.has(barrier) || !raycaster.ray.intersectsBox(barrier.box)) continue;
+              if (!barrier.owner.visible || obstructing.has(barrier) || !raycaster.ray.intersectsBox(barrier.box)) continue;
               // Cross the wall's plane as well as its geometry; furniture projecting into the interior is not a wall.
               if (!barrier.faces.some((plane) => plane.distanceToPoint(cameraPosition) * plane.distanceToPoint(sample) < 0)) continue;
               if (raycaster.intersectObjects(barrier.occluders, false).some((hit) => visible(occluderSources.get(hit.object)))) obstructing.add(barrier);
@@ -242,7 +253,8 @@ export function createWallTransparency(model, { roomRegion, sampleObjects, wallF
       let needsFrame = false;
       for (const barrier of barriers) {
         const desired = (plan && barrier.ceiling) ? 0 : obstructing.has(barrier) ? FADED_OPACITY : 1;
-        let factor = plan ? desired : THREE.MathUtils.lerp(barrier.factor, desired, blend);
+        // Prepare arriving floors' wall opacity before their first visible frame.
+        let factor = plan || barrier.owner.visibilityChanged ? desired : THREE.MathUtils.lerp(barrier.factor, desired, blend);
         if (Math.abs(factor - desired) < 0.002) factor = desired;
         if (factor !== barrier.factor) { barrier.factor = factor; applyFactor(barrier, factor); }
         if (factor !== desired) needsFrame = true;
@@ -250,7 +262,7 @@ export function createWallTransparency(model, { roomRegion, sampleObjects, wallF
       return needsFrame;
     },
     dispose() {
-      for (const { object, original } of materials) object.material = original;
+      for (const { object, original } of materials) editMaterial(object, () => original);
       for (const barrier of barriers) for (const state of barrier.materials ?? []) state.material.dispose();
       occlusionMaterial.dispose();
     },

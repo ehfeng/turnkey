@@ -99,6 +99,8 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
       mode:f?'wall':p.get('view')==='plan'?'plan':'3d'};
   }
   function navigate(newParams,{emit=true,remember=true}={}) {
+    const fromAssembly=mode==='3d' && !room;
+    const fromHouse=fromAssembly && scope==='house';
     if(remember){saveCamera();if(scope&&!face)modes.set(scope,mode);}
     if(stage.isWalking){planReturn=null;stage.endReviewWalk?.();}
     query=new URLSearchParams(newParams);selected=resolve(query);({scope,mode,room,level,face}=selected);
@@ -107,11 +109,18 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
     measuring=walkPick=false;host.removeAttribute('data-review-measuring');clearFeedback();render();
     const target={...selected};
     serial=serial.catch(()=>{}).then(async()=>{
-      if(disposed||scope!==target.scope||mode!==target.mode||target.mode!=='3d')return;
+      if(disposed||scope!==target.scope||mode!==target.mode)return;
+      const levelId=target.room?null:target.level?.id??null;
+      if(target.mode!=='3d'){
+        if(stage.isDisplaying(state,null))stage.setReviewLevel?.(levelId);
+        return;
+      }
       const r=target.room?.id??null;
+      const sameAssembly=fromAssembly && !target.room && stage.isDisplaying(state,null);
       if(!stage.isDisplaying(state,r)){await stage.update(state,r);if(disposed||scope!==target.scope||mode!==target.mode)return;stage.fit(r);}
-      stage.setReviewLevel?.(target.room?null:target.level?.id??null);
-      if(poses.has(scope))stage.applyPose(poses.get(scope));
+      stage.setReviewLevel?.(levelId,{animate:sameAssembly});
+      // A floor entered from the house inherits the live orbit, even on a repeat visit.
+      if(!(sameAssembly && fromHouse && target.level) && poses.has(scope))stage.applyPose(poses.get(scope));
       if(!stage.status().complete)message.textContent='Some geometry is unavailable in this revision.';
     }).catch(e=>{if(!disposed)message.textContent=e.message;});
     if(emit)onChange?.(new URLSearchParams(query));
