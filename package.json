@@ -1,8 +1,8 @@
 {
   "name": "turnkey",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
-  "description": "Local viewer and validation tools for versioned house projects",
+  "description": "Renovation design app, hosted Worker, and tools for versioned house projects",
   "type": "module",
   "repository": "github:ehfeng/turnkey",
   "bin": {
@@ -46,6 +46,7 @@
     "./branch-subscriptions-node": "./server/branch-subscriptions-node.mjs",
     "./local-editor-access": "./server/local-editor-access.mjs",
     "./project-coordinator": "./server/project-coordinator.mjs",
+    "./project-app-coordinator": "./server/project-app-coordinator.mjs",
     "./project-backup": "./server/project-backup.mjs",
     "./project-viewer-plugin": "./server/project-viewer-plugin.mjs",
     "./source-artifacts": "./server/source-artifacts.mjs",
@@ -64,6 +65,7 @@
   "files": [
     "bin",
     "lib",
+    "hosted",
     "server",
     "shared",
     "templates",
@@ -76,7 +78,9 @@
   "scripts": {
     "dev": "node bin/turnkey.mjs dev",
     "build": "node bin/turnkey.mjs build",
-    "test": "node --test tests/*.mjs"
+    "build:worker": "node hosted/build-worker.mjs",
+    "test": "node --test tests/*.mjs",
+    "deploy:worker": "node hosted/deploy-worker.mjs"
   },
   "engines": {
     "node": ">=22.12"

@@ -5,6 +5,11 @@ import { parseArgs } from 'node:util';
 import { createProjectConfig } from '../lib/project-config.mjs';
 
 async function main() {
+  if (process.argv[2]==='collections') {
+    const {collections}=await import('./collections.mjs');
+    console.log(JSON.stringify(await collections(process.argv.slice(3)),null,2));
+    return;
+  }
   if (process.argv[2]==='prepare-source') {
     const {prepareSourceCommand}=await import('../server/prepare-captured-source.mjs');
     console.log(JSON.stringify(prepareSourceCommand(process.argv.slice(3)),null,2));
@@ -18,7 +23,7 @@ async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     project: { type: 'string', default: '.' }, 'project-id': {type:'string'}, output: {type:'string'}, port: { type: 'string' }, host: { type: 'string' }, help: { type:'boolean', short:'h' }
   }});
-  const usage = 'Usage: turnkey <dev|build|serve-build|validate|project|worktree|prepare-source|backup|verify-backup|restore> [--project PATH] [--host HOST] [--port PORT] [--project-id ID] [--output PATH]';
+  const usage = 'Usage: turnkey <dev|build|serve-build|validate|project|worktree|prepare-source|collections|backup|verify-backup|restore> [--project PATH] [--host HOST] [--port PORT] [--project-id ID] [--output PATH]';
   if (values.help) { console.log(usage); return; }
   if (positionals.length !== 1 || !['dev','build','serve-build','validate','project','backup','verify-backup','restore'].includes(positionals[0])) throw new Error(usage);
   const root = resolve(values.project);

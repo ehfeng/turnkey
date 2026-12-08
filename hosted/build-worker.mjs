@@ -1,0 +1,73 @@
+// Build the deployed app from this checkout. Only resource names and routing
+// come from the operator's profile. Project content resides in project storage.
+import {mkdir, readFile, writeFile, copyFile} from 'node:fs/promises';
+import {resolve, relative} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {parseArgs} from 'node:util';
+import {build} from 'vite';
+import {buildWorkspace} from './build-workspace.mjs';
+
+const root = fileURLToPath(new URL('../',import.meta.url));
+const resourceName = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const className = /^[A-Za-z_$][\w$]*$/;
+function check(value, regex, field) {
+  if (typeof value!=='string' || !regex.test(value)) throw Error('Invalid deployment profile field '+field);
+  return value;
+}
+
+export function workerConfig(profile, output=resolve(root,'dist/hosted')) {
+  if (!profile || typeof profile !== 'object') throw Error('Supply a deployment profile.');
+  const name=check(profile.name,resourceName,'name');
+  const id=check(profile.projectId,/^[a-zA-Z0-9_-]{1,128}$/,'projectId');
+  const binding=(spec, name) => ({
+    name, class_name:check(spec?.className,className,name+'.className'), script_name:check(spec?.script,resourceName,name+'.script')
+  });
+  const bindings=[binding(profile.projectCoordinator,'PROJECTS')];
+  const vars={PROJECT_ID:id};
+  if(profile.projectTitle) vars.PROJECT_TITLE=check(profile.projectTitle,/^[^\x00-\x1f\x7f]{1,128}$/u,'projectTitle');
+  if(profile.sessionDirectory) {
+    bindings.push(binding(profile.sessionDirectory,'SESSION_DIRECTORY'));
+    vars.SESSION_OBJECT=check(profile.sessionDirectory.objectName,/^[^\x00-\x1f\x7f]{1,256}$/u,'sessionDirectory.objectName');
+  }
+  if(profile.reviewRooms) bindings.push(binding(profile.reviewRooms,'REVIEW_ROOMS'));
+  if(profile.identityOrigin) {
+    const origin=new URL(profile.identityOrigin);
+    if(!profile.sessionDirectory || origin.protocol!=='https:' || origin.origin!==profile.identityOrigin)
+      throw Error('identityOrigin requires the canonical HTTPS origin and its session directory.');
+    vars.IDENTITY_ORIGIN=origin.origin;
+  }
+  if(profile.compatibilityWorker===name)throw Error('The compatibility service must be a different Worker.');
+  const services = profile.compatibilityWorker?[{binding:'COMPATIBILITY',service:check(profile.compatibilityWorker,resourceName,'compatibilityWorker')}]:[];
+  if(profile.routes && !Array.isArray(profile.routes))throw Error('routes must be an array.');
+  if(profile.workersDev!==undefined && typeof profile.workersDev!=='boolean')throw Error('workersDev must be a boolean.');
+  return {
+    name,main:relative(output,resolve(root,'hosted/worker.mjs')),compatibility_date:'2026-11-13',
+    workers_dev:profile.workersDev??false,preview_urls:profile.previewUrls??false,routes:profile.routes??[],
+    assets:{directory:'./assets',binding:'APP_ASSETS',run_worker_first:true,html_handling:'none',not_found_handling:'none'},
+    vars,durable_objects:{bindings},services,r2_buckets:[
+      {binding:'PROJECT_ASSETS',bucket_name:check(profile.projectAssets,resourceName,'projectAssets')},
+      {binding:'SOURCE_OUTPUTS',bucket_name:check(profile.sourceOutputs,resourceName,'sourceOutputs')}
+    ]
+  };
+}
+
+export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
+  const output=resolve(target),config=workerConfig(profile,output),app=resolve(output,'assets/app');
+  await mkdir(app,{recursive:true});
+  await build({root,configFile:false,envFile:false,publicDir:false,build:{
+    outDir:app,emptyOutDir:true,lib:{entry:resolve(root,'hosted/browser.mjs'),formats:['es'],fileName:()=>'house-review.js'},
+    rolldownOptions:{output:{chunkFileNames:'chunks/[name]-[hash].js'}},chunkSizeWarningLimit:1800
+  }});
+  await copyFile(resolve(root,'hosted/browser.css'),resolve(app,'house.css'));
+  await buildWorkspace(resolve(output,'assets'));
+  const configPath=resolve(output,'wrangler.json');
+  await writeFile(configPath,JSON.stringify(config,null,2)+'\n');
+  return configPath;
+}
+
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  const {values}=parseArgs({options:{profile:{type:'string'},output:{type:'string'}}});
+  const input=values.profile ? await readFile(values.profile,'utf8'):process.env.TURNKEY_DEPLOYMENT;
+  if(!input)throw Error('Set the TURNKEY_DEPLOYMENT build variable or supply --profile /path/to/deployment.json.');
+  console.log('Worker configuration written to '+await buildWorker(JSON.parse(input),values.output));
+}

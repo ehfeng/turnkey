@@ -29,6 +29,7 @@ export async function mountHouseReview({host, tools, state, assetBase, revisionI
   if (furnitureService) furniture = mountReviewFurniture({host,tools,stage,state,revisionId,branch,service:furnitureService,
     getParams:()=>activeParams,navigate:p=>navigation.navigate(p),onDraft:()=>session?.publish()});
   if (reviewSessions) session = mountSharedReview({host,tools,stage,navigation,revisionId,projectId,branch,
+    roomsApi:typeof reviewSessions === 'string' ? reviewSessions : undefined,
     getParams:()=>activeParams,navigate:p=>navigation.navigate(p),furniture});
   async function restore(params) {
     locationReplay=true;
