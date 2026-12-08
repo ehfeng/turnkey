@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createServer} from 'node:http';
+import {gzipSync} from 'node:zlib';
+import {BoxGeometry, Group, Mesh, MeshBasicMaterial} from 'three';
+import {build} from 'vite';
+import {reviewReferenceModels, reviewScopeMatch} from '../preview/review-evidence.mjs';
+
+const rooms=[{id:'workshop',levelId:'ground'},{id:'loft',levelId:'roof'}];
+test('review evidence belongs to the selected floor, room and wall',()=>{
+  assert.ok(reviewScopeMatch('level/ground','room/workshop',rooms));
+  assert.ok(reviewScopeMatch('wall/workshop/W1','room/workshop',rooms));
+  assert.equal(reviewScopeMatch('level/roof','room/workshop',rooms),false);
+  const rows=['room/workshop','level/ground','level/roof'].map(scope=>({scope,id:'before'}));
+  assert.deepEqual(reviewReferenceModels(rows,'house','before'),rows.slice(1));
+  assert.deepEqual(reviewReferenceModels(rows,'room/workshop','before'),rows.slice(0,1));
+  assert.deepEqual(reviewReferenceModels(rows,'wall/workshop/W1','before'),[]);
+});
+test('room evidence and plans select exact historical assets without replacing the current camera', {skip:!process.env.PLAYWRIGHT_MODULE}, async t=>{
+  const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
+  const bundled=await build({configFile:false,logLevel:'silent',build:{write:false,lib:{
+    entry:new URL('../preview/review-evidence.mjs',import.meta.url).pathname,name:'ReviewEvidence',formats:['iife']}}});
+  const script=bundled[0].output.find(x=>x.type==='chunk').code;
+  const file='a'.repeat(64)+'.json.gz',pic='b'.repeat(64)+'.png';
+  const group=new Group();group.add(new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial()));
+  const revision='c'.repeat(40),scope='room/workshop';
+  const manifest={sourceRevision:revision,schemaVersion:1,
+    images:[{scope,kind:'original',title:'Original workshop',file:pic}],
+    models:[{scope,id:'before',title:'Before renovation',file,plan:pic,bounds:[50,60,200,300]}],
+    history:[{title:'Workshop enlarged',scopes:[scope],date:'2026-11-11',revision:'git:'+revision}]};
+  const data=new Map([['/client.js',['text/javascript',script]],['/collection.json',['application/json',JSON.stringify(manifest)]],
+    ['/'+file,['application/octet-stream',gzipSync(JSON.stringify(group.toJSON()))]],['/'+pic,['image/png',Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cHZsAAAAASUVORK5CYII=','base64')]]]);
+  const pose={position:[7,6,5],target:[1,2,3],zoom:1.8};
+  data.set('/api/projects/fixture/branches',['application/json',JSON.stringify({branches:[
+    {name:'main',headRevisionId:'current-point'},{name:'Blue wood',headRevisionId:'blue-point'}]})]);
+  data.set('/api/projects/fixture/history',['application/json',JSON.stringify({revisions:[
+    {id:'blue-point',message:'Changed workshop desk',summaries:[{roomId:'workshop',text:'Desk'}]},
+    {id:'git:'+revision}],nextCursor:null})]);
+  for(const id of ['current-point','blue-point']){
+    data.set('/api/projects/fixture/revisions/'+id,['application/json',JSON.stringify({id,state:{source:{build:{viewerUrl:'/source/'+id}}}})]);
+    data.set('/source/'+id,['text/html',`<script>
+      parent.postMessage({type:'turnkey.compare.camera',ready:true,pose:{position:[0,0,1],target:[0,0,0],zoom:1}},'*');
+      onmessage=e=>{if(e.data?.type==='turnkey.compare.setCamera')document.body.dataset.received=JSON.stringify(e.data.pose);};
+    </script>`]);
+  }
+  const server=createServer((req,res)=>{
+    const item=data.get(new URL(req.url,'http://localhost').pathname);
+    res.setHeader('Content-Type',item?.[0]||'text/html');
+    res.end(item?.[1]||`<main><section class="tk-review-sheet"><svg data-level-id="ground" viewBox="10 20 300 400"></svg></section></main>
+      <script src="/client.js"></script><script>const host=document.querySelector('main');
+      const pose=${JSON.stringify(pose)}; const stage={readPose:()=>pose,applyPose(p){window.applied=p;},setReviewReference(o){window.reference=o?.children.length??0;}};
+      window.ready=ReviewEvidence.mountReviewEvidence({host,stage,state:{model:{rooms:[{id:'workshop',levelId:'ground'}]}},projectId:'fixture',params:new URLSearchParams('scope=room/workshop&previews=on'),revisionId:'current-point',manifestUrl:'/collection.json'});</script>`);
+  });
+  t.after(()=>server.close());
+  await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox']});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.goto('http://127.0.0.1:'+server.address().port);
+  await page.getByAltText('Original workshop').waitFor();
+  await page.getByLabel('Compare design').selectOption('before');
+  await page.waitForFunction(()=>window.reference>0);
+  await page.getByRole('button',{name:'Back to current design'}).click();
+  await page.waitForFunction(()=>window.reference===0);
+  await page.getByRole('button',{name:'Compare project versions'}).click();
+  const candidate=page.frameLocator('iframe[title="Design preview for Blue wood"]');
+  await candidate.locator('body[data-received]').waitFor();
+  assert.deepEqual(JSON.parse(await candidate.locator('body').getAttribute('data-received')),pose);
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.waitForFunction(()=>window.applied);
+  assert.deepEqual(await page.evaluate(()=>window.applied),pose);
+  await page.getByRole('button',{name:'Design history'}).click();
+  await page.getByRole('link',{name:'Changed workshop desk'}).waitFor();
+  assert.match(await page.getByRole('link',{name:'Workshop enlarged'}).getAttribute('href'),/revision=git%3Ac{40}/);
+  await page.evaluate(async()=>{(await window.ready).refresh(new URLSearchParams('scope=room/workshop&view=plan&compare=before'));});
+  assert.equal(await page.locator('.tk-reference-image').getAttribute('x'),'50');
+  assert.equal(await page.locator('svg').getAttribute('viewBox'),'10 20 300 400');
+  await page.evaluate(async()=>(await window.ready).dispose());
+  assert.equal(await page.locator('[data-review-reference-sheet]').count(),0);
+  await page.route('**/api/projects/fixture/**',route=>route.fulfill({status:403,body:'Sign in'}));
+  await page.reload();
+  await page.getByAltText('Original workshop').waitFor();
+  await page.getByRole('button',{name:'Design history'}).click();
+  await page.getByRole('link',{name:'Workshop enlarged'}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'Changed workshop desk'}).count(),0);
+  await page.getByRole('button',{name:'Compare project versions'}).click();
+  await page.getByText('Sign in through Browse versions to compare project branches.').waitFor();
+  assert.equal(await page.locator('dialog[open]').count(),0);
+});

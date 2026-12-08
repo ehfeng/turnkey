@@ -1,6 +1,6 @@
 {
   "name": "turnkey",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Local viewer and validation tools for versioned house projects",
   "type": "module",
@@ -56,7 +56,10 @@
     "./source-cloudflare": "./server/source-cloudflare.mjs",
     "./source-container": "./server/source-container.mjs",
     "./source-compute-node": "./server/source-compute-node.mjs",
-    "./project-oauth": "./server/project-oauth.mjs"
+    "./project-oauth": "./server/project-oauth.mjs",
+    "./house-review": "./preview/house-review.mjs",
+    "./review-geometry": "./preview/review-geometry.mjs",
+    "./review-import": "./shared/review-import.mjs"
   },
   "files": [
     "bin",

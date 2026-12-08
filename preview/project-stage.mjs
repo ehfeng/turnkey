@@ -6,6 +6,7 @@ import { createWallTransparency } from './wall-transparency.mjs';
 import { createFloorFocus } from './floor-focus.mjs';
 import { enableFloorPicking } from './floor-picking.mjs';
 import { createRenderScheduler } from './render-scheduler.mjs';
+import { createReviewFixtures } from './review-fixtures.mjs';
 import { createWalkView } from './walk-view.mjs';
 import {applyRoomEnvironments,roomEnvironmentTextures} from './room-environment.mjs';
 
@@ -88,7 +89,7 @@ export function createProjectStage(container, options = {}) {
   async function loadAsset(hash) {
     misses.set(hash, Date.now() + 30000);
     try {
-      const response = await fetch(options.assetBase + hash, { credentials: 'same-origin' });
+      const response = await fetch(options.assetUrl?.(hash) ?? options.assetBase + hash, { credentials: 'same-origin' });
       if (!response.ok) return;
       const document = await response.json();
       // Migrated meshes use self-contained Three.js JSON from this revision.
@@ -97,7 +98,9 @@ export function createProjectStage(container, options = {}) {
         document.images?.some((image) => typeof image.url === 'string' && !image.url.startsWith('data:'))
       )
         return;
-      cached.set(hash, await loader.parseAsync(document));
+      const source = await loader.parseAsync(document);
+      if (options.reviewFixtures) source.userData.reviewFixtureAsset = hash;
+      cached.set(hash, source);
       misses.delete(hash);
     } catch {
       /* The scene reports unavailable assets and preserves the record. */
@@ -111,40 +114,60 @@ export function createProjectStage(container, options = {}) {
   const frames = new Set();
   let displayedState, displayedRoom;
   let cutaway, selectedBounds, restoreMaterials;
+  let reviewReference, referenceCutaway;
   let createCutaway, floorFocus, restoreEntities, endPick;
+  let walkFloorId;
   let disposed = false;
-  function exitWalk() {
+  function exitWalk({wholeHouse=false,notify=true}={}) {
     if (!walkView?.stage) return;
-    walkView.setStage(null);
+    floorFocus?.focus(wholeHouse ? null : walkFloorId,{immediate:true});
+    walkFloorId=undefined;
+    setWalkFloor();
     controls.enabled = true;
     cutaway?.dispose();
     cutaway = createCutaway?.();
     updateNavigation();
     render();
+    if(notify)container.dispatchEvent(new CustomEvent('turnkey:walk-exit',{detail:{wholeHouse}}));
   }
   const animation = createRenderScheduler({ render(time) {
     const moving = walkView?.step(time);
     render();
     if (moving) animation.request();
   } });
+  const fixtures = options.reviewFixtures ? createReviewFixtures({
+    canvas, panel: options.reviewTools ?? container, getRoot: () => model.root, getCamera: () => camera,
+    enabled: () => !disposed && !endPick && !reviewReference && !container.hasAttribute('data-review-measuring'),
+    isHidden: node => cutaway?.isCutAway(node), invalidate: animation.request,
+  }) : null;
   const navigation = options.floorNavigation ? document.createElement('button') : null;
   const walkView = options.floorNavigation ? createWalkView({
     canvas, scene, camera, controls,
-    canSteer: () => !disposed && !endPick,
-    canEnter: () => Boolean(floorFocus?.focusedId && !endPick),
-    onExit: exitWalk,
+    canSteer: () => !disposed && !endPick && !fixtures?.claimed && !container.hasAttribute('data-review-measuring'),
+    canEnter: () => Boolean(floorFocus?.focusedId && walkView.available && !endPick && !reviewReference),
+    onExit: () => exitWalk({wholeHouse:true}),
     invalidate: animation.request,
     onChange() {
       controls.enabled = !walkView.stage;
+      if (walkView.stage==='inside' && floorFocus?.focusedId) {
+        walkFloorId=floorFocus.focusedId;
+        if (!walkView.moving) {
+          floorFocus.focus(null,{immediate:true});
+          walkView.setModel(model.root,{preserveWalk:true});
+        }
+      }
       updateNavigation();
       animation.request();
     },
   }) : null;
   const floorPicker = options.floorNavigation ? enableFloorPicking(canvas, {
-    getHouse: () => floorFocus && !floorFocus.focusedId && !endPick ? model.root : null,
+    getHouse: () => !container.hasAttribute('data-review-measuring') && !fixtures?.claimed && !walkView?.stage && floorFocus && !floorFocus.focusedId && !endPick && !reviewReference ? model.root : null,
     getCamera: () => camera,
     onHover: id => floorFocus?.hover(id),
-    onFloor: id => selectFloor(id),
+    onFloor: id => {
+      selectFloor(id);
+      container.dispatchEvent(new CustomEvent('turnkey:pick-level',{detail:{id}}));
+    },
   }) : null;
   if (navigation) {
     navigation.type = 'button';
@@ -152,7 +175,10 @@ export function createProjectStage(container, options = {}) {
     navigation.className = 'stage-floor-navigation';
     navigation.addEventListener('click', () => {
       if (walkView.stage) exitWalk();
-      else selectFloor(null);
+      else {
+        selectFloor(null);
+        container.dispatchEvent(new CustomEvent('turnkey:pick-level',{detail:{id:null}}));
+      }
     });
     container.append(navigation);
     canvas.tabIndex = 0;
@@ -162,7 +188,7 @@ export function createProjectStage(container, options = {}) {
     if (!navigation) return;
     const walking = Boolean(walkView.stage);
     const focused = Boolean(floorFocus?.focusedId);
-    navigation.hidden = !focused;
+    navigation.hidden = !focused && !walking;
     navigation.textContent = walking ? 'Exit walkthrough' : 'Whole house';
     let hint = '3D design. Drag to orbit.';
     if (walking) hint = 'Click the floor to move. Drag to look around.';
@@ -241,6 +267,7 @@ export function createProjectStage(container, options = {}) {
       if (reveal < 1) cutaway.reveal?.(reveal);
       else { cutaway.dispose(); cutaway = undefined; }
     } else if (!floorFocus?.hoveredId) cutaway?.update({ camera, target: controls.target });
+    referenceCutaway?.update({camera,target:controls.target});
     renderer.render(scene, camera);
     for (const listener of frames) listener();
   };
@@ -318,7 +345,49 @@ export function createProjectStage(container, options = {}) {
       window.addEventListener('keydown',escape);
     });
   }
+  function visibleReviewHit(clientX,clientY) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(
+        { x: ((clientX - rect.left) / rect.width) * 2 - 1, y: 1 - ((clientY - rect.top) / rect.height) * 2 },
+        camera,
+      );
+      const hit = ray.intersectObject(model.root, true).find(entry => {
+        for (let node = entry.object; node; node = node.parent) if (!node.visible) return false;
+        return !cutaway?.isCutAway(entry.object);
+      });
+      return hit;
+  }
+
+  function setReviewReference(object) {
+    referenceCutaway?.dispose();
+    referenceCutaway = undefined;
+    if (reviewReference) scene.remove(reviewReference);
+    reviewReference = object;
+    model.root.visible = !object;
+    if (object) {
+      exitWalk();
+      floorPicker?.clear();
+      scene.add(object);
+      referenceCutaway = createWallTransparency(object);
+    }
+    if (!disposed) render();
+  }
   return {
+    setReviewReference,
+    setReviewLevel: selectFloor,
+    endReviewWalk: () => exitWalk({notify:false}),
+    startReviewWalk(levelId, point) {
+      if (!walkView || !floorFocus || !displayedState) return false;
+      selectFloor(levelId);
+      const level=displayedState.model.levels.find(row=>row.id===levelId);
+      if (!level || !walkView.enterFromPlan(planToScene(point[0],point[1],level.elevationMm))) return false;
+      updateNavigation();
+      animation.request();
+      return true;
+    },
+    get isWalking() { return Boolean(walkView?.stage); },
     pickSurface,
     cancelPick:()=>endPick?.(),
     isDisplaying: (state, roomId) => state === displayedState && roomId === displayedRoom,
@@ -346,19 +415,24 @@ export function createProjectStage(container, options = {}) {
       controls.update();
       render();
     },
-    raycast(clientX, clientY) {
-      const rect = renderer.domElement.getBoundingClientRect();
-      if (!rect.width || !rect.height) return null;
-      const ray = new THREE.Raycaster();
-      ray.setFromCamera(
-        { x: ((clientX - rect.left) / rect.width) * 2 - 1, y: 1 - ((clientY - rect.top) / rect.height) * 2 },
-        camera,
-      );
-      const hit = ray.intersectObject(model.root, true).find(entry => {
-        for (let node = entry.object; node; node = node.parent) if (!node.visible) return false;
-        return !cutaway?.isCutAway(entry.object);
-      });
-      return hit?.point.toArray() ?? null;
+    raycast(clientX,clientY) {
+      return visibleReviewHit(clientX,clientY)?.point.toArray()??null;
+    },
+    reviewWallAt(clientX,clientY) {
+      if (endPick || reviewReference || fixtures?.claimed || disposed) return null;
+      const hit=visibleReviewHit(clientX,clientY);
+      for(let node=hit?.object;node;node=node.parent) {
+        const {kind,entityId,wallId}=node.userData;
+        if (kind==='furniture') return null;
+        if (kind==='wall') return entityId;
+        if (wallId && (displayedState?.model.walls.some(w=>w.id===wallId) ||
+            displayedState?.review?.wallRooms?.[displayedRoom]?.walls.some(f=>f.id===wallId))) return wallId;
+        if (kind==='mesh') {
+          const replacement=displayedState?.model.meshes?.find(m=>m.id===entityId)?.replaces;
+          if(replacement?.group==='walls') return replacement.id;
+        }
+      }
+      return null;
     },
     project(world) {
       if (!Array.isArray(world) || world.length !== 3 || !world.every(Number.isFinite)) return null;
@@ -391,17 +465,19 @@ export function createProjectStage(container, options = {}) {
       const needed = hashes.filter(hash => hash && !cached.has(hash) && (misses.get(hash) ?? 0) <= Date.now());
       const modelOptions = { draftDiagnostics: options.draftPreview ? [] : undefined, design: state.design, records: state.records, roomContext: state.roomContext, roomId: roomId || null, validatedState: state };
       function updateScene() {
-        const selectedFloor = !roomId && floorFocus?.focusedId;
+        const selectedFloor = !roomId && (walkFloorId??floorFocus?.focusedId);
         exitWalk();
         clearFloors();
         cutaway?.dispose();
         cutaway = createCutaway = undefined;
+        fixtures?.detach();
         restoreMaterials?.();
         restoreMaterials = undefined;
         selectedBounds = undefined;
         model.update(state.model, modelOptions);
         restoreMaterials = applyRoomEnvironments(model.root, environment.get);
         environment.finishUpdate();
+        fixtures?.attach(model.root,state.reviewFixtures);
         if (floorPicker && !roomId) {
           arrangeFloors(state);
           if (selectedFloor) floorFocus?.focus(selectedFloor, { immediate: true });
@@ -464,9 +540,11 @@ export function createProjectStage(container, options = {}) {
     },
     dispose() {
       disposed = true;
+      setReviewReference(null);
       endPick?.();
       observer.disconnect();
       frames.clear();
+      fixtures?.dispose();
       floorPicker?.dispose();
       clearFloors();
       walkView?.dispose();

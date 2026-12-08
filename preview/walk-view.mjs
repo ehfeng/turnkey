@@ -1,6 +1,6 @@
 import { MathUtils, Mesh, MeshBasicMaterial, Raycaster, RingGeometry, Vector2 } from 'three';
 import { createWalkControls } from './walk-controls.mjs';
-import { createFloorPicker } from './walk-floor.mjs';
+import { createFloorPicker, WALK_EYE_HEIGHT } from './walk-floor.mjs';
 
 // Both modes use the perspective camera. Keeping the wider interior lens in zoom
 // lets existing review clients reproduce the same pose and field of view.
@@ -113,11 +113,32 @@ export function createWalkView({ canvas, scene, camera, controls, canSteer, canE
   }
 
   return {
-    setModel(model) {
-      setStage(null);
+    enterFromPlan(levelPoint) {
+      if (!picker || !canSteer()) return false;
+      ray.ray.origin.set(levelPoint[0], levelPoint[1] + 0.03, levelPoint[2]);
+      ray.ray.direction.set(0, -1, 0);
+      const target = picker.pick(ray);
+      if (!target || Math.abs(target.y-levelPoint[1])>0.25) return false;
+      saveOverview();
+      gestures.start({entered:true});
+      camera.position.copy(target);
+      camera.position.y += WALK_EYE_HEIGHT;
+      controls.target.copy(camera.position);
+      controls.target.z -= 1;
+      camera.lookAt(controls.target);
+      camera.zoom = interiorZoom;
+      camera.updateProjectionMatrix();
+      showInterior(true);
+      onChange();
+      return true;
+    },
+    setModel(model, {preserveWalk=false}={}) {
+      if (preserveWalk) { clearMarker();showInterior(false); }
+      else setStage(null);
       picker = model ? createFloorPicker(model) : null;
       labels = [];
       model?.traverse(object => { if (object.userData.reviewLabel) labels.push(object); });
+      if (preserveWalk) showInterior(gestures.entered);
     },
     step: gestures.step,
     cancelMotion: gestures.cancelMotion,

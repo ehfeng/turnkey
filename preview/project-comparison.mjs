@@ -205,14 +205,14 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
   }
   rooms.onchange = () => { sharedPose = undefined; draw(); };
   dialog.querySelector('#close-comparison').onclick = () => dialog.close();
-  dialog.addEventListener('close', closeViews);
+  dialog.addEventListener('close', () => { const pose=sharedPose; closeViews(); snapshot?.onClose?.(pose,rooms.value); });
   return {
     open(options) {
       snapshot = options;
-      choices = initialComparisonBranches(options.heads,options.target);
+      choices = options.initialChoices ?? initialComparisonBranches(options.heads,options.target);
       rooms.replaceChildren(...options.rooms.map(room => new Option(room.name, room.id)));
       rooms.value = options.room;
-      sharedPose = undefined;
+      sharedPose = validPose(options.initialPose) ? options.initialPose : undefined;
       dialog.showModal();
       draw();
     },

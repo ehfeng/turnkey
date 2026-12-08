@@ -1,19 +1,33 @@
 import {createProjectStage} from './project-stage.mjs';
+import {mountReviewNavigation} from './review-navigation.mjs';
 
 const notice = document.getElementById('status');
 async function openPreview() {
 try {
   const params = new URLSearchParams(location.search);
-  const room = (params.get('scope') ?? '').replace(/^room\//,'');
   const state = await (await fetch('./scene.json')).json();
   const issues = state.draftPlacementDiagnostics ?? [];
-  const stage = createProjectStage(document.querySelector('main'),{assetBase:'./blobs/',authored:true,
+  const host = document.querySelector('main'), revisionId = params.get('revision');
+  const stage = createProjectStage(host,{assetBase:'./blobs/',authored:true,
     draftPreview:issues.length > 0,floorNavigation:params.get('floorNavigation') !== 'off'});
-  const roomId = room && room !== 'house' ? room : null;
+  const [kind, id] = (params.get('scope')??'house').split('/');
+  const roomId = kind === 'room' || kind === 'wall' ? id : null;
   if (roomId && !state.model.rooms.some(row => row.id === roomId)) throw Error('This room is unavailable in this revision.');
-  await stage.update(state,roomId);
-  if (!stage.status().complete) throw Error('The retained preview has unavailable geometry.');
-  stage.fit(roomId);
+  if (revisionId && !params.has('compareCamera')) {
+    const navigation = mountReviewNavigation({host,stage,state,params,revisionId,onChange(next) {
+      try {
+        const url=new URL(location.href);url.search=next.toString();
+        if(url.href!==location.href)history.pushState(null,'',url);
+      } catch { /* An opaque sandbox can still review and copy the model in place. */ }
+    }});
+    await navigation.ready;
+    window.addEventListener('popstate',()=>navigation.navigate(new URLSearchParams(location.search),{emit:false}));
+    window.addEventListener('pagehide',()=>{navigation.dispose();stage.dispose();},{once:true});
+  } else {
+    await stage.update(state,roomId);
+    if (!stage.status().complete) throw Error('The retained preview has unavailable geometry.');
+    stage.fit(roomId);
+  }
   notice.hidden = true;
   if (issues.length) {
     const details = document.createElement('details'), summary = document.createElement('summary');
