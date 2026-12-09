@@ -7,9 +7,13 @@ import { mergeProjectStates, diffProjectStates } from '../shared/project-merge.m
 const sha='a'.repeat(40), otherSha='b'.repeat(40);
 const baseState=()=>({repository:{commit:sha},design:{schemaVersion:1,geometryRevision:sha,instances:[{id:'chair',roomId:'studio',assetRevision:'asset:oak',xMm:10,yMm:20,zMm:0,yawDeg:0}]},boards:{schemaVersion:1,floorPlans:[],pins:[],memberships:[]},viewer:{packageRevision:'fixture-1'}});
 const actor={id:'owner'};
-function fixture(options={}) {
+function fixture(options={}, onQuery) {
   const db=new DatabaseSync(':memory:'); let sequence=0;
-  const store=createProjectStore({projectId:'synthetic',sql:{exec:(q,...args)=>db.prepare(q).all(...args)},transaction(fn){db.exec('BEGIN IMMEDIATE');try {const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}},makeId:()=>`generated-${++sequence}`,now:()=> '2026-01-01T00:00:00Z',...options});
+  const sql={exec(query,...args) {
+    onQuery?.(query);
+    return db.prepare(query).all(...args);
+  }};
+  const store=createProjectStore({projectId:'synthetic',sql,transaction(fn){db.exec('BEGIN IMMEDIATE');try {const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}},makeId:()=>`generated-${++sequence}`,now:()=> '2026-01-01T00:00:00Z',...options});
   store.importHistory({operationId:'seed',actor,revisions:[{id:'root',parentRevisionIds:[],createdAt:'2025-12-01T00:00:00Z',actor:null,message:'Imported',state:baseState(),completeness:'complete',source:{legacyDesignId:'old'}}],branches:[{name:'main',headRevisionId:'root'}]});
   return {store,db};
 }
@@ -139,6 +143,26 @@ test('criss-cross ancestry requires an explicit supported base; no arbitrary win
   const revisions=[{id:'a',parentRevisionIds:['root']},{id:'b',parentRevisionIds:['root']},{id:'ab',parentRevisionIds:['a','b']},{id:'ba',parentRevisionIds:['b','a']}].map(r=>({...r,createdAt:'2020-01-01',actor:null,state:baseState(),completeness:'complete'}));
   store.importHistory({operationId:'cross',actor,revisions,branches:[{name:'cross-a',headRevisionId:'ab'},{name:'cross-b',headRevisionId:'ba'}]});
   assert.throws(()=>store.prepareMerge({sourceBranch:'cross-a',targetBranch:'cross-b',expectedSourceHeadRevisionId:'ab',expectedTargetHeadRevisionId:'ba',operationId:'plan-cross',actor}),e=>e.code==='ambiguous_merge_base'&&e.details.baseRevisionIds.length===2);
+});
+test('merge planning reads a long shared history a bounded number of times', t=>{
+  let revisionReads=0;
+  const {store,db}=fixture({}, query=>{
+    if (query.startsWith('SELECT document FROM project_revisions WHERE project=? AND id=?')) revisionReads++;
+  });
+  t.after(()=>db.close());
+  const archiveLength=200;
+  const revision=(id,parent)=>({id,parentRevisionIds:[parent],createdAt:'2020-01-01',actor:null,state:baseState(),completeness:'complete'});
+  const archive=Array.from({length:archiveLength},(_,i)=>revision(`archive-${i}`,i===0?'root':`archive-${i-1}`));
+  const fork=archive.at(-1).id;
+  store.importHistory({operationId:'long-history',actor,revisions:[...archive,revision('east-tip',fork),revision('west-tip',fork)],branches:[
+    {name:'east',headRevisionId:'east-tip'},{name:'west',headRevisionId:'west-tip'}
+  ]});
+
+  revisionReads=0;
+  const merge=store.prepareMerge({actor,operationId:'long-merge',sourceBranch:'east',targetBranch:'west',expectedSourceHeadRevisionId:'east-tip',expectedTargetHeadRevisionId:'west-tip'});
+  assert.equal(merge.baseRevisionId,fork);
+  assert.equal(merge.validation.valid,true);
+  assert.ok(revisionReads<=2*(archiveLength+2)+3,`${revisionReads} revision reads for ${archiveLength} shared imports`);
 });
 test('historical reads and caller mutation cannot rewrite retained state',()=>{
   const {store}=fixture();const read=store.getRevision('root');read.state.design.instances[0].xMm=9999;

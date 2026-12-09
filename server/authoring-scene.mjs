@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { ObjectLoader, Box3 } from 'three';
 import { parseFurniture, resolveFurniture } from '../lib/furniture.mjs';
 import { validateProjectModel } from '../shared/project-model.mjs';
 import { sourcePath } from './source-paths.mjs';
@@ -9,6 +8,7 @@ import { retainedPartJobs } from './authoring-retained.mjs';
 import { roomProjection } from './room-projection.mjs';
 import {validateRoomEnvironment} from '../shared/room-environment.mjs';
 import { validatePendingPlacements } from './retained-placements.mjs';
+import { verifyPlacementEnvelope } from './placement-envelope.mjs';
 
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const sha = id => /^(?:sha256:)?([a-f0-9]{64})$/.exec(id)?.[1];
@@ -28,27 +28,6 @@ function stableDocument(document) {
   };
   visit(document);
   return Buffer.from(JSON.stringify(document,(_,v) => typeof v === 'string' ? ids.get(v) ?? v : v));
-}
-
-function checkEnvelope(document, envelope, id) {
-  if (!envelope) throw Error('Missing placement envelope for ' + id);
-  // Parse just geometry and transforms. The measurement process never resolves a URL.
-  const geometryOnly = structuredClone(document);
-  for (const name of ['images','textures','materials','animations']) delete geometryOnly[name];
-  const strip = obj => {
-    for (const field of ['material','background','environment','animations']) delete obj[field];
-    obj.children?.forEach(strip);
-  };
-  strip(geometryOnly.object);
-  const object = new ObjectLoader().parse(geometryOnly);
-  const box = new Box3().setFromObject(object,true);
-  const min = [box.min.x, -box.max.z, box.min.y], max = [box.max.x, -box.min.z, box.max.y];
-  for (const [measured,expected] of [[min,envelope.minMm],[max,envelope.maxMm]]) {
-    if (measured.some((v,i) => !Number.isFinite(v) || Math.abs(v*1000 - expected[i]) > 1)) {
-      throw Error('Built geometry for ' + id + ' differs from its placement envelope. Measured min/max in mm: ' +
-        JSON.stringify([min,max].map(point => point.map(v => Math.round(v*1000)))));
-    }
-  }
 }
 
 export async function compileSourceScene({state, read, readAsset, changedPathsSince, draftPreview = false}) {
@@ -126,7 +105,8 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
   }
   const assets = new Map(preview.catalog.assets.map(row => [row.id,row]));
   const meshHashes=new Map((model.meshes??[]).map(mesh=>[mesh.id,sha(mesh.assetRevision)]));
-  const measured = new Set();
+  const measured = new Map();
+  const diagnostics = draftPreview ? [] : undefined;
   const placements = [];
   const wholePlacements=new Map(), scopedPlacements=new Map();
   const instances = new Set(design.instances);
@@ -197,17 +177,19 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
       }
     }
     if (instances.has(entry) && !measured.has(entry.assetRevision)) {
-      checkEnvelope(JSON.parse(blobs.get(hash)),asset?.placementEnvelope,entry.assetRevision);
-      measured.add(entry.assetRevision);
+      measured.set(entry.assetRevision,verifyPlacementEnvelope(JSON.parse(blobs.get(authored)),asset?.placementEnvelope,entry.assetRevision,diagnostics));
     }
     if (entry.roomId) roomAssets.get(entry.roomId).push([entry.id,authored]);
   }
-  const diagnostics = draftPreview ? [] : undefined;
-  if (placements.length) validateProceduralPlacements(preview,placements,diagnostics);
-  else validateProjectModel(model,preview.records,design,preview.catalog,diagnostics);
+  // Keep the authored catalog in the retained scene so checking a subdivision
+  // does not change an existing scene's bytes.
+  const validationPreview = {...preview,catalog:{...preview.catalog,assets:preview.catalog.assets.map(asset =>
+    measured.has(asset.id) ? {...asset,placementEnvelope:measured.get(asset.id)} : asset)}};
+  if (placements.length) validateProceduralPlacements(validationPreview,placements,diagnostics);
+  else validateProjectModel(model,preview.records,design,validationPreview.catalog,diagnostics);
   for(const replacements of scopedPlacements.values()) {
     const physical=[...wholePlacements].flatMap(([id,rows])=>replacements.get(id)??rows);
-    if(physical.length) validateProceduralPlacements(preview,physical,diagnostics);
+    if(physical.length) validateProceduralPlacements(validationPreview,physical,diagnostics);
   }
   if (diagnostics?.length) preview.draftPlacementDiagnostics=[...new Map(diagnostics.map(row=>[JSON.stringify(row),row])).values()];
   const roomFingerprints = Object.fromEntries([...roomAssets].map(([id,items]) => [id,digest(encode(items))]));

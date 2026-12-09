@@ -1,7 +1,7 @@
 // SQLite owns draft visibility and accepted design heads. Write immutable Git
 // objects and render outputs first; recheck each precondition inside the final
 // synchronous transaction after the asynchronous preparation has completed.
-import { canonical, equal, hasProjectSource, projectError } from '../shared/project.mjs';
+import { canonical, equal, hasProjectSource, normalizeProjectState, projectError } from '../shared/project.mjs';
 import { mergeProjectStates } from '../shared/project-merge.mjs';
 import { applyModelOperations, modelRelationships } from '../shared/project-model.mjs';
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
@@ -257,6 +257,12 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     return {...report,reportId,draftVersion:input.draftVersion,viewerUrl:state.source.build.viewerUrl};
   }
   let approved=null;
+  function withApproval(state, publish) {
+    const previous = approved;
+    approved = canonical(state);
+    try { return publish(); }
+    finally { approved = previous; }
+  }
   function guard(state,parent,context) {
     if (!hasProjectSource(state) && !hasProjectSource(parent)) return;
     if (approved===canonical(state)) return;
@@ -264,6 +270,25 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       first('SELECT 1 FROM source_merge_builds WHERE project=? AND plan=? AND candidate=?',context.mergePlanId,canonical(state))) return;
     if (parent && equal(state,parent)) return;
     error(409,'source_build_required','Publish source and model changes from a verified working copy.');
+  }
+  async function preparePinSave(state, parent, operationId) {
+    const sourceCommit = sourceOf(state);
+    const inputs = normalizeProjectState(enforcePhysicalCoverage({...state,source:{repositoryId:repository.id,
+      commit:sourceCommit,entrypoints:entrypoints(state)}}));
+    const ready = await build({projectId,repositoryId:repository.id,sourceCommit,state:structuredClone(inputs),
+      workingCopyId:'save-pins-'+operationId,draftVersion:0,view:{},draftPreview:false});
+    if (ready?.status !== 'ready') {
+      error(409,'source_build_incomplete','Saving these references requires a successful verified build.',
+        {status:ready?.status??'failed',diagnostics:ready?.diagnostics??[]});
+    }
+    const candidate = normalizeProjectState(builtState(inputs,ready));
+    const {roomIds,byRoom,shared,globalChanges,coverage} = reviewDesignChanges(parent.state,candidate);
+    const intent = 'Save the selected references to the project board';
+    const summaries = roomIds.map(roomId => ({roomId,text:byRoom[roomId].join('. ').slice(0,2048)}));
+    if (shared) summaries.push({roomId:null,text:globalChanges.join('. ').slice(0,2048) || intent});
+    const annotation = {intent,summaries};
+    const sourceReview = {outputId:candidate.source.build.outputId,roomIds,shared,coverage};
+    return publish => withApproval(candidate,()=>publish(candidate,annotation,{sourceReview}));
   }
   async function restore(input,ctx) {
     const parent=store.getRevision(input.expectedHeadRevisionId).state;
@@ -291,11 +316,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       }
       const diagnostics=candidate.model ? modelRelationships(candidate.model,candidate.records,candidate.design,candidate.catalog) : [];
       if(diagnostics.length) error(409,'placement_validation_failed','The restored design failed placement validation.',{diagnostics});
-      return ()=>{
-        approved=canonical(candidate);
-        try { return store.revert(input,candidate); }
-        finally { approved=null; }
-      };
+      return ()=>withApproval(candidate,()=>store.revert(input,candidate));
     });
   }
   function commit(input,ctx) {
@@ -311,12 +332,11 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       return ()=>{
         expect(draft(row.id,owner),row.version);
         currentHead(row.branch,row.base);
-        approved=canonical(state);
-        try {
+        return withApproval(state,()=>{
           const receipt=store.commit({actor:ctx.actor,branch:row.branch,expectedHeadRevisionId:row.base,operationId:input.operationId,state,
             message:annotation.intent,...annotation,reportId});
           return {...receipt,sourceCommit:state.source.commit,previewUrl:state.source.build.viewerUrl};
-        } finally {approved=null;}
+        });
       };
     });
   }
@@ -370,14 +390,11 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
         merged.candidate=builtState(state,ready);
         preview={status:'ready',viewerUrl:ready.viewerUrl,outputId:ready.outputId,revisionIds:[targetId,sourceId]};
       } else merged.candidate.source=target.source??source.source;
-      return ()=>{
-        approved=canonical(merged.candidate);
-        try {
-          const plan=store[method](input,{merged,preview});
-          if(plan.validation.valid) sql.exec('INSERT OR IGNORE INTO source_merge_builds VALUES(?,?,?)',projectId,plan.id,canonical(plan.candidate));
-          return plan;
-        } finally {approved=null;}
-      };
+      return ()=>withApproval(merged.candidate,()=>{
+        const plan=store[method](input,{merged,preview});
+        if(plan.validation.valid) sql.exec('INSERT OR IGNORE INTO source_merge_builds VALUES(?,?,?)',projectId,plan.id,canonical(plan.candidate));
+        return plan;
+      });
     });
   }
   function canView(outputId,ctx) {
@@ -387,5 +404,5 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(first("SELECT 1 FROM source_builds b JOIN source_drafts d ON b.project=d.project AND b.draft=d.id WHERE b.project=? AND d.owner=? AND json_extract(b.result,'$.outputId')=? LIMIT 1",owner,outputId)) return true;
     return Boolean(first("SELECT 1 FROM source_merge_builds b JOIN project_merge_plans p ON b.project=p.project AND b.plan=p.id WHERE b.project=? AND json_extract(b.candidate,'$.source.build.outputId')=? AND json_extract(p.document,'$.actor')=? LIMIT 1",outputId,typeof ctx.actor==='string'?ctx.actor:canonical(ctx.actor)));
   }
-  return {projectId,guard,open,get,list,read,edit,readInput,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,canView};
+  return {projectId,guard,open,get,list,read,edit,readInput,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,preparePinSave,canView};
 }

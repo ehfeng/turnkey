@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+const hash = (bytes, algorithm, encoding) => createHash(algorithm).update(bytes).digest(encoding);
+const json = async path => JSON.parse(await readFile(path, 'utf8'));
+
+async function checkLocalEditor(cli, root) {
+  const projectId = 'release-smoke';
+  const project = join(root, 'database');
+  await mkdir(project);
+  const server = spawn(process.execPath,
+    [cli, 'project', '--project', project, '--project-id', projectId, '--port', '0'],
+    { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
+  const closed = new Promise(resolve => server.once('close', resolve));
+  const output = createInterface({ input: server.stdout });
+  try {
+    const [url] = await Promise.race([
+      once(output, 'line', { signal: AbortSignal.timeout(30_000) }),
+      once(server, 'exit').then(([code, signal]) => {
+        throw new Error('Installed editor stopped before listening: ' + (signal ?? code));
+      }),
+    ]);
+    const entry = new URL(url);
+    assert.equal(entry.hostname, '127.0.0.1');
+    assert.equal(entry.pathname, '/design.html');
+    assert.equal(entry.searchParams.get('projectId'), projectId);
+    const page = await fetch(entry, { signal: AbortSignal.timeout(10_000) });
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /id="workspace"/);
+
+    const branches = await fetch(new URL('/api/projects/' + projectId + '/branches', entry),
+      { signal: AbortSignal.timeout(10_000) });
+    assert.equal(branches.status, 200);
+    assert.deepEqual((await branches.json()).branches, []);
+    assert.ok((await stat(join(project, 'project.sqlite'))).isFile());
+  } finally {
+    output.close();
+    server.kill();
+    const killTimeout = setTimeout(() => server.kill('SIGKILL'), 5_000);
+    try { await closed; } finally { clearTimeout(killTimeout); }
+  }
+}
+
+async function checkPackage(archive) {
+  const tar = args => execFileSync('tar', args, { encoding: 'utf8' });
+  const files = new Set(tar(['-tzf', archive]).trim().split('\n'));
+  const pkg = JSON.parse(tar(['-xzOf', archive, 'package/package.json']));
+  const templatePaths = {
+    level: ['measurements.csv'],
+    room: ['finishes.csv', 'furniture.csv'],
+    asset: [],
+  };
+  const requiredFiles = [
+    'index.html', 'design.html', 'preview/viewer.mjs', 'preview/project-workspace.mjs',
+    'schemas/project-v1.json', 'templates/hosted-source/README.md',
+    ...Object.values(pkg.bin), ...Object.values(pkg.exports),
+    ...Object.entries(templatePaths).flatMap(([kind, inputs]) =>
+      ['README.md', 'model/build.mjs', ...inputs].map(path => 'templates/' + kind + '/' + path)),
+  ];
+  for (const path of requiredFiles) {
+    assert.ok(files.has('package/' + path.replace(/^\.\//, '')), 'Missing from archive: ' + path);
+  }
+  console.log('Verified archive inventory for ' + pkg.name + ' ' + pkg.version + ' (' + files.size + ' files).');
+
+  const root = await mkdtemp(join(tmpdir(), 'turnkey-package-smoke-'));
+  try {
+    const archiveSpec = 'file:turnkey.tgz';
+    const consumer = { name: 'turnkey-package-smoke', private: true, dependencies: { [pkg.name]: archiveSpec } };
+    const { lockfileVersion, packages: { '': release, ...dependencies } } =
+      await json(new URL('../../package-lock.json', import.meta.url));
+    assert.equal(pkg.name, release.name);
+    assert.equal(pkg.version, release.version);
+    assert.deepEqual(pkg.dependencies, release.dependencies);
+    const copy = join(root, 'turnkey.tgz');
+    await copyFile(archive, copy);
+    // Preserve the dependency resolutions used for the release, with the archive
+    // itself as the consumer's only direct dependency.
+    const lock = { name: consumer.name, lockfileVersion, requires: true, packages: {
+      '': consumer,
+      ['node_modules/' + pkg.name]: { ...release, resolved: archiveSpec,
+        integrity: 'sha512-' + hash(await readFile(copy), 'sha512', 'base64') },
+      ...dependencies,
+    } };
+    await writeFile(join(root, 'package.json'), JSON.stringify(consumer));
+    await writeFile(join(root, 'package-lock.json'), JSON.stringify(lock));
+    execFileSync('npm', ['ci', '--no-audit', '--no-fund'], { cwd: root, stdio: 'inherit' });
+
+    const installed = join(root, 'node_modules', pkg.name);
+    assert.equal((await json(join(installed, 'package.json'))).version, pkg.version);
+    const project = join(root, 'starter');
+    for (const [kind, target] of Object.entries({
+      level: 'house/levels/mezzanine', room: 'rooms/reading-alcove', asset: 'assets/oak-bench',
+    })) {
+      const destination = join(project, target);
+      await mkdir(dirname(destination), { recursive: true });
+      await cp(join(installed, 'templates', kind), destination, { recursive: true });
+    }
+    // The packaged room imports both public geometry and furniture helpers.
+    const roomBuilder = join(project, 'rooms/reading-alcove/model/build.mjs');
+    const originalRoom = await readFile(roomBuilder, 'utf8');
+    const linkedRoom = originalRoom.replace("export const levelId = '';", "export const levelId = 'mezzanine';");
+    assert.notEqual(linkedRoom, originalRoom, 'The packaged room starter needs a level ID placeholder.');
+    await writeFile(roomBuilder, linkedRoom);
+
+    const cli = join(root, 'node_modules/.bin/turnkey');
+    for (const command of ['validate', 'build']) {
+      const { stderr } = await run(process.execPath, [cli, command, '--project', project],
+        { cwd: root, timeout: 60_000 });
+      if (stderr) process.stderr.write(stderr);
+    }
+    assert.match(await readFile(join(project, 'dist/index.html'), 'utf8'), /id="scene"/);
+    assert.match(await readFile(join(project, 'dist/design.html'), 'utf8'), /id="workspace"/);
+    const manifest = await json(join(project, 'dist/turnkey-viewer.json'));
+    assert.equal(manifest.buildId, hash(JSON.stringify(manifest.files), 'sha256', 'hex'));
+    console.log('Validated and built the installed room, level and asset starters.');
+
+    await checkLocalEditor(cli, root);
+    console.log('Opened the installed database editor for an independent project.');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+if (process.argv.length !== 3) throw new Error('Usage: node .github/scripts/check-package.mjs ARCHIVE.tgz');
+await checkPackage(resolve(process.argv[2]));

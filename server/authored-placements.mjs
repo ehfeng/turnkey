@@ -1,7 +1,8 @@
 // Measure explicitly identified procedural placeables in the geometry the
 // preview actually renders. Checks also include native placements in that room.
-import {Box3, Matrix4, ObjectLoader, Quaternion, Vector3} from 'three';
+import {Box3, Matrix4, Quaternion, Vector3} from 'three';
 import {modelRelationships,validateProjectModel} from '../shared/project-model.mjs';
+import {loadPlacementGeometry} from './placement-envelope.mjs';
 
 function hasPlacement(obj) {
   return obj?.userData?.turnkeyPlacement != null || obj?.children?.some(hasPlacement);
@@ -10,14 +11,7 @@ function hasPlacement(obj) {
 export function measuredProceduralPlacements(model, mesh, document, pending=[]) {
   if (!pending.length && !hasPlacement(document.object)) return [];
   const captured=new Map(pending.map(row=>[row.itemId,row]));
-  // Measurement has no need to instantiate materials, animations or images.
-  const obj=structuredClone(document.object);
-  function strip(node) {
-    for(const key of ['background','environment','material','animations']) delete node[key];
-    node.children?.forEach(strip);
-  }
-  strip(obj);
-  const root=new ObjectLoader().parse({object:obj,geometries:document.geometries,shapes:document.shapes});
+  const root=loadPlacementGeometry(document);
   const [x,y,z]=mesh.positionMm ?? [0,0,0];
   const matrix=new Matrix4().makeRotationY((mesh.yawDeg??0)*Math.PI/180);
   matrix.setPosition(x/1000,z/1000,-y/1000);

@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,18 +20,72 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium for the locked Playwright version
+        run: node node_modules/playwright-core/cli.js install --with-deps chromium
+      - name: Run browser acceptance tests
+        shell: bash
+        env:
+          PLAYWRIGHT_MODULE: playwright-core
+        run: |
+          node --test --test-reporter=tap tests/*-browser.test.mjs | tee "$RUNNER_TEMP/browser-tests.tap"
+          awk '
+            /^# pass / { passed = $3 }
+            /^# skipped / { skipped = $3 }
+            END {
+              if (passed < 4 || skipped != "0") {
+                print "Expected at least four browser tests to pass and zero to skip" > "/dev/stderr"
+                exit 1
+              }
+            }
+          ' "$RUNNER_TEMP/browser-tests.tap"
+
+  check:
+    if: ${{ always() }}
+    needs: [unit, browser]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require unit and browser acceptance
+        env:
+          UNIT_RESULT: ${{ needs.unit.result }}
+          BROWSER_RESULT: ${{ needs.browser.result }}
+        run: |
+          printf 'Unit tests %s\nBrowser acceptance %s\n' "$UNIT_RESULT" "$BROWSER_RESULT"
+          test "$UNIT_RESULT" = success && test "$BROWSER_RESULT" = success
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
       - name: Pack the tagged version
-        if: startsWith(github.ref, 'refs/tags/v')
+        id: package
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          node --input-type=module -e "import pkg from './package.json' with {type:'json'}; if ('v' + pkg.version !== process.env.RELEASE_TAG) throw Error('The release tag must match package.json version');"
-          npm pack
+          version=$(node --input-type=module -e "import pkg from './package.json' with {type:'json'}; if ('v' + pkg.version !== process.env.RELEASE_TAG) throw Error('The release tag must match package.json version'); console.log(pkg.version);")
+          npm pack --pack-destination "$RUNNER_TEMP"
+          echo "archive=$RUNNER_TEMP/turnkey-$version.tgz" >> "$GITHUB_OUTPUT"
+      - name: Smoke-test the installed archive
+        run: node .github/scripts/check-package.mjs "${{ steps.package.outputs.archive }}"
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: viewer-${{ github.ref_name }}
-          path: turnkey-*.tgz
+          path: ${{ steps.package.outputs.archive }}
           if-no-files-found: error
 
   deploy:
