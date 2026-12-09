@@ -33,3 +33,100 @@ jobs:
           name: viewer-${{ github.ref_name }}
           path: turnkey-*.tgz
           if-no-files-found: error
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.TURNKEY_PRODUCTION_URL }}
+    concurrency:
+      group: turnkey-production
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Download the private compatibility archive
+        shell: bash
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.TURNKEY_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.TURNKEY_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          TURNKEY_COMPATIBILITY_OBJECT: ${{ vars.TURNKEY_COMPATIBILITY_OBJECT }}
+        run: |
+          if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[[:xdigit:]]{32}$ ||
+                ! "$TURNKEY_COMPATIBILITY_OBJECT" =~ ^s3://[^/]+/.+ ||
+                -z "$AWS_ACCESS_KEY_ID" || -z "$AWS_SECRET_ACCESS_KEY" ]]; then
+            echo "Set the production account, compatibility object and R2 credentials in GitHub."
+            exit 1
+          fi
+          if ! aws --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" \
+            s3 cp "$TURNKEY_COMPATIBILITY_OBJECT" "$RUNNER_TEMP/turnkey-compatibility.tar.gz" \
+            --only-show-errors >/dev/null 2>&1; then
+            echo "Could not download the private compatibility archive from R2."
+            exit 1
+          fi
+      - name: Verify and unpack the compatibility archive
+        shell: bash
+        env:
+          TURNKEY_COMPATIBILITY_SHA256: ${{ vars.TURNKEY_COMPATIBILITY_SHA256 }}
+        run: |
+          if [[ ! "$TURNKEY_COMPATIBILITY_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "Set the production compatibility archive's SHA-256 in GitHub."
+            exit 1
+          fi
+          archive="$RUNNER_TEMP/turnkey-compatibility.tar.gz"
+          checksum=$(sha256sum "$archive")
+          if [[ "${checksum%% *}" != "$TURNKEY_COMPATIBILITY_SHA256" ]]; then
+            echo "The compatibility archive does not match its pinned SHA-256."
+            exit 1
+          fi
+          python3 - "$archive" "$RUNNER_TEMP/turnkey-compatibility" <<'PY'
+          import sys
+          import tarfile
+
+          expected = {"deployment.json", "legacy-worker.mjs", "legacy-wrangler.json"}
+          with tarfile.open(sys.argv[1], "r:gz") as archive:
+              members = archive.getmembers()
+              if (len(members) != len(expected) or {item.name for item in members} != expected
+                      or any(not item.isfile() for item in members)):
+                  sys.exit("The compatibility archive must contain the three expected regular files.")
+              archive.extractall(sys.argv[2], members=members, filter="data")
+          PY
+      - name: Build the Worker
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/turnkey-compatibility"
+          node "$GITHUB_WORKSPACE/hosted/build-worker.mjs" \
+            --profile ./deployment.json --output "$RUNNER_TEMP/turnkey"
+      - name: Install pinned Wrangler
+        run: npm install --prefix "$RUNNER_TEMP/turnkey-tools" --no-save --no-audit --no-fund wrangler@4.162.0
+      - name: Deploy the current main commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WORKERS_CI_COMMIT_SHA: ${{ github.sha }}
+          TURNKEY_WRANGLER_BIN: ${{ runner.temp }}/turnkey-tools/node_modules/.bin/wrangler
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$WORKERS_CI_COMMIT_SHA" ]]; then
+            echo "The checkout does not match the tested commit."
+            exit 1
+          fi
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$current" != "$WORKERS_CI_COMMIT_SHA" ]]; then
+            echo "Main has advanced. Skipping this deployment."
+            exit 0
+          fi
+          npm run deploy:worker -- --config "$RUNNER_TEMP/turnkey/wrangler.json"

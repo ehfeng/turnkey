@@ -2,6 +2,21 @@
 
 A clean app checkout builds the Cloudflare Worker, browser and versions workspace. The Worker opens the project configured for the deployment. House geometry, review files and photos are loaded for the selected project revision. Application deployments and project revisions are independent.
 
+## Deploy a consolidated Worker from GitHub Actions
+
+The `Check viewer` workflow runs the tests for pull requests, `main`, and release tags. A successful push to `main` also deploys its exact commit to the production Worker. GitHub serializes production deployments and skips queued commits that `main` has superseded. Use the GitHub workflow as the production deploy trigger.
+
+Set up a GitHub Actions `production` environment restricted to `main`. Configure its variables as follows.
+
+- `CLOUDFLARE_ACCOUNT_ID` is the account containing the Worker and the private R2 bucket.
+- `TURNKEY_COMPATIBILITY_OBJECT` is the private `s3://bucket/key` URL of the pinned compatibility archive. The archive contains `deployment.json`, `legacy-worker.mjs`, and `legacy-wrangler.json` at its root. The deployment profile references the two files by relative path.
+- `TURNKEY_COMPATIBILITY_SHA256` is the SHA-256 digest of that archive.
+- `TURNKEY_PRODUCTION_URL` is the public website URL displayed in the deployment record.
+
+Set `TURNKEY_R2_ACCESS_KEY_ID` and `TURNKEY_R2_SECRET_ACCESS_KEY` as environment secrets for a read-only R2 credential scoped to the archive bucket. Set `CLOUDFLARE_API_TOKEN` as an environment secret for a separate token with Editor permission on the production Worker. The deploy command verifies that the uploaded version inherited the earlier version's runtime settings and bindings before promoting it.
+
+To verify a deploy, compare the commit in the GitHub Actions run with the `Git <commit>` annotation on the active version in Cloudflare Workers Deployments. The job also logs the exact deployed version ID.
+
 ## Connect Git Builds
 
 1. In the app Worker's Cloudflare Builds settings connect this repo, branch `main`. Bind a deploy credential for that Worker.
