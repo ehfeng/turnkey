@@ -1,7 +1,7 @@
 import {isDeepStrictEqual} from 'node:util';
 
 function configuration(version) {
-  const {bindings,script_runtime}=version.resources;
+  const {bindings=[],script_runtime}=version.resources ?? {};
   return {runtime:script_runtime,bindings:[...bindings].sort((a,b)=>a.name.localeCompare(b.name))};
 }
 
@@ -28,7 +28,13 @@ export async function deployRetainedWorker({name,code,commit,env}) {
   }
   async function assetConfiguration(id) {
     const version=await api(versionDetails+id);
-    return version.assets?.config;
+    const assets=version?.assets;
+    if (!assets || typeof assets!=='object' || Array.isArray(assets))
+      throw Error('Cloudflare version '+id+' did not report asset metadata.');
+    const {config={}}=assets;
+    if (!config || typeof config!=='object' || Array.isArray(config))
+      throw Error('Cloudflare version '+id+' reported invalid asset routing configuration.');
+    return {base_path:'/',html_handling:'auto-trailing-slash',not_found_handling:'none',run_worker_first:false,...config};
   }
   const [active,{items:[latest]}]=await Promise.all([activeVersion(),api(script+'/versions')]);
   if (latest?.id!==active) throw Error('The latest version must be active to retain its exact assets.');
@@ -36,6 +42,8 @@ export async function deployRetainedWorker({name,code,commit,env}) {
   const expected=configuration(baseline);
   if (!expected.bindings.some(({name,type})=>name==='ASSETS' && type==='assets'))
     throw Error('The active version has no assets to retain through its ASSETS binding.');
+  if (!expected.runtime || typeof expected.runtime!=='object' || Array.isArray(expected.runtime))
+    throw Error('Cloudflare version '+active+' did not report runtime settings.');
   const expectedAssetConfig=await assetConfiguration(active);
   const annotation=commit ? 'Git '+commit : 'Turnkey app';
   const metadata={main_module:'index.js',keep_assets:true,annotations:{'workers/message':annotation},
