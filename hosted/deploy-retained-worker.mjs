@@ -1,0 +1,52 @@
+import {isDeepStrictEqual} from 'node:util';
+
+function configuration(version) {
+  const {bindings,script_runtime}=version.resources;
+  return {runtime:script_runtime,bindings:[...bindings].sort((a,b)=>a.name.localeCompare(b.name))};
+}
+
+export async function deployRetainedWorker({name,code,commit,env}) {
+  const account=env.CLOUDFLARE_ACCOUNT_ID, token=env.CLOUDFLARE_API_TOKEN;
+  if (!/^[a-f0-9]{32}$/i.test(account ?? '') || !token)
+    throw Error('Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN for the retained Worker.');
+  const origin='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/'+encodeURIComponent(name);
+  async function api(path,init={}) {
+    const response=await fetch(origin+path,{...init,headers:{...init.headers,Authorization:'Bearer '+token},
+      redirect:'error',signal:AbortSignal.timeout(45_000)});
+    const data=await response.json();
+    if (!response.ok || !data.success)
+      throw Error('Cloudflare '+(init.method??'GET')+' '+path+' failed ('+response.status+') with codes '+(data.errors??[]).map(error=>error.code).join(', ')+'.');
+    return data.result;
+  }
+  async function activeVersion() {
+    const {deployments:[current]}=await api('/deployments');
+    if (current?.versions.length!==1 || current.versions[0].percentage!==100)
+      throw Error('Expected one active version of '+name+'.');
+    return current.versions[0].version_id;
+  }
+  const [active,{items:[latest]}]=await Promise.all([activeVersion(),api('/versions')]);
+  if (latest?.id!==active) throw Error('The latest version must be active to retain its exact assets.');
+  const baseline=await api('/versions/'+active);
+  const expected=configuration(baseline);
+  if (!expected.runtime.assets) throw Error('The active version has no assets to retain.');
+  const annotation=commit ? 'Git '+commit : 'Turnkey app';
+  const metadata={main_module:'index.js',keep_assets:true,annotations:{'workers/message':annotation},
+    bindings:expected.bindings.map(({name,type})=>({name,type:type==='assets'?'assets':'inherit'}))};
+  for (const key of ['compatibility_date','compatibility_flags','usage_model','limits','placement','observability','cache_options']) {
+    if (expected.runtime[key]!==undefined) metadata[key]=expected.runtime[key];
+  }
+  const form=new FormData();
+  form.set('metadata',JSON.stringify(metadata));
+  form.set('index.js',new Blob([code],{type:'application/javascript+module'}),'index.js');
+  const upload=await api('/versions',{method:'POST',body:form});
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(upload.id ?? ''))
+    throw Error('Cloudflare did not report a valid version ID.');
+  const [stored,current]=await Promise.all([api('/versions/'+upload.id),activeVersion()]);
+  if (current!==active || stored.number!==latest.number+1 || !isDeepStrictEqual(configuration(stored),expected))
+    throw Error('The inactive upload '+upload.id+' failed verification or a concurrent release intervened.');
+  await api('/deployments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    strategy:'percentage',versions:[{version_id:upload.id,percentage:100}],annotations:{'workers/message':annotation},
+  })});
+  if (await activeVersion()!==upload.id) throw Error('Check the active version before retrying '+upload.id+'.');
+  return upload.id;
+}

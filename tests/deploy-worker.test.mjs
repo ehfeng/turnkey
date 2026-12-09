@@ -46,3 +46,60 @@ test('failed, ambiguous or wrong-target uploads never promote a version',async t
     await assert.rejects(()=>deployWorker({config,env:{},run}));assert.equal(calls,1);
   }
 });
+
+test('retained deployment keeps the archive and promotes only a verified inactive upload',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'turnkey-retained-deploy-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const config=join(dir,'wrangler.json');
+  await writeFile(config,JSON.stringify({name:'orchard',main:'consolidated-worker.mjs'}));
+  const previous='b580ec3e-1ba5-4a14-b129-1c87a9c10011';
+  const next='7aabb82d-0eb8-44e4-bcea-7323aec6214b';
+  const env={CLOUDFLARE_ACCOUNT_ID:'b'.repeat(32),CLOUDFLARE_API_TOKEN:'fixture-token',GITHUB_SHA:'a'.repeat(40)};
+  const runtime={compatibility_date:'2026-11-13',assets:{html_handling:'auto-trailing-slash'}};
+  const retained=[{name:'ASSETS',type:'assets'},{name:'LAYOUTS',type:'durable_object_namespace'}];
+  let active=previous, latest=next, promote=0, uploads=0, lostBinding=true;
+  const result=result=>Response.json({success:true,result});
+  t.mock.method(globalThis,'fetch',async (target,options)=>{
+    const {pathname}=new URL(target);
+    assert.equal(options.headers.Authorization,'Bearer fixture-token');
+    const route=pathname.split('/workers/scripts/orchard')[1];
+    assert.ok(route);
+    if(route==='/deployments' && !options.method) {
+      return result({deployments:[{versions:[{version_id:active,percentage:100}]}]});
+    }
+    if(route==='/versions' && !options.method) return result({items:[{id:latest,number:4}]});
+    if(route==='/versions' && options.method==='POST') {
+      uploads++;
+      const metadata=JSON.parse(options.body.get('metadata'));
+      assert.equal(metadata.keep_assets,true);
+      assert.equal(metadata.main_module,'index.js');
+      assert.equal(metadata.compatibility_date,runtime.compatibility_date);
+      assert.equal(metadata.annotations['workers/message'],'Git '+env.GITHUB_SHA);
+      assert.deepEqual(metadata.bindings,[{name:'ASSETS',type:'assets'},{name:'LAYOUTS',type:'inherit'}]);
+      assert.equal(await options.body.get('index.js').text(),'export default {};');
+      return result({id:next});
+    }
+    if(route==='/versions/'+previous) return result({resources:{bindings:retained,script_runtime:runtime}});
+    if(route==='/versions/'+next) {
+      return result({number:5,resources:{bindings:lostBinding?retained.slice(0,1):retained,script_runtime:runtime}});
+    }
+    assert.equal(route,'/deployments');
+    assert.equal(options.method,'POST');
+    assert.deepEqual(JSON.parse(options.body).versions,[{version_id:next,percentage:100}]);
+    active=next;
+    promote++;
+    return result({});
+  });
+  const run=async args=>{
+    assert.deepEqual(args.slice(0,-1),['versions','upload','--dry-run','--config',config,'--outdir']);
+    await writeFile(join(args.at(-1),'consolidated-worker.js'),'export default {};');
+  };
+  await assert.rejects(()=>deployWorker({config,env,run}),/latest version must be active/);
+  assert.equal(uploads,0);
+  latest=previous;
+  await assert.rejects(()=>deployWorker({config,env,run}),/failed verification/);
+  assert.equal(promote,0);
+  lostBinding=false;
+  assert.equal(await deployWorker({config,env,run}),next);
+  assert.equal(promote,1);
+});

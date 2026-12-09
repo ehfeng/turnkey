@@ -7,9 +7,6 @@ import {digest, digestPattern, missing, modelFile, privateHeaders, reviewFile} f
 
 const encoder = new TextEncoder();
 const readonly = () => new Response(null,{status:405,headers:{Allow:'GET, HEAD','Cache-Control':'no-store'}});
-function compatibility(request, env) {
-  return env.COMPATIBILITY ? env.COMPATIBILITY.fetch(request) : missing();
-}
 
 const identityPaths=new Set(['/api/mcp','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/api/mcp',
   '/.well-known/oauth-authorization-server','/oauth/authorize','/oauth/register','/oauth/token','/oauth/revoke']);
@@ -75,10 +72,10 @@ function mayUseArchive(q) {
     q.get('view')==='plan' || q.has('scope') && !/^(?:house|(?:level|room)\/[^/]+|wall\/[^/]+\/[^/]+)$/.test(q.get('scope'));
 }
 
-export async function fetchProject(request,env) {
+async function dispatch(request,env,compatibility,assets) {
   const url=new URL(request.url), path=url.pathname;
   const isRead=request.method==='GET'||request.method==='HEAD';
-  if(path.startsWith('/app/') && !path.startsWith('/app/workspace/')) return isRead?env.APP_ASSETS.fetch(request):readonly();
+  if(path.startsWith('/app/') && !path.startsWith('/app/workspace/')) return isRead?assets.fetch(request):readonly();
   const id=env.PROJECT_ID;
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id || '')) return new Response('Project unavailable.',{status:503,headers:privateHeaders});
   const base='/api/projects/'+id+'/review/';
@@ -151,25 +148,25 @@ export async function fetchProject(request,env) {
   }
   if (path.startsWith('/design') || path.startsWith('/read-only/') || path.startsWith('/app/workspace/') ||
       path==='/api/projects' || path.startsWith('/api/projects/')) {
-    const routed=await routeWorkspace(request,{env,coordinator:project(),member,selection:selection(url),compatibility:()=>compatibility(request,env)});
+    const routed=await routeWorkspace(request,{env,coordinator:project(),member,selection:selection(url),compatibility,assets});
     if(routed) return routed;
   }
-  if(path!=='/'&&path!=='/index.html') return compatibility(request,env);
+  if(path!=='/'&&path!=='/index.html') return compatibility ? compatibility() : missing();
   if (!isRead) return readonly();
   if (url.searchParams.has('projectId') && url.searchParams.get('projectId')!==id) return missing();
   const sel=selection(url);
   if (sel.branch.length>256 || sel.revision && !validSelector(sel.revision) || sel.checkpoint && !validSelector(sel.checkpoint)) return missing();
   const viewer=await member(),coordinator=project();
   const selected=await coordinator.browserSelection(sel,!viewer);
-  if (!selected?.outputId) return compatibility(request,env);
+  if (!selected?.outputId) return compatibility ? compatibility() : missing();
   if (!digestPattern.test(selected.outputId) || !validSelector(selected.revisionId)) return missing();
-  if (!sel.revision && !sel.checkpoint && env.COMPATIBILITY && mayUseArchive(url.searchParams)) {
-    const prior=await compatibility(request,env);
+  if (!sel.revision && !sel.checkpoint && compatibility && mayUseArchive(url.searchParams)) {
+    const prior=await compatibility();
     if (prior.status!==200) return prior;
     await prior.body?.cancel();
   }
   const hash=await inventoryPointer(env,coordinator,selected.revisionId);
-  if (!hash && env.COMPATIBILITY) return compatibility(request,env);
+  if (!hash && compatibility) return compatibility();
   const visible=await coordinator.publicBrowserOutput(selected.outputId);
   if (!visible && !viewer) return missing();
   const revisionPath=encodeURIComponent(selected.revisionId);
@@ -183,4 +180,16 @@ export async function fetchProject(request,env) {
     signInUrl, layoutApi:'/api/review-layout/',roomsApi:'/api/rooms'});
 }
 
-export default {fetch:fetchProject};
+export function createHostedWorker(compatibilityFetch,appAssets) {
+  return {
+    fetch(request,env,ctx) {
+      const compatibility = compatibilityFetch ? () => compatibilityFetch(request,env,ctx)
+        : env.COMPATIBILITY ? () => env.COMPATIBILITY.fetch(request) : undefined;
+      return dispatch(request,env,compatibility,appAssets ?? env.APP_ASSETS);
+    }
+  };
+}
+
+const worker = createHostedWorker();
+export const fetchProject = worker.fetch;
+export default worker;
