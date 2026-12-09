@@ -148,7 +148,9 @@ ${issuerPath ? '<body data-onboarding="consent"><header class="house-header"><sp
 <form method="post" action="${endpoints}/authorize">${hidden}
 <button class="home-primary" name="decision" value="allow">Allow access</button>
 <button class="home-secondary" name="decision" value="deny">Cancel</button></form></main></html>`;
-        return new Response(page,{headers:{...properties,'Content-Type':'text/html; charset=utf-8',
+        // no-referrer makes browsers send Origin: null on a form POST.
+        // Keep the origin for the CSRF check without disclosing the OAuth query.
+        return new Response(page,{headers:{...properties,'Referrer-Policy':'strict-origin','Content-Type':'text/html; charset=utf-8',
           'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
       }
       if(single(fields,'decision')!=='allow') return callback({error:'access_denied'});

@@ -146,7 +146,8 @@ export async function fetchProject(request,env) {
       home:directory ? project : undefined, unavailable:context.missingPage});
   }
   if (!context.viewerPage) return compatibility();
-  if (!isRead) return readonly();
+  // A method error must not confirm a private slug to a nonmember.
+  if (!isRead) return directory && !await member() ? context.missingPage() : readonly();
   return viewHome(request, env, context);
 }
 
@@ -156,7 +157,8 @@ async function viewHome(request, env, context) {
   const url = new URL(request.url);
   if (url.searchParams.has('projectId') && url.searchParams.get('projectId')!==id) return missing();
   const sel=selection(url, directory && url.pathname!=='/' && url.pathname!=='/index.html');
-  if (sel.branch?.length>256 || sel.revision && !validSelector(sel.revision) || sel.checkpoint && !validSelector(sel.checkpoint)) return missing();
+  if (sel.branch?.length>256 || sel.revision && !validSelector(sel.revision) || sel.checkpoint && !validSelector(sel.checkpoint))
+    return directory ? context.missingPage() : missing();
   const viewer = await member();
   try {
     const selected = await coordinator.browserSelection(sel, !viewer);

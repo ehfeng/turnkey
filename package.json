@@ -1,6 +1,6 @@
 {
   "name": "turnkey",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "description": "Renovation design app, hosted Worker, and tools for versioned house projects",
   "type": "module",

@@ -47,8 +47,11 @@ for (const [provider,uri,method] of [['Claude',claude,'client_secret_post'],['Ch
     const fields=f.fields(c,uri);
     assert.equal(new URL((await f.call('/oauth/authorize?'+fields)).headers.get('Location'),origin).pathname,'/edit');
     const consentPage=await f.call('/oauth/authorize?'+fields,{headers:{Cookie:'session=owner'}});
+    assert.equal(consentPage.headers.get('Referrer-Policy'),'strict-origin');
     assert.match(await consentPage.text(),/Allow access/);
-    const codeUrl=new URL((await f.consent(fields)).headers.get('Location'));
+    const consentResponse=await f.consent(fields);
+    assert.equal(consentResponse.headers.get('Referrer-Policy'),'no-referrer');
+    const codeUrl=new URL(consentResponse.headers.get('Location'));
     assert.equal(codeUrl.origin+codeUrl.pathname,uri);assert.equal(codeUrl.searchParams.get('iss'),origin);assert.equal(codeUrl.searchParams.get('state'),'xyz');
     const code=codeUrl.searchParams.get('code');assert.ok(code);
     assert.equal((await f.exchange(c,uri,code,{code_verifier:'b'.repeat(64)})).status,400);
@@ -62,6 +65,34 @@ for (const [provider,uri,method] of [['Claude',claude,'client_secret_post'],['Ch
     await assert.rejects(f.verify(tokens.access_token),e=>e.status===401);
   });
 }
+
+test('a browser submits consent with the exact origin and no OAuth query in the referrer', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:30000,
+},async t=>{
+  const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  const f=fixture(t),client=await(await f.register(chatgpt)).json();
+  const url=origin+'/oauth/authorize?'+f.fields(client,chatgpt);
+  const consent=await f.call(url,{headers:{Cookie:'session=owner'}});
+  await page.route('**/*',async route=>{
+    if(route.request().url()===url) return route.fulfill({
+      headers:Object.fromEntries(consent.headers),body:await consent.text(),
+    });
+    return route.fulfill({status:204});
+  });
+  await page.goto(url);
+  const posted=page.waitForRequest(r=>r.method()==='POST');
+  await page.getByRole('button',{name:'Allow access'}).click();
+  const request=await posted,headers=await request.allHeaders();
+  assert.equal(request.url(),origin+'/oauth/authorize');
+  assert.equal(headers.origin,origin);
+  assert.equal(headers.referer,origin+'/');
+  const response=await f.post(request.url(),request.postData(),{Cookie:'session=owner',Origin:headers.origin});
+  assert.equal(response.status,303);
+  assert.ok(new URL(response.headers.get('Location')).searchParams.has('code'));
+});
 
 test('rotates refresh credentials, prevents grant reuse and checks live membership on every operation',async t=>{
   const f=fixture(t),c=await(await f.register(claude)).json();
@@ -86,7 +117,13 @@ test('restricts callbacks, project, scope, consent origin and token clients',asy
   const f=fixture(t);
   assert.equal((await f.register(claude+'?outside')).status,400);
   const c=await(await f.register(chatgpt)).json(),fields=f.fields(c,chatgpt);
-  assert.equal((await f.post('/oauth/authorize',fields,{Cookie:'session=owner',Origin:'https://other.example'})).status,403);
+  for(const headers of [{},{Origin:'null'},{Origin:'https://other.example'}]) {
+    const form=new URLSearchParams(fields);
+    form.set('decision','allow');
+    const response=await f.post('/oauth/authorize',form,{Cookie:'session=owner',...headers});
+    assert.equal(response.status,403);
+    assert.equal(response.headers.has('Location'),false);
+  }
   fields.set('scope','turnkey:read owner');
   const scopeFailure=new URL((await f.consent(fields)).headers.get('Location'));
   assert.equal(scopeFailure.searchParams.get('error'),'invalid_scope');assert.equal(scopeFailure.searchParams.get('iss'),origin);
