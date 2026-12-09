@@ -1,0 +1,228 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {homeApp, origin} from './fixtures/home-app.mjs';
+
+const hash = data => createHash('sha256').update(data).digest('hex');
+
+// Reuse a revision name, branch and room label to exercise cache boundaries.
+// The directory and storage reads are real. Only the external RPCs are stubs.
+async function fixture(t) {
+  const {directory, env, login, request} = homeApp(t);
+  const objects = new Map();
+  function put(prefix, value) {
+    const bytes = Buffer.from(JSON.stringify(value));
+    const sha256 = hash(bytes);
+    objects.set(prefix+sha256, bytes);
+    return {sha256, byteLength:bytes.length};
+  }
+  const bucket = {
+    get(key) {
+      const bytes = objects.get(key);
+      return bytes && {size:bytes.length, body:bytes, arrayBuffer:() => bytes, json:() => JSON.parse(bytes)};
+    },
+    head(key) { return this.get(key); },
+  };
+  const layouts = [], sockets = [];
+  const coordinators = new Map();
+  let nextRoom = 0;
+  Object.assign(env, {
+    PROJECT_ID:'a',
+    PROJECT_ASSETS:bucket, SOURCE_OUTPUTS:bucket, APP_ASSETS:{fetch:() => new Response('workspace')},
+    PROJECTS:{idFromName:name => name, get:id => coordinators.get(id)},
+    REVIEW_ROOMS:{
+      newUniqueId:() => 'invite-'+ ++nextRoom, idFromString:id => id,
+      get:room => ({fetch(request) {
+        if (typeof request === 'string') return Response.json({room});
+        sockets.push({room, path:new URL(request.url).pathname});
+        return new Response('joined');
+      }}),
+    },
+  });
+  const sessions = {both:await login('both'), secondDevice:await login('both'),
+    onlyA:await login('onlyA'), fresh:await login('fresh')};
+  function register({id, name, slug, level, room, members, published}) {
+    directory.registerHome({id, name, slug, publicBranches:published ? ['main'] : [],
+      members:members.map(subject => ({subject, role:'editor'}))});
+    const source = 'turnkey-source/'+id+'/';
+    const scene = put(source+'files/', {
+      model:{levels:[{id:level}], rooms:[{id:room, name:'Study', levelId:level}]}, design:{instances:[]},
+    });
+    const files = {'scene.json':scene.sha256};
+    const output = hash(JSON.stringify(files));
+    objects.set(source+'manifests/'+output, Buffer.from(JSON.stringify({files})));
+    const review = 'turnkey-projects/'+id+'/review/files/';
+    const photo = put(review, 'photo-'+id);
+    const photoPath = 'review-evidence/'+photo.sha256+'.jpg';
+    const descriptor = put(review, {schemaVersion:1, title:name});
+    const inventory = put(review, {schemaVersion:1, files:{'review.json':descriptor,[photoPath]:photo}});
+    const coordinator = {
+      output, photoPath,
+      publishedBranch:published ? 'main' : null,
+      browserSelection({revision = 'shared', branch}, publicOnly) {
+        if (publicOnly && (!this.publishedBranch || (branch && branch !== this.publishedBranch))) return null;
+        branch ??= this.publishedBranch || 'main';
+        if (!['shared','rev-'+id,'archive'].includes(revision)) return null;
+        return {revisionId:revision, outputId:revision === 'archive' ? null : output, branch};
+      },
+      publicBrowserOutput(value) { return published && value === output; },
+      productionBrowserRead(path) {
+        assert.ok(path.startsWith('/api/projects/'+id+'/'));
+        return Response.json({projectId:id, state:{records:{evidence:[{id:'turnkey:house-review',sha256:inventory.sha256}]}}});
+      },
+      productionLayout(subject, action) {
+        layouts.push({id, subject, action});
+        return {status:200, value:{id}};
+      },
+      firstModelStatus() { return {state:'unavailable'}; },
+    };
+    coordinators.set(id, coordinator);
+    return coordinator;
+  }
+  const a = register({id:'a', name:'Mill', slug:'mill', level:'ground', room:'study', members:['both','onlyA'], published:true});
+  const b = register({id:'b', name:'Pier House', slug:'design-pier', level:'deck', room:'cabin', members:['both'], published:false});
+  function get(path, account, init = {}) {
+    const headers = new Headers(init.headers);
+    if (account) headers.set('Cookie', sessions[account]);
+    return request(path, {...init, headers});
+  }
+  const post = (path, account, data, from = origin) => get(path, account, {
+    method:'POST', headers:{Origin:from, 'Content-Type':'application/json'}, body:JSON.stringify(data),
+  });
+  return {a, b, directory, env, get, post, objects, layouts, sockets};
+}
+
+test('only explicit switches and creations change the selected home across devices', async t => {
+  const {get, post, directory, env} = await fixture(t);
+  assert.match(await (await get('/')).text(), /Continue with Google/);
+  assert.match(await (await get('/', 'fresh')).text(), /Create your home/);
+  const destination = async account => {
+    const response = await get('/', account);
+    assert.equal(response.status, 302);
+    assert.equal(await response.text(), '');
+    return response.headers.get('Location');
+  };
+  assert.equal(await destination('both'), '/mill');
+  assert.equal(await destination('onlyA'), '/mill');
+  assert.equal((await post('/api/homes/select','onlyA',{id:'b'})).status, 404);
+  assert.equal((await post('/api/homes/select','both',{id:'b'},'https://other.example')).status, 403);
+  assert.deepEqual(await (await post('/api/homes/select','both',{id:'b'})).json(), {url:'/design-pier'});
+  assert.equal(await destination('secondDevice'), '/design-pier');
+  const bookmark = await (await get('/?revision=rev-a&scope=room/study','both')).text();
+  assert.match(bookmark, /data-project-id="a" data-project-revision="rev-a"/);
+  assert.match(bookmark, /revision=rev-a&amp;room=study/);
+  const direct = await (await get('/design-pier?revision=rev-b&scope=room/cabin','both')).text();
+  assert.match(direct, /data-project-id="b" data-project-revision="rev-b"/);
+  assert.match(direct, /data-layout-api="\/api\/projects\/b\/review-layout\/"/);
+  assert.match(direct, /data-rooms-api="\/api\/projects\/b\/rooms"/);
+  assert.equal(await destination('both'), '/design-pier');
+  env.ALLOW_CREATION = false;
+  const noHomes = await get('/', 'fresh');
+  assert.match(await noHomes.text(), /data-onboarding="no-homes"/);
+  assert.equal((await post('/api/homes','both',{name:'C',slug:'c',requestId:'new'})).status, 404);
+  assert.equal(await destination('both'), '/design-pier');
+  env.REDIRECT_HOME = false;
+  assert.match(await (await get('/', 'both')).text(), /data-project-id="a"/);
+  assert.match(await (await get('/design-pier', 'both')).text(), /data-project-id="b"/);
+  env.REDIRECT_HOME = true;
+  assert.equal(await destination('both'), '/design-pier');
+  directory.revoke('both','b');
+  assert.equal(await destination('secondDevice'), '/mill');
+});
+
+test('private links and connector discovery keep the name and slug private', async t => {
+  const {get} = await fixture(t);
+  for (const account of [undefined, 'onlyA']) {
+    for (const path of ['/design-pier', '/?projectId=b&revision=shared', '/design.html?projectId=b', '/unknown']) {
+      const result = await get(path, account);
+      assert.equal(result.status, 404, path);
+      assert.equal(result.headers.get('Location'), null);
+      const text = await result.text();
+      assert.match(text, /Project unavailable/);
+      assert.doesNotMatch(text, /Pier House|Copy setup prompt/);
+      if (path.includes('projectId')) assert.doesNotMatch(text, /design-pier/);
+    }
+  }
+  const metadata = await get('/.well-known/oauth-protected-resource/api/projects/b/mcp');
+  assert.doesNotMatch(await metadata.text(), /Pier House|design-pier/);
+  const publicHome = await (await get('/mill?revision=rev-a')).text();
+  assert.match(publicHome, /data-member="false"/);
+  assert.doesNotMatch(publicHome, /home-switcher|Browse versions/);
+  assert.equal((await get('/design-pier?projectId=a','both')).status, 404);
+});
+
+test('a published non-default branch can load its revision-pinned review data', async t => {
+  const {get, a} = await fixture(t);
+  a.publishedBranch = 'release';
+  assert.equal((await get('/mill?branch=main')).status,404);
+  const page = await (await get('/mill?branch=release')).text();
+  const path = /data-review-data="([^"]+)"/.exec(page)?.[1];
+  assert.ok(path);
+  assert.equal((await (await get(path)).json()).title, 'Mill');
+});
+
+test('shared branch and revision names retain separate assets, workspace reads and layout writes', async t => {
+  const {a, b, get, post, layouts, directory} = await fixture(t);
+  const prefix = '/api/projects/b/';
+  const model = prefix+'review-model/shared/'+b.output+'/scene.json';
+  const photo = prefix+'review/shared/'+b.photoPath;
+  const publicModel = '/api/public/a/preview/'+a.output+'/scene.json';
+  const editorKey = async path => {
+    const page = await (await get(path,'both')).text();
+    const key = /data-editor-key="([^"]+)"/.exec(page)?.[1];
+    assert.ok(key);
+    return key;
+  };
+  assert.notEqual(await editorKey('/mill'), await editorKey('/design-pier'));
+  const sceneA = await (await get(publicModel)).json();
+  const sceneB = await (await get(model,'both')).json();
+  assert.equal(sceneA.model.rooms[0].id,'study');
+  assert.equal(sceneB.model.rooms[0].id,'cabin');
+  assert.equal((await get('/api/public/b/preview/'+b.output+'/scene.json')).status,404);
+  assert.equal((await get(model.replace(b.output, a.output),'both')).status,404);
+  assert.equal((await (await get('/api/projects/a/review/shared/review.json')).json()).title,'Mill');
+  assert.equal((await (await get(prefix+'review/shared/review.json','both')).json()).title,'Pier House');
+  assert.equal(await (await get(photo,'both')).text(),'"photo-b"');
+  assert.equal((await (await get(prefix+'history','both')).json()).projectId,'b');
+  await post('/api/homes/select','both',{id:'b'});
+  assert.equal((await post('/api/projects/a/review-layout/save','both',{revisionId:'shared'})).status,200);
+  assert.deepEqual(layouts,[{id:'a', subject:'both', action:'save'}]);
+  directory.revoke('both','b');
+  for (const account of ['onlyA','both',undefined]) {
+    for (const path of [model, photo, prefix+'materials/shared/', prefix+'history', prefix+'assets/'+hash('photo'),
+      prefix+'blobs/'+hash('photo'), prefix+'revisions/shared', prefix+'branches']) {
+      assert.ok([403,404].includes((await get(path, account)).status), path);
+    }
+    assert.equal((await post(prefix+'review-layout/save',account,{revisionId:'shared'})).status,401);
+  }
+  assert.equal(layouts.length,1);
+});
+
+test('review sessions stay with the creating project and recheck access on socket upgrade', async t => {
+  const {get, post, sockets, directory} = await fixture(t);
+  const path = '/api/projects/b/rooms';
+  const invite = {revision:'shared', branch:'main', protocolVersion:1};
+  assert.equal((await post(path,'onlyA',invite)).status,404);
+  const {room} = await (await post(path,'both',invite)).json();
+  const join = (route, account) => get(route+'/ws?room='+room, account, {headers:{Origin:origin, Upgrade:'websocket'}});
+  assert.equal((await join(path,'both')).status,200);
+  assert.equal((await join('/api/projects/a/rooms','both')).status,404);
+  assert.equal((await join('/api/rooms','onlyA')).status,404);
+  assert.equal((await join(path,'onlyA')).status,404);
+  directory.revoke('both','b');
+  assert.equal((await join(path,'both')).status,404);
+  assert.deepEqual(sockets,[{room, path:'/api/rooms/ws'}]);
+});
+
+test('old snapshots and missing scene files never offer to start a new model', async t => {
+  const {b, get, env, objects} = await fixture(t);
+  env.COMPATIBILITY = {fetch:request => new Response(new URL(request.url).pathname+new URL(request.url).search)};
+  assert.equal(await (await get('/mill?revision=archive&scope=room/study','both')).text(), '/?revision=archive&scope=room/study');
+  assert.equal(await (await get('/?revision=archive')).text(), '/?revision=archive');
+  objects.delete('turnkey-source/b/manifests/'+b.output);
+  for (const path of ['/design-pier?revision=archive', '/design-pier?revision=shared']) {
+    const page = await get(path, 'both');
+    assert.equal(page.headers.get('X-Turnkey-Model'),'unavailable',path);
+    assert.match(await page.text(), /Check status/);
+  }
+});

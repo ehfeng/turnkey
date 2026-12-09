@@ -1,6 +1,6 @@
 {
   "name": "turnkey",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Renovation design app, hosted Worker, and tools for versioned house projects",
   "type": "module",
@@ -57,6 +57,7 @@
     "./source-cloudflare": "./server/source-cloudflare.mjs",
     "./source-container": "./server/source-container.mjs",
     "./source-compute-node": "./server/source-compute-node.mjs",
+    "./home-directory": "./server/home-directory.mjs",
     "./project-oauth": "./server/project-oauth.mjs",
     "./house-review": "./preview/house-review.mjs",
     "./review-geometry": "./preview/review-geometry.mjs",

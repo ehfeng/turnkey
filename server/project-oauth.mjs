@@ -45,14 +45,17 @@ function assertType(request,type) {
   if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!==type) invalid('invalid_request','Unexpected request media type.',415);
 }
 
-export function createProjectOAuth({origin,projectId,resourcePath='/api/mcp',resourceName='Turnkey project',sql,transaction,getEditor,isMember,signInUrl,now=Date.now}) {
+export function createProjectOAuth({origin,projectId,resourcePath='/api/mcp',issuerPath='',resourceName='Turnkey project',consentName=resourceName,sql,transaction,getEditor,isMember,signInUrl,now=Date.now}) {
   if(new URL(origin).origin!==origin || !origin.startsWith('https://') || !projectId || ![transaction,getEditor,isMember,signInUrl].every(v=>typeof v==='function')) throw TypeError('Supply the canonical HTTPS origin, project, membership and sign-in callbacks.');
   const resource=new URL(resourcePath,origin);
   if(resource.origin!==origin || resource.search || resource.hash) throw TypeError('The resource must use a path on the configured origin.');
-  const issuer=origin,realm=JSON.stringify([projectId,resource.href]);
+  if (issuerPath && !/^\/oauth\/projects\/[a-zA-Z0-9_-]{1,128}$/.test(issuerPath)) throw TypeError('Invalid project issuer path.');
+  const endpoints = issuerPath || '/oauth';
+  const issuer=origin+issuerPath,realm=JSON.stringify([projectId,resource.href]);
   const metadata='/.well-known/oauth-protected-resource'+resource.pathname;
-  const asMetadata='/.well-known/oauth-authorization-server';
-  const allowed=new Set([metadata,'/.well-known/oauth-protected-resource',asMetadata,'/oauth/register','/oauth/authorize','/oauth/token','/oauth/revoke']);
+  const asMetadata='/.well-known/oauth-authorization-server'+issuerPath;
+  const allowed=new Set([metadata,asMetadata,...['register','authorize','token','revoke'].map(action=>endpoints+'/'+action)]);
+  if (!issuerPath) allowed.add('/.well-known/oauth-protected-resource');
   const run=(q,...args)=>sql.exec(q,...args);
   const first=(q,...args)=>[...run(q,...args)][0];
   transaction(()=>{
@@ -125,7 +128,7 @@ export function createProjectOAuth({origin,projectId,resourcePath='/api/mcp',res
       if(single(fields,'code_challenge_method')!=='S256' || !/^[\w-]{43}$/.test(challenge??'')) invalid('invalid_request','Supply an S256 PKCE challenge.');
       const editor=await getEditor(request);
       if(typeof editor?.subject!=='string' || !editor.subject || !await isMember(editor.subject)) {
-        if(post) invalid('access_denied','Sign in as an invited project editor.',403);
+        if(post || (issuerPath && editor)) invalid('access_denied','Sign in as an invited project editor.',403);
         return redirect(signInUrl(url.pathname+url.search));
       }
       if(!post) {
@@ -134,7 +137,19 @@ export function createProjectOAuth({origin,projectId,resourcePath='/api/mcp',res
         const data={client_id:c.id,redirect_uri:c.redirect,response_type:'code',resource:resource.href,scope,code_challenge:challenge,code_challenge_method:'S256',...(state?{state}:{})};
         const hidden=Object.entries(data).map(([k,v])=>'<input type="hidden" name="'+k+'" value="'+escape(v)+'">').join('');
         const rights=scope.split(' ').includes('turnkey:write')?'view designs, edit working copies and save revisions':'view designs and their history';
-        return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect '+c.name+' · Turnkey</title><link rel="stylesheet" href="/google-login.css"><main><span class="brand">Turnkey</span><h1>Connect '+c.name+'</h1><p>Allow '+c.name+' to '+rights+' in '+escape(resourceName)+'?</p><p>This connection can stay active for up to 90 days.</p><form method="post" action="/oauth/authorize">'+hidden+'<button name="decision" value="allow">Allow access</button> <button name="decision" value="deny">Cancel</button></form></main></html>',{headers:{...properties,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'" }});
+        const page = `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connect ${c.name} · Turnkey</title>
+<link rel="stylesheet" href="${issuerPath ? '/app/house.css' : '/google-login.css'}">
+${issuerPath ? '<body data-onboarding="consent"><header class="house-header"><span class="home-brand">Turnkey</span></header><main class="home-content">' : '<main><span class="brand">Turnkey</span>'}
+<h1>Connect ${c.name}</h1>
+<p>Allow ${c.name} to ${rights} in ${escape(consentName)}?</p>
+<p>This connection can stay active for up to 90 days.</p>
+<form method="post" action="${endpoints}/authorize">${hidden}
+<button class="home-primary" name="decision" value="allow">Allow access</button>
+<button class="home-secondary" name="decision" value="deny">Cancel</button></form></main></html>`;
+        return new Response(page,{headers:{...properties,'Content-Type':'text/html; charset=utf-8',
+          'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
       }
       if(single(fields,'decision')!=='allow') return callback({error:'access_denied'});
       const grant=rand(),code=rand(),digest=await sha(code);
@@ -229,14 +244,14 @@ export function createProjectOAuth({origin,projectId,resourcePath='/api/mcp',res
       const path=url.pathname;
       if(path.startsWith('/.well-known/')) {
         if(!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
-        const doc=path===asMetadata?{issuer,authorization_endpoint:origin+'/oauth/authorize',token_endpoint:origin+'/oauth/token',registration_endpoint:origin+'/oauth/register',revocation_endpoint:origin+'/oauth/revoke',
+        const doc=path===asMetadata?{issuer,authorization_endpoint:origin+endpoints+'/authorize',token_endpoint:origin+endpoints+'/token',registration_endpoint:origin+endpoints+'/register',revocation_endpoint:origin+endpoints+'/revoke',
           token_endpoint_auth_methods_supported:methods,response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],scopes_supported:[...scopes,'offline_access'],code_challenge_methods_supported:['S256'],authorization_response_iss_parameter_supported:true}:createProjectResourceMetadata({resource:resource.href,authorizationServers:[issuer],resourceName});
         return new Response(request.method==='HEAD'?null:JSON.stringify(doc),{headers:{...properties,'Content-Type':'application/json'}});
       }
-      if(path==='/oauth/authorize' && ['GET','POST'].includes(request.method))return await consent(request,url);
-      if(request.method!=='POST')return new Response(null,{status:405,headers:{Allow:path==='/oauth/authorize'?'GET, POST':'POST'}});
-      if(path==='/oauth/register')return await registration(request);
-      return await exchange(request,path==='/oauth/revoke');
+      if(path===endpoints+'/authorize' && ['GET','POST'].includes(request.method))return await consent(request,url);
+      if(request.method!=='POST')return new Response(null,{status:405,headers:{Allow:path===endpoints+'/authorize'?'GET, POST':'POST'}});
+      if(path===endpoints+'/register')return await registration(request);
+      return await exchange(request,path===endpoints+'/revoke');
     }catch(error){
       if(error instanceof OAuthError)return json({error:error.code,error_description:error.message},error.status);
       throw error;

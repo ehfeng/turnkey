@@ -49,7 +49,10 @@ function login(target) {
   return redirect('/edit?'+new URLSearchParams({returnTo:target.pathname+target.search,publicView:'/'}));
 }
 
-export async function routeWorkspace(request,{env,coordinator,member,selection,compatibility}) {
+export async function routeWorkspace(request,{env,coordinator,member,selection,compatibility,home,unavailable}) {
+  const id = home?.id ?? env.PROJECT_ID;
+  const archive = id === env.PROJECT_ID && env.COMPATIBILITY;
+  const requireLogin = home ? unavailable : login;
   const url=new URL(request.url),path=url.pathname,head=request.method==='HEAD';
   const shell=path==='/design' || path==='/design.html';
   const oldShell=['/read-only/design','/read-only/design.html','/read-only/workspace-shell.txt'].includes(path);
@@ -59,10 +62,10 @@ export async function routeWorkspace(request,{env,coordinator,member,selection,c
   if(!['GET','HEAD'].includes(request.method) || request.headers.has('Upgrade')) return readOnly();
   if(oldShell) return redirect('/design.html'+url.search);
   if(shell) {
-    if(url.searchParams.has('projectId') && url.searchParams.get('projectId')!==env.PROJECT_ID)return missing();
+    if(url.searchParams.has('projectId') && url.searchParams.get('projectId')!==id)return missing();
     if(!validSelector(selection.branch) || [selection.revision,selection.checkpoint].some(s=>s && !validSelector(s)))return missing();
-    const target=canonicalWorkspace(url,env.PROJECT_ID,selection);
-    if(!await member()) return login(target);
+    const target=canonicalWorkspace(url,id,selection);
+    if(!await member()) return requireLogin(target);
     const project=await coordinator.browserSelection(selection,false);
     if(!project) return missing();
     // Older snapshots have a stored renderer and original project-specific URLs.
@@ -77,14 +80,20 @@ export async function routeWorkspace(request,{env,coordinator,member,selection,c
     if(!/^\/app\/workspace\/bundle\/[A-Za-z0-9_.-]+\.(?:js|css)$/.test(path)) return missing();
     return privateResponse(await env.APP_ASSETS.fetch(request),head);
   }
-  const prefix='/api/projects/'+encodeURIComponent(env.PROJECT_ID)+'/';
+  const prefix='/api/projects/'+encodeURIComponent(id)+'/';
   if(!path.startsWith(prefix))return missing();
   const endpoint=path.slice(prefix.length);
   const preview=isolatedPreview.test(endpoint),frozen=frozenViewer.test(endpoint);
-  if ((preview || frozen) && env.COMPATIBILITY) return compatibility();
+  if ((preview || frozen) && archive && !home) return compatibility();
   if (!preview && !frozen && !readRoutes.test(endpoint)) return missing();
   const viewer=await member();
-  if(!viewer) return preview && request.method==='GET'?login(url):forbidden();
+  if(!viewer) return preview && request.method==='GET'?requireLogin(url):forbidden();
+  if ((preview || frozen) && archive) return compatibility();
   if(preview)return sourcePreview(request,coordinator,viewer.subject);
-  return privateResponse(await coordinator.productionBrowserRead(path+url.search),head);
+  const response = await coordinator.productionBrowserRead(path+url.search);
+  if (home && endpoint === 'session' && response.ok && !head) {
+    const session = await response.json();
+    return Response.json({...session, projectName:home.name}, {headers:privateHeaders});
+  }
+  return privateResponse(response,head);
 }

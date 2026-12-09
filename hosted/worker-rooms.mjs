@@ -19,17 +19,29 @@ async function readInvite(request) {
   } catch {return message('Expected JSON',400);}
 }
 
-export async function routeReviewRoom(request,rooms,project,member) {
+export async function routeReviewRoom(request,rooms,project,member,{api='/api/',directory,id:projectId,original}={}) {
   const url=new URL(request.url);
   if(request.headers.get('Origin')!==url.origin) return message('Open this review on its own site.',403);
-  if(url.pathname==='/api/rooms/ws' && request.method==='GET' && request.headers.get('Upgrade')?.toLowerCase()==='websocket') {
+  if(url.pathname===api+'rooms/ws' && request.method==='GET' && request.headers.get('Upgrade')?.toLowerCase()==='websocket') {
     let id;
     try {id=rooms.idFromString(url.searchParams.get('room') || '');}
     catch {return message('Invalid room',400);}
-    // The bound room verifies the original invite, member session, and lease.
+    if (directory) {
+      const review = await directory.review(id.toString());
+      // Unregistered pre-migration invitations belong to the original home.
+      if (!review && !original) return message('Invalid room',404);
+      if (review) {
+        if (review.projectId !== projectId) return message('Invalid room',404);
+        const published = review.access === 'invite' && await project.browserSelection(review.selector,true);
+        if (!published?.outputId && !await member()) return message('Invalid room',404);
+      }
+      url.pathname = '/api/rooms/ws';
+      request = new Request(url, request);
+    }
+    // The room still verifies the invitation token and lease.
     return rooms.get(id).fetch(request);
   }
-  if(url.pathname!=='/api/rooms' || request.method!=='POST')return message('Unsupported method',405);
+  if(url.pathname!==api+'rooms' || request.method!=='POST')return message('Unsupported method',405);
   const input=await readInvite(request);
   if(input instanceof Response)return input;
   const branch=input.branch??'main';
@@ -42,5 +54,7 @@ export async function routeReviewRoom(request,rooms,project,member) {
     if(authorised?.revisionId!==input.revision || !authorised.outputId)return message('Published revision unavailable',404);
     access='members';
   }
-  return rooms.get(rooms.newUniqueId()).fetch('https://room/create',{method:'POST',body:JSON.stringify({revision:input.revision,view:input.view,access})});
+  const room = rooms.newUniqueId();
+  if (directory) await directory.bindReview(room.toString(), projectId, selector, access);
+  return rooms.get(room).fetch('https://room/create',{method:'POST',body:JSON.stringify({revision:input.revision,view:input.view,access})});
 }

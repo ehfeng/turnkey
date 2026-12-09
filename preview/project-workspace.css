@@ -34,6 +34,10 @@ header strong {
   letter-spacing: 0.04em;
 }
 h1 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 1.25rem;
   margin: 0;
   flex: 1;

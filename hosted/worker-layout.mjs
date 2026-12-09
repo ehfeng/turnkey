@@ -21,8 +21,8 @@ async function layoutBody(request) {
   return input;
 }
 
-export async function routeLayoutRequest(request,coordinator,resolveMember) {
-  const url=new URL(request.url),action=url.pathname.slice('/api/review-layout/'.length);
+export async function routeLayoutRequest(request,coordinator,resolveMember,api='/api/') {
+  const url=new URL(request.url),action=url.pathname.slice((api+'review-layout/').length);
   if(!['catalog','review','save'].includes(action))return answer(404,'Unknown layout action.');
   if(request.method!==(action==='catalog'?'GET':'POST'))return answer(405,'Unsupported method.');
   if(action!=='catalog'){

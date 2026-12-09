@@ -49,7 +49,7 @@ export async function handleProjectMcpRequest(request, service) {
           let result = await service.execute(params.name, params.arguments ?? {}, request);
           // Revisions retain a stable site-relative viewer path. Chat clients
           // receive a clickable link on the origin of this MCP connection.
-          if (['preview_working_copy','review_working_copy','commit_working_copy'].includes(params.name) && result) {
+          if (['initialize_project','preview_working_copy','review_working_copy','commit_working_copy'].includes(params.name) && result) {
             result={...result};
             for (const key of ['viewerUrl','previewUrl']) {
               if (typeof result[key]==='string' && result[key].startsWith('/') && !result[key].startsWith('//')) {

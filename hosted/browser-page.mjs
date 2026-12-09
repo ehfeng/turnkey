@@ -9,10 +9,37 @@ function localPath(value, base) {
   return url.pathname + url.search;
 }
 
+function page(request, {title, attrs, content, script, style = '/app/house.css', state, status = 200}) {
+  const base = new URL(request.url);
+  const bodyAttributes = Object.entries(attrs).map(([key,value]) => `data-${key}="${escape(value)}"`).join(' ');
+  const body = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)} · Turnkey</title>
+<link rel="stylesheet" href="${escape(localPath(style, base))}">
+<script type="module" src="${escape(localPath(script, base))}"></script></head><body ${bodyAttributes}>
+${content}</body></html>`;
+  const socketOrigin = base.origin.replace(/^http/, 'ws');
+  return new Response(request.method === 'HEAD' ? null : body, {status, headers: {
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', Vary: 'Cookie',
+    'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
+    ...(state ? {'X-Turnkey-Model':state} : {}),
+    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: ${socketOrigin}; img-src 'self' data: blob:; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'`,
+  }});
+}
+
+function projectTitle({title, projectId, homes, canCreate}) {
+  if (!homes || (!homes.length && !canCreate)) return `<h1>${escape(title)}</h1>`;
+  const choices = homes.map(home => `<button data-home="${escape(home.id)}"${home.id === projectId ? ' aria-current="page"' : ''}>${escape(home.name)}</button>`).join('');
+  return `<div class="home-switcher">
+<h1><button aria-expanded="false" aria-controls="home-list"><span>${escape(title)}</span></button></h1>
+<nav id="home-list" aria-label="Projects" hidden>${choices}
+${canCreate ? '<a href="/new">Create project…</a>' : ''}
+<p class="home-error" role="alert"></p></nav></div>`;
+}
+
 export function reviewPage(request, {
   projectId, title = projectId, revisionId, branch = 'main', output, reviewDataUrl,
   member = false, editorKey = '', workspaceUrl, signInUrl = '/edit', layoutApi = '/api/review-layout/',
-  roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css',
+  roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate,
 }) {
   if (!projectId || !revisionId || !output) throw Error('A project, selected revision, and model output are required.');
   const base = new URL(request.url);
@@ -29,20 +56,86 @@ export function reviewPage(request, {
     'layout-api': member && layoutApi ? localPath(layoutApi, base) : '',
     'sign-in': signInUrl ? localPath(signInUrl, base) : '',
     'rooms-api': roomsApi ? localPath(roomsApi, base) : '',
+    ...(homes !== undefined ? {directory:homes ? 'signed-in' : 'signed-out'} : {}),
   };
-  const bodyAttributes = Object.entries(attrs).map(([key,value]) => `data-${key}="${escape(value)}"`).join(' ');
-  const body = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)} · Turnkey</title>
-<link rel="stylesheet" href="${escape(localPath(styleUrl, base))}">
-<script type="module" src="${escape(localPath(scriptUrl, base))}"></script></head><body ${bodyAttributes}>
-<header class="house-header"><div class="house-project"><h1>${escape(title)}</h1>
-<a href="${escape(localPath(workspaceUrl ?? versions, base))}">Browse versions</a></div>
+  const versionsLink = member || homes === undefined
+    ? `<a href="${escape(localPath(workspaceUrl ?? versions, base))}">Browse versions</a>` : '';
+  const heading = projectTitle({title,projectId,homes,canCreate});
+  const content = `<header class="house-header"><div class="house-project">${heading}${versionsLink}</div>
 <div id="review-tools" role="group" aria-label="House review controls"></div></header>
-<main id="review-stage" aria-label="House design"></main><p id="review-status" role="status">Opening design…</p></body></html>`;
-  const socketOrigin = base.origin.replace(/^http/, 'ws');
-  return new Response(request.method === 'HEAD' ? null : body, {headers: {
-    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', Vary: 'Cookie',
-    'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: ${socketOrigin}; img-src 'self' data: blob:; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'`,
-  }});
+<main id="review-stage" aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
+  return page(request, {title, attrs, content, script:scriptUrl, style:styleUrl, state:homes ? 'ready' : undefined});
+}
+
+function creationForm(host) {
+  return `<p>Your project is private. You can set up the model later.</p>
+<form id="create-home" method="post" action="/api/homes">
+<label>Home name<input name="name" maxlength="128" required autocomplete="off"></label>
+<label>Project URL<span class="home-url"><span aria-hidden="true">${escape(host)}/</span><input name="slug" required
+  autocapitalize="none" autocomplete="off" spellcheck="false" aria-describedby="url-error"></span></label>
+<div id="url-error" class="home-error" role="alert"></div>
+<button class="home-primary" type="submit">Create project</button></form>`;
+}
+
+function setup({title, projectId, projectUrl, mcpUrl}, base) {
+  const url = base.origin + localPath(projectUrl, base);
+  const connector = base.origin + localPath(mcpUrl, base);
+  const prompt = `Help me set up ${title} in Turnkey at ${url} (project ID: ${projectId}). Connect to Turnkey and confirm you can edit this project. Ask what floor plans, sketches, or measurements I have. Help me build the first model and tell me which dimensions still need checking.`;
+  return `<p id="setup-prompt" tabindex="0">${escape(prompt)}</p>
+<button class="home-primary" id="copy-setup">Copy setup prompt</button>
+<p id="copy-status" role="status"></p>
+<details class="connection-help"><summary>How to connect your agent</summary>
+<p>Add a custom MCP connector in your agent’s settings using this URL.</p>
+<code>${escape(connector)}</code>
+<p>Sign in with the same Google account and allow the agent to edit this project. Then paste the setup prompt into your chat.</p></details>`;
+}
+
+export function onboardingPage(request, options) {
+  const {state, title, projectId, homes, canCreate, signInUrl, revisionId} = options;
+  const base = new URL(request.url);
+  const signIn = signInUrl ? `<a class="home-primary" id="google-login" href="${escape(localPath(signInUrl, base))}">Continue with Google</a>` : '';
+  let heading, controls;
+  switch (state) {
+    case 'sign-in':
+      heading = 'Welcome to Turnkey';
+      controls = '<p>Sign in to open your home or create one.</p>' + signIn;
+      break;
+    case 'no-homes':
+      heading = 'No homes on this account';
+      controls = '<p>Choose a Google account that has access to your home.</p>' + signIn;
+      break;
+    case 'create':
+      heading = 'Create your home';
+      controls = creationForm(base.host);
+      break;
+    case 'empty':
+      heading = 'Paste this prompt into your agent to start your model.';
+      controls = setup(options, base);
+      break;
+    case 'building':
+      heading = 'Building your first preview…';
+      controls = '<p>Your model will open here when it’s ready.</p>';
+      break;
+    case 'failed':
+      heading = 'The preview failed to build';
+      controls = '<p>Your model is saved. Try building this revision again.</p><button class="home-primary" id="retry-preview">Retry preview</button>';
+      break;
+    case 'unavailable':
+      heading = 'Preview status unavailable';
+      controls = '<button class="home-primary" id="check-status">Check status</button>';
+      break;
+    case 'missing':
+      heading = 'Project unavailable';
+      controls = signIn + `<a class="${signIn ? 'home-secondary' : 'home-primary'}" href="/">Return home</a>`;
+      break;
+    default: throw Error('Unknown onboarding state.');
+  }
+  const header = projectId && title
+    ? `<div class="house-project">${projectTitle({title,projectId,homes,canCreate})}</div>`
+    : '<a class="home-brand" href="/">Turnkey</a>';
+  const content = `<header class="house-header">${header}</header>
+<main class="home-content"><h1>${heading}</h1>${controls}<div class="home-error" id="home-error" role="alert"></div></main>`;
+  const attrs = {onboarding:state, 'project-id':projectId ?? '', 'project-revision':revisionId ?? ''};
+  const status = state === 'missing' ? 404 : state === 'unavailable' ? 503 : 200;
+  return page(request,{title:title || heading, content, attrs, script:'/app/onboarding.js', state, status});
 }

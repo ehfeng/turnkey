@@ -1,5 +1,6 @@
 import {mountHouseReview, reviewLocation} from '../preview/house-review.mjs';
 import {projectReview, savedLayoutLocation} from './browser-review.mjs';
+import {prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
 
 const settings = document.body.dataset;
 const toolbar = document.querySelector('#review-tools');
@@ -79,11 +80,13 @@ function prepareToolbar() {
 }
 
 async function start() {
+  prepareSwitcher();
+  if (settings.directory === 'signed-in') restoreInvitation();
   const revisionId = settings.projectRevision, projectId = settings.projectId;
   const output = projectUrl(settings.output);
   const [state, descriptor] = await Promise.all([json(new URL('scene.json', output)),loadProjectReview()]);
   projectReview(state, descriptor);
-  if (typeof descriptor.title === 'string' && descriptor.title.trim()) {
+  if (!settings.directory && typeof descriptor.title === 'string' && descriptor.title.trim()) {
     document.querySelector('.house-project h1').textContent = descriptor.title;
     document.title = descriptor.title+' · Turnkey';
   }
@@ -104,13 +107,20 @@ async function start() {
       if (next.href !== location.href) history.pushState(null, '', next);
     },
   });
-  if (settings.member !== 'true' && settings.signIn) {
+  if (settings.member !== 'true' && settings.directory !== 'signed-in' && settings.signIn) {
     const link = document.createElement('a');
-    const signIn = projectUrl(settings.signIn), back = new URL(location.href);
-    back.searchParams.set('revision', revisionId);
-    signIn.searchParams.set('returnTo', back.pathname+back.search);
-    signIn.searchParams.set('publicView', back.pathname+back.search);
-    link.href = signIn.href; link.textContent = 'Sign in'; link.setAttribute('aria-label', 'Sign in to arrange furniture');
+    const signIn = projectUrl(settings.signIn);
+    function updateDestination() {
+      const back = new URL(location.href);
+      back.searchParams.set('revision', revisionId);
+      signIn.searchParams.set('returnTo', back.pathname+back.search);
+      if (!settings.directory) signIn.searchParams.set('publicView', back.pathname+back.search);
+      link.href = signIn.href;
+    }
+    updateDestination();
+    link.addEventListener('click', updateDestination);
+    if (settings.directory) rememberInvitation(link);
+    link.textContent = 'Sign in'; link.setAttribute('aria-label', 'Sign in to arrange furniture');
     toolbar.append(link);
   }
   prepareToolbar();

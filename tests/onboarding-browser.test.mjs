@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {readFile} from 'node:fs/promises';
+import {onboardingPage, reviewPage} from '../hosted/browser-page.mjs';
+
+const homes = [{id:'canal', name:'Canal House', slug:'canal'}, {id:'hill', name:'Hill House', slug:'hill'}];
+const project = {
+  title:homes[0].name, projectId:'canal', homes, canCreate:true,
+  projectUrl:'/canal', mcpUrl:'/api/projects/canal/mcp', revisionId:'first',
+};
+
+test('the browser only receives actions and setup instructions for the selected page', async () => {
+  const request = new Request('https://turnkey.example/canal?token=ignored#private');
+  const empty = onboardingPage(request,{...project, state:'empty', title:'Canal <House>'});
+  assert.equal(empty.headers.get('X-Turnkey-Model'),'empty');
+  const html = await empty.text();
+  assert.match(html,/Canal &lt;House&gt; in Turnkey at https:\/\/turnkey.example\/canal \(project ID: canal\)/);
+  assert.doesNotMatch(html,/ignored|#private|Browse versions|review-stage|house-review.js/);
+  assert.throws(() => onboardingPage(request,{...project, state:'empty', mcpUrl:'https://other.example/'}),/same-origin/);
+  for (const state of ['building','failed','unavailable']) {
+    const response = onboardingPage(request,{...project, state});
+    assert.equal(response.headers.get('X-Turnkey-Model'),state);
+    const body = await response.text();
+    assert.doesNotMatch(body,/setup prompt|Create your home/);
+    assert.equal(body.includes('Retry preview'),state === 'failed');
+    assert.equal(body.includes('Check status'),state === 'unavailable');
+  }
+  const publicPage = reviewPage(request,{...project, output:'/model/', homes:null});
+  assert.doesNotMatch(await publicPage.text(),/Browse versions|home-switcher|Hill House/);
+  const otherMember = reviewPage(request,{...project, output:'/model/', homes:[homes[1]]});
+  const publicView = await otherMember.text();
+  assert.match(publicView,/Hill House/);
+  assert.doesNotMatch(publicView,/Browse versions|aria-current/);
+  const ready = reviewPage(request,{...project, output:'/model/', member:true});
+  assert.equal(ready.headers.get('X-Turnkey-Model'),'ready');
+  assert.match(await ready.text(),/aria-current="page">Canal House/);
+});
+
+test('mobile creation, retry, prompt selection and keyboard switching', {
+  skip:!process.env.PLAYWRIGHT_MODULE, timeout:60000,
+}, async t => {
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true, executablePath:process.env.CHROMIUM_EXECUTABLE});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport:{width:320,height:540}});
+  const origin = 'https://turnkey.example';
+  const assets = new Map([
+    ['/app/house.css','hosted/browser.css'], ['/app/onboarding.js','hosted/onboarding.mjs'],
+    ['/app/browser-homes.mjs','hosted/browser-homes.mjs'], ['/shared/project-slug.mjs','shared/project-slug.mjs'],
+  ]);
+  const posts = [];
+  let progress = 'building';
+  await page.route(origin+'/**', async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (assets.has(url.pathname)) return route.fulfill({
+      contentType:url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript',
+      body:await readFile(new URL('../'+assets.get(url.pathname),import.meta.url)),
+    });
+    if (request.method() === 'POST') {
+      posts.push(request.postDataJSON());
+      if (posts.length === 1) return route.fulfill({status:409, json:{error:'That URL is taken.',suggestion:'canal-garden'}});
+      if (posts.length === 2) return route.abort();
+      return route.fulfill({json:{url:url.pathname.endsWith('/select') ? '/hill' : '/canal'}});
+    }
+    if (url.pathname === '/auth/google') {
+      assert.equal(url.searchParams.get('returnTo'),'/private?revision=one');
+      assert.ok(!request.url().includes('secret'));
+      return route.fulfill({contentType:'text/html',body:'Account selected'});
+    }
+    const states = {'/new':'create', '/failed':'failed', '/preview':progress, '/private':'missing'};
+    const state = states[url.pathname] ?? 'empty';
+    const response = onboardingPage(new Request(url), {
+      ...project, state, title:state === 'create' ? undefined : 'An unusually long home name '.repeat(4).trim(),
+      signInUrl:'/auth/google?returnTo=%2Fprivate%3Frevision%3Done',
+    });
+    await route.fulfill({status:response.status, headers:Object.fromEntries(response.headers), body:await response.text()});
+  });
+  await page.goto(origin+'/new');
+  const name = page.getByLabel('Home name'), slug = page.getByLabel('Project URL');
+  await name.fill('Canal House');
+  assert.equal(await slug.inputValue(),'canal-house');
+  await slug.fill('canal');
+  await name.fill('Canal Garden');
+  assert.equal(await slug.inputValue(),'canal');
+  const submit = page.getByRole('button',{name:'Create project'});
+  await submit.click();
+  await page.getByText('Use canal-garden').waitFor();
+  assert.equal(await name.inputValue(),'Canal Garden');
+  assert.equal(await slug.inputValue(),'canal');
+  await page.getByText('Use canal-garden').click();
+  assert.equal(await slug.inputValue(),'canal-garden');
+  await submit.click();
+  await page.getByText(/Couldn’t reach Turnkey/).waitFor();
+  await submit.click();
+  await page.waitForURL(origin+'/canal');
+  assert.deepEqual(posts[1],posts[2]);
+  assert.notEqual(posts[0].requestId,posts[1].requestId);
+  const copy = page.getByRole('button',{name:'Copy setup prompt'});
+  const position = await copy.evaluate(button => button.offsetTop);
+  await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:{writeText:async () => { throw Error(); }}}));
+  await copy.click();
+  await page.getByText('Copy the selected prompt manually.').waitFor();
+  assert.equal(await page.evaluate(() => getSelection().toString()),await page.locator('#setup-prompt').textContent());
+  await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text; }; });
+  await copy.click();
+  await page.getByText('Copied',{exact:true}).waitFor();
+  assert.equal(await copy.evaluate(button => button.offsetTop), position);
+  assert.match(await page.evaluate(() => window.copied),/turnkey.example\/canal/);
+  assert.equal(posts.length,3);
+  const trigger = page.locator('[aria-controls=home-list]');
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('[aria-current=page]').evaluate(node => node.matches(':focus-visible')),true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),320);
+  await page.keyboard.press('Escape');
+  assert.equal(await trigger.evaluate(node => node.matches(':focus-visible')),true);
+  assert.equal(await page.locator('#home-list').isHidden(),true);
+  await trigger.click();
+  await page.getByText('Hill House').click();
+  await page.waitForURL(origin+'/hill');
+  assert.deepEqual(posts.at(-1),{id:'hill'});
+  await page.goto(origin+'/failed');
+  await page.getByRole('button',{name:'Retry preview'}).click();
+  await page.waitForURL(origin+'/canal');
+  assert.deepEqual(posts.at(-1),{id:'canal',revisionId:'first'});
+
+  await page.goto(origin+'/private?revision=one#room=shared&token=secret');
+  const google = page.getByRole('link',{name:'Continue with Google'});
+  await google.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await google.evaluate(node => node.matches(':focus-visible') && getComputedStyle(node).outlineStyle !== 'none'),true);
+  await page.keyboard.press('Enter');
+  await page.getByText('Account selected').waitFor();
+  await page.goto(origin+'/private?revision=one');
+  await page.evaluate(async () => (await import('/app/browser-homes.mjs')).restoreInvitation());
+  assert.equal(new URL(page.url()).hash,'#room=shared&token=secret');
+
+  await page.clock.install();
+  await page.goto(origin+'/preview');
+  await page.getByText('Building your first preview…').waitFor();
+  progress = 'unavailable';
+  await page.clock.fastForward(3100);
+  const check = page.getByRole('button',{name:'Check status'});
+  await check.waitFor();
+  progress = 'failed';
+  await check.click();
+  await page.getByRole('button',{name:'Retry preview'}).waitFor();
+});

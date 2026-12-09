@@ -897,8 +897,8 @@ function registerSiteTools() {
 }
 async function start() {
   if (!projectId) throw new Error('Open the project link containing its project ID.');
-  el('title').textContent = projectId;
   const [identity, result] = await Promise.all([request('/session'), request('/branches')]);
+  el('title').textContent = identity.projectName || projectId;
   auth = hostedReadOnly ? {...identity,canEdit:false} : identity;
   if (!result.branches.length && !historical) {
     if (!auth.canEdit) throw new Error('A project editor can set up this project.');

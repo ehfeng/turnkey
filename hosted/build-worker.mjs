@@ -29,10 +29,20 @@ export function workerConfig(profile, output=resolve(root,'dist/hosted')) {
     bindings.push(binding(profile.sessionDirectory,'SESSION_DIRECTORY'));
     vars.SESSION_OBJECT=check(profile.sessionDirectory.objectName,/^[^\x00-\x1f\x7f]{1,256}$/u,'sessionDirectory.objectName');
   }
+  if (profile.homeDirectory) {
+    bindings.push(binding(profile.homeDirectory,'HOME_DIRECTORY'));
+    vars.HOME_OBJECT = check(profile.homeDirectory.objectName, /^[^\x00-\x1f\x7f]{1,256}$/u,'homeDirectory.objectName');
+    if (!profile.identityOrigin) throw Error('The home directory requires identityOrigin.');
+    for (const flag of ['redirectHome', 'allowCreation']) {
+      if (profile[flag] !== undefined && typeof profile[flag] !== 'boolean') throw Error(flag+' must be a boolean.');
+    }
+    vars.REDIRECT_HOME = profile.redirectHome ?? false;
+    vars.ALLOW_CREATION = profile.allowCreation ?? false;
+  }
   if(profile.reviewRooms) bindings.push(binding(profile.reviewRooms,'REVIEW_ROOMS'));
   if(profile.identityOrigin) {
     const origin=new URL(profile.identityOrigin);
-    if(!profile.sessionDirectory || origin.protocol!=='https:' || origin.origin!==profile.identityOrigin)
+    if((!profile.sessionDirectory && !profile.homeDirectory) || origin.protocol!=='https:' || origin.origin!==profile.identityOrigin)
       throw Error('identityOrigin requires the canonical HTTPS origin and its session directory.');
     vars.IDENTITY_ORIGIN=origin.origin;
   }
@@ -55,7 +65,8 @@ export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
   const output=resolve(target),config=workerConfig(profile,output),app=resolve(output,'assets/app');
   await mkdir(app,{recursive:true});
   await build({root,configFile:false,envFile:false,publicDir:false,build:{
-    outDir:app,emptyOutDir:true,lib:{entry:resolve(root,'hosted/browser.mjs'),formats:['es'],fileName:()=>'house-review.js'},
+    outDir:app,emptyOutDir:true,lib:{entry:{'house-review':resolve(root,'hosted/browser.mjs'),onboarding:resolve(root,'hosted/onboarding.mjs')},
+      formats:['es'],fileName:(_format,name)=>name+'.js'},
     rolldownOptions:{output:{chunkFileNames:'chunks/[name]-[hash].js'}},chunkSizeWarningLimit:1800
   }});
   await copyFile(resolve(root,'hosted/browser.css'),resolve(app,'house.css'));

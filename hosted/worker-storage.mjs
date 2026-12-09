@@ -102,6 +102,12 @@ async function retainedScene(env, outputId) {
   }, 4);
 }
 
+// Verify the retained scene before mounting the viewer. The subsequent model
+// request reuses the validated projection from the project-scoped cache.
+export async function hasModel(env, outputId) {
+  return Boolean(await retainedScene(env, outputId));
+}
+
 export async function modelFile(request, env, outputId, path, isPublic) {
   const geometry = /^blobs\/([a-f0-9]{64})$/.exec(path);
   if (!geometry && path !== 'scene.json') return missing();

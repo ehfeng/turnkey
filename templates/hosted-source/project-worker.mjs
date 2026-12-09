@@ -1,5 +1,6 @@
 import {DurableObject} from 'cloudflare:workers';
 import {createProjectAppCoordinator} from 'turnkey/project-app-coordinator';
+import {authorizeHomeAgent} from 'turnkey/home-directory';
 import {routeProjectRequest} from 'turnkey/project-coordinator';
 import {sourceHostFromBindings} from 'turnkey/source-cloudflare';
 
@@ -7,6 +8,8 @@ import {sourceHostFromBindings} from 'turnkey/source-cloudflare';
 // original credential and the server-selected resource, action and tool over
 // this private service binding. A missing or revoked membership denies access.
 async function authorize(request,{env,projectId,action,tool}) {
+  if (env.HOME_DIRECTORY && new URL(request.url).pathname==='/api/projects/'+encodeURIComponent(projectId)+'/mcp')
+    return authorizeHomeAgent(request,{env,projectId,action});
   if(projectId!==env.SOURCE_PROJECT_ID) return null;
   const headers=new Headers({'Content-Type':'application/json'});
   for(const key of ['Authorization','Cookie']) if(request.headers.has(key)) headers.set(key,request.headers.get(key));

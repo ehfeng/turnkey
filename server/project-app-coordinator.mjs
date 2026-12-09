@@ -1,5 +1,7 @@
 import {createProjectCoordinator} from './project-coordinator.mjs';
 import {retainProjectInventory} from './project-inventory.mjs';
+import {validSlug} from '../shared/project-slug.mjs';
+import {nativeRenderer} from './project-native-preview.mjs';
 import {productionLayout} from './project-review-layout.mjs';
 
 const missing=()=>new Response(null,{status:404});
@@ -8,9 +10,8 @@ function allowedRead(path) {
   return ['session','branches','branch-tree','history','diff','checkpoints','boards','board-snapshot'].includes(path) ||
     /^(?:revisions\/[^/?#]+(?:\/neighbors)?|branches\/[^/?#]+\/(?:snapshot|changes)|checkpoints\/[^/?#]+|rooms\/[^/?#]+\/(?:context|preview)|blobs\/[a-f0-9]{64}|viewers\/[a-f0-9]{64}\/[a-zA-Z0-9._/-]+|assets\/[a-zA-Z0-9_-]+)$/.test(path);
 }
-function publicBranches(env) {
-  if (env.PUBLIC_BRANCHES===undefined) return [];
-  const rows=typeof env.PUBLIC_BRANCHES==='string'?JSON.parse(env.PUBLIC_BRANCHES):env.PUBLIC_BRANCHES;
+function publicBranches(value=[]) {
+  const rows=typeof value==='string'?JSON.parse(value):value;
   if (!Array.isArray(rows) || rows.some(name=>typeof name!=='string' || !name)) throw Error('Invalid published branch list.');
   return rows;
 }
@@ -33,19 +34,56 @@ export function createProjectAppCoordinator(DurableObject, options) {
     #project;
     #sql;
     #env;
+    #home;
     constructor(ctx,env) {
       super(ctx,env);
       this.#project=new Project(ctx,env);
       this.#sql=ctx.storage.sql;
       this.#env=env;
+      this.#sql.exec(`CREATE TABLE IF NOT EXISTS project_registration(
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),document TEXT NOT NULL)`);
+      const row=[...this.#sql.exec('SELECT document FROM project_registration')][0];
+      if (row) this.#home=JSON.parse(row.document);
     }
-    #runtime(){return this.#project.open(this.#env.SOURCE_PROJECT_ID);}
-    fetch(request) {return this.#project.fetch(request);}
-    alarm() {return this.#project.alarm();}
-    browserSelection({branch='main',revision,checkpoint},publicOnly=true) {
-      const projectId=this.#env.SOURCE_PROJECT_ID, runtime=this.#runtime();
+    // Only private directory RPCs provision a home. Its name must match the
+    // actual Durable Object ID, including after an isolate restart.
+    provisionProject({id,slug,publicBranches:branches=[]}) {
+      if (typeof id!=='string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id) ||
+          typeof slug!=='string' || !validSlug(slug) ||
+          !this.#env.PROJECTS.idFromName(id).equals(this.#project.ctx.id)) throw Error('Invalid project registration.');
+      const home={id,slug,publicBranches:publicBranches(branches)};
+      const document=JSON.stringify(home);
+      if (this.#home && JSON.stringify(this.#home)!==document) throw Error('Project registration already exists.');
+      if (!this.#home) {
+        this.#sql.exec('INSERT INTO project_registration VALUES(1,?)',document);
+        this.#home=home;
+        // Registration can follow a read through the original fixed adapter.
+        this.#project=new Project(this.#project.ctx,this.#env);
+      }
+      return {id};
+    }
+    #id() {return this.#home?.id ?? this.#env.SOURCE_PROJECT_ID;}
+    #published() {return this.#home?.publicBranches ?? publicBranches(this.#env.PUBLIC_BRANCHES);}
+    #runtime() {
+      const id=this.#id();
+      return id ? this.#project.open(id,this.#home) : null;
+    }
+    fetch(request) {return this.#runtime()?this.#project.fetch(request):missing();}
+    alarm() {if (this.#runtime()) return this.#project.alarm();}
+    firstModelStatus(revisionId) {
+      return this.#runtime()?.previews?.status(revisionId) ?? {state:'unavailable'};
+    }
+    retryFirstModel(revisionId) {
+      return this.#runtime()?.previews?.retry(revisionId) ?? {state:'unavailable'};
+    }
+    browserSelection({branch,revision,checkpoint},publicOnly=true) {
+      const projectId=this.#id(), runtime=this.#runtime();
       if (!runtime) return null;
-      const published=publicBranches(this.#env);
+      const published=this.#published();
+      // Review files have a pinned revision but no branch selector. Its
+      // ancestry below determines whether a published branch grants access.
+      if (publicOnly && revision && branch == null) branch=published[0];
+      branch??=(this.#home && runtime.store.defaultBranch()) || 'main';
       if (publicOnly && !published.includes(branch)) return null;
       const {store}=runtime;
       try {
@@ -54,27 +92,33 @@ export function createProjectAppCoordinator(DurableObject, options) {
         if(publicOnly && (revision || checkpoint) && ![...this.#sql.exec(visibleSql+' SELECT 1 FROM visible WHERE id=? LIMIT 1',
           projectId,JSON.stringify(published),projectId,id)].length) return null;
         const {state}=store.getRevision(id);
-        return {revisionId:id,branch,outputId:state.source?.build?.outputId || null,geometry:state.design?.geometryRevision || null,
+        const native=state.viewer?.renderer===nativeRenderer;
+        const outputId=native ? runtime.previews?.output(id) : state.source?.build?.outputId;
+        return {revisionId:id,branch,outputId:outputId || null,...(native?{native:true}:{}),geometry:state.design?.geometryRevision || null,
           rooms:(state.model?.rooms || []).map(({id,name})=>({id,name}))};
       }catch(error){if(error.status===404)return null;throw error;}
     }
     publicBrowserOutput(output) {
       if(!hashPattern.test(output) || !this.#runtime())return false;
-      const id=this.#env.SOURCE_PROJECT_ID;
+      const id=this.#id(),published=JSON.stringify(this.#published());
+      if (this.#home && [...this.#sql.exec(visibleSql+` SELECT 1 FROM visible
+          JOIN project_native_previews n ON n.project=? AND n.revision=visible.id WHERE n.output=? LIMIT 1`,
+          id,published,id,id,output)].length) return true;
       return Boolean([...this.#sql.exec(visibleSql+` SELECT 1 FROM visible
         JOIN project_revisions r ON r.project=? AND r.id=visible.id
         JOIN project_components s ON s.project=? AND s.id=json_extract(r.document,'$.components.source')
-        WHERE json_extract(s.content,'$.build.outputId')=? LIMIT 1`,id,JSON.stringify(publicBranches(this.#env)),id,id,id,output)].length);
+        WHERE json_extract(s.content,'$.build.outputId')=? LIMIT 1`,id,published,id,id,id,output)].length);
     }
     #path(value) {
       if(typeof value!=='string'||value.length>8192||!value.startsWith('/api/projects/'))return null;
       const url=new URL(value,'https://project.invalid');
-      const base='/api/projects/'+encodeURIComponent(this.#env.SOURCE_PROJECT_ID)+'/';
+      const base='/api/projects/'+encodeURIComponent(this.#id())+'/';
       return url.origin==='https://project.invalid' && url.pathname.startsWith(base)?{url,path:url.pathname.slice(base.length)}:null;
     }
     #read(url,actorId) {
+      if (!this.#runtime()) return missing();
       const request=new Request(url,{redirect:'manual'});
-      grants.set(request,{projectId:this.#env.SOURCE_PROJECT_ID,actor:{id:actorId},canWrite:false});
+      grants.set(request,{projectId:this.#id(),actor:{id:actorId},canWrite:false});
       return this.#project.fetch(request);
     }
     productionBrowserRead(value) {

@@ -102,7 +102,7 @@ function updateFloorPlan(boards, floorPlan, resolveAsset) {
   requireProjectFloorPlan(boards);
 }
 
-export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,initialViewer} = {}) {
+export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,initialViewer,viewerLink,uploadFloorPlan} = {}) {
   const tools = [];
   const add = (name,description,inputSchema,mutates,execute) => tools.push({name,description,inputSchema,mutates,execute,
     annotations:{readOnlyHint:!mutates,destructiveHint:mutates,idempotentHint:true,openWorldHint:false}});
@@ -231,8 +231,17 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,in
     const plan=b.floorPlans.find(p=>p.id===input.floorPlan.id);
     return {changed:!previous || canonical(plan)!==canonical(previous),result:{floorPlanId:plan.id},affectedObjectIds:[...new Set([plan.id,...(previous?.rooms??[]).map(r=>r.id),...plan.rooms.map(r=>r.id)])]};
   }));
+  if (uploadFloorPlan) {
+    add('upload_floor_plan','Upload a PNG floor plan as base64 and use the returned id as floorPlan.assetId in initialize_project.',
+      schema({pngBase64:{type:'string',minLength:1,maxLength:2000000}}),true,({pngBase64})=>{
+        let raw;
+        try {raw=atob(pngBase64);}
+        catch {throw new DesignError(400,'invalid_image','Supply base64 PNG bytes without a data URL prefix.');}
+        return uploadFloorPlan(Uint8Array.from(raw,character=>character.charCodeAt(0)));
+      });
+  }
   add('initialize_project','Create the first project revision with supplied initial state, a verified PNG floor plan and one or more mapped rooms.',schema({branch:str,operationId:str,state:{type:'object'},floorPlan:floorPlanSchema}),true,input=>{
-    return store.initializeProject(input,state=>{
+    const result=store.initializeProject(input,state=>{
       if (initialViewer) state.viewer=structuredClone(initialViewer);
       state.boards??=blank();
       validateProjectBoards(state.boards);
@@ -243,6 +252,7 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,in
       }
       updateFloorPlan(state.boards,input.floorPlan,resolveAsset);
     });
+    return viewerLink ? {...result,viewerUrl:viewerLink(result)} : result;
   });
   return tools;
 }

@@ -1,0 +1,95 @@
+import {publicProjection, publicGeometry} from '../hosted/worker-projection.mjs';
+import {projectError} from '../shared/project.mjs';
+
+export const nativeRenderer = 'turnkey-native';
+const encoder = new TextEncoder();
+async function digest(bytes) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  return Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+// The scene is the hosted viewer's input. Keep evidence, authoring data and
+// credentials out of the render bucket even when the home is private.
+function projectScene({model,design,catalog}) {
+  return publicProjection({model,design,catalog});
+}
+
+export function validateNativePreview(state,retained) {
+  if (!state.model?.rooms?.some(room=>room.polygonMm?.length)) {
+    throw projectError(400,'missing_model','Include a measured room polygon in the initial model.');
+  }
+  let projection;
+  try { projection=projectScene(state); }
+  catch { throw projectError(400,'invalid_model','Supply renderable geometry and catalog assets.'); }
+  for (const hash of projection.hashes) {
+    if (retained.info(hash)?.mimeType!=='application/json') {
+      throw projectError(400,'missing_geometry','Use a registered Three.js geometry asset for the model.');
+    }
+  }
+}
+
+// A revision is immutable. Only the coordinator writes the output mapping,
+// after every file and the digest-addressed manifest have been retained.
+// An interrupted build leaves a native revision without a result. A new
+// isolate has no live work for it, so the owner can immediately retry it.
+export function createNativePreviews({store,sql,bucket,retained}) {
+  const {projectId}=store;
+  const prefix='turnkey-source/'+encodeURIComponent(projectId)+'/';
+  const active=new Map();
+  sql.exec(`CREATE TABLE IF NOT EXISTS project_native_previews(
+    project TEXT NOT NULL,revision TEXT NOT NULL,output TEXT NOT NULL,PRIMARY KEY(project,revision))`);
+  function output(revision) {
+    return [...sql.exec('SELECT output FROM project_native_previews WHERE project=? AND revision=?',projectId,revision)][0]?.output;
+  }
+  async function render(revision,state) {
+    const {scene,hashes}=projectScene(state);
+    const files={};
+    for (const hash of [...hashes].sort()) {
+      const asset=await retained.get(hash);
+      const geometry=publicGeometry(await new Response(asset.body).json());
+      const bytes=encoder.encode(JSON.stringify(geometry));
+      const key=await digest(bytes);
+      await bucket.put(prefix+'files/'+key,bytes,{sha256:key});
+      files['blobs/'+hash]=key;
+    }
+    const bytes=encoder.encode(JSON.stringify(scene));
+    const sceneId=await digest(bytes);
+    await bucket.put(prefix+'files/'+sceneId,bytes,{sha256:sceneId});
+    files['scene.json']=sceneId;
+    const outputId=await digest(encoder.encode(JSON.stringify(files)));
+    await bucket.put(prefix+'manifests/'+outputId,JSON.stringify({files}));
+    sql.exec('INSERT OR REPLACE INTO project_native_previews VALUES (?,?,?)',projectId,revision,outputId);
+  }
+  function build(revisionId,{repair=false}={}) {
+    if (active.has(revisionId)) return active.get(revisionId);
+    const {state}=store.getRevision(revisionId);
+    if (state.viewer?.renderer!==nativeRenderer || (!repair && output(revisionId))) return;
+    const task=render(revisionId,state).catch(error=>{
+      console.error('Native model preview failed',projectId,revisionId,error.message);
+    }).finally(()=>active.delete(revisionId));
+    active.set(revisionId,task);
+    return task;
+  }
+  function status(revisionId) {
+    if (!revisionId) {
+      const branches=store.listBranches();
+      if (!branches.length) {
+        const history=[...sql.exec('SELECT 1 FROM project_revisions WHERE project=? LIMIT 1',projectId)];
+        return {state:history.length?'unavailable':'empty'};
+      }
+      revisionId=branches.find(row=>row.name===store.defaultBranch())?.headRevisionId;
+    }
+    if (!revisionId) return {state:'unavailable'};
+    let state;
+    try { state=store.getRevision(revisionId).state; }
+    catch (error) { if (error.status===404) return {state:'unavailable'}; throw error; }
+    if (state.source?.build?.outputId || output(revisionId)) return {state:'ready',revisionId};
+    if (state.viewer?.renderer!==nativeRenderer) return {state:'unavailable',revisionId};
+    return {state:active.has(revisionId)?'building':'failed',revisionId};
+  }
+  async function retry(revisionId) {
+    if (revisionId && status(revisionId).state!=='unavailable') await build(revisionId,{repair:true});
+    return status(revisionId);
+  }
+  return {build,output,status,retry};
+}

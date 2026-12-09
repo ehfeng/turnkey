@@ -65,8 +65,10 @@ test('the hosted browser loads a different project with no house checkout and re
   const hits = [];
   const server = createServer(async (req,res) => {
     const url = new URL(req.url, 'http://'+req.headers.host);
-    if (url.pathname === '/') {
-      const response = reviewPage(new Request(url),options);
+    if (url.pathname === '/' || url.pathname === '/arboretum') {
+      const response = reviewPage(new Request(url),url.pathname === '/' ? options : {
+        ...options, member:true, layoutApi:'', roomsApi:'', homes:[{id:options.projectId,name:options.title}],
+      });
       res.writeHead(200,Object.fromEntries(response.headers));res.end(await response.text());
       return;
     }
@@ -94,4 +96,10 @@ test('the hosted browser loads a different project with no house checkout and re
   assert.equal(new URL(page.url()).searchParams.get('revision'),'receipt-v3');
   await page.reload();
   await page.getByLabel('From left (in)').waitFor();
+  await page.setViewportSize({width:375,height:740});
+  await page.goto(new URL('/arboretum',page.url()).href);
+  await page.locator('#review-status').waitFor({state:'hidden'});
+  assert.equal(await page.locator('#review-tools').isVisible(),false);
+  assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
+  assert.equal(await page.getByRole('button',{name:options.title}).isVisible(),true);
 });
