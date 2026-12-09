@@ -55,13 +55,19 @@ test('retained deployment keeps the archive and promotes only a verified inactiv
   const previous='b580ec3e-1ba5-4a14-b129-1c87a9c10011';
   const next='7aabb82d-0eb8-44e4-bcea-7323aec6214b';
   const env={CLOUDFLARE_ACCOUNT_ID:'b'.repeat(32),CLOUDFLARE_API_TOKEN:'fixture-token',GITHUB_SHA:'a'.repeat(40)};
-  const runtime={compatibility_date:'2026-11-13',assets:{html_handling:'auto-trailing-slash'}};
+  const runtime={compatibility_date:'2026-11-13'};
+  const assetConfig={html_handling:'auto-trailing-slash',run_worker_first:true};
   const retained=[{name:'ASSETS',type:'assets'},{name:'LAYOUTS',type:'durable_object_namespace'}];
-  let active=previous, latest=next, promote=0, uploads=0, lostBinding=true;
+  let active=previous, latest=next, promote=0, uploads=0;
+  let baselineBindings=[{name:'ASSETS',type:'plain_text',text:'fixture'}];
+  let uploadedBindings=retained, uploadedAssetConfig=assetConfig;
   const result=result=>Response.json({success:true,result});
   t.mock.method(globalThis,'fetch',async (target,options)=>{
     const {pathname}=new URL(target);
     assert.equal(options.headers.Authorization,'Bearer fixture-token');
+    const versionPath='/workers/workers/orchard/versions/';
+    if(pathname.endsWith(versionPath+previous)) return result({assets:{config:assetConfig}});
+    if(pathname.endsWith(versionPath+next)) return result({assets:{config:uploadedAssetConfig}});
     const route=pathname.split('/workers/scripts/orchard')[1];
     assert.ok(route);
     if(route==='/deployments' && !options.method) {
@@ -79,9 +85,9 @@ test('retained deployment keeps the archive and promotes only a verified inactiv
       assert.equal(await options.body.get('index.js').text(),'export default {};');
       return result({id:next});
     }
-    if(route==='/versions/'+previous) return result({resources:{bindings:retained,script_runtime:runtime}});
+    if(route==='/versions/'+previous) return result({resources:{bindings:baselineBindings,script_runtime:runtime}});
     if(route==='/versions/'+next) {
-      return result({number:5,resources:{bindings:lostBinding?retained.slice(0,1):retained,script_runtime:runtime}});
+      return result({number:5,resources:{bindings:uploadedBindings,script_runtime:runtime}});
     }
     assert.equal(route,'/deployments');
     assert.equal(options.method,'POST');
@@ -98,9 +104,17 @@ test('retained deployment keeps the archive and promotes only a verified inactiv
   await assert.rejects(()=>deployWorker({config,env,run}),/latest version must be active/);
   assert.equal(uploads,0);
   latest=previous;
+  await assert.rejects(()=>deployWorker({config,env,run}),/has no assets to retain/);
+  assert.equal(uploads,0);
+  baselineBindings=retained;
+  uploadedBindings=retained.slice(0,1);
   await assert.rejects(()=>deployWorker({config,env,run}),/failed verification/);
   assert.equal(promote,0);
-  lostBinding=false;
+  uploadedBindings=retained;
+  uploadedAssetConfig={...assetConfig,run_worker_first:false};
+  await assert.rejects(()=>deployWorker({config,env,run}),/failed verification/);
+  assert.equal(promote,0);
+  uploadedAssetConfig=assetConfig;
   assert.equal(await deployWorker({config,env,run}),next);
   assert.equal(promote,1);
 });
