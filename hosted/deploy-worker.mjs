@@ -32,7 +32,9 @@ export async function deployWorker({config='dist/hosted/wrangler.json',env=proce
   const directory=await mkdtemp(join(tmpdir(),'turnkey-worker-release-'));
   try {
     if (main==='consolidated-worker.mjs') {
-      await run(['versions','upload','--dry-run','--config',configPath,'--outdir',directory],env);
+      const buildEnv={...env};
+      delete buildEnv.CLOUDFLARE_API_TOKEN;
+      await run(['versions','upload','--dry-run','--config',configPath,'--outdir',directory],buildEnv);
       const code=await readFile(join(directory,'consolidated-worker.js'));
       return await deployRetainedWorker({name,code,commit,env});
     }

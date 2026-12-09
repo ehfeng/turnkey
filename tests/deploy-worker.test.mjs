@@ -90,8 +90,9 @@ test('retained deployment keeps the archive and promotes only a verified inactiv
     promote++;
     return result({});
   });
-  const run=async args=>{
+  const run=async (args,buildEnv)=>{
     assert.deepEqual(args.slice(0,-1),['versions','upload','--dry-run','--config',config,'--outdir']);
+    assert.equal(buildEnv.CLOUDFLARE_API_TOKEN,undefined);
     await writeFile(join(args.at(-1),'consolidated-worker.js'),'export default {};');
   };
   await assert.rejects(()=>deployWorker({config,env,run}),/latest version must be active/);
