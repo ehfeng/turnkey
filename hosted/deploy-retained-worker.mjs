@@ -25,11 +25,10 @@ export async function deployRetainedWorker({name,code,commit,env}) {
     return current.versions[0].version_id;
   }
   const [active,{items:[latest]}]=await Promise.all([activeVersion(),api('/versions')]);
+  if (latest?.id!==active) throw Error('The latest version must be active to retain its exact assets.');
   const baseline=await api('/versions/'+active);
-  const previous=latest.id===active ? baseline : await api('/versions/'+latest.id);
   const expected=configuration(baseline);
-  if (!expected.runtime.assets || !isDeepStrictEqual(configuration(previous),expected))
-    throw Error('The latest version must retain the active version’s assets, runtime settings and bindings.');
+  if (!expected.runtime.assets) throw Error('The active version has no assets to retain.');
   const annotation=commit ? 'Git '+commit : 'Turnkey app';
   const metadata={main_module:'index.js',keep_assets:true,annotations:{'workers/message':annotation},
     bindings:expected.bindings.map(({name,type})=>({name,type:type==='assets'?'assets':'inherit'}))};
@@ -40,6 +39,8 @@ export async function deployRetainedWorker({name,code,commit,env}) {
   form.set('metadata',JSON.stringify(metadata));
   form.set('index.js',new Blob([code],{type:'application/javascript+module'}),'index.js');
   const upload=await api('/versions',{method:'POST',body:form});
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(upload.id ?? ''))
+    throw Error('Cloudflare did not report a valid version ID.');
   const [stored,current]=await Promise.all([api('/versions/'+upload.id),activeVersion()]);
   if (current!==active || stored.number!==latest.number+1 || !isDeepStrictEqual(configuration(stored),expected))
     throw Error('The inactive upload '+upload.id+' failed verification or a concurrent release intervened.');

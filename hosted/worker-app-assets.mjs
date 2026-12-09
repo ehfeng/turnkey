@@ -1,7 +1,7 @@
 const types = {
-  css:'text/css; charset=utf-8',
+  css:'text/css',
   html:'text/html; charset=utf-8',
-  js:'application/javascript; charset=utf-8',
+  js:'text/javascript',
 };
 
 const decode=Uint8Array.fromBase64 ?? (value=>Uint8Array.from(atob(value),char=>char.charCodeAt(0)));
