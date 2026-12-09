@@ -6,3 +6,9 @@ Work in this repository for the reusable viewer, build and project-loading code,
 - Preserve the room, level, and asset builder interfaces. Additions should work with existing projects which omit optional fields. Use public imports for helpers used by project code. Keep project hooks optional and specify their fallback.
 - Check a change against an independent fixture with its own room and level IDs. The package must be testable and buildable with no particular customer's project on disk. For UI work, also review the relevant behavior in a local preview.
 - Ship reusable changes in a versioned package. Check the packed file list for application code and templates before release, and test installation from that archive. A project upgrade pins one release and its lockfile. Changes to a particular project or deployment belong in that project repository.
+
+## External APIs and deployment changes
+
+- When deployment code branches on a provider response, verify the response schema for the exact endpoint, API version, and HTTP method. Check field types, optional fields, and defaults. Link the source beside the test fixture. Treat extra fields observed in a single environment as optional.
+- Build the passing fixture from the provider contract with unrelated optional fields omitted. Exercise the public entry point and assert that it promotes a verified upload and stops on missing or mismatched evidence. Reproduce the original failure against the old code when fixing a contract mismatch.
+- Review the final commit before merging deployment changes. Independently check which response fields gate the upload or promotion and address blocking findings. A successful build or Wrangler dry run checks the bundle. Verify uncertain provider behavior with a read-only request or an isolated Worker.
