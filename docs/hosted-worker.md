@@ -34,3 +34,22 @@ The following example uses fictional resource names. Each named Worker, external
 For a local build, run `npm ci` and `npm run build:worker -- --profile /path/to/deployment.json`. The generated config and browser assets are in `dist/hosted`. Wrangler bundles the Worker entry from this checkout. The deployment profile contains resource names and public routing configuration. Supply operational credentials through Cloudflare separately.
 
 The production command uploads with pinned Wrangler, reads the version ID from that invocation's structured output and promotes that exact ID to 100%. The build commit is recorded when available. Worker versions deploy application assets and bindings while preserving externally managed routes. For an existing Worker, run `npm run deploy:worker -- --config /path/to/wrangler.json` to use a locally built profile. [Wrangler version commands](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-upload)
+
+## Adopt an existing Worker
+
+Deploy onto the existing Worker to preserve its Durable Object namespaces, secrets, archived assets, and custom domain. Supply the existing Worker module and Wrangler JSON configuration from a pinned project release. Store both files in the project's deployment artifact. The module exports the original `default.fetch` handler and its existing Durable Object classes. Set the profile's `name` to that Worker, use that same name in `sessionDirectory.script` and `reviewRooms.script`, and supply these paths in the profile in place of `compatibilityWorker`.
+
+```json
+{
+  "localCompatibility": {
+    "module": "/path/to/release/worker.mjs",
+    "config": "/path/to/release/wrangler.json"
+  }
+}
+```
+
+The legacy Wrangler JSON names the existing Durable Object and R2 bindings. Its `assets.binding` is `ASSETS`. The build resolves the app's Durable Object aliases to the existing bindings and embeds its own browser assets in the generated module. The original router continues serving historical files from the existing `ASSETS` binding. The old classes retain their names on the original Worker, so their migration tags are already applied.
+
+Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, then run `npm run deploy:worker`. The command bundles with pinned Wrangler, uploads the new code with `keep_assets: true` and the existing binding metadata, and promotes the exact uploaded version. The original asset settings and encrypted bindings stay in Cloudflare. [Cloudflare asset upload metadata](https://developers.cloudflare.com/workers/configuration/multipart-upload-metadata/)
+
+Test production and historical views, sign-in and sign-out, an authenticated exact revision, and existing collaboration rooms before retiring the separate app Worker. If a zone route still points at the separate app Worker, remove that route once the combined version is ready so the existing custom domain serves the combined app. Store the previous versions and route configuration with the deployment record.

@@ -1,11 +1,12 @@
 // Build the deployed app from this checkout. Only resource names and routing
 // come from the operator's profile. Project content resides in project storage.
-import {mkdir, readFile, writeFile, copyFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile, copyFile, realpath} from 'node:fs/promises';
 import {resolve, relative} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {build} from 'vite';
 import {buildWorkspace} from './build-workspace.mjs';
+import {loadLocalCompatibility, localWorkerConfig, writeLocalWorker} from './build-local-compatibility.mjs';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
 const resourceName = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -52,16 +53,22 @@ export function workerConfig(profile, output=resolve(root,'dist/hosted')) {
 }
 
 export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
-  const output=resolve(target),config=workerConfig(profile,output),app=resolve(output,'assets/app');
+  await mkdir(target,{recursive:true});
+  const output=await realpath(target);
+  const local=await loadLocalCompatibility(profile);
+  const appConfig=workerConfig(profile,output);
+  const deployment=local ? localWorkerConfig(appConfig,local) : null;
+  const assetDirectory=resolve(output,appConfig.assets.directory),app=resolve(assetDirectory,'app');
   await mkdir(app,{recursive:true});
   await build({root,configFile:false,envFile:false,publicDir:false,build:{
     outDir:app,emptyOutDir:true,lib:{entry:resolve(root,'hosted/browser.mjs'),formats:['es'],fileName:()=>'house-review.js'},
     rolldownOptions:{output:{chunkFileNames:'chunks/[name]-[hash].js'}},chunkSizeWarningLimit:1800
   }});
   await copyFile(resolve(root,'hosted/browser.css'),resolve(app,'house.css'));
-  await buildWorkspace(resolve(output,'assets'));
+  await buildWorkspace(assetDirectory);
+  if (local) await writeLocalWorker(local,output,assetDirectory,resolve(root,'hosted'),deployment);
   const configPath=resolve(output,'wrangler.json');
-  await writeFile(configPath,JSON.stringify(config,null,2)+'\n');
+  await writeFile(configPath,JSON.stringify(deployment?.config ?? appConfig,null,2)+'\n');
   return configPath;
 }
 
