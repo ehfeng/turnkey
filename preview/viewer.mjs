@@ -7,7 +7,7 @@ import { furnitureEditor } from './furniture-editor.mjs';
 import { loadCatalog, selectDesignGeometry } from './active-geometry.mjs';
 import { openDesign } from './open-design.mjs';
 import { enableFloorPicking } from './floor-picking.mjs';
-import { createFloorFocus } from './floor-focus.mjs';
+import { createFloorCover, createFloorFocus } from './floor-focus.mjs';
 import { createWalkView } from './walk-view.mjs';
 import { createPreviewGallery } from './gallery.mjs';
 import { createRemoteCameraMotion } from './remote-camera.mjs';
@@ -85,6 +85,8 @@ let lastFrame = 0;
 let wallTransparency;
 let wallPanel;
 let floorFocus, floorPicker, floorFrameTime;
+const hideScopedFloorCover = createFloorCover();
+let scopedFloor;
 let walkView;
 let editing = false;
 let animated = false;
@@ -418,6 +420,9 @@ function renderFrame(time) {
   const walkMoving = walkView.step(time);
   // Model hooks and viewer-owned wall transitions run before the displayed frame.
   for (const object of frameHooks) object.userData.onFrame({ camera, renderer, scene, delta, object, invalidate });
+  const inside = walkView.stage === 'inside' && walkView.wallReveal >= 1;
+  floorFocus?.setCoverVisible(inside);
+  hideScopedFloorCover(inside ? undefined : scopedFloor);
   const fading = updateWalls(delta);
   const wasMoving = floorFocus?.transitioning;
   // The renderer sleeps when idle. Start the transition clock with its first
@@ -505,6 +510,8 @@ function clearView({ nextScope } = {}) {
   wallTransparency = undefined;
   floorFocus?.dispose();
   floorFocus = undefined;
+  hideScopedFloorCover();
+  scopedFloor = undefined;
   backToHouse.hidden = floorHint.hidden = true;
   wallPanel?.setModel(null);
   editor.detach();
@@ -652,6 +659,9 @@ async function showScope() {
     if (id === 'house' && group.children.some(child => child.userData.levelId)) {
       floorFocus = createFloorFocus({ THREE, root: group, invalidate,
         reducedMotion: () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) });
+    } else if (!drawing && id.startsWith('level/')) {
+      scopedFloor = group.children.find(child => child.userData.levelId);
+      hideScopedFloorCover(scopedFloor);
     }
     if (keepCamera) {
       applyWallCutaway();
