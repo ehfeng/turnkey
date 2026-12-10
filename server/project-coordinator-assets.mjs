@@ -1,10 +1,10 @@
 import { describeProjectImage } from './project-assets.mjs';
+import { sha256Hex } from './sha256.mjs';
 import { equal, projectError } from '../shared/project.mjs';
 import { validateProjectBoards } from '../shared/project-board.mjs';
 
 const digest = /^[a-f0-9]{64}$/;
 const inline = new Set(['image/png','image/jpeg','image/webp','model/gltf-binary','application/json']);
-const encodedDigest = bytes => Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 
 // Copy verified portable blobs before publishing their SQLite rows or importing
 // history. The digest and project match the local backup's file inventory.
@@ -19,7 +19,7 @@ export function createRetainedProjectBlobs({projectId,sql,bucket}) {
   async function put({sha256,mimeType,byteLength},bytes,{boardImage=false}={}) {
     if (!digest.test(sha256) || !(bytes instanceof Uint8Array) || bytes.byteLength!==byteLength ||
         typeof mimeType !== 'string' || !/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+(?:; charset=utf-8)?$/.test(mimeType)) throw new TypeError('Invalid retained blob manifest.');
-    const calculated = encodedDigest(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
+    const calculated = await sha256Hex(bytes);
     if (calculated !== sha256) throw projectError(400,'digest_mismatch','Retained bytes differ from the manifest.');
     const metadata = boardImage ? await describeProjectImage(bytes) : null;
     if (metadata && metadata.mimeType!==mimeType) throw projectError(400,'media_mismatch','Decoded image differs from the manifest.');

@@ -3,15 +3,12 @@
 // by the project HTTP API.
 import {createArtifactsSourceRepository} from './source-artifacts.mjs';
 import {projectError} from '../shared/project.mjs';
+import {sha256Hex} from './sha256.mjs';
 
 const sha=/^[a-f0-9]{64}$/;
 const safeFile=name=>/^(index\.html|viewer\.(?:css|js)|scene\.json|blobs\/[a-f0-9]{64})$/.test(name);
 const keyPrefix=project=>'turnkey-source/'+encodeURIComponent(project)+'/';
 const encode=new TextEncoder();
-async function hexDigest(bytes) {
-  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
-  return Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
-}
 const missing=()=>new Response(null,{status:404});
 function tokenBody(value) {
   return btoa(String.fromCharCode(...new TextEncoder().encode(value))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
@@ -85,7 +82,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const item=await bucket.get(prefix+'bindings/'+hash);
     if(!item) throw new Error('The registered source migration binding is unavailable.');
     const bytes=await item.arrayBuffer();
-    if(await hexDigest(bytes)!==hash) throw new Error('The registered source migration binding failed verification.');
+    if(await sha256Hex(bytes)!==hash) throw new Error('The registered source migration binding failed verification.');
     return JSON.parse(new TextDecoder().decode(bytes));
   };
   async function build(input) {
@@ -109,7 +106,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       const entries=Object.entries(result.manifest?.files??{}).sort(([a],[b])=>a<b?-1:a>b?1:0);
       if(!['scene.json','viewer.js','viewer.css','index.html'].every(name=>entries.some(([path])=>path===name))
           ||entries.some(([name,hash])=>!safeFile(name)||!sha.test(hash))
-          ||await hexDigest(encode.encode(JSON.stringify(Object.fromEntries(entries))))!==result.outputId) throw Error('The build returned an invalid output inventory.');
+          ||await sha256Hex(encode.encode(JSON.stringify(Object.fromEntries(entries))))!==result.outputId) throw Error('The build returned an invalid output inventory.');
       await transferBatch(entries,async ([name,hash])=>{
         const key=prefix+'files/'+hash;
         if(await bucket.head(key)) return;
@@ -140,7 +137,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const object=await bucket.get(prefix+'manifests/'+outputId);
     if (!object) return null;
     const {files}=await object.json();
-    return await hexDigest(encode.encode(JSON.stringify(files)))===outputId ? files['scene.json'] : null;
+    return await sha256Hex(encode.encode(JSON.stringify(files)))===outputId ? files['scene.json'] : null;
   }
   return {repository,build,runtimeDigest,previewRoute,retainedSceneFingerprint};
 }

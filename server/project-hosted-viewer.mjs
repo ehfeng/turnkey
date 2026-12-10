@@ -1,5 +1,6 @@
 import {projectError} from '../shared/project.mjs';
 import {matchesEntity, privateCacheHeaders} from './project-api.mjs';
+import {sha256Hex} from './sha256.mjs';
 
 const digest=/^[a-f0-9]{64}$/;
 const pathPattern=/^(?:design\.html|bundle\/[a-zA-Z0-9_.-]+)$/;
@@ -35,8 +36,8 @@ export function createHostedViewer({projectId,sql,transaction,retained,staticAss
       return {path,sha256,byteLength,mimeType};
     });
     if (new Set(entries.map(f=>f.path)).size!==entries.length) throw unavailable();
-    const computed=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(entries)));
-    if (Array.from(new Uint8Array(computed),b=>b.toString(16).padStart(2,'0')).join('')!==buildId) throw unavailable();
+    const computed = await sha256Hex(new TextEncoder().encode(JSON.stringify(entries)));
+    if (computed !== buildId) throw unavailable();
     if (entries.every(f=>lookup(buildId,f.path)===f.sha256 && retained.info(f.sha256))) return buildId;
     for (const file of entries) {
       const bytes=new Uint8Array(await (await staticFile(sourcePrefix+file.path)).arrayBuffer());

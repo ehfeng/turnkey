@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {crc32, deflateSync} from 'node:zlib';
 import {createProjectAssetService,describeProjectImage} from '../server/project-assets.mjs';
 const bytes=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64'));
 test('stored asset digest and PNG dimensions come from bytes, unauthorized reads never hit storage',async()=>{
@@ -24,12 +25,44 @@ test('truncated PNG and tampered chunk contents fail before storing',async()=>{
 });
 
 test('indexed PNG without a palette and unknown critical chunks are rejected',async()=>{
-  const checksum=data=>{let n=0xffffffff;for(const b of data){n^=b;for(let i=0;i<8;i++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;}return (n^0xffffffff)>>>0;};
-  const indexed=bytes.slice();indexed[25]=3;new DataView(indexed.buffer).setUint32(29,checksum(indexed.subarray(12,29)));
+  const indexed=bytes.slice();indexed[25]=3;new DataView(indexed.buffer).setUint32(29,crc32(indexed.subarray(12,29)));
   await assert.rejects(()=>describeProjectImage(indexed),/palette/);
-  const chunk=new Uint8Array(12);chunk.set(new TextEncoder().encode('ABCD'),4);new DataView(chunk.buffer).setUint32(8,checksum(chunk.subarray(4,8)));
+  const chunk=new Uint8Array(12);chunk.set(new TextEncoder().encode('ABCD'),4);new DataView(chunk.buffer).setUint32(8,crc32(chunk.subarray(4,8)));
   const unknown=new Uint8Array(bytes.length+chunk.length);unknown.set(bytes.subarray(0,33));unknown.set(chunk,33);unknown.set(bytes.subarray(33),45);
   await assert.rejects(()=>describeProjectImage(unknown),/critical chunk/);
+});
+
+function grayscalePng(width,height,interlace,scanlines) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width,0);
+  header.writeUInt32BE(height,4);
+  header[8] = 8;
+  header[12] = interlace;
+  function chunk(type,data) {
+    const result = Buffer.alloc(12+data.length);
+    result.writeUInt32BE(data.length,0);
+    result.write(type,4);
+    data.copy(result,8);
+    result.writeUInt32BE(crc32(result.subarray(4,-4)),result.length-4);
+    return result;
+  }
+  return Buffer.concat([bytes.subarray(0,8),chunk('IHDR',header),chunk('IDAT',deflateSync(scanlines)),chunk('IEND',Buffer.alloc(0))]);
+}
+
+test('PNG filter positions follow wide scanlines and variable-width interlace passes', async () => {
+  for (const [width,height,interlace,rowWidths] of [
+    [131072,3,0,[131072,131072,131072]],
+    [4,4,1,[1,1,2,2,2,4,4]], // Nonempty Adam7 passes on a 4 × 4 image.
+  ]) {
+    const pixels = Buffer.concat(rowWidths.map(size => Buffer.concat([Buffer.from([4]),Buffer.alloc(size,255)])));
+    const png = data => grayscalePng(width,height,interlace,data);
+    const asset = await describeProjectImage(png(pixels));
+    assert.deepEqual([asset.width,asset.height],[width,height]);
+    await assert.rejects(describeProjectImage(png(pixels.subarray(0,-1))),/does not match dimensions/);
+    await assert.rejects(describeProjectImage(png(Buffer.concat([pixels,Buffer.from([0])]))),/exceeds dimensions/);
+    pixels[pixels.length-rowWidths.at(-1)-1] = 5;
+    await assert.rejects(describeProjectImage(png(pixels)),/Invalid PNG filter/);
+  }
 });
 
 // Independently encoded 3 × 2 fixtures (baseline JPEG, lossy, lossless and animated WebP).

@@ -2,12 +2,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { compileSourceScene,digest } from '../server/authoring-scene.mjs';
+import { retainedPartJobs } from '../server/authoring-retained.mjs';
 import { prepareCapturedSource } from '../server/prepare-captured-source.mjs';
 import { mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+
+test('a pose change rebuilds only the mesh and keeps its pending placements in order', async () => {
+  const bytes = Buffer.from('{"object":{}}');
+  const hash = digest(bytes);
+  const parts = [
+    {kind:'mesh', id:'desk', path:'parts/desk.mjs', baselineSha256:hash},
+    {kind:'asset', id:'desk', path:'assets/desk.mjs', baselineSha256:hash},
+  ];
+  const pendingPlacements = [
+    {meshId:'desk', itemId:'lamp', roomId:'office'},
+    {meshId:'other', itemId:'chair'},
+    {meshId:'desk', itemId:'tray'},
+  ];
+  const jobs = await retainedPartJobs({
+    state:{importProvenance:{sourceBindings:{version:1, baselineCommit:'a'.repeat(40), parts, pendingPlacements}}},
+    preview:{model:{meshes:[{id:'desk', roomId:'studio', assetRevision:hash}]}, catalog:{assets:[{id:'desk', sha256:hash}]}},
+    changedPathsSince:() => [], read:() => null, readAsset:() => bytes,
+  });
+  assert.deepEqual(jobs.map(job => job.path), ['parts/desk.mjs']);
+  assert.deepEqual(jobs[0].retained.pendingPlacements, [pendingPlacements[0], pendingPlacements[2]]);
+});
 
 test('captured source edits preserve native assembly, support refactors, and diagnose unmapped inputs',async()=>{
   const bytes=Buffer.from(JSON.stringify(new THREE.Mesh(new THREE.BoxGeometry(.1,.2,.3)).toJSON()));

@@ -6,6 +6,43 @@ const object = v => v && v !== absent && typeof v === 'object' && !Array.isArray
 const idList = v => Array.isArray(v) && v.every(x => object(x) && typeof x.id === 'string');
 const pointer = parts => '/' + parts.map(x => x.replaceAll('~','~0').replaceAll('/','~1')).join('/');
 
+const sameOrder = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);
+
+// Each side orders the records it retained. Use that order directly when the
+// other side agrees or preserved the base order and all survivors are covered.
+function mergeOrder(ids, base, target, source) {
+  const complete = order => order.length === ids.length && new Set(order).size === ids.length;
+  if ((sameOrder(target, source) || sameOrder(base, source)) && complete(target)) return target;
+  if (sameOrder(base, target) && complete(source)) return source;
+
+  // For concurrent sequence edits, reconcile each pair against the base.
+  const positions = [base, target, source].map(order => new Map(order.map((id, i) => [id, i])));
+  const edges = new Map(ids.map(id => [id, []])), incoming = new Map(ids.map(id => [id, 0]));
+  for (let i = 0; i < ids.length; i++) {
+    for (let j = i + 1; j < ids.length; j++) {
+      const x = ids[i], y = ids[j];
+      const [b, t, s] = positions.map(index => index.has(x) && index.has(y) ? index.get(x) < index.get(y) : undefined);
+      let before;
+      if (t === undefined) before = s;
+      else if (s === undefined || s === t) before = t;
+      else if (b === undefined) return null;
+      else before = t === b ? s : t;
+      if (before === undefined) continue;
+      const [from, to] = before ? [x, y] : [y, x];
+      edges.get(from).push(to);
+      incoming.set(to, incoming.get(to) + 1);
+    }
+  }
+  const order = ids.filter(id => incoming.get(id) === 0);
+  for (let i = 0; i < order.length; i++) {
+    for (const next of edges.get(order[i])) {
+      incoming.set(next, incoming.get(next) - 1);
+      if (incoming.get(next) === 0) order.push(next);
+    }
+  }
+  return order.length === ids.length ? order : null;
+}
+
 export function mergeProjectStates(base, target, source, resolutions = {}, {checkRelationships = true} = {}) {
   const conflicts = [], used = new Set();
   function merge(b,t,s,path) {
@@ -25,33 +62,26 @@ export function mergeProjectStates(base, target, source, resolutions = {}, {chec
       return result;
     }
     if (idList(b) && idList(t) && idList(s)) {
-      const maps = [b,t,s].map(rows => new Map(rows.map(row => [row.id,row])));
-      const fallback = [...new Set([...t.map(x=>x.id), ...s.map(x=>x.id)])];
-      const merged = new Map(fallback.map(id => [id,merge(...maps.map(m => m.has(id)?m.get(id):absent),[...path,'@'+id])]).filter(([,v])=>v!==absent));
-      const ids = [...merged.keys()], positions=[b,t,s].map(list=>new Map(list.map((row,i)=>[row.id,i])));
-      const edges=new Map(ids.map(id=>[id,new Set()])), incoming=new Map(ids.map(id=>[id,0]));
-      let incompatible=false;
-      // Relative order is merged separately from record contents. Independent
-      // insertions can combine; cycles or contradictory insertions require review.
-      for(let i=0;i<ids.length;i++) for(let j=i+1;j<ids.length;j++) {
-        const x=ids[i],y=ids[j];
-        const [bo,to,so]=positions.map(m=>m.has(x)&&m.has(y)?m.get(x)<m.get(y):undefined);
-        let chosen;
-        if(to===undefined)chosen=so;else if(so===undefined)chosen=to;
-        else if(to===so)chosen=to;else if(bo===to)chosen=so;else if(bo===so)chosen=to;else incompatible=true;
-        if(chosen!==undefined){const from=chosen?x:y,toId=chosen?y:x;edges.get(from).add(toId);incoming.set(toId,incoming.get(toId)+1);}
+      const lists = [b, t, s];
+      const maps = lists.map(rows => new Map(rows.map(row => [row.id, row])));
+      const merged = new Map();
+      for (const id of new Set([...maps[1].keys(), ...maps[2].keys()])) {
+        const row = merge(...maps.map(index => index.get(id) ?? absent), [...path, '@' + id]);
+        if (row !== absent) merged.set(id, row);
       }
-      const ready=ids.filter(id=>incoming.get(id)===0), order=[];
-      while(ready.length){const id=ready.shift();order.push(id);for(const next of edges.get(id)){incoming.set(next,incoming.get(next)-1);if(incoming.get(next)===0)ready.push(next);}}
-      if(order.length!==ids.length)incompatible=true;
-      let resolvedOrder=order;
-      if(incompatible) {
-        resolvedOrder=conflict(b.map(x=>x.id).filter(id=>merged.has(id)),t.map(x=>x.id).filter(id=>merged.has(id)),s.map(x=>x.id).filter(id=>merged.has(id)),[...path,'$order'],'ordering');
+      const ids = [...merged.keys()];
+      const orders = lists.map(rows => rows.map(row => row.id).filter(id => merged.has(id)));
+      let order = mergeOrder(ids, ...orders);
+      if (order === null) {
+        order = conflict(...orders, [...path, '$order'], 'ordering');
         // Choosing one side's order retains independent additions from the other.
-        if(!Array.isArray(resolvedOrder)||resolvedOrder.some(id=>typeof id!=='string'||!merged.has(id))||new Set(resolvedOrder).size!==resolvedOrder.length) throw projectError(400,'invalid_resolution','Order resolution must contain unique surviving record IDs.');
-        resolvedOrder=[...resolvedOrder,...ids.filter(id=>!resolvedOrder.includes(id))];
+        if (!Array.isArray(order) || order.some(id => !merged.has(id)) || new Set(order).size !== order.length) {
+          throw projectError(400, 'invalid_resolution', 'Order resolution must contain unique surviving record IDs.');
+        }
+        const chosen = new Set(order);
+        order = [...order, ...ids.filter(id => !chosen.has(id))];
       }
-      return resolvedOrder.map(id=>merged.get(id));
+      return order.map(id => merged.get(id));
     }
     return conflict(b,t,s,path);
   }
@@ -126,7 +156,8 @@ export function diffProjectStates(before,after) {
     if (object(a)&&object(b)) {
       for(const key of [...new Set([...Object.keys(a),...Object.keys(b)])].sort()) visit(Object.hasOwn(a,key)?a[key]:absent,Object.hasOwn(b,key)?b[key]:absent,[...path,key]);
     } else if (idList(a)&&idList(b)) {
-      if(!same(a.map(x=>x.id),b.map(x=>x.id))) changes.push({path:pointer([...path,'$order']),before:a.map(x=>x.id),after:b.map(x=>x.id),present:{before:true,after:true}});
+      const before = a.map(row => row.id), after = b.map(row => row.id);
+      if (!sameOrder(before, after)) changes.push({path:pointer([...path,'$order']),before,after,present:{before:true,after:true}});
       const am=new Map(a.map(x=>[x.id,x])),bm=new Map(b.map(x=>[x.id,x]));
       for(const id of [...new Set([...am.keys(),...bm.keys()])].sort()) visit(am.has(id)?am.get(id):absent,bm.has(id)?bm.get(id):absent,[...path,'@'+id]);
     } else changes.push({path:pointer(path),before:a===absent?null:copy(a),after:b===absent?null:copy(b),present:{before:a!==absent,after:b!==absent}});

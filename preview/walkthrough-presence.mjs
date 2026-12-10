@@ -22,7 +22,7 @@ export function attachWalkthroughPresence({element,controlsElement,stage,getSess
     background:'#182c39',color:'white',padding:'2px 5px'});
   doc.body.append(marker); marker.hidden = true;
   let session,room,name,peer,available=false,following=false,remote=null,applied=null;
-  let position=null,localPose=null,localPoint=null,sentAt=-Infinity,timer,disposed=false;
+  let position=null,localPose=null,sentAt=-Infinity,timer,disposed=false;
 
   function render() {
     const xy = room && remote?.point && stage.project(remote.point);
@@ -41,20 +41,27 @@ export function attachWalkthroughPresence({element,controlsElement,stage,getSess
     status.textContent = !room ? '' : available ? (remote?.name ?? 'Editor')+' connected' : 'Live walkthrough unavailable';
   }
   function send(reliable = false) {
-    clearTimeout(timer); timer=undefined;
-    if (!peer || !room || disposed) return;
+    if (!available || !peer || !room || disposed) return;
     const delay = 50 - (performance.now()-sentAt);
-    if (!reliable && delay > 0) { timer = setTimeout(send,delay); return; }
+    if (!reliable && delay > 0) {
+      timer ??= setTimeout(() => { timer=undefined; send(); },delay);
+      return;
+    }
+    clearTimeout(timer); timer=undefined;
     sentAt = performance.now();
-    peer.publish({pose:following ? null : localPose,point:localPoint},reliable);
+    // Sample with the current camera after coalescing pointer and camera motion.
+    const point = position ? stage.raycast(...position) : null;
+    peer.publish({pose:following ? null : localPose,point},reliable);
+  }
+  function readPose() {
+    const pose = stage.readPose();
+    return validPose(pose) ? pose : null;
   }
   function frame() {
-    if (!room || disposed) return;
-    const next = stage.readPose();
-    const changed = !samePose(next,localPose);
-    if (changed) {
-      localPose = validPose(next) ? next : null;
-      if (position) localPoint = stage.raycast(...position);
+    if (!available || !room || disposed) return;
+    const next = readPose();
+    if (!samePose(next,localPose)) {
+      localPose = next;
       if (!following || position) send(false);
     }
     if (remote?.point) render();
@@ -62,7 +69,7 @@ export function attachWalkthroughPresence({element,controlsElement,stage,getSess
   function followCamera(value) {
     following = Boolean(value && remote?.pose && available);
     if (following) { applied = remote.pose; stage.applyPose(applied); }
-    else { applied = null; localPose=stage.readPose(); }
+    else { applied = null; localPose=readPose(); }
     updateControls(); send(true);
   }
   function receive(value) {
@@ -81,22 +88,27 @@ export function attachWalkthroughPresence({element,controlsElement,stage,getSess
       peer?.dispose(); session=nextSession;
       peer=session?.walkthroughPresence ? createPresencePeer({presence:session.walkthroughPresence,
         topic:'walkthrough',iceServers,acceptSample:sample,onSample:receive,
-        onAvailability:ok=>{ available=ok; if (!ok) following=false; updateControls(); }}) : null;
+        onAvailability:ok=>{
+          if (available === ok) return;
+          available=ok;
+          if (ok) { localPose=readPose(); send(true); }
+          else following=false;
+          updateControls();
+        }}) : null;
       room = undefined;
     }
     const nextName = getName();
     const changed = room !== nextRoom || name !== nextName;
-    if (changed) { room=nextRoom; name=nextName; remote=localPoint=position=applied=null; following=false; localPose=null; clearTimeout(timer); }
+    if (changed) { room=nextRoom; name=nextName; remote=position=applied=null; following=false; localPose=null; clearTimeout(timer); timer=undefined; }
     peer?.scope(room,name);
     if (changed) { frame(); render(); updateControls(); }
   }
   function move(event) {
     if (!room) return;
     position = [event.clientX,event.clientY];
-    localPoint = stage.raycast(...position);
     send();
   }
-  function leave() { position=localPoint=null; send(true); }
+  function leave() { position=null; send(true); }
   function gesture() { if (following) followCamera(false); }
   function toggle() { followCamera(!following); }
   follow.addEventListener('click',toggle);

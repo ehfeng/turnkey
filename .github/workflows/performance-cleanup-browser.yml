@@ -1,0 +1,51 @@
+name: Verify performance cleanup in Chromium
+on:
+  push:
+    branches: [codex/verify-performance-cleanup-094-rc0]
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [stock, walkthrough]
+    name: Chromium ${{ matrix.suite }}
+    env:
+      PLAYWRIGHT_MODULE: playwright-core
+      TURNKEY_SCREENSHOT_DIR: ${{ github.workspace }}/browser-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/playwright-core/cli.js install --with-deps chromium
+      - name: Exercise production entry points
+        shell: bash
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          mkdir -p "$TURNKEY_SCREENSHOT_DIR"
+          visual=tests/walkthrough-presence-browser.test.mjs
+          files=()
+          if [[ "$SUITE" == walkthrough ]]; then
+            files+=("$visual")
+          else
+            for file in tests/*.mjs; do
+              if [[ "$file" != "$visual" ]]; then files+=("$file"); fi
+            done
+          fi
+          node --test --test-concurrency=2 --test-reporter=tap "${files[@]}" | tee "$TURNKEY_SCREENSHOT_DIR/tests.tap"
+          grep -qx '# skipped 0' "$TURNKEY_SCREENSHOT_DIR/tests.tap"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chromium-${{ matrix.suite }}-evidence
+          path: browser-evidence
+          retention-days: 7

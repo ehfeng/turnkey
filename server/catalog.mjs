@@ -1,3 +1,4 @@
+import { sha256Hex } from './sha256.mjs';
 import { catalogSource, normalizeCatalogDraft, reviewedModel } from '../shared/catalog.mjs';
 
 export const maxCatalogBody = 1200 * 1024;
@@ -23,12 +24,6 @@ async function readJson(request) {
   }
   try { return JSON.parse(await new Blob(chunks).text()); }
   catch { throw failure('Expected a JSON object.', 400); }
-}
-
-async function sha256(value) {
-  const bytes = new TextEncoder().encode(JSON.stringify(value));
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  return [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export function summarizeCatalogRevision(record) {
@@ -107,7 +102,7 @@ export async function handleCatalogRequest(request, { store, env = {}, authorize
     if (parentRevision && !parent) return ok({ error: 'Previous catalog revision not found.' }, 404);
     const model = checkedInput(() => reviewedModel(input.draft.model));
     const content = { ...normalized, model, parentRevision };
-    const id = 'asset:' + await sha256(content);
+    const id = 'asset:' + await sha256Hex(new TextEncoder().encode(JSON.stringify(content)));
     const record = { id, assetId: parent?.assetId ?? id, ...content };
     await store.putIfAbsent(record);
     return ok({ revision: summarizeCatalogRevision(record) }, 201);

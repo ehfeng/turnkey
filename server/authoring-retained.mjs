@@ -47,16 +47,18 @@ export async function retainedPartJobs({state,preview,readAsset,changedPathsSinc
   const changed=new Set((await changedPathsSince(binding.baselineCommit)).map(path=>sourcePath(path)));
   const affected=new Set(),jobs=[],targets=new Set();
   const cache=new Map(),imports=JSON.parse(read('turnkey.source.json')?.toString('utf8')??'{}').imports??{};
+  const meshes = new Map((preview.model.meshes ?? []).map(row => [row.id, row]));
+  const assets = new Map((preview.catalog.assets ?? []).map(row => [row.id, row]));
+  const placementsByMesh = Map.groupBy(binding.pendingPlacements ?? [], item => item.meshId);
   for (const part of binding.parts) {
     const key=JSON.stringify([part.kind,part.id]);
     if (targets.has(key) || !['mesh','asset'].includes(part.kind)) throw Error('Invalid or duplicate retained source target '+key);
     targets.add(key);
-    const rows=part.kind==='mesh'?preview.model.meshes:preview.catalog.assets;
-    const row=rows?.find(r=>r.id===part.id);
+    const row = (part.kind === 'mesh' ? meshes : assets).get(part.id);
     const baseline=row && (part.kind==='mesh'?row.assetRevision:row.sha256);
     const hash=/^(?:sha256:)?([a-f0-9]{64})$/.exec(baseline)?.[1];
     if (!hash || hash!==part.baselineSha256) throw Error('The retained native part differs from its source binding: '+part.id);
-    const pendingPlacements=(binding.pendingPlacements??[]).filter(item=>item.meshId===part.id && part.kind==='mesh');
+    const pendingPlacements = part.kind === 'mesh' ? placementsByMesh.get(part.id) ?? [] : [];
     const poseChanged=pendingPlacements.some(item=>(item.positionMm && JSON.stringify(item.positionMm)!==JSON.stringify(row.positionMm??[0,0,0])) ||
       (item.yawDeg!=null && item.yawDeg!==(row.yawDeg??0)) || (row.roomId && item.roomId && item.roomId!==row.roomId));
     if (!changed.size && !poseChanged) continue;

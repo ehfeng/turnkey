@@ -1,6 +1,7 @@
 import { JpegDecoder, WebPDecoder } from 'image-in-browser';
 import { DesignError } from '../shared/design.mjs';
 import { editorIdentity } from './project-api.mjs';
+import { sha256Hex } from './sha256.mjs';
 
 const maxBytes = 32 * 1024 * 1024;
 const maxPixels = 100_000_000;
@@ -24,20 +25,38 @@ async function validatePng(bytes) {
     } else if(type==='PLTE') {
       if(palette||idat||!length||length%3||length>768||[0,4].includes(header.color)||(header.color===3&&length/3>2**header.depth)) invalid('Invalid PNG palette.');
       palette=true;
-    } else if(type==='IDAT') {if(header.color===3&&!palette)invalid('Indexed PNG requires a palette before image data.');if(closedData)invalid('PNG image data must be contiguous.');idat=true;data.push(bytes.slice(offset+8,next-4));}
+    } else if(type==='IDAT') {if(header.color===3&&!palette)invalid('Indexed PNG requires a palette before image data.');if(closedData)invalid('PNG image data must be contiguous.');idat=true;data.push(bytes.subarray(offset+8,next-4));}
     else {if(idat)closedData=true;if(type==='IEND'){if(length||!idat||next!==bytes.length)invalid('Invalid PNG end.');end=true;}}
     offset=next;if(end)break;
   }
   if(!end||offset!==bytes.length)invalid('PNG is incomplete.');
   const channels={0:1,2:3,3:1,4:2,6:4}[header.color],bpp=channels*header.depth;
   const passes=header.interlace?[[0,0,8,8],[4,0,8,8],[0,4,4,8],[2,0,4,4],[0,2,2,4],[1,0,2,2],[0,1,1,2]]:[[0,0,1,1]];
-  const rows=[];let expected=0;
-  for(const [x,y,dx,dy] of passes){const w=Math.max(0,Math.ceil((header.width-x)/dx)),h=Math.max(0,Math.ceil((header.height-y)/dy));if(w&&h){const size=1+Math.ceil(w*bpp/8);rows.push({size,count:h});expected+=size*h;}}
+  const layouts = [];
+  let expected = 0;
+  for (const [x,y,dx,dy] of passes) {
+    const width = Math.ceil((header.width-x)/dx);
+    const height = Math.ceil((header.height-y)/dy);
+    if (width <= 0 || height <= 0) continue;
+    const rowBytes = 1 + Math.ceil(width*bpp/8);
+    expected += rowBytes*height;
+    layouts.push({rowBytes,end:expected});
+  }
   if(expected>256*1024*1024)invalid('Decoded PNG exceeds the size limit.');
-  let total=0,pass=0,row=0,column=0;
+  let total = 0, nextFilter = 0, pass = 0;
   try {
-    const reader=new Blob(data).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
-    try {while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>expected){await reader.cancel();invalid('PNG image data exceeds dimensions.');}for(const b of value){if(column===0&&b>4)invalid('Invalid PNG filter.');if(++column===rows[pass].size){column=0;if(++row===rows[pass].count){pass++;row=0;}}}}}finally{reader.releaseLock();}
+    const decoded = new Blob(data).stream().pipeThrough(new DecompressionStream('deflate'));
+    for await (const chunk of decoded) {
+      const start = total;
+      total += chunk.length;
+      if (total > expected) invalid('PNG image data exceeds dimensions.');
+      // Only the first byte of each scanline is a filter, even across stream chunks.
+      while (nextFilter < total) {
+        if (chunk[nextFilter-start] > 4) invalid('Invalid PNG filter.');
+        nextFilter += layouts[pass].rowBytes;
+        if (nextFilter === layouts[pass].end) pass++;
+      }
+    }
   } catch(error){if(error instanceof DesignError)throw error;invalid('PNG compressed image data is invalid.');}
   if(total!==expected)invalid('PNG image data does not match dimensions.');
   return header;
@@ -89,7 +108,7 @@ export async function describeProjectImage(bytes) {
   else if (new TextDecoder().decode(bytes.slice(0,4))==='RIFF' && new TextDecoder().decode(bytes.slice(8,12))==='WEBP' && new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(4,true)+8===bytes.length) mimeType='image/webp';
   else throw new DesignError(400,'invalid_image','Use PNG, JPEG or WebP; floor plans require PNG.');
   if (mimeType !== 'image/png') ({width,height} = decodeDimensions(bytes,mimeType));
-  const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+  const sha256 = await sha256Hex(bytes);
   return {id:'image:'+sha256,sha256,storageKey:'images/'+sha256,mimeType,width,height};
 }
 
