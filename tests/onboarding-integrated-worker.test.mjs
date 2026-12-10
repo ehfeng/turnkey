@@ -131,3 +131,103 @@ test('legacy connector mode keeps the original agent authority and leaves new ho
   assert.equal(result.status, 200);
   assert.equal((await result.json()).result.isError, false);
 });
+
+test('the original project opens private authored previews and exact stored viewers with an account-only session', async t => {
+  const {env, directory, login} = homeApp(t);
+  directory.registerHome({id:'original', name:'Old Mill', slug:'mill', publicBranches:[],
+    members:[{subject:'member', role:'owner'}]});
+  directory.registerHome({id:'orchard', name:'Orchard', slug:'orchard', publicBranches:[], members:[]});
+  const owner = await login('member'), outsider = await login('visitor');
+  const hash = 'd'.repeat(64);
+  const project = '/api/projects/original/';
+  const preview = project + 'source-previews/' + hash + '/index.html';
+  const frozen = project + 'viewers/' + hash + '/design.html';
+  const destination = 'https://preview.example/original/' + hash + '/index.html?receipt=test';
+  const reads = [];
+  env.PROJECTS = {idFromName:id => id, get:id => ({
+    browserSelection:() => ({revisionId:'saved', outputId:null}),
+    productionBrowserPreview(path, subject) {
+      assert.equal(id, 'original');
+      assert.equal(subject, 'member');
+      reads.push(path);
+      return Response.redirect(destination,302);
+    },
+    productionBrowserRead(path) {
+      assert.equal(id, 'original');
+      reads.push(path);
+      return new Response('saved renderer', {headers:{'Content-Type':'text/html'}});
+    },
+  })};
+  const worker = createHostedWorker(() => assert.fail('Directory sessions use the project coordinator.'),
+    {fetch:() => new Response('workspace shell')});
+  const get = (path, cookie, init = {}) => worker.fetch(new Request(origin+path, {
+    ...init, headers:{...init.headers, ...(cookie ? {Cookie:cookie} : {})},
+  }),env);
+  assert.match(owner, /^__Host-turnkey-account=/);
+  const shell = '/design.html?projectId=original&revision=saved';
+  const checkpoint = await get('/design.html?projectId=original&checkpoint=old', owner);
+  assert.equal(checkpoint.headers.get('Location'), shell);
+  assert.equal(await (await get(shell, owner)).text(), 'workspace shell');
+  const canonical = await get(frozen + '?room=studio', owner);
+  assert.equal(canonical.headers.get('Location'), '/design.html?room=studio&projectId=original&branch=main');
+  const exact = frozen + '?revision=saved';
+  assert.equal(await (await get(exact, owner)).text(), 'saved renderer');
+
+  const embedded = await get(preview, owner, {headers:{'Sec-Fetch-Dest':'iframe'}});
+  assert.equal(embedded.status, 302);
+  assert.equal(embedded.headers.get('Location'), destination);
+  assert.equal(embedded.headers.get('Cache-Control'), 'private, no-store');
+  const document = await get(preview, owner, {headers:{'Sec-Fetch-Dest':'document'}});
+  assert.match(await document.text(), /sandbox="allow-scripts"/);
+  assert.match(document.headers.get('Content-Security-Policy'), /frame-src https:\/\/preview\.example/);
+  for (const cookie of [undefined, outsider]) {
+    for (const path of [preview, exact, shell]) {
+      const response = await get(path, cookie);
+      assert.ok([403,404].includes(response.status));
+      assert.equal(response.headers.has('Location'), false);
+    }
+  }
+  assert.equal((await get(preview.replace('/original/', '/orchard/'), owner)).status,404);
+  assert.deepEqual(reads,[exact,preview,preview]);
+});
+
+test('the original public archive alone decides which detached links may be opened anonymously', async t => {
+  const {env, directory} = homeApp(t);
+  directory.registerHome({id:'original', name:'Old Mill', slug:'old-mill', publicBranches:['main','published']});
+  directory.registerHome({id:'cabin', name:'Private Cabin', slug:'cabin', publicBranches:[]});
+  env.PROJECTS = {idFromName:id => id, get:() => ({browserSelection:() => null})};
+  const attempted = [];
+  const worker = createHostedWorker(req => {
+    const url = new URL(req.url);
+    assert.equal(url.pathname, '/');
+    assert.equal(req.headers.has('Cookie'), false);
+    assert.equal(req.headers.has('Authorization'), false);
+    assert.equal(req.headers.has('X-Project-Token'), false);
+    assert.equal(url.searchParams.has('token'), false);
+    const revision = url.searchParams.get('revision') || url.searchParams.get('checkpoint');
+    attempted.push(revision);
+    if (revision === 'layout') return new Response('published capture');
+    if (revision === 'frozen') return Response.redirect(origin+'/design-archive/retained/',302);
+    if (revision === 'login') return Response.redirect(origin+'/edit?returnTo=%2Fdesign',302);
+    if (revision === 'external') return Response.redirect('https://unrelated.example/design-archive/retained/',302);
+    return new Response('private archive detail', {status:403});
+  });
+  const get = path => worker.fetch(new Request(origin+path,{headers:{
+    Cookie:'__Host-turnkey-editor='+'a'.repeat(64), Authorization:'Bearer private-fixture', 'X-Project-Token':'fixture',
+  }}), env);
+
+  const approved = await get('/old-mill?revision=layout&scope=room%2Flibrary&token=untrusted');
+  assert.equal(approved.status,200);
+  assert.equal(await approved.text(),'published capture');
+  const frozen = await get('/?branch=published&checkpoint=frozen');
+  assert.equal(frozen.status,302);
+  assert.equal(frozen.headers.get('Location'),origin+'/design-archive/retained/');
+  for (const path of ['/?revision=secret','/?revision=login','/?revision=external',
+      '/?branch=draft&revision=layout','/cabin?revision=frozen','/?branch=published']) {
+    const denied = await get(path);
+    assert.equal(denied.status,404,path);
+    assert.equal(denied.headers.has('Location'),false);
+    assert.doesNotMatch(await denied.text(), /private archive detail|Private Cabin/);
+  }
+  assert.deepEqual(attempted,['layout','frozen','secret','login','external']);
+});

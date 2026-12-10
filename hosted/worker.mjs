@@ -154,6 +154,21 @@ async function dispatch(request, env, fetchLegacy, assets) {
   return viewHome(request, context, rooms);
 }
 
+// The original router alone knows which detached captures were published. Its
+// anonymous response may serve a captured layout or redirect to a frozen build.
+async function publicCapture(request, context) {
+  const response = await context.publicCompatibility();
+  if (response.status === 200) return response;
+  const location = response.headers.get('Location');
+  if (location && [301,302,303,307,308].includes(response.status)) {
+    const target = URL.parse(location, request.url);
+    if (target?.origin === new URL(request.url).origin && target.pathname.startsWith('/design-archive/') &&
+        !target.username && !target.password) return response;
+  }
+  await response.body?.cancel();
+  return context.missingPage();
+}
+
 async function viewHome(request, context, rooms) {
   const {project, coordinator, member, storage, directory, compatibility, original} = context;
   const {id} = project;
@@ -163,11 +178,14 @@ async function viewHome(request, context, rooms) {
   if (sel.branch?.length>256 || sel.revision && !validSelector(sel.revision) || sel.checkpoint && !validSelector(sel.checkpoint))
     return directory ? context.missingPage() : missing();
   const viewer = await member();
+  const publishedArchive = context.publicCompatibility && project.publicBranches?.includes(sel.branch ?? 'main');
   try {
     const selected = await coordinator.browserSelection(sel, !viewer);
     if (!selected?.outputId) {
       if (!directory) return compatibility ? compatibility() : missing();
-      if (selected && !selected.native && compatibility) return compatibility();
+      if (selected && !selected.native && viewer && compatibility) return compatibility();
+      if (!selected?.native && publishedArchive && (selected || sel.revision || sel.checkpoint))
+        return publicCapture(request, context);
       if (!viewer) return context.missingPage();
       if (!selected && (sel.revision || sel.checkpoint || sel.branch && sel.branch !== 'main')) return context.missingPage();
       const status = await coordinator.firstModelStatus(selected?.revisionId);
@@ -175,14 +193,16 @@ async function viewHome(request, context, rooms) {
       return modelPage(request, context, state, status.revisionId);
     }
     if (!digestPattern.test(selected.outputId) || !validSelector(selected.revisionId)) return missing();
-    const archive = compatibility && !selected.native;
+    const archive = !selected.native && (directory && !viewer
+      ? publishedArchive && context.publicCompatibility
+      : compatibility);
     if (!sel.revision && !sel.checkpoint && archive && mayUseArchive(url.searchParams)) {
-      const prior = await compatibility();
+      const prior = await archive();
       if (prior.status !== 200) return prior;
       await prior.body?.cancel();
     }
     const hash = await inventoryPointer(context.namespace, id, coordinator, selected.revisionId);
-    if (!hash && archive) return compatibility();
+    if (!hash && archive) return archive();
     const visible = await coordinator.publicBrowserOutput(selected.outputId);
     if (!visible && !viewer) return directory ? context.missingPage() : missing();
     if (directory && !await hasModel(storage, selected.outputId)) {

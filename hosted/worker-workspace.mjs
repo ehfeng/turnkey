@@ -75,9 +75,13 @@ export async function routeWorkspace(request,{env,coordinator,member,selection,c
     if(!await member()) return requireLogin(target);
     const project=await coordinator.browserSelection(selection,false);
     if(!project) return missing();
-    // Older snapshots have a stored renderer and original project-specific URLs.
-    if(!project.outputId) return compatibility ? compatibility() : missing();
-    if(selection.revision && selection.revision!==project.revisionId)target.searchParams.set('revision',project.revisionId);
+    if (!project.outputId) {
+      if (!home || !compatibility) return compatibility ? compatibility() : missing();
+      // The directory-authenticated workspace resolves the exact revision's
+      // stored viewer. The original router only recognizes its editor cookie.
+      target.searchParams.set('revision',project.revisionId);
+      target.searchParams.delete('checkpoint');
+    } else if(selection.revision && selection.revision!==project.revisionId)target.searchParams.set('revision',project.revisionId);
     if(target.pathname+target.search!==path+url.search) return redirect(target.pathname+target.search);
     const entry = new Request(new URL('/app/workspace/design.html',url),{method:request.method});
     return privateResponse(await assets.fetch(entry),head);
@@ -90,7 +94,10 @@ export async function routeWorkspace(request,{env,coordinator,member,selection,c
   if (!preview && !frozen && !readRoutes.test(endpoint)) return missing();
   const viewer=await member();
   if(!viewer) return preview && request.method==='GET'?requireLogin(url):forbidden();
-  if ((preview || frozen) && compatibility) return compatibility();
+  if (home && compatibility && frozen && endpoint.endsWith('/design.html') && !selection.revision && !selection.checkpoint) {
+    const target=canonicalWorkspace(url,id,selection);
+    return redirect(target.pathname+target.search);
+  }
   if(preview)return sourcePreview(request,coordinator,viewer.subject);
   const response = await coordinator.productionBrowserRead(path+url.search);
   if (home && endpoint === 'session' && response.ok && !head) {

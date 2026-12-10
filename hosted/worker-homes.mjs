@@ -17,7 +17,8 @@ async function account(request, env, directory) {
   }
   if (!env.SESSION_DIRECTORY) return null;
   const legacy = await legacyEditorSessionDigest(request);
-  return legacy ? legacyDirectory(env).getEditorSession(legacy, null) : null;
+  const editor = legacy && await legacyDirectory(env).getEditorSession(legacy, null);
+  return editor ? {...editor, legacyEditor:true} : null;
 }
 
 const redirect = location => new Response(null, {status:302, headers:{...privateHeaders, Location:location}});
@@ -66,6 +67,12 @@ export function modelPage(request, context, state, revisionId) {
     projectUrl:new URL(homePath(project), request.url).href, mcpUrl:new URL(mcpPath, request.url).href});
 }
 
+const archiveSelectors = [
+  'branch','projectBranch','designBranch','revision','version','projectRevision','designVersion',
+  'checkpoint','projectCheckpoint','designCheckpoint','room','scope','view','option','floor','assembly',
+  'cutaway','condition','compare','drawings','sheetLayout','previews','compareCamera','fallback',
+];
+
 function scopedConnectorRoute(path, id) {
   const resource = connectorPath(id), issuer = projectIssuerPath(id);
   return path === resource || path === '/.well-known/oauth-protected-resource'+resource ||
@@ -107,6 +114,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       if (root) {
         const preferred = await directory.defaultHome(current.subject);
         if (preferred) return redirect(homePath(preferred));
+        if (legacyConnector && current.legacyEditor) return redirect(signInPath('/'));
       }
       if (!canCreate) return root ? onboardingPage(request, {state:'no-homes', signInUrl}) : redirect('/');
       return onboardingPage(request, {state:'create', canCreate, homes:await directory.homes(current.subject)});
@@ -133,6 +141,10 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
   let membership;
   const member = () => membership ??= directoryMember();
   const original = project.id === originalId;
+  // A previously invited editor may first arrive via the original editor sign-in.
+  // Let Google prove their email for the new directory before opening the original home.
+  if (directory && legacyConnector && original && (viewerPage || ['/design','/design.html'].includes(pathname)) &&
+      (await user())?.legacyEditor && !await member()) return redirect(signInUrl);
   const {namespace, coordinator} = projectStorage(env, project.id);
   function fetchOriginal() {
     if (!directory || !viewerPage || root) return fetchLegacy(request);
@@ -140,10 +152,18 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
     legacy.search = search;
     return fetchLegacy(new Request(legacy, request));
   }
+  function fetchPublicArchive() {
+    const target = new URL('/', url);
+    for (const key of archiveSelectors) {
+      if (searchParams.has(key)) target.searchParams.set(key, searchParams.get(key));
+    }
+    return fetchLegacy(new Request(target, {method:request.method}));
+  }
   const context = {project, namespace, coordinator, member, directory, viewerPage, missingPage, canCreate, original,
     storage:{PROJECT_ID:project.id, PROJECT_ASSETS:env.PROJECT_ASSETS, SOURCE_OUTPUTS:env.SOURCE_OUTPUTS},
     mcpPath:original && legacyConnector ? '/api/mcp' : connectorPath(project.id),
-    compatibility:original && fetchLegacy ? fetchOriginal : undefined};
+    compatibility:original && fetchLegacy ? fetchOriginal : undefined,
+    publicCompatibility:original && fetchLegacy ? fetchPublicArchive : undefined};
 
   if (directory && viewerPage) {
     const current = await user();

@@ -111,7 +111,7 @@ test('verified Google owners open their migrated home on first sign-in while new
     impostor:{sub:'different-subject', email:invitedEmail, email_verified:'true'},
     reassigned:{sub:'replacement-subject', email:invitedEmail, email_verified:true},
   };
-  const {request, directory, login} = homeApp(t, key => profiles[key]);
+  const {request, directory, login, env} = homeApp(t, key => profiles[key]);
   // An existing account began its subject-only sign-in before migration.
   const beforeRegistration = await request('/auth/google');
   const started = new URL(beforeRegistration.headers.get('Location'));
@@ -122,6 +122,19 @@ test('verified Google owners open their migrated home on first sign-in while new
   directory.registerHome(registration);
   const scope = async () => new URL((await request('/auth/google')).headers.get('Location')).searchParams.get('scope');
   const root = cookie => request('/', {headers:{Cookie:cookie}});
+  env.ORIGINAL_CONNECTOR = 'legacy';
+  const oldCookie = '__Host-turnkey-editor='+'a'.repeat(64);
+  const oldDigest = createHash('sha256').update('a'.repeat(64)).digest('hex');
+  env.SESSION_DIRECTORY = {idFromName:id => id, get:() => ({
+    getEditorSession:hash => hash===oldDigest ? {subject:'new-owner'} : null,
+  })};
+  for (const path of ['/', '/quarry-house', '/design.html?projectId=original']) {
+    const visit = await request(path, {headers:{Cookie:oldCookie}});
+    assert.equal(visit.status, 302);
+    const loginUrl = new URL(visit.headers.get('Location'), origin);
+    assert.equal(loginUrl.pathname, '/auth/google');
+    assert.equal(loginUrl.searchParams.get('returnTo'), path);
+  }
   assert.equal(await scope(), 'openid email');
   const callback = '/auth/google/callback?' + new URLSearchParams({code:'bound', state:started.searchParams.get('state')});
   const existing = await request(callback, {headers:{Cookie:beforeRegistration.headers.get('Set-Cookie').split(';')[0]}});
