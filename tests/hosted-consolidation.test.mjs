@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {dirname, join, resolve} from 'node:path';
+import {test} from 'node:test';
+import {pathToFileURL} from 'node:url';
+import {buildWorker,workerConfig} from '../hosted/build-worker.mjs';
+import {localWorkerConfig} from '../hosted/build-local-compatibility.mjs';
+
+test('the Worker build embeds app assets while retaining existing archive storage and object classes',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'turnkey-consolidation-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const config=join(root,'old-wrangler.json'), module=join(root,'old-worker.mjs');
+  const historyPath='design-archive/captured-revision/build-info.json';
+  const history='{"commit":"captured-revision"}';
+  await writeFile(module,`
+    export class HouseLayouts {}
+    export class ReviewRoom {}
+    export default {fetch(request,env) {
+      if (new URL(request.url).pathname==='/new') return new Response(env.ARCHIVE_SCOPE);
+      return env.ASSETS.fetch(request);
+    }};
+  `);
+  const migrations=[{tag:'storage-v1',new_sqlite_classes:['HouseLayouts']},{tag:'storage-v2',new_sqlite_classes:['ReviewRoom']}];
+  const legacy={
+    name:'orchard',
+    compatibility_date:'2026-11-13',
+    assets:{directory:'./old-assets',binding:'ASSETS',html_handling:'none',not_found_handling:'none'},
+    migrations,
+    durable_objects:{bindings:[
+      {name:'LAYOUTS',class_name:'HouseLayouts'},
+      {name:'LEGACY_ROOMS',class_name:'ReviewRoom'},
+      {name:'RECONCILED_PROJECT',script_name:'orchard-db',class_name:'Coordinator'},
+    ]},
+    r2_buckets:[{binding:'PROJECT_ASSETS',bucket_name:'orchard-files'},{binding:'SOURCE_OUTPUTS',bucket_name:'orchard-models'}],
+    services:[{binding:'IDENTITY',service:'orchard-identity'}],
+    vars:{ARCHIVE_SCOPE:'orchard'},
+  };
+  await writeFile(config,JSON.stringify(legacy));
+  const profile={
+    name:'orchard',projectId:'orchard',projectCoordinator:{script:'orchard-db',className:'Coordinator'},
+    projectAssets:'orchard-files',sourceOutputs:'orchard-models',
+    sessionDirectory:{script:'orchard',className:'HouseLayouts',objectName:'house'},
+    reviewRooms:{script:'orchard',className:'ReviewRoom'},identityOrigin:'https://orchard.example',
+    localCompatibility:{module,config},
+  };
+  const configPath=await buildWorker(profile,join(root,'output'));
+  const output=dirname(configPath);
+  const generated=JSON.parse(await readFile(configPath,'utf8'));
+  assert.equal(generated.assets,undefined);
+  assert.equal(generated.migrations,undefined);
+  assert.deepEqual(generated.services,legacy.services);
+  assert.deepEqual(generated.r2_buckets,legacy.r2_buckets);
+  assert.deepEqual(generated.vars,legacy.vars);
+  assert.deepEqual(generated.durable_objects.bindings,legacy.durable_objects.bindings);
+  const bundled=await import(pathToFileURL(resolve(output,generated.main)).href);
+  assert.equal(bundled.HouseLayouts.name,'HouseLayouts');
+  assert.equal(bundled.ReviewRoom.name,'ReviewRoom');
+  // These resources can remain attached while rolling back the app profile.
+  const unselected={idFromName:()=>assert.fail('An undeclared namespace handled an app request.')};
+  const env={...legacy.vars,HOME_DIRECTORY:unselected,HOME_PROJECTS:unselected,REDIRECT_HOME:true,ALLOW_CREATION:true,
+    LAYOUTS:{
+      idFromName(name) {assert.equal(name,'house');return name;},
+      get:()=>({getEditorSession:()=>({subject:'editor'})}),
+    },
+    RECONCILED_PROJECT:{
+      idFromName(name) {assert.equal(name,'orchard');return name;},
+      get:()=>({browserSelection:()=>({revisionId:'captured',outputId:'model'})}),
+    },
+    ASSETS:{fetch(request) {
+      assert.equal(new URL(request.url).pathname,'/'+historyPath);
+      return new Response(history);
+    }},
+  };
+  const get=(path,options)=>bundled.default.fetch(new Request('https://orchard.example'+path,options),env);
+  assert.equal(await (await get('/'+historyPath)).text(),history);
+  assert.equal(await (await get('/new')).text(),'orchard');
+  const viewerBundle='/app/house-review.js';
+  const browser=await get(viewerBundle);
+  assert.equal(browser.status,200);
+  assert.match(browser.headers.get('Content-Type'),/javascript/);
+  const etag=browser.headers.get('ETag');
+  assert.ok(etag);
+  assert.ok((await browser.text()).length>0);
+  const head=await get(viewerBundle,{method:'HEAD'});
+  assert.equal(head.headers.get('ETag'),etag);
+  assert.equal(await head.text(),'');
+  assert.equal((await get(viewerBundle,{headers:{'If-None-Match':etag}})).status,304);
+  const onboardingBundle=await get('/app/onboarding.js');
+  assert.equal(onboardingBundle.status,200);
+  assert.match(onboardingBundle.headers.get('Content-Type'),/javascript/);
+  assert.equal((await get('/app/nonexistent.js')).status,404);
+  const workspace=await get('/design.html?projectId=orchard&revision=captured',{
+    headers:{Cookie:'__Host-turnkey-editor='+'a'.repeat(64)},
+  });
+  assert.equal(workspace.status,200);
+  assert.equal(workspace.headers.get('Cache-Control'),'private, no-store');
+  assert.match(workspace.headers.get('Content-Type'),/text\/html/);
+  assert.match(await workspace.text(),/<!doctype html>/i);
+
+  const combined={...profile,
+    homeDirectory:{script:'orchard-accounts',className:'HomeDirectory',objectName:'accounts'},
+    newProjectCoordinator:{script:'orchard-homes',className:'Coordinator'},
+  };
+  const combinedApp=workerConfig(combined);
+  const {config:retained,aliases,vars}=localWorkerConfig(combinedApp,{config:legacy});
+  const optional=[
+    {name:'HOME_PROJECTS',class_name:'Coordinator',script_name:'orchard-homes'},
+    {name:'HOME_DIRECTORY',class_name:'HomeDirectory',script_name:'orchard-accounts'},
+  ];
+  assert.deepEqual(retained.durable_objects.bindings,[...legacy.durable_objects.bindings,...optional]);
+  assert.deepEqual(aliases,{PROJECTS:'RECONCILED_PROJECT',SESSION_DIRECTORY:'LAYOUTS',HOME_PROJECTS:'HOME_PROJECTS',
+    HOME_DIRECTORY:'HOME_DIRECTORY',REVIEW_ROOMS:'LEGACY_ROOMS',PROJECT_ASSETS:'PROJECT_ASSETS',SOURCE_OUTPUTS:'SOURCE_OUTPUTS'});
+  assert.equal(vars.HOME_OBJECT,'accounts');
+  assert.equal(vars.REDIRECT_HOME,false);
+  assert.equal(vars.ALLOW_CREATION,false);
+  assert.equal(vars.ORIGINAL_CONNECTOR,undefined);
+  const legacyConnector={...combined,originalConnector:'legacy'};
+  assert.equal(localWorkerConfig(workerConfig(legacyConnector),{config:legacy}).vars.ORIGINAL_CONNECTOR,'legacy');
+  assert.equal(workerConfig({...combined,originalConnector:'scoped'}).vars.ORIGINAL_CONNECTOR,'scoped');
+  assert.throws(()=>workerConfig({...legacyConnector,identityOrigin:undefined}),/requires identityOrigin/);
+  assert.throws(()=>workerConfig({...legacyConnector,sessionDirectory:undefined}),/requires homeDirectory and sessionDirectory/);
+  assert.throws(()=>workerConfig({...profile,originalConnector:'legacy'}),/requires homeDirectory and sessionDirectory/);
+  assert.throws(()=>workerConfig({...combined,originalConnector:'other'}),/must be legacy or scoped/);
+  const combinedConfig=await buildWorker({...combined,redirectHome:true},join(root,'onboarding'));
+  const candidate=await import(pathToFileURL(resolve(dirname(combinedConfig),retained.main)).href);
+  const withAccounts={...env,HOME_DIRECTORY:{
+    idFromName(name) {assert.equal(name,'accounts');return name;},
+    get:()=>({}),
+  }};
+  const landing=await candidate.default.fetch(new Request('https://orchard.example/'),withAccounts);
+  assert.equal(landing.status,200);
+  assert.match(await landing.text(),/data-onboarding="sign-in"/);
+
+  const sharedConfig=await buildWorker({...combined,newProjectCoordinator:undefined},join(root,'shared-coordinator'));
+  const shared=await import(pathToFileURL(resolve(dirname(sharedConfig),retained.main)).href);
+  const sharedEnv={...env,
+    HOME_DIRECTORY:{idFromName:name=>name,get:()=>({projectById:id=>({id,name:'Second home'})})},
+    RECONCILED_PROJECT:{idFromName:name=>name,get:id=>({fetch:()=>new Response(id)})},
+  };
+  const scoped=await shared.default.fetch(new Request('https://orchard.example/api/projects/second/mcp'),sharedEnv);
+  assert.equal(await scoped.text(),'second');
+  assert.throws(()=>workerConfig({...combined,homeDirectory:undefined}),/requires homeDirectory/);
+  const wrong={...combined,projectCoordinator:{script:'other',className:'Coordinator'}};
+  assert.throws(()=>localWorkerConfig(workerConfig(wrong),{config:legacy}),/existing Durable Object binding for PROJECTS/);
+  const occupied={...legacy,durable_objects:{bindings:[...legacy.durable_objects.bindings,
+    {name:'HOME_DIRECTORY',class_name:'DifferentDirectory',script_name:'other'}]}};
+  assert.throws(()=>localWorkerConfig(combinedApp,{config:occupied}),/existing Durable Object binding for HOME_DIRECTORY/);
+});

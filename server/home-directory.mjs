@@ -1,7 +1,7 @@
 import {createProjectDirectory} from './project-directory.mjs';
 import {createGoogleAccounts} from './account-google.mjs';
 import {createProjectOAuth} from './project-oauth.mjs';
-import {connectorPath, signInPath} from '../shared/project-links.mjs';
+import {connectorPath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 
 const notFound = () => new Response(null, {status:404, headers:{'Cache-Control':'no-store'}});
 
@@ -59,7 +59,7 @@ export function createHomeDirectory(DurableObject) {
 
     #oauth(project) {
       return createProjectOAuth({...this.#storage, origin:this.#env.IDENTITY_ORIGIN, projectId:project.id,
-        resourcePath:connectorPath(project.id), issuerPath:'/oauth/projects/'+project.id,
+        resourcePath:connectorPath(project.id), issuerPath:projectIssuerPath(project.id),
         consentName:project.name+' (/'+project.slug+')', getEditor:req => this.#accounts.account(req),
         isMember:subject => Boolean(this.membership(subject, project.id)), signInUrl:signInPath});
     }

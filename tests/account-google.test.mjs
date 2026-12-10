@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {createGoogleAccounts, accountSessionDigest} from '../server/account-google.mjs';
+import {createGoogleAccounts, accountSessionDigest, legacyEditorSessionDigest} from '../server/account-google.mjs';
 
 const origin = 'https://example.org';
 const request = (path, cookie, options = {}) => new Request(new URL(path, origin),
@@ -57,7 +57,7 @@ test('Google account authentication preserves a deep link without requiring memb
   assert.equal(response.headers.get('Location'), destination);
   assert.equal(calls[0].options.body.get('code_verifier'), flow.cookie.split('=')[1]);
   const [set] = response.headers.getSetCookie();
-  assert.match(set, /^__Host-turnkey-editor=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Lax/);
+  assert.match(set, /^__Host-turnkey-account=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Lax/);
   const cookie = set.split(';')[0];
   const browser = request('/', cookie);
   const digest = await accountSessionDigest(browser);
@@ -101,4 +101,28 @@ test('sign-in refuses external and normalized protocol-relative redirects and un
   const denied = await (await noSubject.start('/')).finish();
   assert.equal(denied.status, 403);
   assert.equal(denied.headers.has('Set-Cookie'), false);
+});
+
+test('account sign-in and sign-out preserve the independent editor cookie and upgrade existing account sessions', async t => {
+  const {start, accounts} = fixture(t);
+  const session = async () => (await (await start('/')).finish()).headers.getSetCookie()[0].split(';')[0];
+  const prior = (await session()).replace('__Host-turnkey-account=', '__Host-turnkey-editor=');
+  const current = await session();
+  const editor = '__Host-turnkey-editor=' + 'b'.repeat(64);
+  const editorDigest = createHash('sha256').update('b'.repeat(64)).digest('hex');
+  assert.deepEqual(await accounts.account(request('/', prior)), {subject:'103847'});
+  assert.equal(await accounts.account(request('/', editor)), null);
+
+  for (const pair of [[editor, current], [current, editor]]) {
+    const browser = request('/', pair.join('; '));
+    assert.deepEqual(await accounts.account(browser), {subject:'103847'});
+    assert.equal(await legacyEditorSessionDigest(browser), editorDigest);
+  }
+  assert.equal(await accounts.account(request('/', prior + '; __Host-turnkey-account=invalid')), null);
+  assert.equal(await legacyEditorSessionDigest(request('/', current)), null);
+  const signOut = await accounts.handle(request('/auth/sign-out', current + '; ' + prior,
+    {method:'POST', headers:{Origin:origin}}));
+  assert.deepEqual(signOut.headers.getSetCookie().map(value => value.split(';')[0]), ['__Host-turnkey-account=']);
+  assert.equal(await accounts.account(request('/', current)), null);
+  assert.equal(await accounts.account(request('/', prior)), null);
 });

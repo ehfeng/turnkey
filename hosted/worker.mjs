@@ -62,10 +62,12 @@ function mayUseArchive(q) {
     q.get('view')==='plan' || q.has('scope') && !/^(?:house|(?:level|room)\/[^/]+|wall\/[^/]+\/[^/]+)$/.test(q.get('scope'));
 }
 
-export async function fetchProject(request,env) {
+async function dispatch(request, env, fetchLegacy, assets) {
   const url=new URL(request.url), path=url.pathname;
   const isRead=request.method==='GET'||request.method==='HEAD';
-  if(path.startsWith('/app/') && !path.startsWith('/app/workspace/')) return isRead?env.APP_ASSETS.fetch(request):readonly();
+  if(path.startsWith('/app/') && !path.startsWith('/app/workspace/')) return isRead?assets.fetch(request):readonly();
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(env.PROJECT_ID || ''))
+    return new Response('Project unavailable.', {status:503,headers:privateHeaders});
   if (env.IDENTITY_ORIGIN && (identityPaths.has(path) || editorCallbacks.has(path))) {
     if (url.origin!==env.IDENTITY_ORIGIN || !env.SESSION_DIRECTORY) return missing();
     if (editorCallbacks.has(path) && request.method!=='POST') return new Response(null,{status:405,headers:{Allow:'POST'}});
@@ -73,8 +75,8 @@ export async function fetchProject(request,env) {
     // in the existing identity authority. Forward the original credentials.
     return legacyDirectory(env).fetch(request);
   }
-  if (env.COMPATIBILITY && ['/edit','/google-login.css'].includes(path)) return env.COMPATIBILITY.fetch(request);
-  const context = await resolveHome(request, env);
+  if (fetchLegacy && ['/edit','/google-login.css'].includes(path)) return fetchLegacy(request);
+  const context = await resolveHome(request, env, {assets, fetchLegacy});
   if (context instanceof Response) return context;
   const {project, coordinator, member, storage, directory, compatibility, original} = context;
   const {id} = project;
@@ -86,8 +88,9 @@ export async function fetchProject(request,env) {
   // pages embed scoped URLs in the HTML, including layout and review sockets.
   const api = directory && path.startsWith(prefix) ? prefix : '/api/';
   if (directory && path === prefix+'mcp') return coordinator.fetch(request);
+  const rooms = !original && env.REVIEW_ROOMS_ORIGINAL_ONLY === true ? undefined : env.REVIEW_ROOMS;
   if ((path===api+'rooms' || path===api+'rooms/ws') && env.REVIEW_ROOMS)
-    return routeReviewRoom(request, env.REVIEW_ROOMS, coordinator, member, {api, directory, id, original});
+    return rooms ? routeReviewRoom(request, rooms, coordinator, member, {api, directory, id, original}) : missing();
   if (path.startsWith(api+'review-layout/')) return routeLayoutRequest(request, coordinator, member, api);
   const materials=prefix+'materials/';
   if (path.startsWith(materials)) {
@@ -118,7 +121,7 @@ export async function fetchProject(request,env) {
     if (visible?.revisionId!==revision) {
       if (!await member() || (await coordinator.browserSelection(input,false))?.revisionId!==revision) return missing();
     }
-    const hash=await inventoryPointer(env.PROJECTS,id,coordinator,revision);
+    const hash=await inventoryPointer(context.namespace,id,coordinator,revision);
     return hash?reviewFile(request,storage,hash,path.slice(base.length+split+1),Boolean(visible)):missing();
   }
   if(path.startsWith(publicBase)) {
@@ -142,16 +145,16 @@ export async function fetchProject(request,env) {
   }
   if (path==='/design' || path==='/design.html' || path.startsWith('/read-only/') || path.startsWith('/app/workspace/') ||
       path==='/api/projects' || path.startsWith('/api/projects/')) {
-    return routeWorkspace(request, {env, coordinator, member, selection:selection(url), compatibility,
+    return routeWorkspace(request, {env, coordinator, member, selection:selection(url), compatibility, assets,
       home:directory ? project : undefined, unavailable:context.missingPage});
   }
-  if (!context.viewerPage) return compatibility();
+  if (!context.viewerPage) return compatibility ? compatibility() : missing();
   // A method error must not confirm a private slug to a nonmember.
   if (!isRead) return directory && !await member() ? context.missingPage() : readonly();
-  return viewHome(request, env, context);
+  return viewHome(request, context, rooms);
 }
 
-async function viewHome(request, env, context) {
+async function viewHome(request, context, rooms) {
   const {project, coordinator, member, storage, directory, compatibility, original} = context;
   const {id} = project;
   const url = new URL(request.url);
@@ -163,8 +166,8 @@ async function viewHome(request, env, context) {
   try {
     const selected = await coordinator.browserSelection(sel, !viewer);
     if (!selected?.outputId) {
-      if (!directory) return compatibility();
-      if (selected && !selected.native && original && env.COMPATIBILITY) return compatibility();
+      if (!directory) return compatibility ? compatibility() : missing();
+      if (selected && !selected.native && compatibility) return compatibility();
       if (!viewer) return context.missingPage();
       if (!selected && (sel.revision || sel.checkpoint || sel.branch && sel.branch !== 'main')) return context.missingPage();
       const status = await coordinator.firstModelStatus(selected?.revisionId);
@@ -172,13 +175,13 @@ async function viewHome(request, env, context) {
       return modelPage(request, context, state, status.revisionId);
     }
     if (!digestPattern.test(selected.outputId) || !validSelector(selected.revisionId)) return missing();
-    const archive = original && env.COMPATIBILITY && !selected.native;
+    const archive = compatibility && !selected.native;
     if (!sel.revision && !sel.checkpoint && archive && mayUseArchive(url.searchParams)) {
       const prior = await compatibility();
       if (prior.status !== 200) return prior;
       await prior.body?.cancel();
     }
-    const hash = await inventoryPointer(env.PROJECTS, id, coordinator, selected.revisionId);
+    const hash = await inventoryPointer(context.namespace, id, coordinator, selected.revisionId);
     if (!hash && archive) return compatibility();
     const visible = await coordinator.publicBrowserOutput(selected.outputId);
     if (!visible && !viewer) return directory ? context.missingPage() : missing();
@@ -198,11 +201,23 @@ async function viewHome(request, env, context) {
       reviewDataUrl:hash ? prefix+'review/'+revisionPath+'/review.json' : undefined, member:Boolean(viewer),
       editorKey:viewer ? await digest(encoder.encode(original ? viewer.subject : JSON.stringify([id,viewer.subject]))) : '', workspaceUrl:workspace(id, selected, url),
       homes:context.homes, canCreate:context.canCreate, signInUrl, layoutApi:selected.native ? '' : scoped+'review-layout/',
-      roomsApi:env.REVIEW_ROOMS ? scoped+'rooms' : ''});
+      roomsApi:rooms ? scoped+'rooms' : ''});
   } catch (error) {
     if (!directory) throw error;
     return viewer ? modelPage(request, context, 'unavailable') : context.missingPage();
   }
 }
 
-export default {fetch:fetchProject};
+export function createHostedWorker(compatibilityFetch, appAssets) {
+  return {
+    fetch(request, env, ctx) {
+      const fetchLegacy = compatibilityFetch ? req => compatibilityFetch(req, env, ctx)
+        : env.COMPATIBILITY && (req => env.COMPATIBILITY.fetch(req));
+      return dispatch(request, env, fetchLegacy, appAssets ?? env.APP_ASSETS);
+    },
+  };
+}
+
+const worker = createHostedWorker();
+export const fetchProject = worker.fetch;
+export default worker;

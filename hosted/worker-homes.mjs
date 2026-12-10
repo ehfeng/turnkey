@@ -1,6 +1,7 @@
+import {serveWorkspaceAsset} from './worker-workspace.mjs';
 import {onboardingPage} from './browser-page.mjs';
-import {connectorPath, homePath, signInPath} from '../shared/project-links.mjs';
-import {accountSessionDigest} from '../server/account-google.mjs';
+import {connectorPath, homePath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
+import {accountSessionDigest, legacyEditorSessionDigest} from '../server/account-google.mjs';
 import {missing, privateHeaders} from './worker-storage.mjs';
 import {readJsonRequest} from '../server/project-api.mjs';
 
@@ -9,17 +10,25 @@ export function legacyDirectory(env) {
 }
 
 async function account(request, env, directory) {
-  const hash = await accountSessionDigest(request);
-  if (!hash) return null;
-  const current = await directory?.getAccountSession(hash);
-  if (current) return current;
-  return env.SESSION_DIRECTORY ? legacyDirectory(env).getEditorSession(hash, null) : null;
+  if (directory) {
+    const hash = await accountSessionDigest(request);
+    const current = hash && await directory.getAccountSession(hash);
+    if (current) return current;
+  }
+  if (!env.SESSION_DIRECTORY) return null;
+  const legacy = await legacyEditorSessionDigest(request);
+  return legacy ? legacyDirectory(env).getEditorSession(legacy, null) : null;
 }
 
 const redirect = location => new Response(null, {status:302, headers:{...privateHeaders, Location:location}});
 const answer = (value, status = 200) => Response.json(value, {status, headers:privateHeaders});
 const canRead = request => ['GET','HEAD'].includes(request.method);
 const unavailable = () => answer({error:'Project unavailable.'}, 404);
+
+function projectStorage(env, id) {
+  const namespace = id === env.PROJECT_ID ? env.PROJECTS : env.HOME_PROJECTS ?? env.PROJECTS;
+  return {namespace, coordinator:namespace.get(namespace.idFromName(id))};
+}
 
 async function changeHome(request, env, directory, user) {
   const {origin, pathname} = new URL(request.url);
@@ -34,7 +43,7 @@ async function changeHome(request, env, directory, user) {
         !await directory.membership(user.subject, input.id)) return unavailable();
     const project = await directory.projectById(input.id);
     if (!project) return unavailable();
-    const coordinator = env.PROJECTS.get(env.PROJECTS.idFromName(project.id));
+    const {coordinator} = projectStorage(env, project.id);
     try {
       const result = await coordinator.retryFirstModel(input.revisionId);
       if (result.state === 'unavailable' || result.revisionId !== input.revisionId) return unavailable();
@@ -52,18 +61,25 @@ async function changeHome(request, env, directory, user) {
 }
 
 export function modelPage(request, context, state, revisionId) {
-  const {project, homes, canCreate} = context;
+  const {project, homes, canCreate, mcpPath} = context;
   return onboardingPage(request, {state, revisionId, homes, canCreate, title:project.name, projectId:project.id,
-    projectUrl:new URL(homePath(project), request.url).href, mcpUrl:new URL(connectorPath(project.id), request.url).href});
+    projectUrl:new URL(homePath(project), request.url).href, mcpUrl:new URL(mcpPath, request.url).href});
+}
+
+function scopedConnectorRoute(path, id) {
+  const resource = connectorPath(id), issuer = projectIssuerPath(id);
+  return path === resource || path === '/.well-known/oauth-protected-resource'+resource ||
+    path === '/.well-known/oauth-authorization-server'+issuer || path.startsWith(issuer+'/');
 }
 
 // A request either ends at an account route or acquires exactly one project.
 // Only bare-root navigation reads the preference. All unscoped legacy APIs
 // and bookmarks belong to the original deployment, even after switching.
-export async function resolveHome(request, env) {
+export async function resolveHome(request, env, {assets, fetchLegacy}) {
   const url = new URL(request.url);
   const {pathname, search, searchParams} = url;
   const originalId = env.PROJECT_ID;
+  const legacyConnector = env.ORIGINAL_CONNECTOR === 'legacy';
   const directory = env.HOME_DIRECTORY?.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
   let session;
   const user = () => session ??= account(request, env, directory);
@@ -75,6 +91,7 @@ export async function resolveHome(request, env) {
   let viewerPage = root;
   if (directory) {
     if (url.origin !== env.IDENTITY_ORIGIN) return missing();
+    if (legacyConnector && scopedConnectorRoute(pathname, originalId)) return missing();
     if (/^\/(?:auth\/|oauth\/projects\/|\.well-known\/oauth-(?:protected-resource\/api\/projects\/|authorization-server\/oauth\/projects\/))/.test(pathname))
       return directory.fetch(request);
     if (pathname === '/api/homes' || pathname.startsWith('/api/homes/'))
@@ -91,14 +108,11 @@ export async function resolveHome(request, env) {
       return onboardingPage(request, {state:'create', canCreate, homes:await directory.homes(current.subject)});
     }
     // Workspace bundles are application code shared by all authenticated homes.
-    if (pathname.startsWith('/app/workspace/')) {
-      if (!canRead(request) || !/^\/app\/workspace\/bundle\/[A-Za-z0-9_.-]+\.(?:js|css)$/.test(pathname)) return missing();
-      if (!await user()) return new Response(null, {status:403, headers:privateHeaders});
-      return env.APP_ASSETS.fetch(request);
-    }
+    if (pathname.startsWith('/app/workspace/')) return serveWorkspaceAsset(request, user, assets);
     const api = /^\/api\/(?:projects|public)\/([\w-]+)(?:\/|$)/.exec(pathname);
     const workspace = ['/design','/design.html'].includes(pathname) || pathname.startsWith('/read-only/');
-    const slug = !root && !workspace && /^\/([^/]+)\/?$/.exec(pathname)?.[1];
+    const staticFile = /^\/[A-Za-z0-9_.-]+\.[A-Za-z0-9]+$/.test(pathname);
+    const slug = !root && !workspace && !staticFile && /^\/([^/]+)\/?$/.exec(pathname)?.[1];
     viewerPage = root || Boolean(slug);
     const queryId = searchParams.get('projectId');
     const id = api?.[1] ?? ((root || workspace) ? queryId : null) ?? originalId;
@@ -115,16 +129,17 @@ export async function resolveHome(request, env) {
   let membership;
   const member = () => membership ??= directoryMember();
   const original = project.id === originalId;
-  const coordinator = env.PROJECTS.get(env.PROJECTS.idFromName(project.id));
-  const context = {project, coordinator, member, directory, viewerPage, missingPage, canCreate, original,
+  const {namespace, coordinator} = projectStorage(env, project.id);
+  function fetchOriginal() {
+    if (!directory || !viewerPage || root) return fetchLegacy(request);
+    const legacy = new URL('/', url);
+    legacy.search = search;
+    return fetchLegacy(new Request(legacy, request));
+  }
+  const context = {project, namespace, coordinator, member, directory, viewerPage, missingPage, canCreate, original,
     storage:{PROJECT_ID:project.id, PROJECT_ASSETS:env.PROJECT_ASSETS, SOURCE_OUTPUTS:env.SOURCE_OUTPUTS},
-    compatibility() {
-      if (!original || !env.COMPATIBILITY) return missing();
-      if (!directory || !viewerPage || root) return env.COMPATIBILITY.fetch(request);
-      const legacy = new URL('/', url);
-      legacy.search = search;
-      return env.COMPATIBILITY.fetch(new Request(legacy, request));
-    }};
+    mcpPath:original && legacyConnector ? '/api/mcp' : connectorPath(project.id),
+    compatibility:original && fetchLegacy ? fetchOriginal : undefined};
 
   if (directory && viewerPage) {
     const current = await user();

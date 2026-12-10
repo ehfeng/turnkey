@@ -49,16 +49,23 @@ function login(target) {
   return redirect('/edit?'+new URLSearchParams({returnTo:target.pathname+target.search,publicView:'/'}));
 }
 
-export async function routeWorkspace(request,{env,coordinator,member,selection,compatibility,home,unavailable}) {
+export async function serveWorkspaceAsset(request, member, assets) {
+  if (!['GET','HEAD'].includes(request.method) || request.headers.has('Upgrade')) return readOnly();
+  if (!await member()) return forbidden();
+  if (!/^\/app\/workspace\/bundle\/[A-Za-z0-9_.-]+\.(?:js|css)$/.test(new URL(request.url).pathname)) return missing();
+  return privateResponse(await assets.fetch(request), request.method === 'HEAD');
+}
+
+export async function routeWorkspace(request,{env,coordinator,member,selection,compatibility,home,unavailable,assets=env.APP_ASSETS}) {
   const id = home?.id ?? env.PROJECT_ID;
-  const archive = id === env.PROJECT_ID && env.COMPATIBILITY;
   const requireLogin = home ? unavailable : login;
   const url=new URL(request.url),path=url.pathname,head=request.method==='HEAD';
   const shell=path==='/design' || path==='/design.html';
   const oldShell=['/read-only/design','/read-only/design.html','/read-only/workspace-shell.txt'].includes(path);
   const workspaceAsset=path.startsWith('/app/workspace/');
   const api=path==='/api/projects' || path.startsWith('/api/projects/');
-  if(!shell && !oldShell && !workspaceAsset && !api) return compatibility();
+  if(workspaceAsset) return serveWorkspaceAsset(request, member, assets);
+  if(!shell && !oldShell && !api) return compatibility ? compatibility() : missing();
   if(!['GET','HEAD'].includes(request.method) || request.headers.has('Upgrade')) return readOnly();
   if(oldShell) return redirect('/design.html'+url.search);
   if(shell) {
@@ -69,26 +76,21 @@ export async function routeWorkspace(request,{env,coordinator,member,selection,c
     const project=await coordinator.browserSelection(selection,false);
     if(!project) return missing();
     // Older snapshots have a stored renderer and original project-specific URLs.
-    if(!project.outputId) return compatibility();
+    if(!project.outputId) return compatibility ? compatibility() : missing();
     if(selection.revision && selection.revision!==project.revisionId)target.searchParams.set('revision',project.revisionId);
     if(target.pathname+target.search!==path+url.search) return redirect(target.pathname+target.search);
     const entry = new Request(new URL('/app/workspace/design.html',url),{method:request.method});
-    return privateResponse(await env.APP_ASSETS.fetch(entry),head);
-  }
-  if(workspaceAsset) {
-    if(!await member())return forbidden();
-    if(!/^\/app\/workspace\/bundle\/[A-Za-z0-9_.-]+\.(?:js|css)$/.test(path)) return missing();
-    return privateResponse(await env.APP_ASSETS.fetch(request),head);
+    return privateResponse(await assets.fetch(entry),head);
   }
   const prefix='/api/projects/'+encodeURIComponent(id)+'/';
   if(!path.startsWith(prefix))return missing();
   const endpoint=path.slice(prefix.length);
   const preview=isolatedPreview.test(endpoint),frozen=frozenViewer.test(endpoint);
-  if ((preview || frozen) && archive && !home) return compatibility();
+  if ((preview || frozen) && compatibility && !home) return compatibility();
   if (!preview && !frozen && !readRoutes.test(endpoint)) return missing();
   const viewer=await member();
   if(!viewer) return preview && request.method==='GET'?requireLogin(url):forbidden();
-  if ((preview || frozen) && archive) return compatibility();
+  if ((preview || frozen) && compatibility) return compatibility();
   if(preview)return sourcePreview(request,coordinator,viewer.subject);
   const response = await coordinator.productionBrowserRead(path+url.search);
   if (home && endpoint === 'session' && response.ok && !head) {

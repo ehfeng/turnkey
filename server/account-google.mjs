@@ -1,4 +1,5 @@
-const sessionName = '__Host-turnkey-editor';
+const sessionName = '__Host-turnkey-account';
+const legacyName = '__Host-turnkey-editor';
 const challengeName = '__Host-turnkey-google';
 const challengeLifetime = 600;
 const sessionLifetime = 30 * 86400;
@@ -19,13 +20,21 @@ const challenge = async verifier => btoa(String.fromCharCode(...await hash(verif
 function readCookie(request, key) {
   const matches = (request.headers.get('Cookie') || '').split(';').map(part => part.trim())
     .filter(part => part.startsWith(key + '='));
-  const value = matches.length === 1 && matches[0].slice(key.length + 1);
-  return value && /^[a-f0-9]{64}$/.test(value) ? value : null;
+  if (!matches.length) return undefined;
+  const value = matches[0].slice(key.length + 1);
+  return matches.length === 1 && /^[a-f0-9]{64}$/.test(value) ? value : null;
 }
 
-export async function accountSessionDigest(request) {
+const tokenDigest = async token => token ? hex(await hash(token)) : null;
+
+export function legacyEditorSessionDigest(request) {
+  return tokenDigest(readCookie(request, legacyName));
+}
+
+export function accountSessionDigest(request) {
   const token = readCookie(request, sessionName);
-  return token ? hex(await hash(token)) : null;
+  // Version 0.9.1 stored account tokens under the editor cookie name.
+  return token === undefined ? legacyEditorSessionDigest(request) : tokenDigest(token);
 }
 
 function destination(path, origin) {
@@ -116,8 +125,8 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
     if (url.origin !== origin) return failure(404);
     if (url.pathname === '/auth/sign-out') {
       if (request.method !== 'POST' || request.headers.get('Origin') !== origin) return failure(403);
-      const digest = await accountSessionDigest(request);
-      if (digest) run('DELETE FROM account_sessions WHERE digest=?', digest);
+      const [current, previous] = await Promise.all([accountSessionDigest(request), legacyEditorSessionDigest(request)]);
+      run('DELETE FROM account_sessions WHERE digest IN (?,?)', current, previous);
       return new Response(null, {status:303, headers:{...headers, Location:'/', 'Set-Cookie':cookie(sessionName, '', 0)}});
     }
     if (request.method !== 'GET') return failure(405);

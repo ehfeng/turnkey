@@ -276,6 +276,43 @@ test('selecting a hovered floor continues from the opacity already on screen', (
   assert.deepEqual([lower, main, upper].map(floor => floor.group.visible), [false, true, false]);
 });
 
+test('floor focus hides roofs and ceilings and restores their authored visibility', () => {
+  const root = new THREE.Group();
+  const concourse = new THREE.Group();
+  concourse.userData.levelId = 'concourse';
+  const studio = new THREE.Group();
+  studio.userData.levelId = 'studio';
+  const roof = new THREE.Group().add(new THREE.Mesh());
+  roof.userData.roof = true;
+  const ceiling = new THREE.Mesh();
+  ceiling.userData.ceiling = true;
+  const namedRoof = new THREE.Mesh();
+  namedRoof.name = 'Pitched-Roof';
+  const hiddenRoof = new THREE.Mesh();
+  hiddenRoof.userData.roof = true;
+  hiddenRoof.visible = false;
+  const storage = new THREE.Mesh();
+  storage.name = 'fireproof-storage';
+  concourse.add(roof);
+  studio.add(new THREE.Group().add(ceiling, namedRoof, hiddenRoof, storage));
+  root.add(concourse, studio);
+  const controller = createFloorFocus({ THREE, root, invalidate() {} });
+
+  controller.hover('studio');
+  assert(roof.visible && ceiling.visible && namedRoof.visible && storage.visible);
+  controller.focus('studio', { immediate: true });
+  assert(!ceiling.visible && !namedRoof.visible && !hiddenRoof.visible && storage.visible);
+
+  controller.focus('concourse', { immediate: true });
+  assert(!roof.visible && ceiling.visible && namedRoof.visible && !hiddenRoof.visible);
+  controller.focus(null, { immediate: true });
+  assert(roof.visible && ceiling.visible && namedRoof.visible && !hiddenRoof.visible);
+
+  controller.focus('studio', { immediate: true });
+  controller.dispose();
+  assert(roof.visible && ceiling.visible && namedRoof.visible && !hiddenRoof.visible);
+});
+
 test('reduced motion and immediate navigation settle without an intermediate frame', () => {
   for (const reduced of [false, true]) {
     const { controller, floors } = fixture(() => reduced);

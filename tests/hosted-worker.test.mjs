@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {fetchProject} from '../hosted/worker.mjs';
+import {createHostedWorker, fetchProject} from '../hosted/worker.mjs';
 import {digest} from '../hosted/worker-storage.mjs';
 import {workerConfig} from '../hosted/build-worker.mjs';
 
@@ -113,6 +113,12 @@ test('a build profile supplies all project-specific deployment resources',()=>{
   assert.equal(config.vars.PROJECT_ID,'courtyard');
   assert.equal(config.durable_objects.bindings[0].script_name,'courtyard-db');
   assert.deepEqual(config.routes,[]);
+  const reviewRooms={script:'courtyard-rooms',className:'ReviewRoom'};
+  const withRooms=flags=>workerConfig({...profile,reviewRooms:{...reviewRooms,...flags}});
+  assert.equal(Object.hasOwn(withRooms({}).vars,'REVIEW_ROOMS_ORIGINAL_ONLY'),false);
+  for (const originalOnly of [true,false])
+    assert.equal(withRooms({originalOnly}).vars.REVIEW_ROOMS_ORIGINAL_ONLY,originalOnly);
+  assert.throws(()=>withRooms({originalOnly:'false'}),/reviewRooms.originalOnly must be a boolean/);
   assert.throws(()=>workerConfig({...profile,compatibilityWorker:profile.name}),/different Worker/);
 });
 test('Collaboration creates only authorised rooms and leaves socket sessions with the existing namespace',async()=>{
@@ -149,4 +155,64 @@ test('only the canonical origin can dispatch the allowed OAuth and editor operat
   assert.equal(await (await get('/api/editor/sign-in',{method:'POST',headers:{Origin:site},body:'fixture'})).text(),'identity');
   assert.equal(await (await get('/oauth/unknown')).text(),'archived /oauth/unknown');
   assert.equal(calls.length,3);
+});
+
+test('the consolidated app serves new and retained routes with the original storage bindings',async()=>{
+  const {env,testToken}=await fixture();
+  delete env.COMPATIBILITY;
+  env.IDENTITY_ORIGIN=site;
+  env.ASSETS={fetch:async request=>new Response('retained '+new URL(request.url).pathname)};
+  const appAssets={fetch:async request=>new Response('current '+new URL(request.url).pathname)};
+  const legacyPaths=[];
+  const ctx={waitUntil() {}};
+  const legacy=async (request,bindings,context)=>{
+    const {pathname,searchParams}=new URL(request.url);
+    legacyPaths.push(pathname);
+    assert.equal(bindings.ASSETS,env.ASSETS);
+    assert.equal(bindings.LAYOUTS,env.LAYOUTS);
+    assert.equal(context,ctx);
+    if(pathname==='/') {
+      assert.equal(searchParams.get('revision'),'before-import');
+      return Response.redirect(site+'/design-archive/prior/?scope=room%2Fstudio',302);
+    }
+    return bindings.ASSETS.fetch(request);
+  };
+  const membership=env.SESSION_DIRECTORY.get();
+  const directory={
+    idFromName(name) {assert.equal(name,'membership');return name;},
+    get() {
+      return {...membership,async fetch(request) {
+        assert.equal(request.headers.get('Authorization'),'Bearer retained');
+        return new Response('existing identity');
+      }};
+    },
+  };
+  env.LAYOUTS=directory;
+  env.SESSION_DIRECTORY=directory;
+  env.REVIEW_ROOMS={idFromString:id=>id,get:id=>({async fetch() {
+    assert.equal(id,'original-room');
+    return new Response('existing room');
+  }})};
+  const worker=createHostedWorker(legacy,appAssets);
+  const get=(path,options)=>worker.fetch(new Request(site+path,options),env,ctx);
+  const signedIn={headers:{Cookie:'__Host-turnkey-editor='+testToken}};
+  const privatePage=await get('/?branch=draft&revision=option-private&scope=wall/studio/north',signedIn);
+  assert.match(await privatePage.text(),/data-project-revision="option-private"/);
+  assert.equal(await (await get('/app/house-review.js')).text(),'current /app/house-review.js');
+  const workspace='/design.html?projectId=courtyard&revision=first';
+  assert.equal((await get(workspace)).status,302);
+  const privateWorkspace=await get(workspace,signedIn);
+  assert.equal(privateWorkspace.headers.get('Cache-Control'),'private, no-store');
+  assert.equal(await privateWorkspace.text(),'current /app/workspace/design.html');
+  assert.equal(await (await get('/api/mcp',{method:'POST',headers:{Authorization:'Bearer retained'}})).text(),'existing identity');
+  assert.equal(await (await get('/api/rooms/ws?room=original-room',{
+    headers:{Origin:site,Upgrade:'websocket'}
+  })).text(),'existing room');
+  const archived=await get('/?revision=before-import');
+  assert.equal(archived.status,302);
+  const archiveUrl=new URL(archived.headers.get('Location'));
+  assert.equal(archiveUrl.searchParams.get('scope'),'room/studio');
+  assert.equal(await (await get(archiveUrl.pathname+'index.html')).text(),'retained /design-archive/prior/index.html');
+  assert.equal(await (await get('/edit')).text(),'retained /edit');
+  assert.deepEqual(legacyPaths,['/','/design-archive/prior/index.html','/edit']);
 });

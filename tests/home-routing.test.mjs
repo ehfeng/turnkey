@@ -226,3 +226,17 @@ test('old snapshots and missing scene files never offer to start a new model', a
     assert.match(await page.text(), /Check status/);
   }
 });
+
+test('a retained original-only room service accepts original invitations and stays off in other homes', async t => {
+  const {env, get, post, sockets} = await fixture(t);
+  env.REVIEW_ROOMS_ORIGINAL_ONLY = true;
+  const invite = {revision:'shared', branch:'main', protocolVersion:1};
+  assert.match(await (await get('/mill', 'both')).text(), /data-rooms-api="[^"]+rooms"/);
+  assert.doesNotMatch(await (await get('/design-pier', 'both')).text(), /data-rooms-api="[^"]+"/);
+  const {room} = await (await post('/api/rooms', 'both', invite)).json();
+  const headers = {Origin:origin, Upgrade:'websocket'};
+  assert.equal((await get('/api/rooms/ws?room='+room, 'both', {headers})).status, 200);
+  assert.equal((await post('/api/projects/b/rooms', 'both', invite)).status, 404);
+  assert.equal((await get('/api/projects/b/rooms/ws?room='+room, 'both', {headers})).status, 404);
+  assert.deepEqual(sockets, [{room, path:'/api/rooms/ws'}]);
+});

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import {homeApp, connectAgent, origin} from './fixtures/home-app.mjs';
 import {pngBase64, setupArguments} from './fixtures/native-home.mjs';
 
@@ -55,4 +56,46 @@ test('a fresh account connects one home, changes the browser default, and opens 
   directory.revoke('new-owner',home.id);
   assert.equal((await visit(output+'scene.json')).status, 403);
   assert.equal((await agent('initialize_project',setup)).status, 401);
+});
+
+test('the two sign-in authorities can sign out independently with both cookies present', async t => {
+  const {request, directory, env, login} = homeApp(t);
+  const editorToken = 'b'.repeat(64);
+  const editorCookie = '__Host-turnkey-editor=' + editorToken;
+  const editorHash = createHash('sha256').update(editorToken).digest('hex');
+  let editorActive = false;
+  const legacy = {
+    getEditorSession(hash) { return editorActive && hash === editorHash ? {subject:'legacy-editor'} : null; },
+    fetch(req) {
+      assert.equal(req.method, 'POST');
+      assert.equal(req.headers.get('Origin'), origin);
+      const signingIn = new URL(req.url).pathname === '/api/editor/sign-in';
+      editorActive = signingIn;
+      return new Response(null, {status:303, headers:{'Set-Cookie':signingIn ? editorCookie : '__Host-turnkey-editor=; Max-Age=0'}});
+    },
+  };
+  env.SESSION_DIRECTORY = {idFromName:id => id, get:() => legacy};
+  env.SESSION_OBJECT = 'editors';
+  for (const [id, subject] of [['original', 'legacy-editor'], ['fern', 'new-owner']]) {
+    directory.registerHome({id, name:id, slug:id, publicBranches:[], members:[{subject, role:'editor'}]});
+  }
+  const post = (path, cookies) => request(path, {method:'POST', headers:{Origin:origin, Cookie:cookies}});
+  const landing = async cookie => (await request('/', {headers:{Cookie:cookie}})).headers.get('Location');
+
+  await post('/api/editor/sign-in', '');
+  let account = await login('new-owner');
+  let both = editorCookie + '; ' + account;
+  assert.equal(await landing(both), '/fern');
+  const accountExit = await post('/auth/sign-out', both);
+  assert.deepEqual(accountExit.headers.getSetCookie().map(c => c.split(';')[0]), ['__Host-turnkey-account=']);
+  assert.equal(await landing(editorCookie), '/original');
+  await post('/api/editor/sign-out', editorCookie);
+
+  account = await login('new-owner');
+  await post('/api/editor/sign-in', account);
+  both = account + '; ' + editorCookie;
+  const editorExit = await post('/api/editor/sign-out', both);
+  assert.deepEqual(editorExit.headers.getSetCookie().map(c => c.split(';')[0]), ['__Host-turnkey-editor=']);
+  assert.equal(await landing(account), '/fern');
+  assert.equal(await landing(editorCookie), null);
 });
