@@ -2,7 +2,7 @@
 // web root contains only the compiled editor, even when the backup has source files.
 import { createServer } from 'node:http';
 import {existsSync, createReadStream } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -18,7 +18,7 @@ import { createProjectService, handleProjectRequest } from './project-api.mjs';
 import { handleProjectMcpRequest } from './project-mcp.mjs';
 import { createProjectUploadRegistry } from './project-uploads.mjs';
 import { modelEditTypes } from '../shared/project-model.mjs';
-import { createProjectAssetService } from './project-assets.mjs';
+import { createProjectAssetService, storeProjectImage } from './project-assets.mjs';
 import { retainedBlobResponse, validatePublishedProject } from './project-coordinator-assets.mjs';
 import { retainLocalViewer } from './local-project-viewer.mjs';
 import { isLocalDesignEditor } from './local-editor-access.mjs';
@@ -40,6 +40,18 @@ const inlineTypes = new Set([
   'application/json',
 ]);
 const missing = () => new Response('Not found', { status: 404 });
+
+async function localGeometryFile(path, maxBytes) {
+  let file;
+  try {
+    file = await stat(path);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  if (!file.isFile() || file.size < 1 || file.size > maxBytes) return null;
+  return { size: file.size, body: Readable.toWeb(createReadStream(path, {end:file.size - 1})) };
+}
 
 export async function startLocalProject({ directory, projectId, port = 4173, sourceAuthoring: sourceConfig }) {
   if (!projectId || typeof projectId !== 'string' || /[/\\\x00-\x1f]/.test(projectId))
@@ -226,8 +238,25 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
       sourceAuthoring,
       store,
       authorize,
+      geometryAssets: {
+        retained: {
+          info(hash) {
+            const row = blobInfo(hash);
+            return row && { mimeType: row.mime_type, byteLength: row.byte_length };
+          },
+          async get(hash) {
+            const row = digest.test(hash) && blobInfo(hash);
+            return row && localGeometryFile(join(blobRoot, hash), row.byte_length);
+          },
+        },
+        readBuildFile(outputId, path, _sha256, maxBytes) {
+          if (!digest.test(outputId) || !/^(manifest\.json|scene\.json|blobs\/[a-f0-9]{64})$/.test(path)) return null;
+          return localGeometryFile(join(directory, 'source-previews', outputId, path), maxBytes);
+        },
+      },
       boardTools: {
         resolveAsset,
+        uploadProjectImage: bytes => storeProjectImage(bytes, uploads),
         roomLink,
         initialViewer: { schemaVersion: 1, renderer: 'turnkey', buildId: viewer.id },
       },

@@ -1,5 +1,7 @@
 import { DesignError } from '../shared/design.mjs';
 import { sourceWorkingTools } from './source-tools.mjs';
+import { measureGeometryTool } from './measure-geometry.mjs';
+import { findModelObjectsTool } from './model-object-tools.mjs';
 import { projectBoardTools } from './project-board-tools.mjs';
 import { projectTools, roomContextTool, semanticEditTools, workflowTools, storeToolMethods, getProjectDocumentation, projectSchema } from './project-docs.mjs';
 
@@ -121,13 +123,14 @@ export function editorIdentity(actor) {
   return typeof subject === 'string' ? JSON.stringify([actor?.issuer ?? actor?.iss ?? null,subject]) : null;
 }
 
-export function createProjectService({ store, authorize, roomContext, renderRoom, boardTools = {}, workflows, sourceAuthoring, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
+export function createProjectService({ store, authorize, roomContext, renderRoom, geometryAssets, boardTools = {}, workflows, sourceAuthoring, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
   const editTypes = store.supportedEditTypes ?? [];
-  const nativeModel = editTypes.includes('add_window');
+  const nativeModel = editTypes.includes('add_window') || editTypes.includes('add_opening');
   const enabled = projectTools.filter(tool => !storeToolMethods[tool.name] || typeof store[storeToolMethods[tool.name]] === 'function');
   if (workflows && workflows.projectId !== store.projectId) throw new TypeError('Workflow store belongs to a different project.');
   const optional = semanticEditTools(store);
+  if (typeof store.getRevision === 'function') optional.push(findModelObjectsTool(store, geometryAssets), measureGeometryTool(store, geometryAssets));
   if (sourceAuthoring) {
     if (sourceAuthoring.projectId!==store.projectId) throw new TypeError('Source authoring belongs to another project.');
     optional.push(...sourceWorkingTools(sourceAuthoring));
@@ -135,8 +138,18 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
   if (workflows) optional.push(...workflowTools(workflows));
   if (typeof store.updateBoards === 'function') optional.push(...projectBoardTools(store,boardTools));
   const adapterNames = new Set(adapters.map(tool => tool.name));
-  if (renderRoom || nativeModel) optional.push({...roomContextTool, name:'render_room',
-    description:'Inspect an image of the room at an exact saved revision. The native floor plan shows real wall openings and furniture positions in a 640 × 480 PNG.'});
+  if (renderRoom || nativeModel) {
+    const preview = {...roomContextTool,name:'render_room',description:'Inspect an image of the room at an exact saved revision.'};
+    if (!renderRoom) {
+      const {inputSchema} = preview;
+      preview.inputSchema = {...inputSchema,properties:{...inputSchema.properties,
+        cameraPreset:{...projectSchema.$defs.RoomPreview.properties.cameraPreset,description:'Default floor-plan. Isometric schematics show typed geometry from opposite level-relative directions.'},
+        frameRevisionId:{...inputSchema.properties.revisionId,description:'Fit the camera to this same room at an exact reference revision. Reuse this ID and preset to compare images at the same position and scale.'},
+      }};
+      preview.description += ' Returns a 640 × 480 PNG of the typed model. Choose an isometric preset for a spatial schematic with furniture bounds.';
+    }
+    optional.push(preview);
+  }
   const descriptors = [...enabled, ...(roomContext || nativeModel ? [roomContextTool] : []),
     ...optional.filter(tool => !adapterNames.has(tool.name)), ...adapters];
   const names = new Set();
@@ -144,8 +157,8 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     if (names.has(descriptor.name)) throw new TypeError('Duplicate project tool: ' + descriptor.name);
     names.add(descriptor.name);
   }
-  const publicTools = () => descriptors.map(({name,description,inputSchema,annotations}) => ({
-    name,description,annotations,inputSchema:{...inputSchema,properties:{...inputSchema.properties,
+  const publicTools = () => descriptors.map(({name,description,inputSchema,annotations,_meta}) => ({
+    name,description,annotations,...(_meta && {_meta}),inputSchema:{...inputSchema,properties:{...inputSchema.properties,
       projectId:{...inputSchema.properties.projectId,const:store.projectId}}},
   }));
   const documented = (value, definition) => ({ $schema: `/api/projects/${encodeURIComponent(store.projectId)}/schemas/project-v1.json#/$defs/${definition}`, ...value });
@@ -222,7 +235,12 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
         if (descriptor.execute) return descriptor.execute(input,context);
         const revision = store.getRevision(input.revisionId, {includeState:true});
         const render = renderRoom ?? (await import('./room-preview.mjs')).renderRoomPlan;
-        const result = await render({revision,roomId:input.roomId},context);
+        const renderInput = {revision,roomId:input.roomId};
+        if (input.cameraPreset) renderInput.cameraPreset = input.cameraPreset;
+        if (input.frameRevisionId) {
+          renderInput.frameRevision = input.frameRevisionId===revision.id ? revision : store.getRevision(input.frameRevisionId,{includeState:true});
+        }
+        const result = await render(renderInput,context);
         return documented({...result,schemaVersion:1,projectId:store.projectId,revisionId:revision.id,roomId:input.roomId},'RoomPreview');
       }
       case 'get_project_job': return documented(await descriptor.execute(input,context),'ProjectJob');

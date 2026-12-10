@@ -68,12 +68,13 @@ test('provisioning is bound to the named object and ignores the original public 
   assert.equal((await f.app.fetch(request('/api/projects/original/session'))).status,404);
   assert.deepEqual(f.app.firstModelStatus(),{state:'empty'});
   const listed=await f.mcp('tools/list',{});
-  for (const name of ['upload_floor_plan','initialize_project']) {
+  for (const name of ['upload_floor_plan','upload_project_image','initialize_project']) {
     const tool=listed.result.tools.find(entry=>entry.name===name);
     assert.deepEqual(tool.securitySchemes[0].scopes,['turnkey:read','turnkey:write']);
   }
   assert.equal((await f.call('upload_floor_plan',{pngBase64},'reader')).data.code,'unauthorized');
   assert.equal((await f.call('upload_floor_plan',{pngBase64:'%%%'})).error.code,'invalid_image');
+  assert.deepEqual(await f.call('upload_project_image',{imageBase64:pngBase64}),await f.call('upload_floor_plan',{pngBase64}));
   const {result,args}=await f.setup();
   const {revisionId}=result;
   assert.equal(result.viewerUrl,origin+'/garden?revision='+revisionId);
@@ -133,4 +134,34 @@ test('missing historical output and orphan history never report a fresh project'
   f.db.prepare('INSERT INTO project_branches VALUES(?,?,?)').run(home.id,'main','prior');
   assert.deepEqual(f.app.firstModelStatus(),{state:'unavailable',revisionId:'prior'});
   assert.equal((await f.app.retryFirstModel('prior')).state,'unavailable');
+});
+
+test('an MCP client finds a wall, adds a door, and compares exact saved revisions', async t => {
+  const f = fixture(t);
+  f.app.provisionProject(home);
+  const upload = await f.call('upload_project_image', {imageBase64:pngBase64});
+  const roomId = 'pottery-room', levelId = 'courtyard';
+  const {revisionId:before} = await f.call('initialize_project', setupArguments(upload.id, {roomId,levelId}));
+  const walls = await f.call('find_model_objects', {revisionId:before, type:'wall', roomId, levelId});
+  assert.equal(walls.items.length, 4);
+  const wall = walls.items.find(item => item.lengthMm === 4000);
+  const created = await f.call('add_opening', {branch:'main', baseRevisionId:before, operationId:'install-door',
+    id:'workroom-door', kind:'door', wallId:wall.id, offsetMm:500, widthMm:900, heightMm:2000, sillMm:0});
+  assert.ok(created.revisionId, JSON.stringify(created));
+  const after = created.revisionId;
+  const measure = revisionId => f.call('measure_geometry', {revisionId, unit:'m', targets:[{type:'wall', id:wall.id}]});
+  const originalArea = await measure(before), changedArea = await measure(after);
+  assert.equal(originalArea.totalArea, 10.4);
+  assert.equal(changedArea.totalArea, 8.6);
+  assert.deepEqual(changedArea.items[0].deductedOpeningIds, ['workroom-door']);
+  for (const [revisionId, count] of [[before,0],[after,1]]) {
+    const doors = await f.call('find_model_objects', {revisionId, roomId, type:'door'});
+    assert.equal(doors.items.length, count);
+  }
+  const render = revisionId => f.call('render_room', {revisionId,roomId,cameraPreset:'isometric',frameRevisionId:before});
+  const oldView = await render(before), newView = await render(after);
+  assert.equal(oldView.frameRevisionId, before);
+  assert.equal(newView.frameRevisionId, before);
+  assert.notEqual(newView.data, oldView.data);
+  await f.wait();
 });

@@ -199,3 +199,34 @@ test('merge and restore refuse a provider that returns a draft preview to their 
   assert.deepEqual(strictRequests,[['merge-strict-merge',false],['restore-strict-restore',false]]);
   assert.equal(store.listBranches().find(branch=>branch.name==='draft-option').headRevisionId,option.revisionId);
 });
+
+test('MCP searches exact private versions, returning scoped line matches and resumable pages', async t => {
+  const {call,base,store,repository}=await fixture(t);
+  const {workingCopyId}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open-search'});
+  const {draftVersion,sourceCommit}=await call('edit_working_files',{workingCopyId,expectedDraftVersion:0,operationId:'write-fixture',edits:[
+    {op:'write',path:'outside.mjs',text:'[opening]'},
+    {op:'write',path:'design/hall/detail.mjs',text:'ignored\n'+'.'.repeat(512)+'[opening]\n[opening] twice [opening]'},
+    {op:'write',path:'design/landing.mjs',text:'[Opening]\n[opening]'}
+  ]});
+  assert.equal(await repository.readLimited(sourceCommit,'design/hall/detail.mjs',64),null);
+  const search={workingCopyId,draftVersion,query:'[opening]',directory:'design',limit:1};
+  await assert.rejects(call('search_working_files',search,'visitor'),/working_copy_not_found/);
+  await assert.rejects(call('search_working_files',{...search,draftVersion:99}),/working_copy_not_found/);
+  const old=await call('search_working_files',{...search,draftVersion:0});
+  assert.equal(old.nextCursor,null);
+  assert.deepEqual(old.matches,[]);
+  const first=await call('search_working_files',search);
+  assert.equal(first.sourceCommit,sourceCommit);
+  assert.equal(first.matches[0].line,2);
+  assert.equal(first.matches[0].column,513);
+  assert.equal(first.matches[0].excerpt,'.'.repeat(64)+'[opening]');
+  const cursor=first.nextCursor;
+  for (const change of [{draftVersion:0},{query:'ignored'},{directory:''},{cursor:'malformed'}]) {
+    await assert.rejects(call('search_working_files',{...search,cursor,...change}),/invalid_cursor/);
+  }
+  const rest=await call('search_working_files',{...search,limit:10,cursor});
+  assert.equal(rest.nextCursor,null);
+  assert.deepEqual(rest.matches.map(({path,line})=>[path,line]),[['design/hall/detail.mjs',3],['design/landing.mjs',2]]);
+  assert.equal((await call('get_working_copy',{workingCopyId})).draftVersion,draftVersion);
+  assert.equal(store.listBranches()[0].headRevisionId,base);
+});

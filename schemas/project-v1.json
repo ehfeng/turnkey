@@ -320,6 +320,8 @@
         "revisionId": {"$ref":"#/$defs/identifier"},
         "roomId": {"$ref":"#/$defs/identifier"},
         "mimeType": {"type":"string"},
+        "cameraPreset": {"type":"string","enum":["floor-plan","isometric","isometric-reverse"]},
+        "frameRevisionId": {"$ref":"#/$defs/identifier"},
         "data": {"type":"string", "contentEncoding":"base64"}
       }
     },
@@ -948,6 +950,21 @@
         "type",
         "record"
       ],
+      "additionalProperties": false
+    },
+    "AddOpening": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "add_opening" },
+        "kind": { "type": "string", "enum": ["door", "window"] },
+        "id": { "$ref": "#/$defs/identifier" },
+        "wallId": { "$ref": "#/$defs/identifier" },
+        "offsetMm": { "type": "number", "minimum": 0 },
+        "widthMm": { "type": "number", "exclusiveMinimum": 0 },
+        "sillMm": { "type": "number", "minimum": 0 },
+        "heightMm": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "required": ["type", "kind", "id", "wallId", "offsetMm", "widthMm", "sillMm", "heightMm"],
       "additionalProperties": false
     },
     "AddWindow": {

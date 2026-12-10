@@ -1,6 +1,7 @@
 import { DesignError } from '../shared/design.mjs';
 import { canonical } from '../shared/project.mjs';
 import { firstRoomRank, requireProjectFloorPlan, validateProjectBoards } from '../shared/project-board.mjs';
+import { downloadProjectImage } from './project-image-input.mjs';
 
 const str = {type:'string', minLength:1, maxLength:1024};
 const read = {revisionId:{...str, description:'Exact project revision to read.'}};
@@ -51,6 +52,18 @@ const floorPlanSchema = {type:'object',properties:{id:str,name:str,assetId:str,
   rooms:{type:'array',items:{type:'object',properties:{id:str,name:str,polygon:{type:'array',items:{
     type:'array',items:{type:'number',minimum:0,maximum:1}}}},required:['id','name','polygon']}}},
   required:['id','assetId','rooms'],additionalProperties:false};
+const imageBase64 = {type:'string',minLength:1,maxLength:2000000,description:'Base64 image bytes without a data URL prefix. Maximum 2,000,000 encoded characters.'};
+const imageFile = {type:'object',properties:{
+  download_url:{type:'string',minLength:1,maxLength:16384},file_id:str,
+  mime_type:{type:'string'},file_name:{type:'string'},
+},required:['download_url','file_id'],additionalProperties:false};
+
+function decodeImageBase64(encoded) {
+  let raw;
+  try { raw=atob(encoded); }
+  catch { throw new DesignError(400,'invalid_image','Supply base64 image bytes without a data URL prefix.'); }
+  return Uint8Array.from(raw,character=>character.charCodeAt(0));
+}
 const roomLinkFor = ({projectId,revisionId,roomId}) => '/design.html?' + new URLSearchParams({
   projectId,revision:revisionId,room:roomId
 });
@@ -102,7 +115,7 @@ function updateFloorPlan(boards, floorPlan, resolveAsset) {
   requireProjectFloorPlan(boards);
 }
 
-export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,initialViewer,viewerLink,uploadFloorPlan} = {}) {
+export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,initialViewer,viewerLink,uploadFloorPlan,uploadProjectImage,imageFileOrigins} = {}) {
   const tools = [];
   const add = (name,description,inputSchema,mutates,execute) => tools.push({name,description,inputSchema,mutates,execute,
     annotations:{readOnlyHint:!mutates,destructiveHint:mutates,idempotentHint:true,openWorldHint:false}});
@@ -231,14 +244,23 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,in
     const plan=b.floorPlans.find(p=>p.id===input.floorPlan.id);
     return {changed:!previous || canonical(plan)!==canonical(previous),result:{floorPlanId:plan.id},affectedObjectIds:[...new Set([plan.id,...(previous?.rooms??[]).map(r=>r.id),...plan.rooms.map(r=>r.id)])]};
   }));
+  if (uploadProjectImage) {
+    tools.push({
+      name:'upload_project_image',
+      description:'Stage an exact PNG, JPEG or WebP in this project and return its verified id, MIME type, dimensions and SHA-256. Supply one chat attachment (up to 32 MiB) or imageBase64. Use id as assetId in save_pins, attach_pin_image, or for a PNG floor plan.',
+      inputSchema:{...schema({file:imageFile,imageBase64},[]),oneOf:[{required:['file']},{required:['imageBase64']}]},
+      _meta:{'openai/fileParams':['file']},
+      mutates:true,annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:true},
+      async execute({file,imageBase64}) {
+        if (Boolean(file) === Boolean(imageBase64)) throw new DesignError(400,'invalid_arguments','Supply exactly one file or imageBase64.');
+        const bytes=file ? await downloadProjectImage(file,imageFileOrigins) : decodeImageBase64(imageBase64);
+        return uploadProjectImage(bytes);
+      },
+    });
+  }
   if (uploadFloorPlan) {
     add('upload_floor_plan','Upload a PNG floor plan as base64 and use the returned id as floorPlan.assetId in initialize_project.',
-      schema({pngBase64:{type:'string',minLength:1,maxLength:2000000}}),true,({pngBase64})=>{
-        let raw;
-        try {raw=atob(pngBase64);}
-        catch {throw new DesignError(400,'invalid_image','Supply base64 PNG bytes without a data URL prefix.');}
-        return uploadFloorPlan(Uint8Array.from(raw,character=>character.charCodeAt(0)));
-      });
+      schema({pngBase64:imageBase64}),true,({pngBase64})=>uploadFloorPlan(decodeImageBase64(pngBase64)));
   }
   add('initialize_project','Create the first project revision with supplied initial state, a verified PNG floor plan and one or more mapped rooms.',schema({branch:str,operationId:str,state:{type:'object'},floorPlan:floorPlanSchema}),true,input=>{
     const result=store.initializeProject(input,state=>{
