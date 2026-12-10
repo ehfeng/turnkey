@@ -99,7 +99,11 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
     if (pathname === '/new' || (root && !search && env.REDIRECT_HOME === true)) {
       if (!canRead(request)) return new Response(null, {status:405, headers:{Allow:'GET, HEAD'}});
       const current = await user();
-      if (!current) return onboardingPage(request, {state:'sign-in', signInUrl});
+      if (!current) {
+        // A first login may claim a home. Resolve that membership before showing the creation form.
+        const afterLogin = pathname === '/new' && env.REDIRECT_HOME === true ? signInPath('/') : signInUrl;
+        return onboardingPage(request, {state:'sign-in', signInUrl:afterLogin});
+      }
       if (root) {
         const preferred = await directory.defaultHome(current.subject);
         if (preferred) return redirect(homePath(preferred));

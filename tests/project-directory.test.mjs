@@ -134,3 +134,24 @@ test('overlapping retries finalize once and a late response cannot change a newe
   assert.deepEqual(directory.defaultHome('kai'), previous);
   assert.equal(directory.homes('kai').length, 2);
 });
+
+test('invite registration and consumption are atomic and independent of subject memberships', t => {
+  const {directory, open} = fixture(t);
+  const emailHash = 'ab'.repeat(32);
+  assert.throws(() => directory.registerHome({...old, invitations:[{emailHash}, {emailHash:'invalid'}]}), {code:'invalid_invitation'});
+  assert.equal(directory.projectById(old.id), null);
+  assert.equal(directory.hasPendingInvitations(), false);
+
+  directory.registerHome({...old, invitations:[{emailHash, role:'owner'}]});
+  directory.registerHome({...old, id:'annex', slug:'annex', invitations:[{emailHash, role:'owner'}]});
+  const peer = open();
+  peer.claimInvitations('kai', emailHash);
+  assert.equal(directory.membership('kai', old.id).role, 'editor');
+  assert.equal(directory.membership('kai', 'annex').role, 'editor');
+  directory.revoke('kai', old.id);
+  peer.claimInvitations('kai', emailHash);
+  assert.equal(directory.membership('kai', old.id), null);
+  peer.claimInvitations('someone-else', emailHash);
+  assert.equal(directory.membership('someone-else', 'annex'), null);
+  assert.equal(peer.hasPendingInvitations(), false);
+});

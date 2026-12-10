@@ -95,6 +95,8 @@ async function fixture(t) {
 test('only explicit switches and creations change the selected home across devices', async t => {
   const {get, post, directory, env} = await fixture(t);
   assert.match(await (await get('/')).text(), /Continue with Google/);
+  assert.match(await (await get('/new')).text(), /href="\/auth\/google\?returnTo=%2F"/);
+  assert.match(await (await get('/new', 'both')).text(), /Create your home/);
   assert.match(await (await get('/', 'fresh')).text(), /Create your home/);
   const destination = async account => {
     const response = await get('/', account);

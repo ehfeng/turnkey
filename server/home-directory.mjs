@@ -18,12 +18,12 @@ export function createHomeDirectory(DurableObject) {
       super(ctx, env);
       this.#env = env;
       this.#storage = {sql:ctx.storage.sql, transaction:fn => ctx.storage.transactionSync(fn)};
-      this.#accounts = createGoogleAccounts({...this.#storage, origin:env.IDENTITY_ORIGIN,
-        clientId:env.GOOGLE_CLIENT_ID, clientSecret:env.GOOGLE_CLIENT_SECRET});
       this.#directory = createProjectDirectory({...this.#storage, provision:project => {
         const namespace = env.PROJECTS;
         return namespace.get(namespace.idFromName(project.id)).provisionProject(project);
       }});
+      this.#accounts = createGoogleAccounts({...this.#storage, origin:env.IDENTITY_ORIGIN,
+        clientId:env.GOOGLE_CLIENT_ID, clientSecret:env.GOOGLE_CLIENT_SECRET, invitations:this.#directory});
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS home_reviews (room TEXT PRIMARY KEY, project TEXT, selector TEXT, access TEXT)');
     }
 

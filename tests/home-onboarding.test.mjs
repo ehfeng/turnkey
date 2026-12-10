@@ -99,3 +99,49 @@ test('the two sign-in authorities can sign out independently with both cookies p
   assert.equal(await landing(account), '/fern');
   assert.equal(await landing(editorCookie), null);
 });
+
+test('verified Google owners open their migrated home on first sign-in while new users can create theirs', async t => {
+  const invitedEmail = 'rowan@example.org';
+  const profiles = {
+    bound:{sub:'existing-owner'},
+    invited:{sub:'new-owner', email:'  ROWAN@example.org ', email_verified:true},
+    other:{sub:'first-visitor', email:'visitor@example.org', email_verified:true},
+    missingEmail:{sub:'another-subject'},
+    unverified:{sub:'different-subject', email:invitedEmail, email_verified:false},
+    impostor:{sub:'different-subject', email:invitedEmail, email_verified:'true'},
+    reassigned:{sub:'replacement-subject', email:invitedEmail, email_verified:true},
+  };
+  const {request, directory, login} = homeApp(t, key => profiles[key]);
+  // An existing account began its subject-only sign-in before migration.
+  const beforeRegistration = await request('/auth/google');
+  const started = new URL(beforeRegistration.headers.get('Location'));
+  assert.equal(started.searchParams.get('scope'), 'openid');
+  const registration = {id:'original', name:'Quarry House', slug:'quarry-house', publicBranches:[],
+    members:[{subject:'existing-owner', role:'owner'}],
+    invitations:[{emailHash:createHash('sha256').update(invitedEmail).digest('hex'), role:'owner'}]};
+  directory.registerHome(registration);
+  const scope = async () => new URL((await request('/auth/google')).headers.get('Location')).searchParams.get('scope');
+  const root = cookie => request('/', {headers:{Cookie:cookie}});
+  assert.equal(await scope(), 'openid email');
+  const callback = '/auth/google/callback?' + new URLSearchParams({code:'bound', state:started.searchParams.get('state')});
+  const existing = await request(callback, {headers:{Cookie:beforeRegistration.headers.get('Set-Cookie').split(';')[0]}});
+  assert.equal(existing.status, 303);
+  assert.equal((await root(existing.headers.getSetCookie()[0].split(';')[0])).headers.get('Location'), '/quarry-house');
+  for (const key of ['missingEmail','unverified','impostor','other']) {
+    const visitor = await root(await login(key));
+    assert.equal(visitor.status, 200);
+    assert.match(await visitor.text(), /Create your home/);
+    assert.equal(directory.membership(profiles[key].sub, 'original'), null);
+  }
+  for (const [key, subject] of [['bound','existing-owner'], ['invited','new-owner']]) {
+    const landing = await root(await login(key));
+    assert.equal(landing.status, 302);
+    assert.equal(landing.headers.get('Location'), '/quarry-house');
+    assert.deepEqual(directory.membership(subject, 'original'), {subject, role:'owner'});
+  }
+  assert.equal(await scope(), 'openid');
+  assert.match(await (await root(await login('reassigned'))).text(), /Create your home/);
+  directory.revoke('new-owner', 'original');
+  directory.registerHome(registration);
+  assert.match(await (await root(await login('invited'))).text(), /Create your home/);
+});

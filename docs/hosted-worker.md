@@ -75,13 +75,14 @@ Keep the original project ID, coordinator namespace, asset and output buckets, s
 
 1. Pin the release archive and lockfile in the deployment repository. Use `templates/hosted-source/project-worker.mjs` for self-service coordinators. An existing deployment can keep its current coordinator and supply a separate `newProjectCoordinator` for new homes. Set `originalConnector` to `"legacy"` when the original coordinator accepts grants only through the existing `/api/mcp` issuer. Other homes use project-scoped issuers. Omit the option when the original coordinator also supports project-scoped grants. Leave `SOURCE_PROJECT_ID`, `PUBLIC_BRANCHES` and source bindings on the original project. New coordinators persist their own identity and start private. Bind `PROJECTS`, `PROJECT_ASSETS` and `SOURCE_OUTPUTS` to the same resources as the app.
 2. Create a SQLite Durable Object namespace for `HomeDirectory` using `templates/hosted-source/home-directory.mjs`. Bind its `PROJECTS` to the coordinator namespace that provisions new homes. Set `IDENTITY_ORIGIN`, `GOOGLE_CLIENT_ID` and the secret `GOOGLE_CLIENT_SECRET`. Register the exact HTTPS origin plus `/auth/google/callback` with Google. Bind `HOME_DIRECTORY` and the same `HOME_OBJECT` name to the coordinator and app. Keep directory RPCs private.
-3. From a trusted migration Worker, register the original ID once with the existing members' verified Google subjects. Check the original coordinator's publication settings against the registration. Registration only writes directory rows. Repeating the same registration preserves later revocations.
+3. From a trusted migration Worker, register the original ID once with the existing members' verified Google subjects. Check the original coordinator's publication settings against the registration. Registration only writes directory rows. For an invited member who has not signed in, include their intended role and the SHA-256 digest of their trimmed, lowercase email address in `invitations`. The first Google login with that verified email claims the invitation once. Repeating the same registration preserves later revocations.
 
 ```js
 const homes = env.HOME_DIRECTORY.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
 await homes.registerHome({
   id: 'courtyard', slug: 'courtyard', name: 'Courtyard House',
   publicBranches: ['main'], members: [{subject: verifiedSubject, role: 'owner'}],
+  invitations: [{emailHash: pendingMemberEmailHash, role: 'editor'}],
 });
 ```
 

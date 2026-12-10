@@ -9,6 +9,10 @@ function checkSubject(subject) {
     fail(400, 'invalid_subject', 'Expected an account identifier.');
 }
 
+function checkRole(role) {
+  if (!['owner', 'editor'].includes(role)) fail(400, 'invalid_role', 'Expected an owner or editor.');
+}
+
 function homeFields(input) {
   const name = typeof input?.name === 'string' ? input.name.trim() : '';
   if (!name || name.length > 128 || /[\x00-\x1f\x7f]/.test(name))
@@ -30,6 +34,7 @@ export function createProjectDirectory({sql, transaction, provision}) {
   transaction(() => {
     run('CREATE TABLE IF NOT EXISTS homes (id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, branches TEXT NOT NULL, ready INTEGER NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_members (joined INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT NOT NULL, home TEXT NOT NULL, role TEXT NOT NULL, UNIQUE(subject, home))');
+    run('CREATE TABLE IF NOT EXISTS home_invitations (email_hash TEXT NOT NULL, home TEXT NOT NULL, role TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(email_hash, home))');
     run('CREATE TABLE IF NOT EXISTS home_preferences (subject TEXT PRIMARY KEY, home TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_claims (subject TEXT NOT NULL, request TEXT NOT NULL, home TEXT NOT NULL, PRIMARY KEY(subject, request))');
     run('CREATE INDEX IF NOT EXISTS home_claim_owner ON home_claims(home, subject)');
@@ -67,9 +72,25 @@ export function createProjectDirectory({sql, transaction, provision}) {
   function addMember(subject, id, role = 'editor') {
     checkSubject(subject);
     if (!projectById(id)) fail(404, 'unavailable', 'Project unavailable.');
-    if (!['owner', 'editor'].includes(role)) fail(400, 'invalid_role', 'Expected an owner or editor.');
+    checkRole(role);
     run('INSERT INTO home_members(subject,home,role) VALUES (?,?,?) ON CONFLICT(subject,home) DO UPDATE SET role=excluded.role', subject, id, role);
   }
+  function hasPendingInvitations() {
+    return Boolean(first('SELECT 1 FROM home_invitations WHERE claimed=0 LIMIT 1'));
+  }
+
+  // Only a server-verified email digest may reach this internal method.
+  // Keeping the consumed row prevents a second subject or a replayed import
+  // from claiming the same invitation after a membership is revoked.
+  function claimInvitations(subject, emailHash) {
+    checkSubject(subject);
+    transaction(() => {
+      const claimed = run('UPDATE home_invitations SET claimed=1 WHERE email_hash=? AND claimed=0 RETURNING home,role', emailHash);
+      for (const {home, role} of claimed)
+        run('INSERT INTO home_members(subject,home,role) VALUES (?,?,?) ON CONFLICT(subject,home) DO NOTHING', subject, home, role);
+    });
+  }
+
   function revoke(subject, id) {
     transaction(() => {
       run('DELETE FROM home_members WHERE subject=? AND home=?', subject, id);
@@ -94,10 +115,10 @@ export function createProjectDirectory({sql, transaction, provision}) {
   // project data. A repeated import cannot undo a later membership revocation.
   function registerHome(input) {
     const {name, slug} = homeFields(input);
-    const {id, publicBranches = [], members = []} = input;
+    const {id, publicBranches = [], members = [], invitations = []} = input;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id) ||
         !Array.isArray(publicBranches) || publicBranches.some(branch => typeof branch !== 'string' || !branch.trim()) ||
-        !Array.isArray(members)) fail(400, 'invalid_registration', 'Invalid project registration.');
+        !Array.isArray(members) || !Array.isArray(invitations)) fail(400, 'invalid_registration', 'Invalid project registration.');
     return transaction(() => {
       const existing = first('SELECT * FROM homes WHERE id=?', id);
       const branches = JSON.stringify(publicBranches);
@@ -109,6 +130,12 @@ export function createProjectDirectory({sql, transaction, provision}) {
       checkSlug(slug, name);
       run('INSERT INTO homes VALUES (?,?,?,?,1)', id, name, slug, branches);
       for (const {subject, role} of members) addMember(subject, id, role);
+      for (const {emailHash, role = 'editor'} of invitations) {
+        if (typeof emailHash !== 'string' || !/^[a-f0-9]{64}$/.test(emailHash))
+          fail(400, 'invalid_invitation', 'Expected a verified email address digest.');
+        checkRole(role);
+        run('INSERT INTO home_invitations(email_hash,home,role) VALUES (?,?,?)', emailHash, id, role);
+      }
       return projectById(id);
     });
   }
@@ -159,5 +186,5 @@ export function createProjectDirectory({sql, transaction, provision}) {
   }
 
   return {projectById, projectBySlug, membership, homes, defaultHome, selectHome,
-    registerHome, addMember, revoke, createHome};
+    registerHome, hasPendingInvitations, claimInvitations, addMember, revoke, createHome};
 }

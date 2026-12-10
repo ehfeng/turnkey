@@ -44,7 +44,7 @@ function destination(path, origin) {
   return url.pathname + url.search + url.hash;
 }
 
-export function createGoogleAccounts({origin, clientId, clientSecret, sql, transaction, fetcher = fetch, now = Date.now}) {
+export function createGoogleAccounts({origin, clientId, clientSecret, sql, transaction, invitations, fetcher = fetch, now = Date.now}) {
   if (!clientId || !clientSecret || new URL(origin).origin !== origin || !origin.startsWith('https://'))
     throw TypeError('Supply a canonical HTTPS origin and Google credentials.');
   const callback = origin + '/auth/google/callback';
@@ -69,7 +69,8 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
     const state = random(), verifier = random();
     const login = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     login.search = new URLSearchParams({
-      client_id:clientId, redirect_uri:callback, response_type:'code', scope:'openid', prompt:'select_account',
+      client_id:clientId, redirect_uri:callback, response_type:'code',
+      scope:invitations?.hasPendingInvitations() ? 'openid email' : 'openid', prompt:'select_account',
       state, code_challenge:await challenge(verifier), code_challenge_method:'S256',
     });
     run('DELETE FROM account_logins WHERE expires<=?', now());
@@ -81,9 +82,9 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
     }});
   }
 
-  // Only the server exchanges the code. Read the immutable Google subject
-  // directly from UserInfo with the resulting access token, then discard it.
-  async function googleSubject(code, verifier) {
+  // Both identity claims come directly from Google's UserInfo response.
+  // Email matching is confined to the first claim of a pending invitation.
+  async function googleAccount(code, verifier) {
     const token = await fetcher('https://oauth2.googleapis.com/token', {
       method:'POST', redirect:'manual', body:new URLSearchParams({
         client_id:clientId, client_secret:clientSecret, grant_type:'authorization_code',
@@ -97,8 +98,10 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
       redirect:'manual', headers:{Authorization:'Bearer ' + access_token},
     });
     if (!profile.ok) return null;
-    const {sub} = await profile.json();
-    return typeof sub === 'string' && /^[\x21-\x7e]{1,255}$/.test(sub) ? sub : null;
+    const {sub, email, email_verified} = await profile.json();
+    if (typeof sub !== 'string' || !/^[\x21-\x7e]{1,255}$/.test(sub)) return null;
+    const address = email_verified === true && typeof email === 'string' && email.trim().toLowerCase();
+    return {subject:sub, emailHash:address ? hex(await hash(address)) : null};
   }
 
   async function finish(request, params) {
@@ -108,12 +111,13 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
     const [login] = run('DELETE FROM account_logins WHERE digest=? AND expires>? RETURNING destination',
       hex(await hash(state + verifier)), now());
     if (!login || !params.get('code') || params.getAll('code').length !== 1 || params.has('error')) return failure(400);
-    let subject;
-    try { subject = await googleSubject(params.get('code'), verifier); }
+    let identity;
+    try { identity = await googleAccount(params.get('code'), verifier); }
     catch { return failure(502); }
-    if (!subject) return failure(403);
+    if (!identity) return failure(403);
+    if (identity.emailHash) invitations?.claimInvitations(identity.subject, identity.emailHash);
     const token = random();
-    run('INSERT INTO account_sessions VALUES (?,?,?)', hex(await hash(token)), subject, now() + sessionLifetime * 1000);
+    run('INSERT INTO account_sessions VALUES (?,?,?)', hex(await hash(token)), identity.subject, now() + sessionLifetime * 1000);
     const response = new Response(null, {status:303, headers:{...headers, Location:login.destination}});
     response.headers.append('Set-Cookie', cookie(sessionName, token, sessionLifetime));
     response.headers.append('Set-Cookie', cookie(challengeName, '', 0));
