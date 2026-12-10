@@ -5,6 +5,7 @@ import { canonical, equal, hasProjectSource, projectError } from '../shared/proj
 import { mergeProjectStates } from '../shared/project-merge.mjs';
 import { applyModelOperations, modelRelationships } from '../shared/project-model.mjs';
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
+import { searchSourceFiles } from './source-search.mjs';
 import { editorIdentity } from './project-api.mjs';
 import { readSourceText, sourceOid, sourcePath } from './source-paths.mjs';
 
@@ -211,6 +212,10 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     const lines=value.split('\n'), slice=lines.slice(start-1,start-1+limit);
     return {path,sourceCommit:v.commit,startLine:start,text:slice.join('\n'),totalLines:lines.length};
   }
+  async function search(input,ctx) {
+    const row=draft(input.workingCopyId,ownerOf(ctx)),v=version(row,input.draftVersion);
+    return searchSourceFiles(repository,v.commit,input);
+  }
   const building=new Map();
   async function preview(input,ctx,draftPreview=true) {
     const row=draft(input.workingCopyId,ownerOf(ctx)),v=version(row,input.draftVersion);
@@ -387,5 +392,5 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(first("SELECT 1 FROM source_builds b JOIN source_drafts d ON b.project=d.project AND b.draft=d.id WHERE b.project=? AND d.owner=? AND json_extract(b.result,'$.outputId')=? LIMIT 1",owner,outputId)) return true;
     return Boolean(first("SELECT 1 FROM source_merge_builds b JOIN project_merge_plans p ON b.project=p.project AND b.plan=p.id WHERE b.project=? AND json_extract(b.candidate,'$.source.build.outputId')=? AND json_extract(p.document,'$.actor')=? LIMIT 1",outputId,typeof ctx.actor==='string'?ctx.actor:canonical(ctx.actor)));
   }
-  return {projectId,guard,open,get,list,read,edit,readInput,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,canView};
+  return {projectId,guard,open,get,list,read,...(typeof repository.readLimited==='function'?{search}:{}),edit,readInput,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,canView};
 }

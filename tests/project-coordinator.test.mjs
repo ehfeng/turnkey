@@ -99,6 +99,72 @@ test('one project owns its authenticated HTTP, MCP, R2 content and persistent SQ
   assert.equal((await f.fetch('session',{headers:{Origin:'https://other.test'}})).status,403);
 });
 
+test('MCP accepts inline images and file attachments as exact project assets on an existing coordinator',async t=>{
+  const f=fixture(t);
+  const rpc=async (method,params,actor='iris')=>{
+    const response=await f.fetch('mcp',{actor,method:'POST',headers:{Accept:'application/json,text/event-stream'},
+      json:{jsonrpc:'2.0',id:1,method,params}});
+    const reply=await response.json();
+    return reply.result ?? reply.error;
+  };
+  const call=async (name,input,actor)=>{
+    const result=await rpc('tools/call',{name,arguments:{projectId:'house',...input}},actor);
+    return result.structuredContent ?? result;
+  };
+  const tool=(await rpc('tools/list',{})).tools.find(tool=>tool.name==='upload_project_image');
+  assert.deepEqual(tool._meta['openai/fileParams'],['file']);
+  // ChatGPT fills two required fields. The other two must be declared, but can
+  // be absent at runtime. https://developers.openai.com/plugins/reference#define-file-inputs
+  const fileSchema=tool.inputSchema.properties.file;
+  assert.deepEqual(Object.keys(fileSchema.properties).sort(),['download_url','file_id','file_name','mime_type']);
+  assert.deepEqual(fileSchema.required.sort(),['download_url','file_id']);
+  assert.equal(tool.annotations.readOnlyHint,false);
+  const upload=(input,actor)=>call('upload_project_image',input,actor);
+  const plan=await upload({imageBase64:png.toString('base64')});
+  assert.equal(plan.id,'image:'+sha256(png));
+  const setup=await call('initialize_project',{branch:'main',operationId:'setup',state:initialState,
+    floorPlan:{id:'east',assetId:plan.id,rooms:[mapped]}});
+  assert.ok(setup.revisionId);
+  const file={file_id:'selected-picture',download_url:'https://files.oaiusercontent.com/selected-picture?signature=example'};
+  const download=t.mock.method(globalThis,'fetch',async (url,init)=>{
+    assert.equal(String(url),file.download_url);
+    assert.equal(init.redirect,'error');
+    assert.equal(init.credentials,'omit');
+    assert.equal(init.headers,undefined);
+    return new Response(webp);
+  });
+  assert.equal((await upload({file},'ash')).data.code,'unauthorized');
+  assert.equal(download.mock.callCount(),0);
+  assert.equal((await upload({file:{...file,download_url:'https://other.example/photo'}})).error.code,'unsupported_file_origin');
+  assert.equal((await upload({file,imageBase64:'abcd'})).error.code,'invalid_arguments');
+  assert.equal((await upload({})).error.code,'invalid_arguments');
+  assert.equal((await upload({imageBase64:'%%%'})).error.code,'invalid_image');
+  assert.equal(download.mock.callCount(),0);
+  const side=await upload({file});
+  assert.deepEqual([side.id,side.mimeType,side.width,side.height],['image:'+sha256(webp),'image/webp',3,2]);
+  assert.deepEqual(await upload({imageBase64:webp.toString('base64')}),side);
+  assert.deepEqual(Buffer.from(await (await f.fetch('assets/'+side.sha256)).arrayBuffer()),webp);
+  assert.equal((await f.fetch('assets/'+side.sha256,{projectId:'other'})).status,404);
+  const receipt=await call('save_pins',{branch:'main',baseRevisionId:setup.revisionId,operationId:'save',
+    roomId:mapped.id,items:[{assetId:side.id,title:'Measured corner',role:'current_photo'}]});
+  assert.equal(receipt.results[0].status,'created');
+  assert.equal((await call('get_pin',{revisionId:receipt.revisionId,pinId:receipt.results[0].pinId})).pin.assetId,side.id);
+  download.mock.mockImplementation(async ()=>Response.redirect('https://other.example/image'));
+  assert.equal((await upload({file})).error.code,'attachment_unavailable');
+  download.mock.mockImplementation(async ()=>new Response(webp,{headers:{'Content-Length':String(33*1024*1024)}}));
+  assert.equal((await upload({file})).error.code,'too_large');
+  const block=new Uint8Array(1024*1024);
+  let chunks=0,canceled=false;
+  download.mock.mockImplementation(async ()=>new Response(new ReadableStream({
+    pull(controller) { chunks++; controller.enqueue(block); },
+    cancel() { canceled=true; },
+  })));
+  assert.equal((await upload({file})).error.code,'too_large');
+  assert.ok(canceled && chunks<=34);
+  download.mock.mockImplementation(async ()=>new Response('not image bytes'));
+  assert.equal((await upload({file})).error.code,'invalid_image');
+});
+
 test('exact writes reject forged and expired images, missing retained files and provenance changes before advancing the head',async t=>{
   const f=fixture(t), {asset,revisionId}=await f.setup();
   const snap=await (await f.fetch('branches/main/snapshot')).json();

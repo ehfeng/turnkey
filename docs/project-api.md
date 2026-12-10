@@ -67,6 +67,26 @@ Supported JSON-RPC methods are `initialize`, `ping`, `tools/list` and `tools/cal
 
 Start with `get_model_documentation`. Tool discovery exposes only implemented capabilities. Optional `roomContext` receives `{revision,roomId}` and authenticated context; it must resolve records from that exact revision. Additional adapters can be registered with `{name,description,inputSchema,annotations,mutates,execute}`. They must include an explicit `projectId` argument and validate domain changes through the same store; never use an adapter to bypass publication validation. Unsupported geometry tools are not advertised.
 
+## Finding and measuring objects
+
+Start with `list_branches`, select the exact revision, and use `find_model_objects` to discover model IDs. For example, filter by `type: "room"` and a name, then pass the matching `roomId` and `type: "wall"` to a second lookup. The result includes dimensions in millimeters and the rooms on each side of a shared wall. Continue with `nextOffset` and the same revision and filters. For source-built room geometry, request `includeBuiltMeshes: true` to inspect the compiled mesh inventory.
+
+Use those IDs as `measure_geometry` targets. This call gives the net area of one face of a wall in square meters and identifies the openings deducted from it.
+
+```json
+{"projectId":"example-house","revisionId":"revision-a","unit":"m","targets":[{"type":"wall","id":"study-east","faces":["left"]}]}
+```
+
+For a cabinet, select a mesh or furniture instance. Use `nodeQuery` to discover a panel and then select its `nodeId` and local-axis faces, such as `["z+","z-"]`. Check the returned basis and individual surfaces. A missing or unsupported surface yields an explanation and a null total.
+
+To compare saved views, call the native `render_room` for each revision with the same `roomId`, `cameraPreset` and `frameRevisionId`. The floor plan remains the default. The two isometric presets draw the typed model and furniture bounds. Detailed authored meshes and finishes are available in the source preview.
+
+## Supplying images and finding source
+
+When `upload_project_image` is listed, send a chat attachment in `file` or inline PNG, JPEG or WebP bytes in `imageBase64`. Inline inputs accept up to 2,000,000 base64 characters. Use the returned `id` as the pin or floor-plan `assetId`. Floor plans require PNG. Chat download origins can be configured with `imageFileOrigins` on the coordinator. The default is `https://files.oaiusercontent.com`. Binary HTTP uploads can also stage images.
+
+For source-backed edits, `search_working_files` searches a case-sensitive literal at an exact `workingCopyId` and `draftVersion`. Each matching line identifies its path and line number for `read_working_file`. Continue while `nextCursor` is present, including on a page with zero matches. Each page reports skipped files.
+
 ## Reviewed merge example
 
 1. `list_branches` → read `main` at `revision-a`.

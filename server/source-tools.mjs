@@ -13,6 +13,8 @@ export function sourceWorkingTools(service) {
     ['open_working_copy','open',true,'Open a private working copy of an exact revision on this branch.',{branch:id,fromRevisionId:id,operationId:id}],
     ['get_working_copy','get',false,'Resume your private working copy and inspect its base and version.',{workingCopyId:id}],
     ['list_working_files','list',false,'List one directory in a pinned authoring snapshot.',{...version,directory:{type:'string'},cursor:id},Object.keys(version)],
+    ...(service.search ? [['search_working_files','search',false,'Search case-sensitive literal text in regular UTF-8 files up to 1 MiB and 24 directory levels deep in a pinned private draft. Returns one excerpt per matching line and page-local skip counts. Follow nextCursor, even on an empty page.',{...version,
+      query:{type:'string',minLength:1,maxLength:256},directory:{type:'string',maxLength:2048},limit:{type:'integer',minimum:1,maximum:100},cursor:{type:'string',minLength:1,maxLength:20000}},[...Object.keys(version),'query']]] : []),
     ['read_working_file','read',false,'Read file lines or binary metadata from an exact working version.',{...version,path:id,startLine:positive,maxLines:{type:'integer',minimum:1,maximum:1000}},[...Object.keys(version),'path']],
     ['edit_working_files','edit',true,'Atomically write, replace, move, delete or attach project files in a private Git snapshot.',{...mutation,
       edits:{type:'array',minItems:1,maxItems:100,items:{type:'object',properties:{op:{type:'string',enum:['write','replace','move','delete','attach']},

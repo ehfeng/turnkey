@@ -2,7 +2,7 @@
 import { createProjectService, handleProjectRequest, jsonResponse, matchesEntity, privateCacheHeaders, projectError, projectErrorHeaders } from './project-api.mjs';
 import {createSourceWorkingCopies,guardSourcePublication} from './source-working-copies.mjs';
 import { createProjectStore } from './project-store.mjs';
-import { createProjectAssetService, createProjectUploadRegistry, describeProjectImage } from './project-assets.mjs';
+import { createProjectAssetService, createProjectUploadRegistry, storeProjectImage } from './project-assets.mjs';
 import {withProjectOAuthTools} from './project-oauth.mjs';
 import {createNativePreviews, nativeRenderer, validateNativePreview} from './project-native-preview.mjs';
 import {homePath} from '../shared/project-links.mjs';
@@ -34,7 +34,7 @@ function failure(error) {
   return jsonResponse({error:body},status,projectErrorHeaders(error));
 }
 
-export function createProjectCoordinator({authorize,validateState,createWorkflows,createSourceAuthoring,
+export function createProjectCoordinator({authorize,validateState,createWorkflows,createSourceAuthoring,imageFileOrigins,
   namespace=env=>env.PROJECTS,bucket=env=>env.PROJECT_ASSETS,viewerAssets=env=>env.ASSETS,workflowIntervalMs=60_000}={}) {
   if (typeof authorize !== 'function') throw new TypeError('Supply a project membership authorizer.');
   if (!Number.isSafeInteger(workflowIntervalMs) || workflowIntervalMs<1000) throw new TypeError('Invalid workflow alarm interval.');
@@ -119,19 +119,17 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       const sourceAuthoring=sourceConfig && createSourceWorkingCopies({store,projectId,sql,transaction,...sourceConfig});
       const workflows=createWorkflows?.({env,store,sql,transaction,projectId});
       const roomLink=({revisionId,roomId})=>'/design.html?'+new URLSearchParams({projectId,revision:revisionId,room:roomId});
-      const boardTools={resolveAsset,roomLink,initialViewer};
+      const boardTools={resolveAsset,roomLink,initialViewer,imageFileOrigins};
+      if (typeof objects?.put==='function') boardTools.uploadProjectImage=bytes=>storeProjectImage(bytes,uploads);
       if (home) {
         boardTools.viewerLink=({revisionId})=>homePath(home,revisionId);
-        boardTools.uploadFloorPlan=async bytes=>{
-          const asset=await describeProjectImage(bytes);
-          if (asset.mimeType!=='image/png') {
-            throw Object.assign(Error('Floor plans require a PNG.'),{status:400,code:'invalid_image'});
-          }
-          await uploads.put(asset,bytes);
-          return asset;
-        };
+        if (boardTools.uploadProjectImage) boardTools.uploadFloorPlan=bytes=>storeProjectImage(bytes,uploads,{pngOnly:true});
       }
-      const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools});
+      const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools,
+        geometryAssets:{retained,readBuildFile(outputId,path,sha256) {
+          const key = path === 'manifest.json' ? 'manifests/'+outputId : 'files/'+sha256;
+          return env.SOURCE_OUTPUTS?.get('turnkey-source/'+encodeURIComponent(projectId)+'/'+key);
+        }}});
       const hub=createBranchSubscriptions(async (request,branch,cursor,limit,includePatch=false)=>{
         await service.authenticate(request,'read','get_branch_changes');
         return store.branchChanges({branch,cursor,limit,includePatch});

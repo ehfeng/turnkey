@@ -365,6 +365,22 @@ function openingFrame(state,edit) {
   const opening = state.model?.openings.find(row=>row.id===edit.id);
   return wallFrame(state.model?.walls.find(wall=>wall.id===opening?.wallId));
 }
+function addOpening(fixedKind) {
+  const fields = ['type','id','wallId',...openingFields];
+  if (!fixedKind) fields.push('kind');
+  return {
+    apply(state,edit) {
+      checkFields(edit,fields);
+      if (!fixedKind && !['door','window'].includes(edit.kind)) invalid('/operations/kind','Specify door or window as the opening kind.');
+      const model = requireModel(state);
+      findRecord(model,'walls',edit.wallId);
+      const {type, ...opening} = edit;
+      model.openings.push({...structuredClone(opening),kind:fixedKind ?? opening.kind});
+      return [edit.wallId,edit.id];
+    },
+    dependencies:(state,edit)=>wallFrame(state.model?.walls.find(w=>w.id===edit.wallId)),
+  };
+}
 export function furnitureDependencies(state, roomId) {
   const room = state.model?.rooms.find(row=>row.id===roomId);
   return room ? {levelId:room.levelId,originMm:room.originMm??[0,0],yawDeg:room.yawDeg??0,polygonMm:room.polygonMm} : null;
@@ -423,17 +439,8 @@ export const modelEditTypes = {
       return editFields(state,edit,'rooms',['polygonMm','originMm','yawDeg']);
     },
   },
-  add_window: {
-    apply(state,edit) {
-      checkFields(edit,['type','id','wallId',...openingFields]);
-      const model = requireModel(state);
-      findRecord(model,'walls',edit.wallId);
-      const {type,...opening} = edit;
-      model.openings.push({...structuredClone(opening),kind:'window'});
-      return [edit.wallId,edit.id];
-    },
-    dependencies:(state,edit)=>wallFrame(state.model?.walls.find(w=>w.id===edit.wallId)),
-  },
+  add_window:addOpening('window'),
+  add_opening:addOpening(),
   resize_wall: {
     apply:(state,edit)=>editFields(state,edit,'walls',wallFields),
   },

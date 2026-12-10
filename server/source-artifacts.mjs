@@ -21,12 +21,18 @@ export function createArtifactsSourceRepository({artifacts, name, id, initialCom
     });
   }
   const missing=()=>{throw projectError(404,'source_not_found','The source path or revision is unavailable.');};
+  const read=(ref,path,maxBytes=Infinity)=>use(async repo=>{
+    let file;
+    try { file=await repo.readFile({ref,path:sourcePath(path)}); }
+    catch (error) {
+      if (Number.isFinite(maxBytes) && error.code==='MEMORY_LIMIT') return null;
+      throw error;
+    }
+    if (!file) missing();
+    return file.size>maxBytes ? null : new Uint8Array(await file.arrayBuffer());
+  });
   return {
-    id,initialCommit,entrypoints,
-    read:(ref,path)=>use(async repo=>{
-      const file=await repo.readFile({ref,path:sourcePath(path)});
-      return file ? new Uint8Array(await file.arrayBuffer()) : missing();
-    }),
+    id,initialCommit,entrypoints,read,readLimited:read,
     list:(ref,path)=>use(async repo=>{
       const commit=await repo.readCommit(ref);
       if (!commit) missing();

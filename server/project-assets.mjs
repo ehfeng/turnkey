@@ -1,8 +1,8 @@
 import { JpegDecoder, WebPDecoder } from 'image-in-browser';
 import { DesignError } from '../shared/design.mjs';
 import { editorIdentity } from './project-api.mjs';
+import { maxProjectImageBytes, readProjectImageBody } from './project-image-input.mjs';
 
-const maxBytes = 32 * 1024 * 1024;
 const maxPixels = 100_000_000;
 const png = [137,80,78,71,13,10,26,10];
 const invalid = message => { throw new DesignError(400,'invalid_image',message); };
@@ -81,7 +81,7 @@ function decodeDimensions(bytes, mimeType) {
 }
 
 export async function describeProjectImage(bytes) {
-  if (!(bytes instanceof Uint8Array) || bytes.length < 24 || bytes.length > maxBytes) throw new DesignError(400,'invalid_image','Supply an image up to 32 MiB.');
+  if (!(bytes instanceof Uint8Array) || bytes.length < 24 || bytes.length > maxProjectImageBytes) throw new DesignError(400,'invalid_image','Supply an image up to 32 MiB.');
   let mimeType, width, height;
   if (png.every((v,i)=>bytes[i]===v) && new TextDecoder().decode(bytes.slice(12,16))==='IHDR') {
     mimeType='image/png'; ({width,height}=await validatePng(bytes));
@@ -91,6 +91,13 @@ export async function describeProjectImage(bytes) {
   if (mimeType !== 'image/png') ({width,height} = decodeDimensions(bytes,mimeType));
   const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
   return {id:'image:'+sha256,sha256,storageKey:'images/'+sha256,mimeType,width,height};
+}
+
+export async function storeProjectImage(bytes, backend, {pngOnly = false} = {}) {
+  const asset = await describeProjectImage(bytes);
+  if (pngOnly && asset.mimeType !== 'image/png') invalid('Floor plans require a PNG.');
+  await backend.put(asset, bytes);
+  return asset;
 }
 
 // Backends implement immutable put/get and MUST scope keys to this project. Authorization is required before accessing bytes.
@@ -112,11 +119,8 @@ export function createProjectAssetService({backend,authorize,projectId}) {
           catch {throw new DesignError(400,'invalid_editor','Invalid editor identity encoding.');}
           if(expected!==editorIdentity(grant.actor)) throw new DesignError(409,'editor_changed','This upload belongs to a different authenticated editor.');
         }
-        const reader=request.body?.getReader();if(!reader) throw new DesignError(400,'invalid_image','Missing image.');
-        const chunks=[];let length=0;
-        try { while(true) {const {done,value}=await reader.read();if(done)break;length+=value.length;if(length>maxBytes){await reader.cancel();throw new DesignError(413,'too_large','Image exceeds 32 MiB.');}chunks.push(value);} } finally {reader.releaseLock();}
-        const bytes=new Uint8Array(length);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
-        const asset=await describeProjectImage(bytes);await backend.put(asset,bytes);
+        const bytes=await readProjectImageBody(request);
+        const asset=await storeProjectImage(bytes,backend);
         return Response.json(asset,{status:201,headers:{'Cache-Control':'no-store'}});
       }
       const id=url.pathname.slice(prefix.length+1);
