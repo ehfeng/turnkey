@@ -65,16 +65,33 @@ test('two walkthrough editors share rendered cursors, follow camera zoom, and re
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
   const projectId = 'ceramics-workshop';
   const directory = await mkdtemp(join(tmpdir(), 'turnkey-walkthrough-presence-'));
-  let app;
-  const browsers = [];
+  let app, phase = 'project setup';
+  const browsers = [], editors = new Map(), errors = [];
   t.after(async () => {
+    if (phase !== 'complete' && editors.size) {
+      const out = process.env.TURNKEY_SCREENSHOT_DIR ?? await mkdtemp(join(tmpdir(), 'turnkey-walkthrough-failure-'));
+      await mkdir(out, { recursive: true });
+      t.diagnostic('Failed during ' + phase + '. Screenshots in ' + out + '. Page errors: ' + JSON.stringify(errors));
+      await Promise.all([...editors].map(async ([name, page]) => {
+        const state = await page.locator('body').evaluate(() => {
+          const text = id => document.getElementById(id)?.textContent;
+          const cursor = [...document.querySelectorAll('body > span')].find(el => !el.hidden);
+          return { url: location.href, visibility: document.visibilityState, room: document.querySelector('#room')?.value,
+            status: text('status'), model: text('model-info'), presence: text('walkthrough-controls'),
+            cursor: cursor && { name: cursor.textContent, bounds: cursor.getBoundingClientRect().toJSON() },
+            canvas: document.querySelector('#stage canvas')?.getBoundingClientRect().toJSON() };
+        }, null, { timeout: 3000 }).catch(error => error.message);
+        t.diagnostic(name + ' ' + JSON.stringify(state));
+        await page.screenshot({ path: join(out, 'failure-' + name + '.png'), timeout: 5000 })
+          .catch(error => t.diagnostic(name + ' screenshot: ' + error.message));
+      }));
+    }
     await Promise.all(browsers.map(browser => browser.close()));
     await app?.close();
     await rm(directory, { recursive: true, force: true });
   });
   app = await startLocalProject({ directory, projectId, port: 0 });
   await seedProject(app.url + '/api/projects/' + projectId);
-  const errors = [];
 
   async function openEditor(name) {
     // Separate windows keep each document visible while the other receives input.
@@ -82,7 +99,8 @@ test('two walkthrough editors share rendered cursors, follow camera zoom, and re
       args: ['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'] });
     browsers.push(browser);
     const page = await browser.newPage({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
-    page.on('pageerror', error => errors.push(error.message));
+    editors.set(name, page);
+    page.on('pageerror', error => errors.push(name + ': ' + error.message));
     await page.goto(app.url + '/design.html?projectId=' + projectId + '&branch=main&room=' + roomId);
     await page.locator('#stage canvas').waitFor();
     await page.locator('#walkthrough summary').click();
@@ -92,6 +110,7 @@ test('two walkthrough editors share rendered cursors, follow camera zoom, and re
     return page;
   }
 
+  phase = 'opening editors';
   const leader = await openEditor('Aster');
   const follower = await openEditor('Rowan');
   const leadingCanvas = leader.locator('#stage canvas'), followingCanvas = follower.locator('#stage canvas');
@@ -127,9 +146,12 @@ test('two walkthrough editors share rendered cursors, follow camera zoom, and re
     }
   }
 
+  phase = 'initial connection';
   await Promise.all([connected(leader), connected(follower)]);
+  phase = 'initial cursor';
   await checkCursor(await pointAcrossRoom(0), 'walkthrough-cursor');
 
+  phase = 'camera follow';
   await follow.click();
   await follower.getByRole('button', { name: 'Stop following' }).waitFor();
   const original = await followingCanvas.evaluate(scenePixels);
@@ -140,13 +162,17 @@ test('two walkthrough editors share rendered cursors, follow camera zoom, and re
     'The following camera should render the zoomed room.');
   if (process.env.TURNKEY_SCREENSHOT_DIR) await follower.screenshot({ path: join(process.env.TURNKEY_SCREENSHOT_DIR, 'walkthrough-follow.png') });
 
+  phase = 'leaving room';
   await follower.locator('#room').selectOption(otherRoom);
   await cursor.waitFor({ state: 'hidden' });
   await leader.getByText('Live walkthrough unavailable', { exact: true }).waitFor();
   await leader.getByRole('button', { name: 'Fit view' }).click();
   const latest = await pointAcrossRoom(20);
+  phase = 'reconnection';
   await follower.locator('#room').selectOption(roomId);
   await Promise.all([connected(leader), connected(follower)]);
+  phase = 'cursor after reconnection';
   await checkCursor(latest, 'walkthrough-reconnected');
   assert.deepEqual(errors, []);
+  phase = 'complete';
 });

@@ -43,6 +43,22 @@ jobs:
           fi
           node --test --test-concurrency=2 --test-reporter=tap "${files[@]}" | tee "$TURNKEY_SCREENSHOT_DIR/tests.tap"
           grep -qx '# skipped 0' "$TURNKEY_SCREENSHOT_DIR/tests.tap"
+      - name: Preview captured browser frames
+        if: always() && matrix.suite == 'walkthrough'
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readdirSync, readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { PngDecoder, Transform, JpegEncoder } from 'image-in-browser';
+          const directory = process.env.TURNKEY_SCREENSHOT_DIR;
+          for (const name of readdirSync(directory).filter(name => name.endsWith('.png'))) {
+            const image = new PngDecoder().decode({bytes: readFileSync(join(directory, name))});
+            const small = Transform.copyResize({image, width:720});
+            const jpeg = new JpegEncoder(65).encode({image: small});
+            console.log('FRAME ' + name + ' ' + Buffer.from(jpeg).toString('base64'));
+          }
+          NODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
