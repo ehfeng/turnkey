@@ -229,6 +229,84 @@ test('old snapshots and missing scene files never offer to start a new model', a
   }
 });
 
+function expectPreviewError(log, expected) {
+  assert.equal(log.mock.callCount(), 1);
+  const args = log.mock.calls[0].arguments;
+  const {elapsedMs} = args[0];
+  assert.ok(Number.isInteger(elapsedMs) && elapsedMs >= 0);
+  // An exact allowlist excludes the URL, cookies, identity, message and stack.
+  assert.deepEqual(args, [{event:'preview_unavailable', projectId:'b', elapsedMs, ...expected}]);
+  log.mock.resetCalls();
+}
+
+test('preview selection errors log one safe event and preserve the member error page', async t => {
+  const {b, get} = await fixture(t);
+  const log = t.mock.method(console, 'error', () => {});
+  const rayId = '0123456789abcdef-SJC';
+  b.browserSelection = () => { throw new TypeError('private storage detail'); };
+  const page = await get('/design-pier?revision=private-revision&token=secret', 'both', {
+    headers:{'CF-Ray':rayId, Authorization:'Bearer private-token'},
+  });
+  assert.equal(page.status, 503);
+  assert.equal(page.headers.get('X-Turnkey-Model'), 'unavailable');
+  const html = await page.text();
+  assert.match(html, /Preview status unavailable/);
+  assert.doesNotMatch(html, /private storage detail|TypeError/);
+  expectPreviewError(log, {
+    method:'GET', stage:'selection', reason:'exception',
+    revisionId:null, rayId, errorType:'TypeError',
+  });
+});
+
+test('preview inventory errors preserve the upstream status and reject invalid ray IDs', async t => {
+  const {b, get} = await fixture(t);
+  const log = t.mock.method(console, 'error', () => {});
+  b.productionBrowserRead = () => new Response('private upstream detail', {status:503});
+  const page = await get('/design-pier', 'both', {headers:{'CF-Ray':'private-forged-value'}});
+  assert.equal(page.status, 503);
+  assert.equal(page.headers.get('X-Turnkey-Model'), 'unavailable');
+  expectPreviewError(log, {
+    method:'GET', stage:'inventory', reason:'exception', errorType:'Error', upstreamStatus:503,
+    revisionId:'shared', rayId:null,
+  });
+});
+
+test('preview diagnostics distinguish a missing output from missing or corrupt stored files', async t => {
+  const {b, get, objects} = await fixture(t);
+  const log = t.mock.method(console, 'error', () => {});
+  b.firstModelStatus = revisionId => ({state:'ready', revisionId});
+  const check = async (revisionId, stage, reason) => {
+    const page = await get('/design-pier?revision='+revisionId, 'both', {method:'HEAD'});
+    assert.equal(page.status, 503);
+    assert.equal(page.headers.get('X-Turnkey-Model'), 'unavailable');
+    assert.equal(await page.text(), '');
+    expectPreviewError(log, {method:'HEAD', revisionId, stage, reason, rayId:null});
+  };
+  await check('archive', 'status', 'output_missing');
+  const manifest = 'turnkey-source/b/manifests/'+b.output;
+  const {files} = JSON.parse(objects.get(manifest));
+  const scene = 'turnkey-source/b/files/'+files['scene.json'];
+  objects.delete(scene);
+  await check('shared', 'model', 'scene_missing');
+  objects.set(scene, Buffer.from('private scene contents'));
+  await check('shared', 'model', 'scene_invalid');
+  objects.set(manifest, Buffer.from(JSON.stringify({files:{'scene.json':'0'.repeat(64)}})));
+  await check('shared', 'model', 'manifest_invalid');
+  objects.delete(manifest);
+  await check('shared', 'model', 'manifest_missing');
+});
+
+test('normal preview states and denied requests do not log availability errors', async t => {
+  const {b, get} = await fixture(t);
+  const log = t.mock.method(console, 'error', () => {});
+  assert.equal((await get('/design-pier')).status, 404);
+  assert.equal((await get('/design-pier', 'both')).status, 200);
+  b.firstModelStatus = revisionId => ({state:'building', revisionId});
+  const pending = await get('/design-pier?revision=archive', 'both');
+  assert.equal(pending.headers.get('X-Turnkey-Model'), 'building');
+  assert.equal(log.mock.callCount(), 0);
+});
+
 test('a retained original-only room service accepts original invitations and stays off in other homes', async t => {
   const {env, get, post, sockets} = await fixture(t);
   env.REVIEW_ROOMS_ORIGINAL_ONLY = true;
