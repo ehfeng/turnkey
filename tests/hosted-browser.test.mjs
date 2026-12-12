@@ -69,7 +69,7 @@ test('the hosted browser loads a different project with no house checkout and re
     if (url.pathname === '/' || url.pathname === '/arboretum') {
       const main = url.searchParams.get('branch') === 'main';
       const response = reviewPage(new Request(url),url.pathname === '/' ? {...options,workspaceUrl:'/design.html?custom=1'} : {
-        ...options, showLatestMain:!main, ...(main ? {revisionId:mainHead, branch:'main'} : {}),
+        ...options, mainRevisionId:mainHead, ...(main ? {revisionId:mainHead, branch:'main'} : {}),
         member:true, layoutApi:'', roomsApi:'', homes:[{id:options.projectId,name:options.title}],
       });
       res.writeHead(200,Object.fromEntries(response.headers));res.end(await response.text());
@@ -112,6 +112,8 @@ test('the hosted browser loads a different project with no house checkout and re
   assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
   assert.equal(await page.getByRole('button',{name:options.title}).isVisible(),true);
   const latest = page.getByRole('link',{name:'Latest main'});
+  const current = page.getByRole('status').filter({hasText:'✓ Latest main'});
+  assert.equal(await current.count(),0);
   const versions = page.getByRole('link',{name:'Project versions'});
   const destination = async link => new URL(await link.getAttribute('href'),page.url());
   assert.equal((await destination(latest)).searchParams.get('scope'),'wall/fernery/W8');
@@ -129,12 +131,17 @@ test('the hosted browser loads a different project with no house checkout and re
   await page.keyboard.press('Enter');
   await page.waitForURL(url => url.searchParams.get('revision')==='receipt-v4');
   assert.equal(await latest.count(),0);
+  assert.equal(await current.isVisible(),true);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.equal(new URL(page.url()).searchParams.get('scope'),'wall/fernery/W8');
   mainHead = 'receipt-v5';
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
   await latest.waitFor();
+  assert.equal(await current.count(),0);
   assert.equal(new URL(page.url()).searchParams.get('revision'),'receipt-v4');
   await latest.click();
   await page.waitForURL(url => url.searchParams.get('revision')==='receipt-v5');
   assert.equal(await latest.count(),0);
+  assert.equal(await current.isVisible(),true);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 });

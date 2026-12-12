@@ -46,6 +46,7 @@ test('compare three pinned room options, inspect fork history, accept one and de
   const page = await browser.newPage({viewport:{width:1280,height:850}});
   const errors=[]; page.on('pageerror',err=>errors.push(err.message));
   const latestMain = page.getByRole('link',{name:'Latest main'});
+  const mainStatus = page.locator('header [role="status"]');
   await page.goto(app.url+'/design.html?projectId=courtyard&branch=main&room=reading');
   await page.getByRole('button',{name:'Compare options'}).click();
   assert.equal(await latestMain.count(),0);
@@ -84,6 +85,8 @@ test('compare three pinned room options, inspect fork history, accept one and de
   await page.waitForURL(app.url+'/design.html?projectId=courtyard&branch=main&room=reading');
   await page.locator('#workspace').waitFor();
   assert.equal(await latestMain.count(),0);
+  assert.equal(await mainStatus.isVisible(),true);
+  assert.equal(await mainStatus.innerText(),'✓ Latest main');
   assert.equal(await page.locator('#room').inputValue(),'reading');
 
   // The hosted bundle marks the same workspace as read-only and returns to the house viewer.
@@ -95,15 +98,28 @@ test('compare three pinned room options, inspect fork history, accept one and de
   await page.goto(app.url+'/design.html?projectId=courtyard&revision='+latest.id+'&pane=versions');
   await page.getByRole('navigation',{name:'Branch tree'}).waitFor();
   assert.equal(await latestMain.count(),0);
+  assert.equal(await mainStatus.isVisible(),true);
   await call('/edits',{branch:'main',baseRevisionId:latest.id,message:'Second window',
     edits:[{type:'add_window',id:'second',wallId:'face',heightMm:800,widthMm:600,sillMm:1000,offsetMm:2600}]});
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
   await latestMain.waitFor();
+  assert.equal(await mainStatus.isVisible(),false);
   assert.equal(await latestMain.getAttribute('href'),'/?projectId=courtyard&branch=main');
   await page.goto(app.url+'/design.html?projectId=courtyard&branch=oak&room=reading');
   await page.locator('#workspace').waitFor();
+  assert.equal(await mainStatus.isVisible(),false);
   assert.equal(await latestMain.getAttribute('href'),'/?projectId=courtyard&branch=main&scope=room%2Freading');
   await page.locator('#room').selectOption('');
   assert.equal(await latestMain.getAttribute('href'),'/?projectId=courtyard&branch=main');
+  // A workspace without a main branch can offer neither a status nor a shortcut.
+  await page.route('**/api/projects/courtyard/branches',async route=>{
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({response,json:{...data,branches:data.branches.filter(row=>row.name!=='main'),defaultBranch:'oak'}});
+  });
+  await page.reload();
+  await page.locator('#workspace').waitFor();
+  assert.equal(await latestMain.count(),0);
+  assert.equal(await mainStatus.isVisible(),false);
   assert.deepEqual(errors,[]);
 });
