@@ -33,6 +33,11 @@ header {
 header strong {
   letter-spacing: 0.04em;
 }
+#main-status {
+  color: #c2e9d0;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
 #latest-main {
   color: inherit;
   font-size: 0.9rem;

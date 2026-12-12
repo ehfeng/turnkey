@@ -154,8 +154,12 @@ test('Latest main leaves a saved revision or another branch while Project versio
   });
   const current = await (await get(latest.pathname + latest.search,'both')).text();
   assert.match(current, /data-project-id="b" data-project-revision="shared"/);
-  assert.doesNotMatch(current, /Latest main/);
-  assert.doesNotMatch(await (await get('/design-pier?revision=shared','both')).text(), /Latest main/);
+  for (const html of [current, await (await get('/design-pier?revision=shared','both')).text(),
+    await (await get('/mill?checkpoint=saved')).text()]) {
+    assert.match(html, /<span id="current-main" role="status">✓ Latest main<\/span>/);
+    assert.doesNotMatch(html, /id="latest-main"/);
+  }
+  assert.doesNotMatch(saved, /✓ Latest main/);
 
   // Both branches point to the same revision. Switching still changes the active branch.
   const alternative = await (await get('/?projectId=b&designBranch=alternate&checkpoint=saved','both')).text();

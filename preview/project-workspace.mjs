@@ -95,8 +95,10 @@ function href(selector) {
 }
 function updateLatestMain() {
   const link = el('latest-main');
-  const savedOffMain = historical && revision && revision.id !== mainHead;
-  link.hidden = !mainHead || (branch === 'main' && !savedOffMain);
+  const known = Boolean(mainHead && revision);
+  const current = branch === 'main' && (!historical || revision?.id === mainHead);
+  el('main-status').hidden = !known || !current;
+  link.hidden = !known || current;
   if (link.hidden) return;
   const query = new URLSearchParams({ projectId, branch: 'main' });
   if (roomId) {

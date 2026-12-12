@@ -34,15 +34,21 @@ function updateVersionLinks(params) {
 }
 
 function updateLatestMain(head) {
-  const link = document.querySelector('#latest-main');
-  if (!head || head === settings.projectRevision) link?.remove();
-  else if (!link) {
-    const latest = document.createElement('a');
-    latest.id = 'latest-main';
-    latest.textContent = 'Latest main';
-    document.querySelector('.house-project').append(latest);
-    updateVersionLinks(new URLSearchParams(location.search));
+  const control = document.querySelector('#latest-main, #current-main');
+  if (!head) {
+    control?.remove();
+    return;
   }
+  const current = head === settings.projectRevision;
+  const id = current ? 'current-main' : 'latest-main';
+  if (control?.id === id) return;
+  const next = document.createElement(current ? 'span' : 'a');
+  next.id = id;
+  next.textContent = current ? '✓ Latest main' : 'Latest main';
+  if (current) next.setAttribute('role', 'status');
+  else next.href = latestMainUrl(new URL(location.href), new URLSearchParams(location.search).get('scope'));
+  if (control) control.replaceWith(next);
+  else document.querySelector('.house-project').append(next);
 }
 
 async function loadProjectReview() {

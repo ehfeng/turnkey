@@ -22,15 +22,15 @@ function selection(url, useProjectDefault=false) {
   };
 }
 
-async function canReturnToMain(coordinator, selection, selected, publicOnly) {
+async function mainRevision(coordinator, selection, selected, publicOnly) {
   const branch = selected.branch || selection.branch;
-  if (branch === 'main' && !selection.revision && !selection.checkpoint) return false;
+  if (branch === 'main' && !selection.revision && !selection.checkpoint) return selected.revisionId;
   try {
     const main = await coordinator.browserSelection({branch:'main'}, publicOnly);
-    return Boolean(main && (branch !== 'main' || main.revisionId !== selected.revisionId));
+    return main?.revisionId;
   } catch {
     // A failed optional lookup must not prevent opening the selected design.
-    return false;
+    return undefined;
   }
 }
 
@@ -258,7 +258,7 @@ async function viewHome(request, context, rooms) {
     return reviewPage(request, {projectId:id, title:project.name, revisionId:selected.revisionId, branch:selected.branch || sel.branch, output,
       reviewDataUrl:hash ? prefix+'review/'+revisionPath+'/review.json' : undefined, member:Boolean(viewer),
       editorKey:viewer ? await digest(encoder.encode(original ? viewer.subject : JSON.stringify([id,viewer.subject]))) : '',
-      showLatestMain:await canReturnToMain(coordinator, sel, selected, !viewer),
+      mainRevisionId:await mainRevision(coordinator, sel, selected, !viewer),
       homes:context.homes, canCreate:context.canCreate, signInUrl, layoutApi:selected.native ? '' : scoped+'review-layout/',
       roomsApi:rooms ? scoped+'rooms' : ''});
   } catch (error) {

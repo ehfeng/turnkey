@@ -40,7 +40,7 @@ ${canCreate ? '<a href="/new">Create project…</a>' : ''}
 
 export function reviewPage(request, {
   projectId, title = projectId, revisionId, branch = 'main', output, reviewDataUrl,
-  member = false, editorKey = '', workspaceUrl, showLatestMain = false, signInUrl = '/edit', layoutApi = '/api/review-layout/',
+  member = false, editorKey = '', workspaceUrl, mainRevisionId, signInUrl = '/edit', layoutApi = '/api/review-layout/',
   roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate,
 }) {
   if (!projectId || !revisionId || !output) throw Error('A project, selected revision, and model output are required.');
@@ -61,10 +61,14 @@ export function reviewPage(request, {
   };
   const versionsLink = member || homes === undefined
     ? `<a id="project-versions"${workspaceUrl == null ? ' data-sync-room' : ''} href="${escape(localPath(versions, base))}">Project versions</a>` : '';
-  const latestLink = showLatestMain
-    ? `<a id="latest-main" href="${escape(localPath(latestMainUrl(base, scope), base))}">Latest main</a>` : '';
+  let mainControl = '';
+  if (mainRevisionId) {
+    mainControl = branch === 'main' && revisionId === mainRevisionId
+      ? '<span id="current-main" role="status">✓ Latest main</span>'
+      : `<a id="latest-main" href="${escape(localPath(latestMainUrl(base, scope), base))}">Latest main</a>`;
+  }
   const heading = projectTitle({title,projectId,homes,canCreate});
-  const content = `<header class="house-header"><div class="house-project">${heading}${versionsLink}${latestLink}</div>
+  const content = `<header class="house-header"><div class="house-project">${heading}${versionsLink}${mainControl}</div>
 <div id="review-tools" role="group" aria-label="House review controls"></div></header>
 <main id="review-stage" aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
   return page(request, {title, attrs, content, script:scriptUrl, style:styleUrl, state:homes ? 'ready' : undefined});
