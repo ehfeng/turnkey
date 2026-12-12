@@ -20,6 +20,7 @@ export async function runBrowserBuilders({jobs,read,state,imports={}}) {
     const context = await browser.newContext({serviceWorkers:'block',acceptDownloads:false});
     const bindings = Object.fromEntries(Object.entries(imports).map(([key,path])=>[key,'/project/'+sourcePath(path)]));
     Object.assign(bindings,{three:'/three/three.module.js','three/addons/':'/addons/',
+      'turnkey/doors':'/lib/doors.mjs',
       'turnkey/furniture':'/lib/furniture.mjs','turnkey/frame':'/lib/frame.mjs','turnkey/renderer-resources':'/lib/renderer-resources.mjs'});
     const map = JSON.stringify({imports:bindings}).replaceAll('<','\\u003c');
     const document = '<!doctype html><meta charset=utf-8><script type=importmap nonce="source">'+map+'</script>';
@@ -38,7 +39,7 @@ export async function runBrowserBuilders({jobs,read,state,imports={}}) {
         let body;
         if (tree==='project') body=read(name);
         if (tree==='three' && ['three.module.js','three.core.js'].includes(name)) body=await readFile(new URL(name,three));
-        if (tree==='lib' && ['frame.mjs','furniture.mjs','renderer-resources.mjs'].includes(name)) body=await readFile(new URL(name,lib));
+        if (tree==='lib' && ['doors.mjs','frame.mjs','furniture.mjs','renderer-resources.mjs'].includes(name)) body=await readFile(new URL(name,lib));
         if (tree==='addons' && /^[\w./-]+\.js$/.test(name)) body=await readFile(new URL('../examples/jsm/'+name,three));
         if (!body) return await route.fulfill({status:404,body:''});
         totalBytes+=body.length;

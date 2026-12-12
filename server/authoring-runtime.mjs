@@ -11,6 +11,7 @@ const three = new URL('./', import.meta.resolve('three'));
 const addons = new URL('../examples/jsm/',three);
 const publicModules = new Map([
   ['three', 'three/three.core.js'], ['turnkey/frame', 'lib/frame.mjs'],
+  ['turnkey/doors', 'lib/doors.mjs'],
   ['turnkey/furniture', 'lib/furniture.mjs'], ['turnkey/renderer-resources', 'lib/renderer-resources.mjs'],
 ]);
 const builtins = new Map([...publicModules.values()].map(name => [

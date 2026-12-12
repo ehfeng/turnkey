@@ -950,6 +950,32 @@
       ],
       "additionalProperties": false
     },
+    "DoorType": {
+      "const": "inline-sliding",
+      "description": "Two flush closet panels. Each slides in front of the other after moving outward."
+    },
+    "DoorFaceSide": {
+      "enum": ["left", "right"],
+      "default": "right",
+      "description": "Side the panels move toward, looking along the wall from startMm to endMm."
+    },
+    "AddDoor": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "add_door"},
+        "id": {"$ref": "#/$defs/identifier"},
+        "wallId": {"$ref": "#/$defs/identifier"},
+        "offsetMm": {"type": "number"},
+        "widthMm": {"type": "number"},
+        "sillMm": {"type": "number"},
+        "heightMm": {"type": "number"},
+        "doorType": {"$ref": "#/$defs/DoorType"},
+        "faceSide": {"$ref": "#/$defs/DoorFaceSide"}
+      },
+      "required": ["type", "id", "wallId", "offsetMm", "widthMm", "sillMm", "heightMm"],
+      "dependentRequired": {"faceSide": ["doorType"]},
+      "additionalProperties": false
+    },
     "AddWindow": {
       "type": "object",
       "properties": {
@@ -1032,6 +1058,11 @@
     "EditOpening": {
       "type": "object",
       "properties": {
+        "doorType": {
+          "enum": ["inline-sliding", null],
+          "description": "For doors only. Set null to restore a plain opening and clear faceSide."
+        },
+        "faceSide": {"$ref": "#/$defs/DoorFaceSide"},
         "type": {
           "const": "edit_opening"
         },
@@ -1259,7 +1290,16 @@
         "levels":{"type":"array","items":{"type":"object","required":["id","name","elevationMm"]}},
         "rooms":{"type":"array","items":{"type":"object","required":["id","name","levelId","polygonMm"]}},
         "walls":{"type":"array","items":{"type":"object","required":["id","roomIds","startMm","endMm","heightMm","thicknessMm"]}},
-        "openings":{"type":"array","items":{"type":"object","required":["id","kind","wallId","offsetMm","widthMm","sillMm","heightMm"]}},
+        "openings":{"type":"array","items":{
+          "type":"object","required":["id","kind","wallId","offsetMm","widthMm","sillMm","heightMm"],
+          "properties":{
+            "kind":{"enum":["door","window"]},
+            "doorType":{"$ref":"#/$defs/DoorType"},
+            "faceSide":{"$ref":"#/$defs/DoorFaceSide"}
+          },
+          "dependentRequired":{"faceSide":["doorType"]},
+          "if":{"required":["doorType"]},"then":{"properties":{"kind":{"const":"door"}}}
+        }},
         "finishes":{"type":"array"}, "meshes":{"type":"array"}, "calibrations":{"type":"array"}
       }
     },

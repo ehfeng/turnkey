@@ -218,6 +218,12 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
   for (const opening of tables.openings.values()) {
     const {id,wallId,offsetMm,widthMm,sillMm,heightMm} = opening;
     if (!text(wallId) || !['door','window'].includes(opening.kind) || !Number.isFinite(offsetMm) || offsetMm<0 || !Number.isFinite(sillMm) || sillMm<0 || !positive(widthMm) || !positive(heightMm)) invalid('/model/openings/'+id,'Provide a wall, door/window kind, positive dimensions and nonnegative offset and sill in millimeters.');
+    if (opening.doorType!==undefined && (opening.kind!=='door' || opening.doorType!=='inline-sliding')) {
+      invalid('/model/openings/'+id+'/doorType','Use inline-sliding on a door or omit doorType for a plain opening.');
+    }
+    if (opening.faceSide!==undefined && (!opening.doorType || !['left','right'].includes(opening.faceSide))) {
+      invalid('/model/openings/'+id+'/faceSide','Choose left or right relative to the wall direction for an inline sliding door.');
+    }
     references('openings',id,'wallId','walls',wallId);
     const wall = tables.walls.get(wallId);
     if (!wall) continue;
@@ -350,6 +356,20 @@ function checkFields(edit, allowed) {
 }
 const wallFields = ['startMm','endMm','heightMm','thicknessMm','boundaryAttachments'];
 const openingFields = ['offsetMm','widthMm','sillMm','heightMm'];
+const doorFields = [...openingFields,'doorType','faceSide'];
+function addOpening(kind,fields) {
+  return {
+    apply(state,edit) {
+      checkFields(edit,['type','id','wallId',...fields]);
+      const model = requireModel(state);
+      findRecord(model,'walls',edit.wallId);
+      const {type,...opening} = edit;
+      model.openings.push({...structuredClone(opening),kind});
+      return [edit.wallId,edit.id];
+    },
+    dependencies:(state,edit)=>wallFrame(state.model?.walls.find(w=>w.id===edit.wallId)),
+  };
+}
 function editFields(state,edit,group,fields) {
   checkFields(edit,['type','id',...fields]);
   const row = findRecord(requireModel(state),group,edit.id);
@@ -423,22 +443,22 @@ export const modelEditTypes = {
       return editFields(state,edit,'rooms',['polygonMm','originMm','yawDeg']);
     },
   },
-  add_window: {
-    apply(state,edit) {
-      checkFields(edit,['type','id','wallId',...openingFields]);
-      const model = requireModel(state);
-      findRecord(model,'walls',edit.wallId);
-      const {type,...opening} = edit;
-      model.openings.push({...structuredClone(opening),kind:'window'});
-      return [edit.wallId,edit.id];
-    },
-    dependencies:(state,edit)=>wallFrame(state.model?.walls.find(w=>w.id===edit.wallId)),
-  },
+  add_window:addOpening('window',openingFields),
+  add_door:addOpening('door',doorFields),
   resize_wall: {
     apply:(state,edit)=>editFields(state,edit,'walls',wallFields),
   },
   edit_opening: {
-    apply:(state,edit)=>editFields(state,edit,'openings',openingFields),
+    apply(state,edit) {
+      const opening=findRecord(requireModel(state),'openings',edit.id);
+      const ids=editFields(state,edit,'openings',opening.kind==='door'?doorFields:openingFields);
+      if (edit.doorType===null) {
+        if (edit.faceSide!==undefined) invalid('/operations/faceSide','Omit faceSide when clearing the door type.');
+        delete opening.doorType;
+        delete opening.faceSide;
+      }
+      return ids;
+    },
     dependencies:openingFrame,
   },
   remove_opening: {
