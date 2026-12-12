@@ -1,29 +1,34 @@
+import {serveAccountMcp} from './worker-account-mcp.mjs';
 import {readOAuthBody} from '../server/oauth-body.mjs';
-import {connectorPath, projectIssuerPath} from '../shared/project-links.mjs';
 import {missing} from './worker-storage.mjs';
 
 const metadata = '/.well-known/oauth-protected-resource';
 
-// The pinned identity Worker and existing coordinators key their registrations
-// and grants by URL. Give the same resource a shorter public URL without moving
-// credentials, changing the issuer or redirecting authenticated POSTs.
+// Directory hosts give /mcp its own account issuer. Fixed hosts keep the
+// original single-project authority and its existing grants.
 export async function routeConnector(request, url, env, dispatch) {
   const {origin, pathname} = url;
-  const scoped = env.HOME_DIRECTORY && env.ORIGINAL_CONNECTOR !== 'legacy';
-  const target = scoped ? connectorPath(env.PROJECT_ID) : '/api/mcp';
-  const endpoints = scoped ? projectIssuerPath(env.PROJECT_ID) : '/oauth';
+  if (env.HOME_DIRECTORY) {
+    if (origin !== env.IDENTITY_ORIGIN) return missing();
+    const directory = env.HOME_DIRECTORY.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
+    if (pathname === '/mcp') {
+      // Honor existing browser bookmarks for a home once named mcp.
+      if (request.method === 'GET' && request.headers.get('Sec-Fetch-Mode') === 'navigate' &&
+          await directory.projectBySlug('mcp')) return dispatch(request);
+      if (url.searchParams.has('projectId') || request.headers.has('Upgrade')) return missing();
+      return serveAccountMcp(request, env, directory);
+    }
+    if (pathname === metadata+'/mcp' || pathname === '/.well-known/oauth-authorization-server/oauth/account' ||
+        pathname.startsWith('/oauth/account/')) return directory.fetch(request);
+    return dispatch(request);
+  }
+  const target = '/api/mcp';
+  const endpoints = '/oauth';
   const discovery = pathname === metadata+'/mcp';
   const authorize = pathname === endpoints+'/authorize';
   if (pathname !== '/mcp' && !discovery && !authorize && pathname !== endpoints+'/token')
     return dispatch(request);
-  if (origin !== env.IDENTITY_ORIGIN || (!scoped && !env.SESSION_DIRECTORY)) return missing();
-  // Existing browser bookmarks for a home once named mcp still open its viewer.
-  if (pathname === '/mcp' && env.HOME_DIRECTORY && request.method === 'GET' &&
-      request.headers.get('Sec-Fetch-Mode') === 'navigate') {
-    const directory = env.HOME_DIRECTORY.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
-    if (await directory.projectBySlug('mcp')) return dispatch(request);
-  }
-
+  if (origin !== env.IDENTITY_ORIGIN || !env.SESSION_DIRECTORY) return missing();
   if (pathname === '/mcp' || discovery) {
     url.pathname = discovery ? metadata+target : target;
     const response = await dispatch(new Request(url, request));

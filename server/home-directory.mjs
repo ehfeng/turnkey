@@ -1,6 +1,6 @@
 import {createProjectDirectory} from './project-directory.mjs';
 import {createGoogleAccounts} from './account-google.mjs';
-import {createProjectOAuth} from './project-oauth.mjs';
+import {createAccountOAuth, createProjectOAuth} from './project-oauth.mjs';
 import {connectorPath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 
 const notFound = () => new Response(null, {status:404, headers:{'Cache-Control':'no-store'}});
@@ -13,6 +13,7 @@ export function createHomeDirectory(DurableObject) {
     #accounts;
     #env;
     #storage;
+    #connector;
 
     constructor(ctx, env) {
       super(ctx, env);
@@ -57,6 +58,23 @@ export function createHomeDirectory(DurableObject) {
       return row && {projectId:row.project, selector:JSON.parse(row.selector), access:row.access};
     }
 
+    #accountOAuth() {
+      return this.#connector ??= createAccountOAuth({...this.#storage, origin:this.#env.IDENTITY_ORIGIN,
+        getEditor:req => this.#accounts.account(req), homes:subject => this.homes(subject), signInUrl:signInPath});
+    }
+
+    // Private RPC. An account grant is distinct from every project grant.
+    async authorizeAccount(authorization, action) {
+      const request = new Request(new URL('/mcp', this.#env.IDENTITY_ORIGIN),
+        {headers:authorization ? {Authorization:authorization} : {}});
+      try {
+        return await this.#accountOAuth().authorize(request, action);
+      } catch (error) {
+        if (![401,403].includes(error.status)) throw error;
+        return {status:error.status, code:error.code, message:error.message, headers:error.headers};
+      }
+    }
+
     #oauth(project) {
       return createProjectOAuth({...this.#storage, origin:this.#env.IDENTITY_ORIGIN, projectId:project.id,
         resourcePath:connectorPath(project.id), issuerPath:projectIssuerPath(project.id),
@@ -81,6 +99,7 @@ export function createHomeDirectory(DurableObject) {
       const {origin, pathname} = new URL(request.url);
       if (origin !== this.#env.IDENTITY_ORIGIN) return notFound();
       if (pathname.startsWith('/auth/')) return this.#accounts.handle(request);
+      if (this.#accountOAuth().matches(pathname)) return this.#accountOAuth().handle(request);
       const match = /^\/(?:\.well-known\/oauth-protected-resource\/api\/projects\/([\w-]+)\/mcp|\.well-known\/oauth-authorization-server\/oauth\/projects\/([\w-]+)|oauth\/projects\/([\w-]+)\/\w+)$/.exec(pathname);
       if (!match) return notFound();
       const project = this.projectById(match[1] || match[2] || match[3]);

@@ -161,7 +161,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
   }
   const context = {project, namespace, coordinator, member, directory, viewerPage, missingPage, canCreate, original,
     storage:{PROJECT_ID:project.id, PROJECT_ASSETS:env.PROJECT_ASSETS, SOURCE_OUTPUTS:env.SOURCE_OUTPUTS},
-    mcpPath:original ? '/mcp' : connectorPath(project.id),
+    mcpPath:'/mcp',
     compatibility:original && fetchLegacy ? fetchOriginal : undefined,
     publicCompatibility:original && fetchLegacy ? fetchPublicArchive : undefined};
 

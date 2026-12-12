@@ -1,0 +1,50 @@
+import {createAccountMcpService} from '../server/account-mcp.mjs';
+import {handleProjectMcpRequest} from '../server/project-mcp.mjs';
+import {connectorPath} from '../shared/project-links.mjs';
+
+// The directory verifies the bearer token. Only the resulting subject and
+// scope cross the private binding to a coordinator, never a cookie or token.
+export function serveAccountMcp(request, env, directory) {
+  const service = createAccountMcpService({
+    async authenticate(req, action) {
+      const grant = await directory.authorizeAccount(req.headers.get('Authorization'), action);
+      if (!grant.actor) throw Object.assign(new Error(grant.message), grant);
+      return grant;
+    },
+    // The original home may have source authoring tools. All other homes run
+    // the same self-service coordinator, so only one catalog is needed for them.
+    toolGroup:id => id === env.PROJECT_ID ? 'original' : 'homes',
+    projectService(projectId, {actor, canWrite}) {
+      const original = projectId === env.PROJECT_ID;
+      const namespace = original ? env.PROJECTS : env.HOME_PROJECTS ?? env.PROJECTS;
+      const coordinator = namespace.get(namespace.idFromName(projectId));
+      const path = original && env.ORIGINAL_CONNECTOR === 'legacy' ? '/api/mcp' : connectorPath(projectId);
+
+      async function rpc(method, params, id) {
+        const headers = new Headers({'Content-Type':'application/json', Accept:'application/json, text/event-stream'});
+        for (const key of ['Origin','MCP-Protocol-Version','X-Turnkey-Editor']) {
+          if (request.headers.has(key)) headers.set(key, request.headers.get(key));
+        }
+        const forwarded = new Request(env.IDENTITY_ORIGIN+path, {method:'POST', headers,
+          body:JSON.stringify({jsonrpc:'2.0', id, method, params})});
+        const response = await coordinator.productionMcp(forwarded, {actorId:actor.id, canWrite});
+        if (response.status !== 403 || canWrite) return response;
+        const denied = new Response(response.body, response);
+        denied.headers.set('WWW-Authenticate', 'Bearer resource_metadata="'+env.IDENTITY_ORIGIN+
+          '/.well-known/oauth-protected-resource/mcp", error="insufficient_scope", scope="turnkey:read turnkey:write"');
+        return denied;
+      }
+
+      return {
+        async listTools() {
+          const response = await rpc('tools/list', {}, 1);
+          const tools = response.ok && (await response.json()).result?.tools;
+          if (!Array.isArray(tools)) throw Error('The project catalog is unavailable.');
+          return tools;
+        },
+        execute:(name, args, _request, id) => rpc('tools/call', {name, arguments:args}, id),
+      };
+    },
+  });
+  return handleProjectMcpRequest(request, service);
+}

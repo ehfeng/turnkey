@@ -1,4 +1,4 @@
-// A project-scoped OAuth authorization server for Turnkey's two supported chat
+// Account and project OAuth authorization servers for Turnkey's two supported chat
 // clients. The host supplies its canonical origin and existing membership system.
 import {readOAuthBody} from './oauth-body.mjs';
 import {createBearerProjectAuthorizer, createProjectResourceMetadata} from './project-api.mjs';
@@ -41,22 +41,45 @@ function assertType(request,type) {
   if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!==type) invalid('invalid_request','Unexpected request media type.',415);
 }
 
-export function createProjectOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='Turnkey project',consentName=resourceName,sql,transaction,getEditor,isMember,signInUrl,now=Date.now}) {
+export function createProjectOAuth(config) {
+  return createOAuth(config);
+}
+
+// An account grant authenticates a subject, even when they have no homes.
+// It never grants project membership. Resolve homes from the trusted directory
+// on every use so invitations and revocations take effect without a new login.
+export function createAccountOAuth({origin,sql,transaction,getEditor,homes,signInUrl,now}) {
+  if (typeof homes !== 'function') throw TypeError('Supply the account home lookup.');
+  const issuerPath='/oauth/account';
+  const server=createOAuth({origin,sql,transaction,getEditor,signInUrl,now,
+    resourcePath:'/mcp',resourceName:'Turnkey',issuerPath,projectId:issuerPath,
+    consentName:'all homes you can access now or in the future',isMember:()=>true},true);
+  return {...server,async authorize(request,action='read') {
+    if (action!=='read' && action!=='write') throw TypeError('Expected a read or write operation.');
+    const grant=await server.authorize(request,{projectId:issuerPath,action});
+    return {...grant,homes:await homes(grant.actor.id)};
+  }};
+}
+
+function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='Turnkey project',consentName=resourceName,sql,transaction,getEditor,isMember,signInUrl,now=Date.now}, account=false) {
   if(new URL(origin).origin!==origin || !origin.startsWith('https://') || !projectId || ![transaction,getEditor,isMember,signInUrl].every(v=>typeof v==='function')) throw TypeError('Supply the canonical HTTPS origin, project, membership and sign-in callbacks.');
   const standalone=resourcePath===undefined && !issuerPath;
   const resource=new URL(standalone ? '/mcp' : resourcePath ?? '/api/mcp',origin);
   if(resource.origin!==origin || resource.search || resource.hash) throw TypeError('The resource must use a path on the configured origin.');
-  if (issuerPath && !/^\/oauth\/projects\/[a-zA-Z0-9_-]{1,128}$/.test(issuerPath)) throw TypeError('Invalid project issuer path.');
+  if (!account && issuerPath && !/^\/oauth\/projects\/[a-zA-Z0-9_-]{1,128}$/.test(issuerPath)) throw TypeError('Invalid project issuer path.');
   const endpoints = issuerPath || '/oauth';
   // The standalone routes identify one resource. Retain the original realm
   // so existing registrations, pending codes and refresh grants keep working.
-  const issuer=origin+issuerPath,realm=JSON.stringify([projectId,standalone ? origin+'/api/mcp' : resource.href]);
+  const issuer=origin+issuerPath;
+  // Keep account grants and signing keys distinct even if an older project
+  // used the same /mcp URL in this database.
+  const realm=JSON.stringify(account ? ['account',issuer,resource.href] : [projectId,standalone ? origin+'/api/mcp' : resource.href]);
   const metadataPath='/.well-known/oauth-protected-resource';
   const metadata=new Map(),targets=new Map();
   function addTarget(url) {
     const path=metadataPath+url.pathname,resourceMetadataUrl=origin+path;
     metadata.set(path,url.href);
-    const verify=createBearerProjectAuthorizer({projectId,resource:url.href,resourceMetadataUrl,verifyToken});
+    const verify=createBearerProjectAuthorizer({projectId,resource:url.href,resourceMetadataUrl,verifyToken,includeWriteAccess:account});
     targets.set(url.href,{resourceMetadataUrl,verify});
   }
   addTarget(resource);
@@ -137,7 +160,7 @@ export function createProjectOAuth({origin,projectId,resourcePath,issuerPath='',
       if(single(fields,'code_challenge_method')!=='S256' || !/^[\w-]{43}$/.test(challenge??'')) invalid('invalid_request','Supply an S256 PKCE challenge.');
       const editor=await getEditor(request);
       if(typeof editor?.subject!=='string' || !editor.subject || !await isMember(editor.subject)) {
-        if(post || (issuerPath && editor)) invalid('access_denied','Sign in as an invited project editor.',403);
+        if(post || (issuerPath && editor)) invalid('access_denied',account?'Sign in to your Turnkey account.':'Sign in as an invited project editor.',403);
         return redirect(signInUrl(url.pathname+url.search));
       }
       if(!post) {
@@ -152,7 +175,7 @@ export function createProjectOAuth({origin,projectId,resourcePath,issuerPath='',
 <link rel="stylesheet" href="${issuerPath ? '/app/house.css' : '/google-login.css'}">
 ${issuerPath ? '<body data-onboarding="consent"><header class="house-header"><span class="home-brand">Turnkey</span></header><main class="home-content">' : '<main><span class="brand">Turnkey</span>'}
 <h1>Connect ${c.name}</h1>
-<p>Allow ${c.name} to ${rights} in ${escape(consentName)}?</p>
+<p>Allow ${c.name} to ${account?'list your homes and ':''}${rights} in ${escape(consentName)}?</p>
 <p>This connection can stay active for up to 90 days.</p>
 <form method="post" action="${endpoints}/authorize">${hidden}
 <button class="home-primary" name="decision" value="allow">Allow access</button>
