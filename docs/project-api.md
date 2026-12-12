@@ -1,6 +1,6 @@
 # Project HTTP and MCP interfaces
 
-The interfaces share `createProjectService` and the immutable project store. They do not provide a second write path. Mount `handleProjectRequest(request, service)` at `/api/projects/{projectId}` and `handleProjectMcpRequest(request, service)` at `/api/mcp`.
+The interfaces share `createProjectService` and the immutable project store. They do not provide a second write path. Mount `handleProjectRequest(request, service)` at `/api/projects/{projectId}` and `handleProjectMcpRequest(request, service)` at `/mcp`. On upgrades, route `/api/mcp` to the same handler to preserve existing connections.
 
 ```js
 const service = createProjectService({
@@ -55,7 +55,9 @@ The trusted migration path can hydrate a source-only revision by filling its mis
 
 The optional `turnkey/project-oauth` implementation serves OAuth discovery, client registration, project consent, token exchange and revocation. A host creates it with a canonical HTTPS origin, project ID, project SQLite storage, a synchronous transaction, a browser session lookup, a membership lookup and its existing sign-in URL. Mount the paths returned by `matches(path)` on that origin, use `authorize(request,context)` for MCP requests, and pass `withProjectOAuthTools(service)` to the MCP transport. The browser session must identify the same project member across sign-in and return to the original consent URL. Keep administrative routes under their existing owner authorization.
 
-For an enabled host, add its `/api/mcp` URL as a custom connector, choose automatic OAuth registration, and sign in with the project's invited account. Turnkey displays the connector name and requested access before approval. A workspace administrator may need to enable the connector. The implementation supports the stable issuer-identified ChatGPT callback and the Claude connector callback. [OpenAI connector authentication](https://developers.openai.com/plugins/build/auth) and [Claude custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
+With the default settings, `createProjectOAuth` advertises `/mcp`. Both `/mcp` and `/api/mcp` use the existing project's registrations and grants. Serve the discovery paths returned by `matches` so each URL advertises its own protected resource. An explicit `resourcePath` limits the issuer to that URL.
+
+For an enabled host, add `https://<project-domain>/mcp` as a custom connector, choose automatic OAuth registration, and sign in with the project's invited account. Turnkey displays the connector name and requested access before approval. A workspace administrator may need to enable the connector. The implementation supports the stable issuer-identified ChatGPT callback and the Claude connector callback. [OpenAI connector authentication](https://developers.openai.com/plugins/build/auth) and [Claude custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
 The server binds each authorization code to its registered client, resource, redirect and S256 PKCE challenge. Access tokens expire in one hour. Refresh tokens rotate, expire after 30 days, and are subject to a 90-day grant lifetime. Reusing a consumed refresh credential revokes that grant. Each MCP request checks current project membership and the required read or write scope.
 

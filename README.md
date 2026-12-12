@@ -8,7 +8,7 @@ The CLI also opens a local renovation project, assembles its Three.js builders a
 
 Open a working copy on a named design branch. A connected assistant can read and edit individual Three.js files, build an exact preview, review the rooms that changed, and commit the result with an intent and a TL;DR for each affected room. In the browser, **Versions** lets you compare three pinned options, accept one into a branch, browse its parents, or delete an alternative.
 
-For a local filesystem checkout, point the CLI at the project's MCP endpoint. A loopback editor supplies local authorization. For a hosted editor, supply its access token in `TURNKEY_MCP_TOKEN` and set `TURNKEY_MCP_URL` to the same endpoint.
+For a local filesystem checkout, point the CLI at the project's MCP endpoint. A loopback editor supplies local authorization. For a hosted editor, set `TURNKEY_MCP_URL` to `https://<project-domain>/mcp` and supply its access token in `TURNKEY_MCP_TOKEN`. On a shared host, copy the URL from **How to connect your agent** for the selected home. [Connect Claude or ChatGPT](docs/project-api.md#connect-a-chat-client)
 
 ```sh
 export TURNKEY_MCP_URL=http://127.0.0.1:4173/mcp

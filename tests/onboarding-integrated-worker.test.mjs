@@ -93,7 +93,7 @@ test('legacy connector mode keeps the original agent authority and leaves new ho
   env.PROJECTS = {...projects, get:id => id.name === 'original' ? original : projects.get(id)};
   const originalScoped = '/api/projects/original/mcp';
   const help = async () => (await (await request('/legacy', signedIn)).text()).match(/<code>([^<]+)<\/code>/)[1];
-  assert.equal(await help(), origin + originalScoped);
+  assert.equal(await help(), origin+'/mcp');
   assert.equal((await request('/.well-known/oauth-protected-resource'+originalScoped)).status, 200);
 
   env.ORIGINAL_CONNECTOR = 'legacy';
@@ -106,7 +106,7 @@ test('legacy connector mode keeps the original agent authority and leaves new ho
       return new Response('original identity');
     }};
   }};
-  assert.equal(await help(), origin+'/api/mcp');
+  assert.equal(await help(), origin+'/mcp');
   for (const path of [originalScoped, '/.well-known/oauth-protected-resource'+originalScoped,
     '/.well-known/oauth-authorization-server/oauth/projects/original', '/oauth/projects/original/authorize',
     '/oauth/projects/original/register', '/oauth/projects/original/token', '/oauth/projects/original/revoke']) {

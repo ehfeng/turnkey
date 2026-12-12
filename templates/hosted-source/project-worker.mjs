@@ -8,22 +8,35 @@ import {sourceHostFromBindings} from 'turnkey/source-cloudflare';
 // original credential and the server-selected resource, action and tool over
 // this private service binding. A missing or revoked membership denies access.
 async function authorize(request,{env,projectId,action,tool}) {
-  if (env.HOME_DIRECTORY && new URL(request.url).pathname==='/api/projects/'+encodeURIComponent(projectId)+'/mcp')
+  const mcp=new URL(request.url).pathname==='/api/projects/'+encodeURIComponent(projectId)+'/mcp';
+  if (env.HOME_DIRECTORY && mcp)
     return authorizeHomeAgent(request,{env,projectId,action});
   if(projectId!==env.SOURCE_PROJECT_ID) return null;
   const headers=new Headers({'Content-Type':'application/json'});
   for(const key of ['Authorization','Cookie']) if(request.headers.has(key)) headers.set(key,request.headers.get(key));
   const result=await env.PROJECT_IDENTITY.fetch('https://private-identity/project-membership',{method:'POST',headers,
     body:JSON.stringify({projectId,action,tool})});
-  if(!result.ok) return null;
+  if(!result.ok) {
+    const challenge=result.headers.get('WWW-Authenticate');
+    if(mcp && [401,403].includes(result.status) && /^Bearer(?:\s|$)/i.test(challenge)) {
+      throw Object.assign(new Error('Project access required.'),{status:result.status,
+        code:result.status===401?'unauthorized':'forbidden',headers:{'WWW-Authenticate':challenge}});
+    }
+    return null;
+  }
   const grant=await result.json();
   return grant?.actor ? grant : null;
 }
 
 export const ProjectCoordinator=createProjectAppCoordinator(DurableObject,{authorize,createSourceAuthoring:sourceHostFromBindings});
 export default {fetch(request,env) {
-  const path=new URL(request.url).pathname;
+  const url=new URL(request.url),path=url.pathname;
   const root='/api/projects/'+encodeURIComponent(env.SOURCE_PROJECT_ID);
+  // On a shared host the app owns unscoped routes and connector selection.
+  if(path==='/mcp' && env.SOURCE_PROJECT_ID && !env.HOME_DIRECTORY) {
+    url.pathname=root+'/mcp';
+    return routeProjectRequest(new Request(url,request),env.PROJECTS);
+  }
   if(path===root || path.startsWith(root+'/')) return routeProjectRequest(request,env.PROJECTS);
   return env.SITE.fetch(request);
 }};

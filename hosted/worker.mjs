@@ -1,3 +1,4 @@
+import {routeConnector} from './worker-connector.mjs';
 import {signInPath} from '../shared/project-links.mjs';
 import {legacyDirectory, modelPage, resolveHome} from './worker-homes.mjs';
 import {routeReviewRoom} from './worker-rooms.mjs';
@@ -62,8 +63,8 @@ function mayUseArchive(q) {
     q.get('view')==='plan' || q.has('scope') && !/^(?:house|(?:level|room)\/[^/]+|wall\/[^/]+\/[^/]+)$/.test(q.get('scope'));
 }
 
-async function dispatch(request, env, fetchLegacy, assets) {
-  const url=new URL(request.url), path=url.pathname;
+async function dispatch(request, env, fetchLegacy, assets, url = new URL(request.url)) {
+  const path=url.pathname;
   const isRead=request.method==='GET'||request.method==='HEAD';
   if(path.startsWith('/app/') && !path.startsWith('/app/workspace/')) return isRead?assets.fetch(request):readonly();
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(env.PROJECT_ID || ''))
@@ -233,7 +234,11 @@ export function createHostedWorker(compatibilityFetch, appAssets) {
     fetch(request, env, ctx) {
       const fetchLegacy = compatibilityFetch ? req => compatibilityFetch(req, env, ctx)
         : env.COMPATIBILITY && (req => env.COMPATIBILITY.fetch(req));
-      return dispatch(request, env, fetchLegacy, appAssets ?? env.APP_ASSETS);
+      const url = new URL(request.url);
+      const assets = appAssets ?? env.APP_ASSETS;
+      if (url.pathname === '/mcp' || url.pathname === '/.well-known/oauth-protected-resource/mcp' || url.pathname.startsWith('/oauth/'))
+        return routeConnector(request, url, env, req => dispatch(req, env, fetchLegacy, assets));
+      return dispatch(request, env, fetchLegacy, assets, url);
     },
   };
 }

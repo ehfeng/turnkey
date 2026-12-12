@@ -1,6 +1,8 @@
 // One project identity, two permanent routes. The browser uses a human slug,
 // while connector grants and API calls always name the immutable ID.
 export function homePath({id, slug}, revisionId) {
+  // A home registered before /mcp was reserved can still be opened by ID.
+  if (slug === 'mcp') slug = undefined;
   const query = new URLSearchParams();
   if (!slug) query.set('projectId', id);
   if (revisionId) query.set('revision', revisionId);

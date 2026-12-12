@@ -61,15 +61,15 @@ export function homeApp(t, googleProfile = subject => ({sub:subject})) {
   return {directory, env, request, login, settle:() => Promise.all(tasks)};
 }
 
-export async function connectAgent(request, projectId, cookie) {
-  const resource = origin+'/api/projects/'+projectId+'/mcp';
+export async function connectAgent(request, projectId, cookie, path = '/api/projects/'+projectId+'/mcp') {
+  const resource = origin+path;
   const challenge = await request(resource);
   assert.equal(challenge.status, 401);
   const metadata = challenge.headers.get('WWW-Authenticate').match(/resource_metadata="([^"]+)"/)[1];
   const doc = await (await request(metadata)).json();
   assert.equal(doc.resource, resource);
   const issuer = doc.authorization_servers[0];
-  const server = await (await request('/.well-known/oauth-authorization-server'+new URL(issuer).pathname)).json();
+  const server = await (await request('/.well-known/oauth-authorization-server'+issuer.slice(origin.length))).json();
   assert.equal(server.issuer, issuer);
   const callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
   const registration = await request(server.registration_endpoint, {method:'POST', headers:{'Content-Type':'application/json'},
@@ -83,13 +83,14 @@ export async function connectAgent(request, projectId, cookie) {
   assert.ok(html.includes('action="'+new URL(server.authorization_endpoint).pathname+'"'));
   const post = (path, params) => request(path, {method:'POST', body:new URLSearchParams(params),
     headers:{Origin:origin, Cookie:cookie}});
-  const allowed = await post(server.authorization_endpoint, {...fields, decision:'allow'});
+  const consentResource = html.match(/name="resource" value="([^"]+)"/)[1];
+  const allowed = await post(server.authorization_endpoint, {...fields, resource:consentResource, decision:'allow'});
   const code = new URL(allowed.headers.get('Location')).searchParams.get('code');
   const exchanged = await post(server.token_endpoint, {grant_type:'authorization_code', client_id, redirect_uri:callback,
     resource, code_verifier:verifier, code});
   const {access_token} = await exchanged.json();
   assert.ok(access_token);
-  return (name, args, target = projectId) => request('/api/projects/'+target+'/mcp', {method:'POST',
+  return (name, args, target = projectId) => request(target === projectId ? path : '/api/projects/'+target+'/mcp', {method:'POST',
     headers:{Accept:'application/json, text/event-stream', Authorization:'Bearer '+access_token,'Content-Type':'application/json'},
     body:JSON.stringify({jsonrpc:'2.0', id:1, method:'tools/call', params:{name, arguments:{projectId:target,...args}}})});
 }

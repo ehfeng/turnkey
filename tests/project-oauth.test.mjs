@@ -5,11 +5,11 @@ import {createHash} from 'node:crypto';
 import {createProjectOAuth} from '../server/project-oauth.mjs';
 import {editorIdentity} from '../server/project-api.mjs';
 
-const origin='https://project.example',resource=origin+'/api/mcp';
+const origin='https://project.example',resource=origin+'/mcp';
 const chatgpt='https://chatgpt.com/connector_platform_oauth_redirect';
 const claude='https://claude.ai/api/mcp/auth_callback';
 const verifier='a'.repeat(64),challenge=createHash('sha256').update(verifier).digest('base64url');
-function fixture(t) {
+function fixture(t,resourcePath) {
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   let member=true,time=Date.now();
@@ -18,7 +18,8 @@ function fixture(t) {
     now:()=>time,sql:{exec:(q,...args)=>db.prepare(q).all(...args)},transaction:fn=>{
       db.exec('BEGIN');try{const v=fn();db.exec('COMMIT');return v;}catch(error){db.exec('ROLLBACK');throw error;}
     }};
-  const server=createProjectOAuth(config);
+  const server=createProjectOAuth({...config,resourcePath});
+  const resource=origin+(resourcePath ?? '/mcp');
   const call=(path,opts)=>server.handle(new Request(new URL(path,origin),opts));
   const post=(path,form,headers={})=>call(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',...headers},body:form});
   const register=(redirect,method='none')=>call('/oauth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({redirect_uris:[redirect],token_endpoint_auth_method:method})});
@@ -38,11 +39,11 @@ function fixture(t) {
 for (const [provider,uri,method] of [['Claude',claude,'client_secret_post'],['ChatGPT',chatgpt,'none'],['ChatGPT confidential',chatgpt,'client_secret_basic']]) {
   test(provider+' registration, invited sign-in, consent and scoped authorization',async t=>{
     const f=fixture(t);
-    const protectedResource=await(await f.call('/.well-known/oauth-protected-resource/api/mcp')).json();
+    const protectedResource=await(await f.call('/.well-known/oauth-protected-resource/mcp')).json();
     assert.deepEqual(protectedResource.authorization_servers,[origin]);assert.equal(protectedResource.resource,resource);
     const metadata=await(await f.call('/.well-known/oauth-authorization-server')).json();
     assert.equal(metadata.issuer,origin);assert.deepEqual(metadata.code_challenge_methods_supported,['S256']);
-    await assert.rejects(f.verify(),e=>e.status===401 && e.headers['WWW-Authenticate'].includes('/.well-known/oauth-protected-resource/api/mcp'));
+    await assert.rejects(f.verify(),e=>e.status===401 && e.headers['WWW-Authenticate'].includes('/.well-known/oauth-protected-resource/mcp'));
     const registered=await f.register(uri,method);assert.equal(registered.status,201);const c=await registered.json();
     const fields=f.fields(c,uri);
     assert.equal(new URL((await f.call('/oauth/authorize?'+fields)).headers.get('Location'),origin).pathname,'/edit');
@@ -65,6 +66,64 @@ for (const [provider,uri,method] of [['Claude',claude,'client_secret_post'],['Ch
     await assert.rejects(f.verify(tokens.access_token),e=>e.status===401);
   });
 }
+
+test('standalone discovery and challenges follow the requested route while existing credentials survive an upgrade',async t=>{
+  const old=fixture(t,'/api/mcp');
+  const client=await(await old.register(claude)).json();
+  const fields=old.fields(client,claude);
+  const code=new URL((await old.consent(fields)).headers.get('Location')).searchParams.get('code');
+  const tokens=await(await old.exchange(client,claude,code)).json();
+  const current=createProjectOAuth(old.config);
+  const get=path=>current.handle(new Request(origin+path));
+  const metadata='/.well-known/oauth-protected-resource';
+  assert.equal((await(await get(metadata)).json()).resource,resource);
+  assert.equal(current.matches(metadata+'/mcp/'),false);
+  for(const path of ['/mcp','/api/mcp']) {
+    assert.equal(current.matches(metadata+path),true);
+    assert.equal((await(await get(metadata+path)).json()).resource,origin+path);
+    const verify=(token,action='read')=>current.authorize(new Request(origin+path,{
+      headers:token?{Authorization:'Bearer '+token}:{},
+    }),{projectId:'fern',action});
+    const challenge='resource_metadata="'+origin+metadata+path+'"';
+    await assert.rejects(verify(),e=>e.status===401 && e.headers['WWW-Authenticate'].includes(challenge));
+    assert.equal((await verify(tokens.access_token)).actor.id,'google-42');
+    await assert.rejects(verify(tokens.access_token,'write'),e=>e.status===403 && e.headers['WWW-Authenticate'].includes(challenge));
+  }
+  const consent=await current.handle(new Request(origin+'/oauth/authorize?'+fields,{headers:{Cookie:'session=owner'}}));
+  assert.ok((await consent.text()).includes('name="resource" value="'+origin+'/api/mcp"'));
+  const refresh=target=>current.handle(new Request(origin+'/oauth/token',{method:'POST',body:new URLSearchParams({
+    client_id:client.client_id,grant_type:'refresh_token',refresh_token:tokens.refresh_token,resource:target,
+  })}));
+  assert.equal((await(await refresh(resource+'/')).json()).error,'invalid_target');
+  const renewed=await(await refresh(origin+'/api/mcp')).json();
+  assert.equal((await old.verify(renewed.access_token)).actor.id,'google-42');
+});
+
+test('only the implicit standalone resource accepts aliases and resource targets must match exactly',async t=>{
+  for(const path of [undefined,'/api/mcp','/mcp','/api/projects/fern/mcp']) {
+    const f=fixture(t,path);
+    const client=await(await f.register(chatgpt)).json();
+    const other=path==='/mcp' ? '/api/mcp' : '/mcp';
+    const invalid=['/mcp/','/api/mcp?extra=1','/api/projects/other/mcp'];
+    if(path) {
+      assert.equal(f.server.matches('/.well-known/oauth-protected-resource'+other),false);
+      invalid.push(other);
+    }
+    const fields=f.fields(client,chatgpt);
+    const code=new URL((await f.consent(fields)).headers.get('Location')).searchParams.get('code');
+    assert.ok(code);
+    for(const rejected of invalid) {
+      fields.set('resource',origin+rejected);
+      const response=new URL((await f.consent(fields)).headers.get('Location'));
+      assert.equal(response.searchParams.get('error'),'invalid_target');
+      assert.equal((await(await f.exchange(client,chatgpt,code,{resource:origin+rejected})).json()).error,'invalid_target');
+    }
+    const tokens=await(await f.exchange(client,chatgpt,code)).json();
+    assert.equal((await f.verify(tokens.access_token)).actor.id,'google-42');
+    if(path) await assert.rejects(f.server.authorize(new Request(origin+other,{headers:{Authorization:'Bearer '+tokens.access_token}}),
+      {projectId:'fern',action:'read'}),e=>e.code==='invalid_target');
+  }
+});
 
 test('a browser submits consent with the exact origin and no OAuth query in the referrer', {
   skip:!process.env.PLAYWRIGHT_MODULE,timeout:30000,
