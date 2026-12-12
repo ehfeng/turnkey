@@ -22,11 +22,16 @@ function selection(url, useProjectDefault=false) {
   };
 }
 
-function workspace(projectId, selected, url) {
-  const q=new URLSearchParams({projectId,branch:selected.branch,revision:selected.revisionId});
-  const room=url.searchParams.get('room') || /^(?:room|wall)\/([^/]+)/.exec(url.searchParams.get('scope') || '')?.[1];
-  if (room) q.set('room',room);
-  return '/design.html?'+q;
+async function canReturnToMain(coordinator, selection, selected, publicOnly) {
+  const branch = selected.branch || selection.branch;
+  if (branch === 'main' && !selection.revision && !selection.checkpoint) return false;
+  try {
+    const main = await coordinator.browserSelection({branch:'main'}, publicOnly);
+    return Boolean(main && (branch !== 'main' || main.revisionId !== selected.revisionId));
+  } catch {
+    // A failed optional lookup must not prevent opening the selected design.
+    return false;
+  }
 }
 
 const pointers=new WeakMap();
@@ -252,7 +257,8 @@ async function viewHome(request, context, rooms) {
     const signInUrl = directory ? signInPath(returnTo) : '/edit?'+new URLSearchParams({returnTo,publicView:returnTo});
     return reviewPage(request, {projectId:id, title:project.name, revisionId:selected.revisionId, branch:selected.branch || sel.branch, output,
       reviewDataUrl:hash ? prefix+'review/'+revisionPath+'/review.json' : undefined, member:Boolean(viewer),
-      editorKey:viewer ? await digest(encoder.encode(original ? viewer.subject : JSON.stringify([id,viewer.subject]))) : '', workspaceUrl:workspace(id, selected, url),
+      editorKey:viewer ? await digest(encoder.encode(original ? viewer.subject : JSON.stringify([id,viewer.subject]))) : '',
+      showLatestMain:await canReturnToMain(coordinator, sel, selected, !viewer),
       homes:context.homes, canCreate:context.canCreate, signInUrl, layoutApi:selected.native ? '' : scoped+'review-layout/',
       roomsApi:rooms ? scoped+'rooms' : ''});
   } catch (error) {

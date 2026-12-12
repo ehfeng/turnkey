@@ -4,6 +4,14 @@ Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
+## What's new in 0.12.0
+
+**Latest main** opens the newest revision of `main` from a different branch or an older revision. The hosted viewer keeps your floor, room or wall when it exists in the latest design. The Versions workspace also includes this shortcut. Switching versions leaves the saved design unchanged.
+
+**Project versions** opens the Versions tab for the project’s branches, checkpoints and revision history. **Visual review** stays in the viewer for side-by-side comparisons, photos and changes in the selected view. **Exit comparison** returns to the revision you were viewing.
+
+These are viewer-only changes. MCP clients can use `list_branches` to find the `headRevisionId` of `main` and `get_project_revision` to read that revision.
+
 ## Edit a source-backed design
 
 Open a working copy on a named design branch. A connected assistant can read and edit individual Three.js files, build an exact preview, review the rooms that changed, and commit the result with an intent and a TL;DR for each affected room. In the browser, **Versions** lets you compare three pinned options, accept one into a branch, browse its parents, or delete an alternative.

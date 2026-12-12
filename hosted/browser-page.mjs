@@ -1,3 +1,5 @@
+import {latestMainUrl, versionsUrl} from './browser-links.mjs';
+
 const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
 const escape = value => String(value).replace(/[&<>"']/g, character => entities[character]);
 
@@ -38,17 +40,16 @@ ${canCreate ? '<a href="/new">Create project…</a>' : ''}
 
 export function reviewPage(request, {
   projectId, title = projectId, revisionId, branch = 'main', output, reviewDataUrl,
-  member = false, editorKey = '', workspaceUrl, signInUrl = '/edit', layoutApi = '/api/review-layout/',
+  member = false, editorKey = '', workspaceUrl, showLatestMain = false, signInUrl = '/edit', layoutApi = '/api/review-layout/',
   roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate,
 }) {
   if (!projectId || !revisionId || !output) throw Error('A project, selected revision, and model output are required.');
   const base = new URL(request.url);
   const directory = localPath(output, base);
   if (!directory.endsWith('/') || directory.includes('?')) throw Error('Expected a model output directory.');
-  const versions = new URL('/design.html', base);
-  versions.search = new URLSearchParams({projectId, revision: revisionId, branch});
   const room = base.searchParams.get('room');
-  if (room) versions.searchParams.set('room', room);
+  const scope = base.searchParams.get('scope') || (room ? 'room/'+room : 'house');
+  const versions = workspaceUrl ?? versionsUrl(base, {projectId, branch, revisionId}, scope);
   const attrs = {
     'project-id': projectId, 'project-revision': revisionId, branch, output: directory,
     'review-data': reviewDataUrl ? localPath(reviewDataUrl, base) : '',
@@ -59,9 +60,11 @@ export function reviewPage(request, {
     ...(homes !== undefined ? {directory:homes ? 'signed-in' : 'signed-out'} : {}),
   };
   const versionsLink = member || homes === undefined
-    ? `<a href="${escape(localPath(workspaceUrl ?? versions, base))}">Browse versions</a>` : '';
+    ? `<a id="project-versions"${workspaceUrl == null ? ' data-sync-room' : ''} href="${escape(localPath(versions, base))}">Project versions</a>` : '';
+  const latestLink = showLatestMain
+    ? `<a id="latest-main" href="${escape(localPath(latestMainUrl(base, scope), base))}">Latest main</a>` : '';
   const heading = projectTitle({title,projectId,homes,canCreate});
-  const content = `<header class="house-header"><div class="house-project">${heading}${versionsLink}</div>
+  const content = `<header class="house-header"><div class="house-project">${heading}${versionsLink}${latestLink}</div>
 <div id="review-tools" role="group" aria-label="House review controls"></div></header>
 <main id="review-stage" aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
   return page(request, {title, attrs, content, script:scriptUrl, style:styleUrl, state:homes ? 'ready' : undefined});

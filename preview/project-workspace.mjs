@@ -10,6 +10,7 @@ import { mountProjectBoards, attachFloorPlanMapper } from './project-room-boards
 import { attachWalkthroughPresence } from './walkthrough-presence.mjs';
 import { attachBoardPresence } from './board-presence.mjs';
 import { showProjectMaterials } from './project-materials.mjs';
+import { watchMain } from './watch-main.mjs';
 import { createBranchSession } from './branch-session.mjs';
 
 const el = (id) => document.getElementById(id);
@@ -31,6 +32,7 @@ let auth,
   session,
   revision,
   branches = [],
+  mainHead,
   defaultBranch = 'main',
   pending = [],
   modelDraft,
@@ -90,6 +92,18 @@ function href(selector) {
     else url.searchParams.delete(key);
   }
   return url.href;
+}
+function updateLatestMain() {
+  const link = el('latest-main');
+  const savedOffMain = historical && revision && revision.id !== mainHead;
+  link.hidden = !mainHead || (branch === 'main' && !savedOffMain);
+  if (link.hidden) return;
+  const query = new URLSearchParams({ projectId, branch: 'main' });
+  if (roomId) {
+    if (hostedReadOnly) query.set('scope', 'room/' + roomId);
+    else query.set('room', roomId);
+  }
+  link.href = (hostedReadOnly ? '/?' : '/design.html?') + query;
 }
 function selectOptions(select, entries, selected) {
   const keep = selected ?? select.value;
@@ -164,6 +178,7 @@ function updateForm(state) {
     for (const r of floor.rooms ?? []) if (!allRooms.has(r.id)) allRooms.set(r.id, r.name);
   selectOptions(el('room'), [['Whole house', ''], ...[...allRooms].map(([id, name]) => [name, id])], roomId);
   roomId = el('room').value;
+  updateLatestMain();
   for (const select of [el('add-wall').elements.room, el('footprint').elements.id])
     selectOptions(
       select,
@@ -327,6 +342,8 @@ async function trial(operations) {
 }
 function showBranches(branchList) {
   branches = branchList.branches;
+  mainHead = branches.find((item) => item.name === 'main')?.headRevisionId;
+  updateLatestMain();
   defaultBranch = branchList.defaultBranch ?? 'main';
   el('compare-options').hidden = branches.length < 2;
   const items = branches.map((b) => [b.name, b.name]);
@@ -942,6 +959,10 @@ async function start() {
       }
     }
     displayRevision({ revision: saved });
+    if (branch === 'main') watchMain(projectId, (head) => {
+      mainHead = head;
+      updateLatestMain();
+    });
     notice(
       !exactViewerAvailable
         ? 'The saved data is available. This preview uses the current viewer because the original build is unavailable.'

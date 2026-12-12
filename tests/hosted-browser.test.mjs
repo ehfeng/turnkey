@@ -22,7 +22,7 @@ test('the browser page pins the project and escapes its presentation and local p
   const result = reviewPage(req, options);
   const html = await result.text();
   assert.match(html,/Glass &lt;House&gt;/);
-  assert.match(html,/projectId=arboretum&amp;revision=receipt-v3&amp;branch=conservatory&amp;room=fernery/);
+  assert.match(html,/projectId=arboretum&amp;branch=conservatory&amp;revision=receipt-v3&amp;room=fernery&amp;pane=versions/);
   assert.match(html,/data-review-data="\/records\/v3\/review.json"/);
   assert.match(html,/data-layout-api=""/);
   assert.equal(result.headers.get('vary'),'Cookie');
@@ -62,14 +62,22 @@ test('the hosted browser loads a different project with no house checkout and re
     ['/records/v3/fixtures.json',['application/json','{}']],
     ['/api/outputs/approved/scene.json',['application/json',JSON.stringify({model,design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]}})]],
   ]);
+  let mainHead = 'receipt-v4';
   const hits = [];
   const server = createServer(async (req,res) => {
     const url = new URL(req.url, 'http://'+req.headers.host);
     if (url.pathname === '/' || url.pathname === '/arboretum') {
-      const response = reviewPage(new Request(url),url.pathname === '/' ? options : {
-        ...options, member:true, layoutApi:'', roomsApi:'', homes:[{id:options.projectId,name:options.title}],
+      const main = url.searchParams.get('branch') === 'main';
+      const response = reviewPage(new Request(url),url.pathname === '/' ? {...options,workspaceUrl:'/design.html?custom=1'} : {
+        ...options, showLatestMain:!main, ...(main ? {revisionId:mainHead, branch:'main'} : {}),
+        member:true, layoutApi:'', roomsApi:'', homes:[{id:options.projectId,name:options.title}],
       });
       res.writeHead(200,Object.fromEntries(response.headers));res.end(await response.text());
+      return;
+    }
+    if (url.pathname === '/api/projects/arboretum/branches') {
+      res.writeHead(200,{'Content-Type':'application/json'});
+      res.end(JSON.stringify({branches:[{name:'main',headRevisionId:mainHead}]}));
       return;
     }
     const asset = assets.get(url.pathname);
@@ -91,15 +99,42 @@ test('the hosted browser loads a different project with no house checkout and re
   assert.equal(new URL(await page.getByRole('link',{name:'Sign in to arrange furniture'}).getAttribute('href')).pathname,'/edit');
   await page.getByRole('button',{name:'Up to Fernery'}).click();
   await page.waitForURL(url => url.searchParams.get('scope')==='room/fernery');
+  assert.equal(await page.locator('#project-versions').getAttribute('href'),'/design.html?custom=1');
   await page.goBack();
   await page.getByLabel('From left (in)').waitFor();
   assert.equal(new URL(page.url()).searchParams.get('revision'),'receipt-v3');
   await page.reload();
   await page.getByLabel('From left (in)').waitFor();
   await page.setViewportSize({width:375,height:740});
-  await page.goto(new URL('/arboretum',page.url()).href);
+  await page.goto(new URL('/arboretum?scope=wall/fernery/W8&checkpoint=early#room=old&token=secret',page.url()).href);
   await page.locator('#review-status').waitFor({state:'hidden'});
   assert.equal(await page.locator('#review-tools').isVisible(),false);
   assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
   assert.equal(await page.getByRole('button',{name:options.title}).isVisible(),true);
+  const latest = page.getByRole('link',{name:'Latest main'});
+  const versions = page.getByRole('link',{name:'Project versions'});
+  const destination = async link => new URL(await link.getAttribute('href'),page.url());
+  assert.equal((await destination(latest)).searchParams.get('scope'),'wall/fernery/W8');
+  assert.equal((await destination(versions)).searchParams.get('pane'),'versions');
+  assert.equal((await destination(versions)).searchParams.get('room'),'fernery');
+  assert.ok((await latest.boundingBox()).x + (await latest.boundingBox()).width <= 375);
+  await page.getByRole('button',{name:'Up to Fernery'}).click();
+  await page.waitForURL(url => url.searchParams.get('scope')==='room/fernery');
+  assert.deepEqual(Object.fromEntries((await destination(latest)).searchParams),{branch:'main',scope:'room/fernery'});
+  assert.equal((await destination(latest)).hash,'');
+  await page.goBack();
+  await page.getByLabel('From left (in)').waitFor();
+  assert.equal((await destination(latest)).searchParams.get('scope'),'wall/fernery/W8');
+  await latest.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(url => url.searchParams.get('revision')==='receipt-v4');
+  assert.equal(await latest.count(),0);
+  assert.equal(new URL(page.url()).searchParams.get('scope'),'wall/fernery/W8');
+  mainHead = 'receipt-v5';
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await latest.waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('revision'),'receipt-v4');
+  await latest.click();
+  await page.waitForURL(url => url.searchParams.get('revision')==='receipt-v5');
+  assert.equal(await latest.count(),0);
 });

@@ -1,6 +1,8 @@
 import {mountHouseReview, reviewLocation} from '../preview/house-review.mjs';
 import {projectReview, savedLayoutLocation} from './browser-review.mjs';
 import {prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
+import {watchMain} from '../preview/watch-main.mjs';
+import {latestMainUrl, versionsUrl} from './browser-links.mjs';
 
 const settings = document.body.dataset;
 const toolbar = document.querySelector('#review-tools');
@@ -19,6 +21,28 @@ async function json(url, options) {
     throw Error(detail?.error?.message || (typeof detail?.error === 'string' && detail.error) || 'The design service returned '+response.status+'.');
   }
   return response.json();
+}
+
+function updateVersionLinks(params) {
+  const scope = params.get('scope');
+  const current = new URL(location.href);
+  const latest = document.querySelector('#latest-main');
+  if (latest) latest.href = latestMainUrl(current, scope);
+  const versions = document.querySelector('#project-versions[data-sync-room]');
+  const {projectId, branch, projectRevision:revisionId} = settings;
+  if (versions) versions.href = versionsUrl(current, {projectId, branch, revisionId}, scope);
+}
+
+function updateLatestMain(head) {
+  const link = document.querySelector('#latest-main');
+  if (!head || head === settings.projectRevision) link?.remove();
+  else if (!link) {
+    const latest = document.createElement('a');
+    latest.id = 'latest-main';
+    latest.textContent = 'Latest main';
+    document.querySelector('.house-project').append(latest);
+    updateVersionLinks(new URLSearchParams(location.search));
+  }
 }
 
 async function loadProjectReview() {
@@ -105,6 +129,7 @@ async function start() {
     onLocation(params) {
       const next = reviewLocation(location.href, params, revisionId);
       if (next.href !== location.href) history.pushState(null, '', next);
+      updateVersionLinks(params);
     },
   });
   if (settings.member !== 'true' && settings.directory !== 'signed-in' && settings.signIn) {
@@ -125,9 +150,14 @@ async function start() {
   }
   prepareToolbar();
   history.replaceState(null, '', reviewLocation(location.href, app.navigation.getParams(), revisionId));
+  updateVersionLinks(app.navigation.getParams());
+  if (settings.member === 'true' && settings.branch === 'main') watchMain(projectId, updateLatestMain);
   window.addEventListener('popstate', () => {
     const params = new URLSearchParams(location.search);
-    if (params.get('revision') === revisionId) void app.restore(params);
+    if (params.get('revision') === revisionId) {
+      updateVersionLinks(params);
+      void app.restore(params);
+    }
     else location.reload();
   });
   notice.hidden = true;

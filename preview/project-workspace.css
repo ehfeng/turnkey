@@ -33,6 +33,17 @@ header {
 header strong {
   letter-spacing: 0.04em;
 }
+#latest-main {
+  color: inherit;
+  font-size: 0.9rem;
+  padding: 0.38rem 0.65rem;
+  border: 1px solid #ffffff80;
+  border-radius: 0.3rem;
+  text-decoration: none;
+}
+#latest-main:hover {
+  background: #ffffff1a;
+}
 h1 {
   min-width: 0;
   overflow: hidden;

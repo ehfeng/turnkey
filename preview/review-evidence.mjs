@@ -61,7 +61,7 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
   const base=new URL(manifestUrl,location.href);
   if(base.origin!==location.origin)throw Error('Review evidence must be hosted by the project.');
   const panel=el('details');panel.className='tk-review-evidence';
-  const toggle=el('summary','Review design');panel.append(toggle);
+  const toggle=el('summary','Visual review');panel.append(toggle);
   const body=el('div'),notice=el('output');notice.setAttribute('aria-live','polite');panel.append(body,notice);
   const style=el('style');style.textContent=`
     .tk-review-evidence{position:absolute;z-index:5;right:.65rem;top:3.6rem;box-sizing:border-box;background:white;color:#19372e;border:1px solid #aabbb2;border-radius:.4rem;padding:.45rem .65rem;font:14px system-ui;max-width:min(24rem,calc(100% - 1.3rem));max-height:calc(100% - 7rem);overflow:auto}
@@ -104,7 +104,7 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
     stage.setReviewReference?.(null);release(reference);reference=undefined;
     host.removeAttribute('data-review-reference');cleanSheets();
   }
-  function modelWarning() {return 'Historical reference · '+stamp+' · current design '+revisionId.slice(0,8);}
+  function modelWarning() {return 'Historical reference · '+stamp+' · viewing '+revisionId.slice(0,8);}
   function applyPlans(models) {
     for(const sheet of host.querySelectorAll('.tk-review-sheet svg[data-level-id]')) {
       const m=models.find(row=>scope==='house'?row.scope==='level/'+sheet.dataset.levelId:row.scope===scope);
@@ -180,16 +180,16 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
       const li=el('li'),link=el('a',row.title);link.href=historicalReviewLocation(location.href,row.revision,scope).href;
       li.append(link,el('small',(row.date||'').slice(0,10)+' · '+row.revision.replace(/^git:/,'').slice(0,8)));list.append(li);
     }
-    parent.append(el('small','Current revision '+revisionId.slice(0,8)),list);
+    parent.append(el('small','Viewing revision '+revisionId.slice(0,8)),list);
     if(!list.children.length)parent.append(el('p','No public room changes recorded in this collection.'));
   }
   function draw() {
     stopPanorama?.();stopPanorama=undefined;body.replaceChildren();
     const photos=query.has('previews'),timeline=query.has('history');
     const actions=el('div');actions.className='tk-evidence-actions';
-    const b1=button('Previews',()=>change({previews:photos?null:'on',history:null}));
-    const b2=button('Design history',()=>change({history:timeline?null:'on',previews:null}));
-    if(versions && !['plan','wall'].includes(query.get('view')) && (scope==='house' || scope.startsWith('room/')))actions.append(button('Compare project versions',async e=>{
+    const b1=button('Photos & previews',()=>change({previews:photos?null:'on',history:null}));
+    const b2=button('Changes in this view',()=>change({history:timeline?null:'on',previews:null}));
+    if(versions && !['plan','wall'].includes(query.get('view')) && (scope==='house' || scope.startsWith('room/')))actions.append(button('Compare side by side',async e=>{
       const control=e.currentTarget;control.disabled=true;notice.textContent='';
       try{await versions.open(scope);}catch(error){if(!disposed)notice.textContent=error.message;}finally{control.disabled=false;}
     }));
@@ -197,10 +197,10 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
     const available=scope==='house'?manifest.models.filter(m=>m.scope.startsWith('level/')):manifest.models.filter(m=>m.scope===scope);
     const modes=[...new Map(available.map(m=>[m.id,m.title])).entries()];
     if(modes.length||comparison) {
-      body.append(picker('Compare design',[['','Current design'],...modes.map(([id,title])=>[id,'Historical · '+title])],comparison,value=>{
+      body.append(picker('Compare design',[['','This version'],...modes.map(([id,title])=>[id,'Historical · '+title])],comparison,value=>{
         change({compare:['before','removals'].includes(value)?value:null,option:value&&!['before','removals'].includes(value)?value:null,condition:null});
       }));
-      if(comparison)body.append(el('small',modelWarning()),button('Back to current design',()=>change({compare:null,condition:null,option:null})));
+      if(comparison)body.append(el('small',modelWarning()),button('Exit comparison',()=>change({compare:null,condition:null,option:null})));
     }
     if(photos)paintImages(body);
     if(timeline)paintHistory(body);
