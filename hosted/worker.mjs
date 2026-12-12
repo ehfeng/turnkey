@@ -6,7 +6,7 @@ import {routeWorkspace} from './worker-workspace.mjs';
 import {serveProjectMaterial} from './project-materials.mjs';
 import {reviewPage} from './browser-page.mjs';
 import {routeLayoutRequest} from './worker-layout.mjs';
-import {digest, digestPattern, hasModel, missing, modelFile, privateHeaders, reviewFile} from './worker-storage.mjs';
+import {digest, digestPattern, modelFailure, missing, modelFile, privateHeaders, reviewFile} from './worker-storage.mjs';
 
 const encoder = new TextEncoder();
 const readonly = () => new Response(null,{status:405,headers:{Allow:'GET, HEAD','Cache-Control':'no-store'}});
@@ -36,7 +36,7 @@ async function inventoryPointer(namespace, id, coordinator, revisionId) {
   const key=id+'\0'+revisionId;
   if (revisions.has(key)) return revisions.get(key);
   const revision=await coordinator.productionBrowserRead('/api/projects/'+encodeURIComponent(id)+'/revisions/'+encodeURIComponent(revisionId));
-  if (!revision.ok) throw Error('Unable to load selected project revision.');
+  if (!revision.ok) throw Object.assign(Error('Unable to load selected project revision.'), {status:revision.status});
   const {state}=await revision.json();
   const evidence=state?.records?.evidence || [];
   if (!Array.isArray(evidence)) throw Error('Invalid project evidence.');
@@ -180,8 +180,30 @@ async function viewHome(request, context, rooms) {
     return directory ? context.missingPage() : missing();
   const viewer = await member();
   const publishedArchive = context.publicCompatibility && project.publicBranches?.includes(sel.branch ?? 'main');
+  const started = Date.now();
+  let stage = 'selection', revisionId = null;
+  // Only log fixed categories and server-resolved IDs. RPC errors can contain
+  // source data, URLs or credentials. Never serialize the request or error.
+  function report(reason, error) {
+    const ray = request.headers.get('CF-Ray');
+    const entry = {
+      event:'preview_unavailable', stage, reason, projectId:id, revisionId,
+      rayId:/^[a-f0-9]{16}(?:-[A-Z]{3})?$/i.test(ray) ? ray : null,
+      method:request.method, elapsedMs:Math.max(0, Date.now()-started),
+    };
+    if (reason === 'exception') {
+      entry.errorType = [TypeError, SyntaxError, RangeError, ReferenceError, Error]
+        .find(type => error instanceof type)?.name ?? 'Unknown';
+      if (Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599)
+        entry.upstreamStatus = error.status;
+      if (error?.overloaded === true) entry.overloaded = true;
+      if (error?.retryable === true) entry.retryable = true;
+    }
+    console.error(entry);
+  }
   try {
     const selected = await coordinator.browserSelection(sel, !viewer);
+    revisionId = selected?.revisionId ?? null;
     if (!selected?.outputId) {
       if (!directory) return compatibility ? compatibility() : missing();
       if (selected && !selected.native && viewer && compatibility) return compatibility();
@@ -189,8 +211,11 @@ async function viewHome(request, context, rooms) {
         return publicCapture(request, context);
       if (!viewer) return context.missingPage();
       if (!selected && (sel.revision || sel.checkpoint || sel.branch && sel.branch !== 'main')) return context.missingPage();
+      stage = 'status';
       const status = await coordinator.firstModelStatus(selected?.revisionId);
+      revisionId = status.revisionId ?? revisionId;
       const state = status.state === 'ready' || (selected && status.state === 'empty') ? 'unavailable' : status.state;
+      if (state === 'unavailable') report(status.state === 'unavailable' ? 'status_unavailable' : 'output_missing');
       return modelPage(request, context, state, status.revisionId);
     }
     if (!digestPattern.test(selected.outputId) || !validSelector(selected.revisionId)) return missing();
@@ -198,18 +223,25 @@ async function viewHome(request, context, rooms) {
       ? publishedArchive && context.publicCompatibility
       : compatibility);
     if (!sel.revision && !sel.checkpoint && archive && mayUseArchive(url.searchParams)) {
+      stage = 'archive';
       const prior = await archive();
       if (prior.status !== 200) return prior;
       await prior.body?.cancel();
     }
+    stage = 'inventory';
     const hash = await inventoryPointer(context.namespace, id, coordinator, selected.revisionId);
     if (!hash && archive) return archive();
+    stage = 'visibility';
     const visible = await coordinator.publicBrowserOutput(selected.outputId);
     if (!visible && !viewer) return directory ? context.missingPage() : missing();
-    if (directory && !await hasModel(storage, selected.outputId)) {
+    stage = 'model';
+    const failure = directory && await modelFailure(storage, selected.outputId);
+    if (failure) {
+      report(failure);
       if (!viewer) return context.missingPage();
       return modelPage(request, context, selected.native ? 'failed' : 'unavailable', selected.revisionId);
     }
+    stage = 'page';
     const revisionPath = encodeURIComponent(selected.revisionId);
     const prefix = '/api/projects/'+id+'/';
     const scoped = directory ? prefix : '/api/';
@@ -225,6 +257,7 @@ async function viewHome(request, context, rooms) {
       roomsApi:rooms ? scoped+'rooms' : ''});
   } catch (error) {
     if (!directory) throw error;
+    report('exception', error);
     return viewer ? modelPage(request, context, 'unavailable') : context.missingPage();
   }
 }

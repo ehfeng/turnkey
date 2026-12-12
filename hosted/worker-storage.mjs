@@ -9,7 +9,7 @@ export async function digest(bytes) {
 const encoder = new TextEncoder();
 const inventories = new WeakMap();
 const projections = new WeakMap();
-async function cached(cache, bucket, key, read, limit) {
+async function cached(cache, bucket, key, read, limit, valid = Boolean) {
   let entries = cache.get(bucket);
   if (!entries) cache.set(bucket, entries = new Map());
   if (entries.has(key)) return entries.get(key);
@@ -18,7 +18,7 @@ async function cached(cache, bucket, key, read, limit) {
   entries.set(key, pending);
   try {
     const result = await pending;
-    if (!result && entries.get(key) === pending) entries.delete(key);
+    if (!valid(result) && entries.get(key) === pending) entries.delete(key);
     return result;
   } catch (error) {
     if (entries.get(key) === pending) entries.delete(key);
@@ -90,29 +90,30 @@ async function retainedScene(env, outputId) {
   const prefix = 'turnkey-source/' + env.PROJECT_ID + '/';
   return cached(projections, env.SOURCE_OUTPUTS, prefix+outputId, async () => {
     const item = await env.SOURCE_OUTPUTS.get(prefix+'manifests/'+outputId);
-    if (!item) return null;
+    if (!item) return {failure:'manifest_missing'};
     const {files} = await item.json();
-    if (!digestPattern.test(files?.['scene.json']) || await digest(encoder.encode(JSON.stringify(files)))!==outputId) return null;
+    if (!digestPattern.test(files?.['scene.json']) || await digest(encoder.encode(JSON.stringify(files)))!==outputId)
+      return {failure:'manifest_invalid'};
     const scene = await env.SOURCE_OUTPUTS.get(prefix+'files/'+files['scene.json']);
-    if (!scene) return null;
+    if (!scene) return {failure:'scene_missing'};
     const bytes = await scene.arrayBuffer();
-    if (await digest(bytes)!==files['scene.json']) return null;
+    if (await digest(bytes)!==files['scene.json']) return {failure:'scene_invalid'};
     const projected = publicProjection(JSON.parse(new TextDecoder().decode(bytes)));
     return {files, hashes:projected.hashes, scene: JSON.stringify(projected.scene)};
-  }, 4);
+  }, 4, result => !result.failure);
 }
 
 // Verify the retained scene before mounting the viewer. The subsequent model
 // request reuses the validated projection from the project-scoped cache.
-export async function hasModel(env, outputId) {
-  return Boolean(await retainedScene(env, outputId));
+export async function modelFailure(env, outputId) {
+  return (await retainedScene(env, outputId)).failure;
 }
 
 export async function modelFile(request, env, outputId, path, isPublic) {
   const geometry = /^blobs\/([a-f0-9]{64})$/.exec(path);
   if (!geometry && path !== 'scene.json') return missing();
   const retained = await retainedScene(env, outputId);
-  if (!retained) return missing();
+  if (retained.failure) return missing();
   const headers = {...privateHeaders, 'X-Content-Type-Options':'nosniff','Content-Type':'application/json',
     'Referrer-Policy':'no-referrer','Content-Security-Policy':"sandbox; default-src 'none'"};
   if (isPublic) Object.assign(headers,{'Cache-Control':'public, max-age=3600','Access-Control-Allow-Origin':'*','Cross-Origin-Resource-Policy':'cross-origin'});
