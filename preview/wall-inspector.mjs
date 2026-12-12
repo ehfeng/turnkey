@@ -301,7 +301,7 @@ export function createWallInspector({ canvas, viewport, getCamera, isInteractive
   canvas.addEventListener('pointerup', event => {
     const tap = pointerDown;
     pointerDown = null;
-    if (tap?.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= 5) pick(event);
+    if (!event.defaultPrevented && tap?.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= 5) pick(event);
   });
   canvas.addEventListener('pointercancel', () => { pointerDown = null; clearHover(); });
   canvas.addEventListener('pointerleave', clearHover);

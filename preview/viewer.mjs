@@ -9,6 +9,7 @@ import { openDesign } from './open-design.mjs';
 import { enableFloorPicking } from './floor-picking.mjs';
 import { createFloorCover, createFloorFocus } from './floor-focus.mjs';
 import { createWalkView } from './walk-view.mjs';
+import { createDoorControls } from './door-controls.mjs';
 import { createPreviewGallery } from './gallery.mjs';
 import { createRemoteCameraMotion } from './remote-camera.mjs';
 import { setupCollaboration } from './collaboration-ui.mjs';
@@ -87,7 +88,7 @@ let wallPanel;
 let floorFocus, floorPicker, floorFrameTime;
 const hideScopedFloorCover = createFloorCover();
 let scopedFloor;
-let walkView;
+let walkView, doors;
 let editing = false;
 let animated = false;
 let modelKey;
@@ -184,6 +185,7 @@ const editorOptions = {
     updateFloorNavigation();
   },
   onModelChanged() {
+    doors?.setModel(model);
     // New instances may add fixture lights and frame hooks to the current room.
     frameHooks = [];
     animated = false;
@@ -244,6 +246,11 @@ function initializeRenderer() {
   canvas.tabIndex = 0;
   canvas.setAttribute('aria-label', '3D design. Drag to orbit. Drag with the middle mouse button or use arrow keys to pan.');
   viewport.prepend(canvas);
+  doors = createDoorControls(canvas, {
+    getCamera: () => camera, invalidate,
+    enabled: () => canSteer && !editing && camera.isPerspectiveCamera && !canPickFloor() &&
+      !floorFocus?.transitioning && !walkView?.moving,
+  });
   floorPicker = enableFloorPicking(canvas, {
     getHouse: () => canPickFloor() ? model : null,
     getCamera: () => camera,
@@ -418,6 +425,7 @@ function renderFrame(time) {
   lastFrame = time;
   const cameraMoving = stepRemoteCamera(time);
   const walkMoving = walkView.step(time);
+  const doorMoving = doors.step(time);
   // Model hooks and viewer-owned wall transitions run before the displayed frame.
   for (const object of frameHooks) object.userData.onFrame({ camera, renderer, scene, delta, object, invalidate });
   const inside = walkView.stage === 'inside' && walkView.wallReveal >= 1;
@@ -437,7 +445,7 @@ function renderFrame(time) {
   renderer.render(scene, camera);
   wallPanel.update();
   collaboration?.render();
-  if (animated || fading || cameraMoving || floorMoving || walkMoving) invalidate();
+  if (animated || fading || cameraMoving || floorMoving || walkMoving || doorMoving) invalidate();
 }
 
 function updateConditionLegend(condition, drawing) {
@@ -503,6 +511,7 @@ function clearFloorCache() {
 }
 
 function clearView({ nextScope } = {}) {
+  doors?.setModel(null);
   setWalkStage(null);
   walkView?.setModel(null);
   floorPicker?.clear();
@@ -647,6 +656,7 @@ async function showScope() {
     initializeRenderer();
     bounds = box.getBoundingSphere(new THREE.Sphere());
     scene.add(group);
+    doors.setModel(group);
     walkView.setModel(group);
     group.traverse(object => object.userData.onActivate?.());
     group.traverse((object) => {
@@ -757,8 +767,9 @@ function updateFloorNavigation() {
     hint += ' · Click a room name for wall references';
   }
   navigation.textContent = walking ? 'Click the floor to move · Drag to look around · Esc to exit' : hint;
+  if (doors?.available && !plan && !canPickFloor() && !editing) navigation.textContent += ' · Click a closet panel to open or close it';
   const cameraLabel = plan ? 'Floor plan. Use arrow keys to pan.' : '3D design. Use arrow keys to pan.';
-  renderer?.domElement.setAttribute('aria-label', walking ? navigation.textContent : cameraLabel + ' ' + hint);
+  renderer?.domElement.setAttribute('aria-label', walking ? navigation.textContent : cameraLabel + ' ' + navigation.textContent);
   exitWalkButton.hidden = !walking;
   exitWalkButton.disabled = !canSteer;
   floorHint.hidden = !canPickFloor();

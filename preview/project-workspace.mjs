@@ -552,19 +552,30 @@ action(
     ]),
   'submit',
 );
+const openingForm = el('window-edit');
+openingForm.elements.openingType.onchange = () => {
+  const door = openingForm.elements.openingType.value === 'inline-sliding';
+  openingForm.elements.faceSide.parentElement.hidden = !door;
+  openingForm.querySelector('small').hidden = !door;
+  openingForm.querySelector('button').textContent = door ? 'Preview closet door' : 'Preview window';
+  if (door && !openingForm.elements.sillMm.value) openingForm.elements.sillMm.value = '0';
+};
 action(
   'window-edit',
-  (form) =>
-    trial([
+  (form) => {
+    const door = form.elements.openingType.value === 'inline-sliding';
+    return trial([
       {
-        type: 'add_window',
-        id: 'window-' + makeId(),
+        type: door ? 'add_door' : 'add_window',
+        id: (door ? 'door-' : 'window-') + makeId(),
+        ...(door && { doorType: 'inline-sliding', faceSide: form.elements.faceSide.value }),
         wallId: form.elements.wallId.value,
         ...Object.fromEntries(
           ['offsetMm', 'widthMm', 'sillMm', 'heightMm'].map((key) => [key, form.elements[key].valueAsNumber]),
         ),
       },
-    ]),
+    ]);
+  },
   'submit',
 );
 action('fit', () => authoredStage.visible() ? authoredStage.fit() : stage?.fit(roomId));

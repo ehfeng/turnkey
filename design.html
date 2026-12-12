@@ -103,11 +103,23 @@
               <button>Preview wall change</button>
             </form>
             <form id="window-edit">
-              <h3>Add a window</h3>
+              <h3>Add an opening</h3>
               <label
                 >Wall
                 <select name="wallId" required></select
               ></label>
+              <label>Opening type
+                <select name="openingType">
+                  <option value="window">Window</option>
+                  <option value="inline-sliding">Inline sliding closet door</option>
+                </select>
+              </label>
+              <label hidden>Front face, looking from wall start to end
+                <select name="faceSide">
+                  <option value="right">Right</option>
+                  <option value="left">Left</option>
+                </select>
+              </label>
               <div class="dimensions">
                 <label>Offset (mm)<input name="offsetMm" type="number" min="0" step="any" required /></label
                 ><label>Width (mm)<input name="widthMm" type="number" min="1" step="any" required /></label>
@@ -115,6 +127,7 @@
                 ><label>Height (mm)<input name="heightMm" type="number" min="1" step="any" required /></label>
               </div>
               <button>Preview window</button>
+              <small hidden>Click either panel in the room view to open or close it.</small>
             </form>
             <div id="model-controls"></div>
             <button id="resume-source-save" hidden>Resume design review</button>

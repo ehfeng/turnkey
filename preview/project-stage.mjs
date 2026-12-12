@@ -8,6 +8,7 @@ import { enableFloorPicking } from './floor-picking.mjs';
 import { createRenderScheduler } from './render-scheduler.mjs';
 import { createReviewFixtures } from './review-fixtures.mjs';
 import { createWalkView } from './walk-view.mjs';
+import { createDoorControls } from './door-controls.mjs';
 import {applyRoomEnvironments,roomEnvironmentTextures} from './room-environment.mjs';
 
 export function roomViewBounds(root, model, roomId, roomContext = [],viewOptions={}) {
@@ -132,14 +133,21 @@ export function createProjectStage(container, options = {}) {
   }
   const animation = createRenderScheduler({ render(time) {
     const walking = walkView?.step(time);
+    const doorMoving = doors.step(time);
     render(time);
-    if (walking || floorFocus?.transitioning) animation.request();
+    if (walking || doorMoving || floorFocus?.transitioning) animation.request();
   } });
   const fixtures = options.reviewFixtures ? createReviewFixtures({
     canvas, panel: options.reviewTools ?? container, getRoot: () => model.root, getCamera: () => camera,
     enabled: () => !disposed && !endPick && !floorFocus?.transitioning && !reviewReference && !container.hasAttribute('data-review-measuring'),
     isHidden: node => cutaway?.isCutAway(node), invalidate: animation.request,
   }) : null;
+  const doors = createDoorControls(canvas, {
+    getCamera: () => camera, invalidate: animation.request,
+    enabled: () => !disposed && !endPick && !walkView?.moving && !floorFocus?.transitioning &&
+      !reviewReference && !fixtures?.claimed && !container.hasAttribute('data-review-measuring') &&
+      (!floorFocus || floorFocus.focusedId || walkView?.stage),
+  });
   const navigation = options.floorNavigation ? document.createElement('button') : null;
   const walkView = options.floorNavigation ? createWalkView({
     canvas, scene, camera, controls,
@@ -194,6 +202,7 @@ export function createProjectStage(container, options = {}) {
     if (walking) hint = 'Click the floor to move. Drag to look around.';
     else if (focused && walkView.available) hint = 'Click the floor to enter the walkthrough.';
     else if (floorFocus && !focused) hint = 'Click a floor to isolate it. Drag to orbit.';
+    if (doors.available && (walking || focused || !floorFocus)) hint += ' Click a closet panel to open or close it.';
     canvas.setAttribute('aria-label', hint);
   }
 
@@ -230,7 +239,7 @@ export function createProjectStage(container, options = {}) {
     unplaced.userData.unplaced = true;
     for (const object of entities) {
       const { kind, entityId } = object.userData;
-      const id = idsByKind[kind]?.get(entityId);
+      const id = kind === 'opening' ? wallLevels.get(object.userData.wallId) : idsByKind[kind]?.get(entityId);
       if (!id) { unplaced.add(object); continue; }
       if (!groups.has(id)) {
         const group = new THREE.Group();
@@ -437,7 +446,7 @@ export function createProjectStage(container, options = {}) {
       const hit=visibleReviewHit(clientX,clientY);
       for(let node=hit?.object;node;node=node.parent) {
         const {kind,entityId,wallId}=node.userData;
-        if (kind==='furniture') return null;
+        if (kind==='furniture' || node.userData.inlineSlidingDoor) return null;
         if (kind==='wall') return entityId;
         if (wallId && (displayedState?.model.walls.some(w=>w.id===wallId) ||
             displayedState?.review?.wallRooms?.[displayedRoom]?.walls.some(f=>f.id===wallId))) return wallId;
@@ -489,6 +498,7 @@ export function createProjectStage(container, options = {}) {
         restoreMaterials = undefined;
         selectedBounds = undefined;
         model.update(state.model, modelOptions);
+        doors.setModel(model.root);
         restoreMaterials = applyRoomEnvironments(model.root, environment.get);
         environment.finishUpdate();
         fixtures?.attach(model.root,state.reviewFixtures);
@@ -496,8 +506,8 @@ export function createProjectStage(container, options = {}) {
           arrangeFloors(state);
           if (selectedFloor) floorFocus?.focus(selectedFloor, { immediate: true });
           setWalkFloor();
-          updateNavigation();
         }
+        updateNavigation();
         if (!roomId && !options.authored && !state.source && !state.roomContext?.length) return;
         const { bounds, region, sampleObjects } = roomId
           ? roomViewBounds(model.root, state.model, roomId, state.roomContext,state.roomViewOptions?.[roomId]) : {};
@@ -563,6 +573,7 @@ export function createProjectStage(container, options = {}) {
       frames.clear();
       fixtures?.dispose();
       floorPicker?.dispose();
+      doors.dispose();
       clearFloors();
       walkView?.dispose();
       animation.cancel();

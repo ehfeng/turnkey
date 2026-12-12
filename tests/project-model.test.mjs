@@ -25,6 +25,45 @@ function fixture() {
     boards:{},viewer:{packageVersion:'fixture'},design:{schemaVersion:1,geometryRevision:'survey-frame',instances:[]}};
 }
 const add={type:'add_window',id:'view',wallId:'west',offsetMm:200,widthMm:1000,heightMm:900,sillMm:800};
+const closet={type:'add_door',id:'closet',wallId:'west',offsetMm:200,widthMm:1800,heightMm:2100,sillMm:50,doorType:'inline-sliding'};
+
+test('an inline closet fits its wall face and follows the opening through edits',()=>{
+  const state=applyModelOperations(fixture(),[closet]);
+  const scene=createHouseModelScene({THREE});
+  const render=(state,scope={})=>scene.update(state.model,scope).getObjectByName('opening:closet');
+  const right=render(state,{roomId:'study'});
+  assert.equal(right.userData.wallId,'west');
+  assert.equal(right.userData.inlineSlidingDoor.widthMm,1800);
+  // Looking up-plan along this wall, the right face is at x = +80 mm.
+  const bounds=new THREE.Box3().setFromObject(right);
+  assert.ok(Math.abs(bounds.max.x-0.08)<1e-6);
+  assert.ok(right.position.distanceTo(new THREE.Vector3(.07,2.25,-1.1))<1e-6);
+  assert.equal(render(state),right);
+  const surface=right.getObjectByProperty('isMesh',true);
+  let disposals=0;
+  surface.geometry.addEventListener('dispose',()=>disposals++);
+  const left=applyModelOperations(state,[{type:'edit_opening',id:'closet',faceSide:'left'}]);
+  const reversed=render(left);
+  assert.equal(disposals,1);
+  assert.ok(reversed.getWorldDirection(new THREE.Vector3()).distanceTo(new THREE.Vector3(-1,0,0))<1e-6);
+  assert.ok(Math.abs(bounds.setFromObject(reversed).min.x+0.08)<1e-6);
+  assert.equal(render(left,{levelId:'elsewhere'}),undefined);
+  const plain=applyModelOperations(left,[{type:'edit_opening',id:'closet',doorType:null}]);
+  assert.equal(render(plain),undefined);
+  assert.equal(plain.model.openings[0].kind,'door');
+  assert.equal(plain.model.openings[0].faceSide,undefined);
+  assert.ok(render(applyModelOperations(plain,[{type:'edit_opening',id:'closet',doorType:'inline-sliding'}])));
+  scene.dispose();
+});
+
+test('closet properties are specific to doors and preserve opening checks',()=>{
+  const apply=edit=>applyModelOperations(fixture(),[edit]);
+  assert.throws(()=>apply({...closet,faceSide:'above'}),/left or right/);
+  assert.throws(()=>apply({...closet,doorType:'other'}),/inline-sliding/);
+  assert.throws(()=>apply({...closet,widthMm:3000}),e=>e.details.kind==='opening_bounds');
+  assert.throws(()=>apply({...add,doorType:'inline-sliding'}),/Unsupported field/);
+  assert.throws(()=>applyModelOperations(apply(add),[{type:'edit_opening',id:'view',doorType:'inline-sliding'}]),/Unsupported field/);
+});
 
 test('warm trials isolate shared state and capture only the acknowledged visible draft',async()=>{
   const input=fixture();input.context={history:[{original:'retained'}]};

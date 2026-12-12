@@ -73,6 +73,23 @@ In the 3D whole-house view, click a floor to isolate it, then click the floor su
 
 Single-floor overviews hide roofs and ceilings so the floor is open from above. Mark an overhead mesh or group with `userData.roof = true` or `userData.ceiling = true`. The viewer also recognizes names such as `roof` and `pitched-roof`.
 
+### Inline sliding closet doors
+
+In the local editor under **Model → Add an opening**, choose **Inline sliding closet door**. For an existing door use **Existing openings**. Pick the front face by looking along the wall from its start to its end. In a 3D room or isolated floor, click either panel to slide it over its neighbor. Click the moving panel again to reverse it. The panels sit flush when closed. The preview respects reduced motion and keeps the open position local to the viewer.
+
+Room, level and asset builders can also add a freestanding door.
+
+```js
+import { buildInlineSlidingDoor } from 'turnkey/doors';
+
+const door = buildInlineSlidingDoor({ THREE, widthMm: 1800, heightMm: 2100 });
+group.add(door);
+```
+
+Dimensions describe the full opening. The origin is at the bottom center of the closed panels, with X across, Y up and +Z toward the viewer, in metres. The default 20 mm panels move forward 28 mm before sliding, leaving 8 mm of clearance. Builders can override `thicknessMm`, `clearanceMm` and `material`. For a fixed pose, import `setInlineSlidingDoorPosition(door, position)` from the same module. Use −1 for the left panel open, 0 for closed and 1 for the right panel open.
+
+For structured models, use `add_door` with the same dimensions as `add_window`, `doorType: "inline-sliding"` and optional `faceSide: "right"` (default) or `"left"`. Omitting `doorType` keeps a plain opening. Set it to `null` in `edit_opening` to remove the panels.
+
 ### Shared furniture layouts
 
 **Place furniture** edits a draft across rooms. Choose **Collaborate** and start a shared design to work on the same draft. An invitation carries the session UUID, project, branch and saved `HEAD`. Joining synchronizes the current revision and completed edits. **Save shared layout** commits the whole draft. **Save as branch** starts a new branch at that design. Open an exact version with `?designVersion=<commit-id>` or the latest version of a branch with `?designBranch=<branch-name>`.
