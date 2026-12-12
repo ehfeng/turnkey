@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {createProjectOAuth} from '../server/project-oauth.mjs';
+import {createAccountOAuth, createProjectOAuth} from '../server/project-oauth.mjs';
 import {editorIdentity} from '../server/project-api.mjs';
 
 const origin='https://project.example',resource=origin+'/mcp';
@@ -18,22 +18,27 @@ function fixture(t,resourcePath) {
     now:()=>time,sql:{exec:(q,...args)=>db.prepare(q).all(...args)},transaction:fn=>{
       db.exec('BEGIN');try{const v=fn();db.exec('COMMIT');return v;}catch(error){db.exec('ROLLBACK');throw error;}
     }};
-  const server=createProjectOAuth({...config,resourcePath});
-  const resource=origin+(resourcePath ?? '/mcp');
+  return {...clientFixture(createProjectOAuth({...config,resourcePath}), resourcePath),
+    db,config,remove:()=>{member=false;},advance:n=>{time+=n;}};
+}
+
+function clientFixture(server, resourcePath='/mcp', endpoints='/oauth') {
+  const resource=origin+resourcePath;
   const call=(path,opts)=>server.handle(new Request(new URL(path,origin),opts));
   const post=(path,form,headers={})=>call(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',...headers},body:form});
-  const register=(redirect,method='none')=>call('/oauth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({redirect_uris:[redirect],token_endpoint_auth_method:method})});
+  const register=(redirect,method='none')=>call(endpoints+'/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({redirect_uris:[redirect],token_endpoint_auth_method:method})});
   const fields=(client,redirect,scope='turnkey:read')=>new URLSearchParams({response_type:'code',client_id:client.client_id,redirect_uri:redirect,resource,scope,state:'xyz',code_challenge_method:'S256',code_challenge:challenge});
   async function consent(params) {
-    return post('/oauth/authorize',new URLSearchParams({...Object.fromEntries(params),decision:'allow'}),{Cookie:'session=owner',Origin:origin});
+    return post(endpoints+'/authorize',new URLSearchParams({...Object.fromEntries(params),decision:'allow'}),{Cookie:'session=owner',Origin:origin});
   }
   const exchange=(c,redirect,code,extra={})=>{
     const fields={grant_type:'authorization_code',redirect_uri:redirect,code,code_verifier:verifier,resource,...extra};
-    if(c.token_endpoint_auth_method==='client_secret_basic')return post('/oauth/token',new URLSearchParams(fields),{Authorization:'Basic '+btoa(c.client_id+':'+c.client_secret)});
-    return post('/oauth/token',new URLSearchParams({...fields,client_id:c.client_id,...(c.client_secret?{client_secret:c.client_secret}:{})}));
+    if(c.token_endpoint_auth_method==='client_secret_basic')return post(endpoints+'/token',new URLSearchParams(fields),{Authorization:'Basic '+btoa(c.client_id+':'+c.client_secret)});
+    return post(endpoints+'/token',new URLSearchParams({...fields,client_id:c.client_id,...(c.client_secret?{client_secret:c.client_secret}:{})}));
   };
-  const verify=(token,action='read')=>server.authorize(new Request(resource,{headers:token?{Authorization:'Bearer '+token}:{}}),{projectId:'fern',action});
-  return {db,config,server,call,post,register,fields,consent,exchange,verify,remove:()=>{member=false;},advance:n=>{time+=n;}};
+  const verify=(token,action='read')=>server.authorize(new Request(resource,{headers:token?{Authorization:'Bearer '+token}:{}}),
+    endpoints==='/oauth' ? {projectId:'fern',action} : action);
+  return {server,call,post,register,fields,consent,exchange,verify};
 }
 
 for (const [provider,uri,method] of [['Claude',claude,'client_secret_post'],['ChatGPT',chatgpt,'none'],['ChatGPT confidential',chatgpt,'client_secret_basic']]) {
@@ -125,15 +130,18 @@ test('only the implicit standalone resource accepts aliases and resource targets
   }
 });
 
-test('a browser submits consent with the exact origin and no OAuth query in the referrer', {
+for (const endpoints of ['/oauth','/oauth/account']) {
+test('browser consent posts to '+endpoints+' with the exact origin and no OAuth query in the referrer', {
   skip:!process.env.PLAYWRIGHT_MODULE,timeout:30000,
 },async t=>{
   const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE});
   t.after(()=>browser.close());
   const page=await browser.newPage();
-  const f=fixture(t),client=await(await f.register(chatgpt)).json();
-  const url=origin+'/oauth/authorize?'+f.fields(client,chatgpt);
+  const project=fixture(t);
+  const f=endpoints==='/oauth' ? project : clientFixture(createAccountOAuth({...project.config,homes:()=>[]}),'/mcp',endpoints);
+  const client=await(await f.register(chatgpt)).json();
+  const url=origin+endpoints+'/authorize?'+f.fields(client,chatgpt);
   const consent=await f.call(url,{headers:{Cookie:'session=owner'}});
   await page.route('**/*',async route=>{
     if(route.request().url()===url) return route.fulfill({
@@ -145,13 +153,14 @@ test('a browser submits consent with the exact origin and no OAuth query in the 
   const posted=page.waitForRequest(r=>r.method()==='POST');
   await page.getByRole('button',{name:'Allow access'}).click();
   const request=await posted,headers=await request.allHeaders();
-  assert.equal(request.url(),origin+'/oauth/authorize');
+  assert.equal(request.url(),origin+endpoints+'/authorize');
   assert.equal(headers.origin,origin);
   assert.equal(headers.referer,origin+'/');
   const response=await f.post(request.url(),request.postData(),{Cookie:'session=owner',Origin:headers.origin});
   assert.equal(response.status,303);
   assert.ok(new URL(response.headers.get('Location')).searchParams.has('code'));
 });
+}
 
 test('rotates refresh credentials, prevents grant reuse and checks live membership on every operation',async t=>{
   const f=fixture(t),c=await(await f.register(claude)).json();
@@ -194,4 +203,66 @@ test('restricts callbacks, project, scope, consent origin and token clients',asy
   const tokens=await(await f.exchange(c,chatgpt,code)).json();
   const wrong=createProjectOAuth({...f.config,projectId:'other'});
   await assert.rejects(wrong.authorize(new Request(resource,{headers:{Authorization:'Bearer '+tokens.access_token}}),{projectId:'other',action:'read'}),e=>e.status===401);
+});
+
+test('account grants have their own issuer and cannot replace project grants, even at the same URL', async t=>{
+  const project=fixture(t,'/mcp');
+  let homes=[];
+  const account=createAccountOAuth({...project.config,homes:async subject=>{
+    assert.equal(subject,'google-42');
+    return homes;
+  }});
+  const path='/oauth/account';
+  const f=clientFixture(account,'/mcp',path);
+  const info=await(await f.call('/.well-known/oauth-protected-resource/mcp')).json();
+  assert.equal(info.resource,resource);
+  assert.deepEqual(info.authorization_servers,[origin+path]);
+  const metadata=await(await f.call('/.well-known/oauth-authorization-server'+path)).json();
+  assert.equal(metadata.issuer,origin+path);
+  assert.equal(metadata.authorization_endpoint,origin+path+'/authorize');
+  for(const old of ['/oauth/register','/.well-known/oauth-authorization-server','/.well-known/oauth-protected-resource/api/mcp']) {
+    assert.equal(account.matches(old),false);
+    assert.equal((await f.call(old)).status,404);
+  }
+  const cookieOnly=new Request(resource,{headers:{Cookie:'session=owner'}});
+  await assert.rejects(account.authorize(cookieOnly),e=>e.status===401 &&
+    e.headers['WWW-Authenticate'].includes('/.well-known/oauth-protected-resource/mcp'));
+  const old=await(await project.register(claude)).json();
+  const fields=project.fields(old,claude);
+  assert.equal((await f.consent(fields)).status,401);
+  const oldCode=new URL((await project.consent(fields)).headers.get('Location')).searchParams.get('code');
+  const projectGrant=await(await project.exchange(old,claude,oldCode)).json();
+  assert.ok(projectGrant.access_token);
+  await assert.rejects(f.verify(projectGrant.access_token),e=>e.status===401);
+  for(const [redirect,method,write] of [[claude,'client_secret_post',false],[chatgpt,'none',true]]) {
+    const client=await(await f.register(redirect,method)).json();
+    const scope=write?'turnkey:read turnkey:write':'turnkey:read';
+    const params=f.fields(client,redirect,scope);
+    const url=path+'/authorize?'+params;
+    const login=new URL((await f.call(url)).headers.get('Location'),origin);
+    assert.equal(login.searchParams.get('returnTo'),url);
+    const html=await(await f.call(url,{headers:{Cookie:'session=owner'}})).text();
+    assert.match(html,/all homes you can access now or in the future/);
+    assert.equal(html.includes('save revisions'),write);
+    const allowed=new URL((await f.consent(params)).headers.get('Location'));
+    assert.equal(allowed.searchParams.get('iss'),origin+path);
+    const code=allowed.searchParams.get('code');
+    assert.equal((await f.exchange(client,redirect,code,{resource:origin+'/api/mcp'})).status,400);
+    const grant=await(await f.exchange(client,redirect,code)).json();
+    assert.ok(grant.access_token);
+    await assert.rejects(project.verify(grant.access_token),e=>e.status===401);
+    const empty=await f.verify(grant.access_token);
+    assert.deepEqual(empty,{actor:{id:'google-42'},homes:[],canWrite:write});
+    if (!write) await assert.rejects(f.verify(grant.access_token,'write'),e=>e.code==='insufficient_scope');
+    homes=[{id:'elm',slug:'elm-tree',name:'Elm'}];
+    assert.deepEqual((await f.verify(grant.access_token,write?'write':'read')).homes,homes);
+    homes=[];
+    assert.deepEqual((await f.verify(grant.access_token)).homes,[]);
+    const revoke=await f.post(path+'/revoke',new URLSearchParams({
+      client_id:client.client_id,token:grant.refresh_token,...(client.client_secret?{client_secret:client.client_secret}:{}),
+    }));
+    assert.equal(revoke.status,200);
+    await assert.rejects(f.verify(grant.access_token),e=>e.status===401);
+  }
+  assert.equal((await project.verify(projectGrant.access_token)).actor.id,'google-42');
 });

@@ -87,7 +87,7 @@ function setup({title, projectId, projectUrl, mcpUrl}, base) {
 <details class="connection-help"><summary>How to connect your agent</summary>
 <p>Add a custom MCP connector in your agent’s settings using this URL.</p>
 <code>${escape(connector)}</code>
-<p>Sign in with the same Google account and allow the agent to edit this project. Then paste the setup prompt into your chat.</p></details>`;
+<p>Sign in with the same Google account. Grant write access to let the agent edit homes you can access. The setup prompt tells it which home to use.</p></details>`;
 }
 
 export function onboardingPage(request, options) {

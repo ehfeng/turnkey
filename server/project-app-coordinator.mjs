@@ -23,7 +23,12 @@ export function createProjectAppCoordinator(DurableObject, options) {
   const grants = new WeakMap();
   const Project=createProjectCoordinator({...options,authorize(request,context){
     const grant=grants.get(request);
-    if(grant) return context.projectId===grant.projectId && (context.action==='read' || grant.canWrite)?{actor:grant.actor}:null;
+    if (grant) {
+      if (context.projectId !== grant.projectId) return null;
+      if (context.action === 'write' && !grant.canWrite)
+        throw Object.assign(Error('Grant Turnkey write access to edit this home.'), {status:403, code:'insufficient_scope'});
+      return {actor:grant.actor};
+    }
     return options.authorize(request,context);
   }});
   const visibleSql=`WITH RECURSIVE visible(id) AS (
@@ -120,6 +125,18 @@ export function createProjectAppCoordinator(DurableObject, options) {
       const request=new Request(url,{redirect:'manual'});
       grants.set(request,{projectId:this.#id(),actor:{id:actorId},canWrite:false});
       return this.#project.fetch(request);
+    }
+    // Private RPC from the app after account authorization. Only the exact
+    // project MCP handler receives this request-bound grant, never other HTTP routes.
+    productionMcp(request, {actorId, canWrite}) {
+      const projectId = this.#id();
+      const url = new URL(request.url);
+      if (!projectId || typeof actorId !== 'string' || !actorId || typeof canWrite !== 'boolean' ||
+          request.method !== 'POST' || request.headers.has('Upgrade') ||
+          url.pathname !== '/api/projects/'+encodeURIComponent(projectId)+'/mcp' ||
+          (this.#env.IDENTITY_ORIGIN && url.origin !== this.#env.IDENTITY_ORIGIN)) return missing();
+      grants.set(request, {projectId, actor:{id:actorId}, canWrite});
+      return this.fetch(request);
     }
     productionBrowserRead(value) {
       const target=this.#path(value);

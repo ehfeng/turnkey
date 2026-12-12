@@ -13,7 +13,7 @@ const accepts = (header, type) => header?.split(',').some(part => {
 export async function handleProjectMcpRequest(request, service) {
   let id = null;
   try {
-    await service.authenticate(request, 'read', 'mcp');
+    const grant = await service.authenticate(request, 'read', 'mcp');
     if (request.method !== 'POST') return jsonResponse(rpcError(null, -32000, 'Use POST. This MCP endpoint is stateless and has no server event stream.'), 405, { Allow: 'POST' });
     const accept = request.headers.get('Accept');
     if (!accepts(accept, 'application/json') || !accepts(accept, 'text/event-stream')) return jsonResponse(rpcError(null, -32000, 'Accept must include application/json and text/event-stream.'), 406);
@@ -36,17 +36,20 @@ export async function handleProjectMcpRequest(request, service) {
         return jsonResponse(rpcResult(id, {
           protocolVersion: supportedMcpVersions.includes(params.protocolVersion) ? params.protocolVersion : supportedMcpVersions[0],
           capabilities: { tools: {} }, serverInfo: { name: 'turnkey-projects', version: '1.0.0' },
-          instructions: 'Start with get_model_documentation. Read exact revisions and specify the branch. Typed edits carry a base revision. Exact-state commits and merges require expected heads. When open_working_copy is listed, edit Three.js modules with the source authoring tools and review the pinned preview before publishing.',
+          instructions: service.instructions ?? 'Start with get_model_documentation. Read exact revisions and specify the branch. Typed edits carry a base revision. Exact-state commits and merges require expected heads. When open_working_copy is listed, edit Three.js modules with the source authoring tools and review the pinned preview before publishing.',
         }));
       }
       case 'ping': return jsonResponse(rpcResult(id, {}));
       case 'tools/list':
         if (params.cursor !== undefined) return jsonResponse(rpcError(id, -32602, 'This tool list is not paginated; omit cursor.'));
-        return jsonResponse(rpcResult(id, { tools: service.listTools() }));
+        return jsonResponse(rpcResult(id, { tools: await service.listTools(request, grant) }));
       case 'tools/call': {
         if (typeof params.name !== 'string' || (params.arguments !== undefined && (!params.arguments || typeof params.arguments !== 'object' || Array.isArray(params.arguments)))) return jsonResponse(rpcError(id, -32602, 'tools/call requires a tool name and object arguments.'));
         try {
-          let result = await service.execute(params.name, params.arguments ?? {}, request);
+          let result = await service.execute(params.name, params.arguments ?? {}, request, grant, id);
+          // A remote project coordinator has already encoded its MCP result,
+          // including images, errors and any scope challenge.
+          if (result instanceof Response) return result;
           // Revisions retain a stable site-relative viewer path. Chat clients
           // receive a clickable link on the origin of this MCP connection.
           if (['initialize_project','preview_working_copy','review_working_copy','commit_working_copy'].includes(params.name) && result) {

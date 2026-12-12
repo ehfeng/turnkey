@@ -61,7 +61,7 @@ export function homeApp(t, googleProfile = subject => ({sub:subject})) {
   return {directory, env, request, login, settle:() => Promise.all(tasks)};
 }
 
-export async function connectAgent(request, projectId, cookie, path = '/api/projects/'+projectId+'/mcp') {
+export async function connectRpc(request, cookie, path = '/mcp', scope = 'turnkey:read turnkey:write') {
   const resource = origin+path;
   const challenge = await request(resource);
   assert.equal(challenge.status, 401);
@@ -76,7 +76,7 @@ export async function connectAgent(request, projectId, cookie, path = '/api/proj
     body:JSON.stringify({redirect_uris:[callback],token_endpoint_auth_method:'none'})});
   const {client_id} = await registration.json();
   const verifier = 'v'.repeat(64);
-  const fields = {client_id, redirect_uri:callback, resource, response_type:'code', scope:'turnkey:read turnkey:write',
+  const fields = {client_id, redirect_uri:callback, resource, response_type:'code', scope,
     code_challenge_method:'S256', code_challenge:createHash('sha256').update(verifier).digest('base64url')};
   const consent = await request(server.authorization_endpoint+'?'+new URLSearchParams(fields), {headers:{Cookie:cookie}});
   const html = await consent.text();
@@ -90,7 +90,13 @@ export async function connectAgent(request, projectId, cookie, path = '/api/proj
     resource, code_verifier:verifier, code});
   const {access_token} = await exchanged.json();
   assert.ok(access_token);
-  return (name, args, target = projectId) => request(target === projectId ? path : '/api/projects/'+target+'/mcp', {method:'POST',
-    headers:{Accept:'application/json, text/event-stream', Authorization:'Bearer '+access_token,'Content-Type':'application/json'},
-    body:JSON.stringify({jsonrpc:'2.0', id:1, method:'tools/call', params:{name, arguments:{projectId:target,...args}}})});
+  return (method, params, endpoint = path, headers = {}) => request(endpoint, {method:'POST',
+    headers:{Accept:'application/json, text/event-stream', Authorization:'Bearer '+access_token,'Content-Type':'application/json', ...headers},
+    body:JSON.stringify({jsonrpc:'2.0', id:1, method, params})});
+}
+
+export async function connectAgent(request, projectId, cookie, path = '/api/projects/'+projectId+'/mcp') {
+  const rpc = await connectRpc(request, cookie, path);
+  return (name, args, target = projectId) => rpc('tools/call', {name, arguments:{projectId:target,...args}},
+    target === projectId ? path : '/api/projects/'+target+'/mcp');
 }

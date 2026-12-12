@@ -8,7 +8,7 @@ import {fetchProject} from '../hosted/worker.mjs';
 import {homePath} from '../shared/project-links.mjs';
 import {connectAgent, homeApp, origin} from './fixtures/home-app.mjs';
 
-test('the root connector selects only the original home, independent of browser preferences', async t => {
+test('account grants never work on a project-only connector regardless of browser preferences', async t => {
   const {directory, request, login, env} = homeApp(t);
   const owner = await login('member');
   for (const id of ['original', 'harbor']) {
@@ -81,6 +81,6 @@ test('an existing home with slug mcp keeps its browser links', async t => {
   for (const path of ['/mcp', homePath(home)]) {
     const result = await request(path, {headers:{Cookie:cookie, 'Sec-Fetch-Mode':'navigate'}});
     assert.equal(result.headers.get('X-Turnkey-Model'), 'empty');
-    assert.match(await result.text(), /api\/projects\/harbor\/mcp/);
+    assert.ok((await result.text()).includes('<code>'+origin+'/mcp</code>'));
   }
 });

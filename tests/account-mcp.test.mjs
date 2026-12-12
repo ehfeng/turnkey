@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAccountMcpService} from '../server/account-mcp.mjs';
+import {createProjectService} from '../server/project-api.mjs';
+import {handleProjectMcpRequest} from '../server/project-mcp.mjs';
+import {DesignError} from '../shared/design.mjs';
+
+const origin = 'https://homes.example';
+const north = {id:'pine-01', name:'Cottage', slug:'north'};
+const south = {id:'dune-02', name:'Cottage', slug:'south'};
+const other = {id:'bay-99', name:'Villa', slug:'bay'};
+
+function fixture() {
+  const homes = {owner:[north,south], guest:[other], reader:[north], empty:[]};
+  const calls = [], lookups = [], edits = [];
+  const account = createAccountMcpService({
+    authenticate(request) {
+      const token = request.headers.get('Authorization')?.slice(7);
+      if (!Object.hasOwn(homes, token)) return null;
+      return {actor:{id:token}, canWrite:token==='owner', homes:homes[token]};
+    },
+    toolGroup:id => id===north.id ? 'original' : 'native',
+    async projectService(projectId, grant) {
+      lookups.push(projectId);
+      const project = createProjectService({
+        store:{projectId, listBranches:() => [{name:'main',headRevisionId:projectId+'-head'}],
+          createBranch(input) { edits.push({projectId,...input}); return {projectId, name:input.name}; }},
+        authorize(req, {action}) {
+          if (action==='write' && !grant.canWrite) throw new DesignError(403,'insufficient_scope','Write access required.');
+          return {actor:grant.actor};
+        },
+        roomContext:projectId===north.id ? () => ({}) : undefined,
+        renderRoom:projectId===south.id ? () => ({}) : undefined,
+      });
+      return {
+        listTools:async () => {
+          calls.push(projectId);
+          return [...project.listTools(), {name:'custom', inputSchema:{type:'object',properties:{}},
+            annotations:{readOnlyHint:projectId===north.id}}];
+        },
+        execute(name, args, request, id) {
+          if (name==='custom') return Response.json({jsonrpc:'2.0', id, result:{projectId}});
+          return project.execute(name, args, request);
+        },
+      };
+    },
+  });
+  function rpc(token, method, params={}, headers={}) {
+    const request = new Request(origin+'/mcp', {method:'POST', headers:{
+      'Content-Type':'application/json', Accept:'application/json, text/event-stream',
+      Authorization:'Bearer '+token, ...headers,
+    }, body:JSON.stringify({jsonrpc:'2.0',id:'rpc-7',method,params})});
+    return handleProjectMcpRequest(request,account);
+  }
+  const call = (token,name,args={}) => rpc(token,'tools/call',{name,arguments:args});
+  return {rpc, call, homes, calls, lookups, edits};
+}
+const content = async response => (await (await response).json()).result.structuredContent;
+
+test('account discovery uses one catalog per backend and keeps home IDs out of cached schemas', async () => {
+  const {rpc, calls, homes} = fixture();
+  const init = await rpc('owner','initialize',{clientInfo:{name:'test',version:'1'},protocolVersion:'2025-06-18',capabilities:{}});
+  assert.match((await init.json()).result.instructions, /list_homes/);
+  homes.owner.push({id:'loft-03',name:'Loft',slug:'loft'});
+  const {tools} = (await (await rpc('owner','tools/list')).json()).result;
+  assert.deepEqual(calls,[north.id,south.id]);
+  assert.equal(new Set(tools.map(t => t.name)).size, tools.length);
+  for (const name of ['get_room_context','render_room','list_homes','get_model_documentation'])
+    assert.ok(tools.some(t => t.name===name));
+  assert.ok(tools.every(t => t.title));
+  assert.ok(tools.filter(t => t.name!=='list_homes').every(t =>
+    t.inputSchema.required.includes('projectId') && t.inputSchema.properties.projectId.type==='string'));
+  for (const home of [...homes.owner, other]) assert.ok(!JSON.stringify(tools).includes(home.id));
+  const scopes = name => tools.find(t => t.name===name).securitySchemes[0].scopes;
+  assert.deepEqual(scopes('list_homes'), ['turnkey:read']);
+  assert.deepEqual(scopes('custom'), ['turnkey:read','turnkey:write']);
+  const empty = await rpc('empty','tools/list');
+  assert.deepEqual((await empty.json()).result.tools.map(tool=>tool.name), ['list_homes']);
+});
+
+test('list_homes isolates accounts and returns only home names, URLs and identifiers', async () => {
+  const {call, rpc, lookups} = fixture();
+  const lists = await Promise.all(['owner','guest','empty'].map(token => content(call(token,'list_homes'))));
+  assert.deepEqual(lists, [[north,south],[other],[]].map(rows=>({homes:rows.map(({id,name,slug})=>
+    ({projectId:id,name,slug,url:origin+'/'+slug}))})));
+  assert.equal((await content(call('owner','list_homes',{actor:'guest'}))).error.code,'invalid_arguments');
+  assert.equal((await rpc('none','tools/list')).status,401);
+  assert.equal((await rpc('owner','tools/list',{}, {Origin:'https://other.example'})).status,403);
+  assert.equal((await rpc('owner','tools/list',{}, {Origin:'null'})).status,403);
+  assert.deepEqual(lookups,[]);
+});
+
+test('project calls require a current membership and explicit ID even with only one home', async () => {
+  const {call, homes, calls, lookups} = fixture();
+  for (const id of [undefined, null, '', '  ', [north.id]]) {
+    const result = await content(call('reader','list_branches',{projectId:id}));
+    assert.equal(result.error.code,'invalid_arguments');
+  }
+  const unavailable = await content(call('owner','list_branches',{projectId:other.id}));
+  assert.equal(unavailable.error.code, 'project_not_found');
+  assert.deepEqual(await content(call('owner','list_branches',{projectId:'no-such-home'})), unavailable);
+  assert.deepEqual(lookups,[]);
+  for (const home of [south,north]) {
+    const result = await content(call('owner','list_branches',{projectId:home.id}));
+    assert.equal(result.branches[0].headRevisionId,home.id+'-head');
+  }
+  homes.owner = [south];
+  assert.deepEqual(await content(call('owner','list_branches',{projectId:north.id})), unavailable);
+  assert.deepEqual(lookups,[south.id,north.id]);
+  assert.deepEqual(calls,[]);
+  const forwarded = await call('owner','custom',{projectId:south.id});
+  assert.deepEqual(await forwarded.json(), {jsonrpc:'2.0',id:'rpc-7',result:{projectId:south.id}});
+});
+
+test('the selected service receives the account actor and enforces write access', async () => {
+  const {call, edits} = fixture();
+  const args = {projectId:north.id,name:'garden',fromRevisionId:'seed',operationId:'op-1'};
+  assert.equal((await call('reader','create_branch',args)).status,403);
+  assert.equal((await content(call('owner','create_branch',{...args,actor:'guest'}))).error.code,'invalid_arguments');
+  assert.deepEqual(edits,[]);
+  assert.deepEqual(await content(call('owner','create_branch',args)),{projectId:north.id,name:'garden'});
+  assert.deepEqual(edits,[{...args,actor:{id:'owner'}}]);
+});

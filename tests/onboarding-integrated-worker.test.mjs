@@ -125,7 +125,7 @@ test('legacy connector mode keeps the original agent authority and leaves new ho
   assert.equal(created.status, 200);
   const home = directory.projectBySlug('reed-point');
   const fresh = await (await request('/reed-point', signedIn)).text();
-  assert.ok(fresh.includes('<code>'+origin+'/api/projects/'+home.id+'/mcp</code>'));
+  assert.ok(fresh.includes('<code>'+origin+'/mcp</code>'));
   const agent = await connectAgent(request, home.id, owner);
   const result = await agent('get_model_documentation', {});
   assert.equal(result.status, 200);

@@ -236,7 +236,8 @@ export function createHostedWorker(compatibilityFetch, appAssets) {
         : env.COMPATIBILITY && (req => env.COMPATIBILITY.fetch(req));
       const url = new URL(request.url);
       const assets = appAssets ?? env.APP_ASSETS;
-      if (url.pathname === '/mcp' || url.pathname === '/.well-known/oauth-protected-resource/mcp' || url.pathname.startsWith('/oauth/'))
+      if (url.pathname === '/mcp' || url.pathname === '/.well-known/oauth-protected-resource/mcp' || url.pathname.startsWith('/oauth/') ||
+          url.pathname === '/.well-known/oauth-authorization-server/oauth/account')
         return routeConnector(request, url, env, req => dispatch(req, env, fetchLegacy, assets));
       return dispatch(request, env, fetchLegacy, assets, url);
     },
