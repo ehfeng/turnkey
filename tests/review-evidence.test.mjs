@@ -83,9 +83,9 @@ test('room evidence and plans select exact historical assets without replacing t
   await page.getByAltText('Original workshop').waitFor();
   await page.getByLabel('Compare design').selectOption('before');
   await page.waitForFunction(()=>window.reference>0);
-  await page.getByRole('button',{name:'Back to current design'}).click();
+  await page.getByRole('button',{name:'Exit comparison'}).click();
   await page.waitForFunction(()=>window.reference===0);
-  await page.getByRole('button',{name:'Compare project versions'}).click();
+  await page.getByRole('button',{name:'Compare side by side'}).click();
   const candidate=page.frameLocator('iframe[title="Design preview for Blue wood"]');
   await candidate.locator('body[data-received]').waitFor();
   await expectProjectLink('Open revision blue-point','blue-point');
@@ -93,7 +93,7 @@ test('room evidence and plans select exact historical assets without replacing t
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.waitForFunction(()=>window.applied);
   assert.deepEqual(await page.evaluate(()=>window.applied),pose);
-  await page.getByRole('button',{name:'Design history'}).click();
+  await page.getByRole('button',{name:'Changes in this view'}).click();
   await page.getByRole('link',{name:'Changed workshop desk'}).waitFor();
   await expectProjectLink('Workshop enlarged','git:'+revision);
   await expectProjectLink('Reviewed workshop roof','git:checked');
@@ -106,10 +106,10 @@ test('room evidence and plans select exact historical assets without replacing t
   await page.route('**/api/projects/fixture/**',route=>route.fulfill({status:403,body:'Sign in'}));
   await page.reload();
   await page.getByAltText('Original workshop').waitFor();
-  await page.getByRole('button',{name:'Design history'}).click();
+  await page.getByRole('button',{name:'Changes in this view'}).click();
   await page.getByRole('link',{name:'Workshop enlarged'}).waitFor();
   assert.equal(await page.getByRole('link',{name:'Changed workshop desk'}).count(),0);
-  await page.getByRole('button',{name:'Compare project versions'}).click();
+  await page.getByRole('button',{name:'Compare side by side'}).click();
   await page.getByText('Sign in to compare project branches.').waitFor();
   assert.equal(await page.locator('dialog[open]').count(),0);
 });

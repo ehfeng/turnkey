@@ -132,6 +132,38 @@ test('only explicit switches and creations change the selected home across devic
   assert.equal(await destination('secondDevice'), '/mill');
 });
 
+test('Latest main leaves a saved revision or another branch while Project versions keeps the selection', async t => {
+  const {get} = await fixture(t);
+  function link(html, label) {
+    const anchor = [...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)]
+      .find(([, , text]) => text.includes(label));
+    assert.ok(anchor, 'Expected a link to ' + label);
+    const url = new URL(anchor[1].replaceAll('&amp;', '&'), origin);
+    assert.equal(url.origin, origin);
+    assert.equal(url.hash, '');
+    return url;
+  }
+  const saved = await (await get('/design-pier?projectRevision=rev-b&scope=room/cabin&compare=before&history=on&session=stale','both')).text();
+  const latest = link(saved, 'Latest main');
+  assert.equal(latest.pathname, '/design-pier');
+  assert.deepEqual(Object.fromEntries(latest.searchParams), {branch:'main', scope:'room/cabin'});
+  const versions = link(saved, 'Project versions');
+  assert.equal(versions.pathname, '/design.html');
+  assert.deepEqual(Object.fromEntries(versions.searchParams), {
+    projectId:'b', branch:'main', revision:'rev-b', room:'cabin', pane:'versions',
+  });
+  const current = await (await get(latest.pathname + latest.search,'both')).text();
+  assert.match(current, /data-project-id="b" data-project-revision="shared"/);
+  assert.doesNotMatch(current, /Latest main/);
+  assert.doesNotMatch(await (await get('/design-pier?revision=shared','both')).text(), /Latest main/);
+
+  // Both branches point to the same revision. Switching still changes the active branch.
+  const alternative = await (await get('/?projectId=b&designBranch=alternate&checkpoint=saved','both')).text();
+  const main = link(alternative, 'Latest main');
+  assert.equal(main.pathname, '/');
+  assert.deepEqual(Object.fromEntries(main.searchParams), {projectId:'b', branch:'main'});
+});
+
 test('private links and connector discovery keep the name and slug private', async t => {
   const {get} = await fixture(t);
   for (const account of [undefined, 'onlyA']) {
@@ -149,7 +181,7 @@ test('private links and connector discovery keep the name and slug private', asy
   assert.doesNotMatch(await metadata.text(), /Pier House|design-pier/);
   const publicHome = await (await get('/mill?revision=rev-a')).text();
   assert.match(publicHome, /data-member="false"/);
-  assert.doesNotMatch(publicHome, /home-switcher|Browse versions/);
+  assert.doesNotMatch(publicHome, /home-switcher|Browse versions|Project versions/);
   assert.equal((await get('/design-pier?projectId=a','both')).status, 404);
 });
 
@@ -158,6 +190,7 @@ test('a published non-default branch can load its revision-pinned review data', 
   a.publishedBranch = 'release';
   assert.equal((await get('/mill?branch=main')).status,404);
   const page = await (await get('/mill?branch=release')).text();
+  assert.doesNotMatch(page, /Latest main/);
   const path = /data-review-data="([^"]+)"/.exec(page)?.[1];
   assert.ok(path);
   assert.equal((await (await get(path)).json()).title, 'Mill');

@@ -15,7 +15,7 @@ test('the browser only receives actions and setup instructions for the selected 
   assert.equal(empty.headers.get('X-Turnkey-Model'),'empty');
   const html = await empty.text();
   assert.match(html,/Canal &lt;House&gt; in Turnkey at https:\/\/turnkey.example\/canal \(project ID: canal\)/);
-  assert.doesNotMatch(html,/ignored|#private|Browse versions|review-stage|house-review.js/);
+  assert.doesNotMatch(html,/ignored|#private|Project versions|review-stage|house-review.js/);
   assert.throws(() => onboardingPage(request,{...project, state:'empty', mcpUrl:'https://other.example/'}),/same-origin/);
   for (const state of ['building','failed','unavailable']) {
     const response = onboardingPage(request,{...project, state});
@@ -26,11 +26,11 @@ test('the browser only receives actions and setup instructions for the selected 
     assert.equal(body.includes('Check status'),state === 'unavailable');
   }
   const publicPage = reviewPage(request,{...project, output:'/model/', homes:null});
-  assert.doesNotMatch(await publicPage.text(),/Browse versions|home-switcher|Hill House/);
+  assert.doesNotMatch(await publicPage.text(),/Project versions|home-switcher|Hill House/);
   const otherMember = reviewPage(request,{...project, output:'/model/', homes:[homes[1]]});
   const publicView = await otherMember.text();
   assert.match(publicView,/Hill House/);
-  assert.doesNotMatch(publicView,/Browse versions|aria-current/);
+  assert.doesNotMatch(publicView,/Project versions|aria-current/);
   const ready = reviewPage(request,{...project, output:'/model/', member:true});
   assert.equal(ready.headers.get('X-Turnkey-Model'),'ready');
   assert.match(await ready.text(),/aria-current="page">Canal House/);
