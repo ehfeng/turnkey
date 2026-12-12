@@ -6,7 +6,7 @@ import {onboardingPage, reviewPage} from '../hosted/browser-page.mjs';
 const homes = [{id:'canal', name:'Canal House', slug:'canal'}, {id:'hill', name:'Hill House', slug:'hill'}];
 const project = {
   title:homes[0].name, projectId:'canal', homes, canCreate:true,
-  projectUrl:'/canal', mcpUrl:'/api/projects/canal/mcp', revisionId:'first',
+  projectUrl:'/canal', mcpUrl:'/mcp', revisionId:'first',
 };
 
 test('the browser only receives actions and setup instructions for the selected page', async () => {
@@ -95,6 +95,8 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
   await page.waitForURL(origin+'/canal');
   assert.deepEqual(posts[1],posts[2]);
   assert.notEqual(posts[0].requestId,posts[1].requestId);
+  await page.getByText('How to connect your agent').click();
+  assert.equal(await page.locator('.connection-help code').innerText(), origin+'/mcp');
   const copy = page.getByRole('button',{name:'Copy setup prompt'});
   const position = await copy.evaluate(button => button.offsetTop);
   await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:{writeText:async () => { throw Error(); }}}));

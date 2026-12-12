@@ -73,7 +73,7 @@ test('canonical claims reject reserved and malformed paths and offer available a
   assert.equal(suggestSlug(''), '');
   const home = await directory.createHome('kai', {...input, slug:'  API-2  '});
   assert.equal(home.slug, 'api-2');
-  for (const slug of ['API', 'app', 'auth', 'new', 'design', 'oauth', 'edit', 'read-only', '', 'a//b', 'x'.repeat(64)]) {
+  for (const slug of ['API', 'app', 'auth', 'mcp', 'new', 'design', 'oauth', 'edit', 'read-only', '', 'a//b', 'x'.repeat(64)]) {
     await assert.rejects(directory.createHome('morgan', {...input, slug}), error => {
       assert.equal(error.code, 'invalid_slug');
       assert.ok(error.suggestion.length > 0 && error.suggestion.length <= 63);

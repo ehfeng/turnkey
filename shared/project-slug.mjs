@@ -1,6 +1,6 @@
 // One path segment, shared by browser suggestions and directory claims.
 const reserved = new Set([
-  'api', 'app', 'auth', 'design', 'edit', 'new', 'oauth', 'read-only', 'sign-in', 'sign-out', 'workspace',
+  'api', 'app', 'auth', 'design', 'edit', 'mcp', 'new', 'oauth', 'read-only', 'sign-in', 'sign-out', 'workspace',
 ]);
 
 export function suggestSlug(name) {
