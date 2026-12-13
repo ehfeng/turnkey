@@ -1,5 +1,4 @@
 import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
-import { WALK_EYE_HEIGHT } from './walk-floor.mjs';
 
 const ENTRY_PITCH = MathUtils.degToRad(-15);
 const PITCH_LIMIT = MathUtils.degToRad(85);
@@ -16,7 +15,7 @@ function travelProgress(t) {
 
 /** The viewer owns the orbit pose and restores it on exit. Both controllers share the focus target. */
 export function createWalkControls(canvas, {
-  getCamera, target, pickFloor, canSteer, onChange, onExit, runAction = action => action(),
+  getCamera, target, pickDestination, canSteer, onChange, onExit, runAction = action => action(),
   canEnter = () => false, onEnter, reducedMotion, destinationZoom = camera => camera.zoom,
 }) {
   const doc = canvas.ownerDocument;
@@ -56,7 +55,7 @@ export function createWalkControls(canvas, {
     return Boolean(motion);
   }
 
-  function moveTo(point) {
+  function moveTo(point, eyeHeight) {
     const camera = getCamera();
     cancelMotion();
     let endLook;
@@ -67,7 +66,7 @@ export function createWalkControls(canvas, {
       rotation.set(ENTRY_PITCH, Math.atan2(-direction.x, -direction.z), 0);
       endLook = new Quaternion().setFromEuler(rotation);
     }
-    point.y += WALK_EYE_HEIGHT;
+    point.y += eyeHeight;
     entered = true;
     const started = win.performance.now();
     // The shared steering action holds its lease through arrival or cancellation.
@@ -144,11 +143,11 @@ export function createWalkControls(canvas, {
       !gesture.dragging && !dragged(event) && event.button === 0 && !modified(event);
     clearGesture();
     if (!tap) return;
-    const point = pickFloor(event);
-    if (!point) return;
+    const pick = pickDestination(event);
+    if (!pick) return;
     // A view change can invalidate a queued pick while the steering lease is pending.
     const selection = generation;
-    const destination = point.clone();
+    const destination = pick.point.clone();
     runAction(() => {
       if (selection !== generation || !canSteer()) return;
       if (!active) {
@@ -156,7 +155,7 @@ export function createWalkControls(canvas, {
         onEnter?.();
         active = true;
       }
-      return moveTo(destination);
+      return moveTo(destination, pick.eyeHeight);
     });
   }
 

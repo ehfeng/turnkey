@@ -132,15 +132,18 @@ async function buildRoomGroup(module, roomId, THREE, option, { withShell }) {
     const load = assetFiles['/' + row.asset_path];
     if (!load || !isPlaced(row) || row.phase === 'demolition') continue;
     if ((isExistingConditionOption(context.option) || isExistingConditionOption(option)) && row.phase !== 'existing') continue;
-    const asset = await (await load()).buildAsset({ THREE });
-    room.add(placeFromRow(asset, row));
+    const assetModule = await load();
+    const asset = await assetModule.buildAsset({ THREE });
+    const entry = assetMetadata['/' + row.asset_path.replace(/build\.mjs$/, 'metadata.mjs')] ?? assetModule.catalogEntry;
+    room.add(placeFromRow(asset, row, entry));
   }
   if (design && !isExistingConditionOption(context.option) && !isExistingConditionOption(option)) {
     for (const instance of design.byRoom.get(roomId) ?? []) {
-      const entry = design.assets.get(instance.assetRevision);
-      if (!entry) throw new Error('Missing furniture asset revision ' + instance.assetRevision);
-      const object = await entry.buildAsset({ THREE });
+      const asset = design.assets.get(instance.assetRevision);
+      if (!asset) throw new Error('Missing furniture asset revision ' + instance.assetRevision);
+      const object = await asset.buildAsset({ THREE });
       object.userData.itemId = instance.id;
+      object.userData.furnitureName = instance.name || asset.entry?.name;
       object.userData.designAssetRevision = instance.assetRevision;
       object.name ||= instance.id;
       room.add(applyPlacement(object, instance));

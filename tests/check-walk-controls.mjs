@@ -27,7 +27,9 @@ function fixture({ runAction, reduced = true, destinationZoom, canEnter } = {}) 
   const state = { floor: new Vector3(1, -3, 2), steer: true, now: 100, reduced };
   win.performance = { now: () => state.now };
   const controls = createWalkControls(canvas, { getCamera: () => camera, target,
-    canSteer: () => state.steer, canEnter, pickFloor: () => state.floor, onChange() {}, runAction,
+    canSteer: () => state.steer, canEnter,
+    pickDestination: () => state.floor && { point: state.floor, eyeHeight: state.eyeHeight ?? 1.6 },
+    onChange() {}, runAction,
     reducedMotion: () => state.reduced, destinationZoom,
     onExit: () => controls.stop(),
   });
@@ -243,4 +245,25 @@ test('reduced motion and hiding the page finish exactly at the eye point and set
   doc.hidden = true; doc.fire('visibilitychange'); await action;
   assert.equal(controls.moving, false);
   closeTo(camera.position, new Vector3(8, 4.6, 5));
+});
+
+test('sitting glides to eye height above the cushion and the next floor tap stands up', () => {
+  const { camera, controls, state, click, advance } = fixture();
+  controls.start();
+  click();
+  const from = camera.position.clone(), look = camera.quaternion.clone();
+  state.reduced = false;
+  state.floor.set(3, -2.55, 4);
+  state.eyeHeight = .75;
+  click();
+  assert.ok(advance(500));
+  assert.ok(camera.position.y < from.y && camera.position.y > -1.8);
+  advance(500);
+  closeTo(camera.position, new Vector3(3, -1.8, 4));
+  state.floor.set(4, -3, 5);
+  state.eyeHeight = 1.6;
+  click();
+  advance(1000);
+  closeTo(camera.position, new Vector3(4, -1.4, 5));
+  assert.ok(camera.quaternion.equals(look));
 });

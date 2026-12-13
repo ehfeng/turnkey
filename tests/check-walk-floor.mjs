@@ -95,3 +95,70 @@ test('instances use their own face orientation, allowing treads but rejecting th
   assert.ok(Math.abs(picker.pick(rayFrom([0, 4, 0])).y - 1.5) < 1e-6);
   assert.equal(picker.pick(rayFrom([0, 1, 4], [0, -.1, -1])), null);
 });
+
+const inside = { allowSeats: true };
+function furnishedRoom() {
+  const room = new THREE.Group(), floor = tile(), item = new THREE.Group();
+  room.name = 'guest-bed';
+  room.userData.roomId = 'guest-bed';
+  floor.userData.roomSurface = true;
+  floor.position.y = -.05;
+  const cushion = new THREE.Mesh(new THREE.BoxGeometry(1.8, .45, .9), new THREE.MeshBasicMaterial());
+  cushion.position.y = .225;
+  room.add(floor, item.add(cushion));
+  return { room, item, cushion, picker: createFloorPicker(room) };
+}
+
+test('only a walkthrough can sit, and only on recognized furniture', () => {
+  const { item, picker } = furnishedRoom();
+  const ray = rayFrom([.2, 2, .1]);
+  for (const name of ['Bedside table', 'Bedroom', 'sofa-table', 'chair', '']) {
+    item.name = name;
+    assert.equal(picker.pickDestination(ray, inside), null);
+  }
+  item.name = 'asset-23';
+  for (const info of [{ itemId: 'king_bed' }, { furnitureName: 'Blue couch' }, { designAssetRevision: 'cornerSofa' },
+    { turnkeyPlacement: { id: 'loveseat-2' } }]) {
+    item.userData = info;
+    assert.equal(picker.pick(ray), null);
+    const { point, eyeHeight } = picker.pickDestination(ray, inside);
+    assert.ok(point.distanceTo(new THREE.Vector3(.2, .45, .1)) < 1e-6);
+    assert.equal(eyeHeight, .75);
+  }
+  item.visible = false;
+  assert.equal(picker.pickDestination(ray, inside).eyeHeight, 1.6);
+});
+
+test('a rotated sofa back leads to the cushion on its level and a box proxy uses a seated estimate', () => {
+  const { room, item, picker, cushion } = furnishedRoom();
+  room.position.set(1, 3, -2);
+  item.rotation.y = Math.PI / 2;
+  item.name = 'sofa';
+  const back = new THREE.Mesh(new THREE.BoxGeometry(1.8, .9, .2), new THREE.MeshBasicMaterial());
+  back.position.set(0, .45, -.35);
+  item.add(back);
+  const ray = rayFrom([.65, 5, -2]);
+  const { point, eyeHeight } = picker.pickDestination(ray, inside);
+  assert.ok(point.x > .75 && point.x < 1.45);
+  assert.ok(Math.abs(point.y + eyeHeight - 4.2) < 1e-6);
+  item.remove(back);
+  cushion.scale.y = 2;
+  cushion.position.y = .45;
+  const proxy = picker.pickDestination(ray, inside);
+  assert.ok(Math.abs(proxy.point.y + proxy.eyeHeight - 4.2) < 1e-6);
+});
+
+test('the visible seat needs seated clearance and cannot be picked through other meshes', () => {
+  const { room, item, picker } = furnishedRoom();
+  item.name = 'bed';
+  const ray = rayFrom([0, 1.6, 2], [0, -1.15, -2]);
+  const blocker = tile();
+  blocker.scale.set(.2, 1, .2);
+  room.add(blocker);
+  blocker.position.set(0, 1.4, 0);
+  assert.ok(picker.pickDestination(ray, inside));
+  blocker.position.y = 1.1;
+  assert.equal(picker.pickDestination(ray, inside), null);
+  blocker.position.set(0, 1.025, 1);
+  assert.equal(picker.pickDestination(ray, inside), null);
+});

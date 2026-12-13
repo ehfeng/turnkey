@@ -115,7 +115,7 @@ async function start() {
   if (settings.directory === 'signed-in') restoreInvitation();
   const revisionId = settings.projectRevision, projectId = settings.projectId;
   const output = projectUrl(settings.output);
-  const [state, descriptor] = await Promise.all([json(new URL('scene.json', output)),loadProjectReview()]);
+  const [state, descriptor] = await Promise.all([json(new URL('scene.json?render=3', output)),loadProjectReview()]);
   projectReview(state, descriptor);
   if (!settings.directory && typeof descriptor.title === 'string' && descriptor.title.trim()) {
     document.querySelector('.house-project h1').textContent = descriptor.title;
@@ -131,7 +131,7 @@ async function start() {
   const review = {
     host: document.querySelector('#review-stage'), tools: toolbar, state, revisionId, projectId, branch:settings.branch,
     assetBase, assetUrl:hash => localAssets.get(hash) ?? (published.has(hash) || !service
-      ? assetBase+hash : '/api/projects/'+encodeURIComponent(projectId)+'/blobs/'+hash),
+      ? assetBase+hash+'?render=3' : '/api/projects/'+encodeURIComponent(projectId)+'/blobs/'+hash),
     evidenceUrl:descriptor.evidenceUrl, furnitureService:service, reviewSessions:settings.roomsApi || false,
     onLocation(params) {
       const next = reviewLocation(location.href, params, revisionId);

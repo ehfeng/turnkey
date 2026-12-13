@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { BoxGeometry, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3 } from 'three';
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3 } from 'three';
 import { sourcePreviewOutput } from '../server/authoring-output.mjs';
 
-test('the source preview isolates a level and a second floor click enters the walkthrough', {
+test('the source preview isolates a level, walks between floors and sits on a sofa and bed', {
   skip: !process.env.PLAYWRIGHT_MODULE,
 }, async t => {
   const levels = [
@@ -20,13 +20,35 @@ test('the source preview isolates a level and a second floor click enters the wa
   tread.position.y = .11;
   tread.userData.walkable = true;
   tread.updateMatrix();
-  const treadBytes = Buffer.from(JSON.stringify(tread.toJSON()));
-  const treadHash = createHash('sha256').update(treadBytes).digest('hex');
-  const meshes = [{ id: 'landing-tread', levelId: 'orchard', assetRevision: treadHash, editableParameters: [], positionMm: [1000, 4700, 0] }];
+  const furniture = new Group();
+  const seats = [
+    { id: 'loft-sofa', x: 9.3, z: -1.6, height: .45 },
+    { id: 'guest-bed', x: 8.35, z: -3.1, height: .55 },
+  ];
+  for (const { id, x, z, height } of seats) {
+    const group = new Group();
+    group.userData.turnkeyPlacement = { id, support: 'floor' };
+    const seat = new Mesh(new BoxGeometry(1, height, .9), new MeshBasicMaterial());
+    seat.position.y = height / 2;
+    group.position.set(x, 0, z);
+    furniture.add(group.add(seat));
+  }
+  furniture.updateMatrixWorld();
+  const blobs = new Map();
+  function mesh(id, levelId, object, positionMm) {
+    const bytes = Buffer.from(JSON.stringify(object.toJSON()));
+    const assetRevision = createHash('sha256').update(bytes).digest('hex');
+    blobs.set(assetRevision, bytes);
+    return { id, levelId, assetRevision, editableParameters: [], positionMm };
+  }
+  const meshes = [
+    mesh('landing-tread', 'orchard', tread, [1000, 4700, 0]),
+    mesh('loft-furniture', 'lookout', furniture, [0, 0, 0]),
+  ];
   const { files } = await sourcePreviewOutput({ state: {
     model: { schemaVersion: 1, levels, rooms, walls: [], openings: [], meshes },
     design: { schemaVersion: 1, geometryRevision: 'fixture', instances: [] },
-  }, blobs: new Map([[treadHash, treadBytes]]) });
+  }, blobs });
   const types = { 'index.html': 'text/html', 'viewer.css': 'text/css', 'viewer.js': 'text/javascript', 'scene.json': 'application/json' };
   const server = createServer((request, response) => {
     const file = request.url.split('?')[0].slice(1);
@@ -68,7 +90,7 @@ test('the source preview isolates a level and a second floor click enters the wa
     const point = new Vector3(...world).project(camera);
     return [rect.x + (point.x + 1) * rect.width / 2, rect.y + (1 - point.y) * rect.height / 2];
   }
-  const loft = project(overview, [8, 3.4, -2.5]);
+  const loft = project(overview, [7.1, 3.4, -2.5]);
 
   await page.mouse.click(...loft);
   await wholeHouse.waitFor();
@@ -88,11 +110,32 @@ test('the source preview isolates a level and a second floor click enters the wa
   await page.waitForFunction(() => Math.abs(window.pose.position[1] - 1.82) < 0.001);
   await exit.click();
   await wholeHouse.waitFor();
-  await page.waitForFunction(position => window.pose.position.every((value, i) => value === position[i]), overview.position);
-  await page.mouse.click(...loft);
+  const waitForOverview = () => page.waitForFunction(position =>
+    window.pose.position.every((value, i) => Math.abs(value - position[i]) < 1e-8), overview.position);
+  await waitForOverview();
+
+  // Re-enter facing both seats, then walk to the open floor beyond the bed.
+  await page.mouse.click(...project(overview, [10.2, 3.4, -.4]));
   await exit.waitFor();
+  await page.waitForFunction(() => Math.abs(window.pose.position[1] - 5) < 0.001);
+  let pose = await page.evaluate(() => window.pose);
+  const heading = ({ target, position }) => new Vector3(...target).sub(new Vector3(...position)).normalize();
+  const initialHeading = heading(pose);
+  async function moveTo({ x, z, height }, eyeHeight) {
+    const surface = 3.4 + height;
+    const pixel = project(pose, [x, surface, z]);
+    await page.mouse.move(...pixel);
+    await frame.locator('canvas[data-walk-target]').waitFor();
+    await page.mouse.click(...pixel);
+    await page.waitForFunction(y => Math.abs(window.pose.position[1] - y) < .001, surface + eyeHeight);
+    pose = await page.evaluate(() => window.pose);
+    assert.ok(Math.hypot(pose.position[0] - x, pose.position[2] - z) < .05);
+    assert.ok(heading(pose).distanceTo(initialHeading) < 1e-6);
+  }
+  for (const seat of seats) await moveTo(seat, .75);
+  await moveTo({ x: 7, z: -4.8, height: 0 }, 1.6);
   await page.keyboard.press('Escape');
   await exit.waitFor({ state: 'hidden' });
   await wholeHouse.waitFor({ state: 'hidden' });
-  await page.waitForFunction(position => window.pose.position.every((value, i) => value === position[i]), overview.position);
+  await waitForOverview();
 });

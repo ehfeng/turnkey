@@ -30,8 +30,13 @@ async function fixture() {
   const privateInventory=await put(projectAssets,assets,{schemaVersion:1,files:{'review.json':privateDescriptor}});
   const sceneDoc={model:{levels:[{id:'mezzanine',name:'Mezzanine'}],rooms:[{id:'studio',name:'Studio'}],meshes:[]},
     design:{instances:[]},catalog:{assets:[]},records:{evidence:[{title:'Private site report'}]}};
+  const seat=await put(source,'turnkey-source/courtyard/files/',{
+    metadata:{type:'Object'},object:{type:'Group',name:'private-bed',matrix:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]},
+  });
+  sceneDoc.model.meshes.push({id:'fixture',assetRevision:seat.sha256});
+  source.add('turnkey-public/render-v2/geometry/'+seat.sha256,encoder.encode('{"object":{}}'));
   const geometry=await put(source,'turnkey-source/courtyard/files/',sceneDoc);
-  const files={'scene.json':geometry.sha256};
+  const files={'scene.json':geometry.sha256,['blobs/'+seat.sha256]:seat.sha256};
   const output=await digest(encoder.encode(JSON.stringify(files)));
   source.add('turnkey-source/courtyard/manifests/'+output,encoder.encode(JSON.stringify({files})));
   const known=new Map([['first',inventory.sha256],['option-private',privateInventory.sha256],['before-import',null]]);
@@ -93,6 +98,18 @@ test('retained model output is checked for visibility and projected before publi
   assert.equal((await get(path+'blobs/'+'f'.repeat(64))).status,404);
   assert.equal((await get(path.replace(output,'9'.repeat(64))+'scene.json')).status,404);
   assert.equal((await get('/api/review-model/option-private/'+output+'/scene.json')).status,403);
+});
+test('hosted models refresh old projections for seat hints and preserve source-less archives',async()=>{
+  const {get,output,env}=await fixture();
+  const path='/api/public/courtyard/preview/'+output+'/';
+  const {model}=await (await get(path+'scene.json?render=3')).json();
+  const hash=model.meshes[0].assetRevision;
+  const blob=path+'blobs/'+hash+'?render=3';
+  const {object}=await (await get(blob)).json();
+  assert.deepEqual(object.userData,{walkSeat:true});
+  assert.equal(object.name,undefined);
+  env.SOURCE_OUTPUTS.files.delete('turnkey-source/courtyard/files/'+hash);
+  assert.deepEqual(await (await get(blob)).json(),{object:{}});
 });
 test('editing requires membership, a same-origin request and the coordinator edit service',async()=>{
   const {get,testToken}=await fixture();

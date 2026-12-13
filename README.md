@@ -4,6 +4,10 @@ Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
+## What's new in 0.14.0
+
+During a walkthrough, click a bed or couch to sit there without changing your viewing direction. Click the floor to stand and move again. This viewer-only change leaves MCP tools unchanged.
+
 ## What's new in 0.13.0
 
 The hosted viewer opens in **Plan** when WebGL 2 is unavailable. You can select floors and rooms, inspect measured walls and measure distances. Walkthroughs, furniture editing, evidence and live collaboration still require the interactive viewer.
@@ -88,6 +92,8 @@ Version 0.7 accepts project-defined columns on furniture and finish schedules. `
 The viewer discovers model entries and schedules under the selected root. A project can supply its own viewer integration in `project/viewer.mjs` and Vite plugins from `turnkey.project.mjs`. The build includes the selected project revision in `build-info.json`.
 
 In the 3D whole-house view, click a floor to isolate it, then click the floor surface to start a walkthrough. Click another spot to move, drag to look around, or press Escape to return to the floor overview. The viewer recognizes a level’s `<levelId>-slab` mesh and room floors marked with `userData.roomSurface = true`. Builders can mark additional floor surfaces with `userData.walkable = true` or exclude a surface with `userData.walkable = false`.
+
+The walkthrough places your eyes 75 cm above a cushion or mattress. The viewer recognizes beds and couches from furniture names, item IDs, placement IDs and Three.js object names. For a custom builder, name the whole furniture group something like `guest-bed` or `corner-sofa` so a click on the frame or back can find the sitting surface.
 
 Single-floor overviews hide roofs and ceilings so the floor is open from above. Mark an overhead mesh or group with `userData.roof = true` or `userData.ceiling = true`. The viewer also recognizes names such as `roof` and `pitched-roof`.
 
