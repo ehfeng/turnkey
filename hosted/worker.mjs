@@ -1,3 +1,6 @@
+import {renderView} from './worker-render.mjs';
+import {serveProjectRenderMcp} from './worker-render-mcp.mjs';
+import {readJsonRequest} from '../server/project-api.mjs';
 import {routeConnector} from './worker-connector.mjs';
 import {signInPath} from '../shared/project-links.mjs';
 import {legacyDirectory, modelPage, resolveHome} from './worker-homes.mjs';
@@ -79,7 +82,12 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
     if (editorCallbacks.has(path) && request.method!=='POST') return new Response(null,{status:405,headers:{Allow:'POST'}});
     // Consent, OAuth scopes, callback challenges and session revocation all stay
     // in the existing identity authority. Forward the original credentials.
-    return legacyDirectory(env).fetch(request);
+    const directory = legacyDirectory(env);
+    if (env.BROWSER && path === '/api/mcp') {
+      const coordinator = env.PROJECTS.get(env.PROJECTS.idFromName(env.PROJECT_ID));
+      return serveProjectRenderMcp(request,env,env.PROJECT_ID,coordinator,req=>directory.fetch(req));
+    }
+    return directory.fetch(request);
   }
   if (fetchLegacy && ['/edit','/google-login.css'].includes(path)) return fetchLegacy(request);
   const context = await resolveHome(request, env, {assets, fetchLegacy});
@@ -93,7 +101,21 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
   // Old unscoped API routes always select the original project. New viewer
   // pages embed scoped URLs in the HTML, including layout and review sockets.
   const api = directory && path.startsWith(prefix) ? prefix : '/api/';
-  if (directory && path === prefix+'mcp') return coordinator.fetch(request);
+  if (directory && path === prefix+'mcp') return env.BROWSER
+    ? serveProjectRenderMcp(request,env,id,coordinator,req=>coordinator.fetch(req))
+    : coordinator.fetch(request);
+  const renders = prefix+'render-view/';
+  if (path.startsWith(renders)) {
+    if (!env.BROWSER) return missing();
+    if (request.method!=='POST') return new Response(null,{status:405,headers:{...privateHeaders,Allow:'POST'}});
+    if (request.headers.get('Origin')!==url.origin || !await member()) return new Response(null,{status:403,headers:privateHeaders});
+    const revision = decodeSegment(path.slice(renders.length));
+    if (!revision) return missing();
+    let options;
+    try { options = await readJsonRequest(request,4096); }
+    catch (error) { return new Response(null,{status:error.status||400,headers:privateHeaders}); }
+    return renderView(env,id,coordinator,revision,options);
+  }
   const rooms = !original && env.REVIEW_ROOMS_ORIGINAL_ONLY === true ? undefined : env.REVIEW_ROOMS;
   if ((path===api+'rooms' || path===api+'rooms/ws') && env.REVIEW_ROOMS)
     return rooms ? routeReviewRoom(request, rooms, coordinator, member, {api, directory, id, original}) : missing();
@@ -157,7 +179,7 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
   if (!context.viewerPage) return compatibility ? compatibility() : missing();
   // A method error must not confirm a private slug to a nonmember.
   if (!isRead) return directory && !await member() ? context.missingPage() : readonly();
-  return viewHome(request, context, rooms);
+  return viewHome(request, context, rooms, Boolean(env.BROWSER));
 }
 
 // The original router alone knows which detached captures were published. Its
@@ -175,7 +197,7 @@ async function publicCapture(request, context) {
   return context.missingPage();
 }
 
-async function viewHome(request, context, rooms) {
+async function viewHome(request, context, rooms, canRender) {
   const {project, coordinator, member, storage, directory, compatibility, original} = context;
   const {id} = project;
   const url = new URL(request.url);
@@ -256,6 +278,7 @@ async function viewHome(request, context, rooms) {
     const returnTo = link.pathname+link.search;
     const signInUrl = directory ? signInPath(returnTo) : '/edit?'+new URLSearchParams({returnTo,publicView:returnTo});
     return reviewPage(request, {projectId:id, title:project.name, revisionId:selected.revisionId, branch:selected.branch || sel.branch, output,
+      renderUrl:canRender && viewer ? prefix+'render-view/'+revisionPath : undefined,
       reviewDataUrl:hash ? prefix+'review/'+revisionPath+'/review.json' : undefined, member:Boolean(viewer),
       editorKey:viewer ? await digest(encoder.encode(original ? viewer.subject : JSON.stringify([id,viewer.subject]))) : '',
       mainRevisionId:await mainRevision(coordinator, sel, selected, !viewer),
@@ -275,6 +298,7 @@ export function createHostedWorker(compatibilityFetch, appAssets) {
         : env.COMPATIBILITY && (req => env.COMPATIBILITY.fetch(req));
       const url = new URL(request.url);
       const assets = appAssets ?? env.APP_ASSETS;
+      if (appAssets && env.BROWSER) env = {...env,APP_ASSETS:appAssets};
       if (url.pathname === '/mcp' || url.pathname === '/.well-known/oauth-protected-resource/mcp' || url.pathname.startsWith('/oauth/') ||
           url.pathname === '/.well-known/oauth-authorization-server/oauth/account')
         return routeConnector(request, url, env, req => dispatch(req, env, fetchLegacy, assets));

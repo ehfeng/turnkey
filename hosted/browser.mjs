@@ -1,4 +1,5 @@
 import {mountHouseReview, reviewLocation} from '../preview/house-review.mjs';
+import {mountFallbackReview} from './browser-fallback.mjs';
 import {projectReview, savedLayoutLocation} from './browser-review.mjs';
 import {prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
 import {watchMain} from '../preview/watch-main.mjs';
@@ -127,7 +128,7 @@ async function start() {
     ...(state.catalog?.assets ?? []).map(asset => asset.sha256), ...Object.values(state.presentationAssets ?? {}),
   ].filter(Boolean).map(hash => hash.replace(/^sha256:/, '')));
   const assetBase = new URL('blobs/', output).href;
-  const app = await mountHouseReview({
+  const review = {
     host: document.querySelector('#review-stage'), tools: toolbar, state, revisionId, projectId, branch:settings.branch,
     assetBase, assetUrl:hash => localAssets.get(hash) ?? (published.has(hash) || !service
       ? assetBase+hash : '/api/projects/'+encodeURIComponent(projectId)+'/blobs/'+hash),
@@ -137,7 +138,14 @@ async function start() {
       if (next.href !== location.href) history.pushState(null, '', next);
       updateVersionLinks(params);
     },
-  });
+  };
+  let app;
+  try {
+    app = await mountHouseReview(review);
+  } catch (error) {
+    if (error.code !== 'webgl_unavailable') throw error;
+    app = mountFallbackReview(review, settings.renderUrl && projectUrl(settings.renderUrl));
+  }
   if (settings.member !== 'true' && settings.directory !== 'signed-in' && settings.signIn) {
     const link = document.createElement('a');
     const signIn = projectUrl(settings.signIn);
@@ -151,7 +159,7 @@ async function start() {
     updateDestination();
     link.addEventListener('click', updateDestination);
     if (settings.directory) rememberInvitation(link);
-    link.textContent = 'Sign in'; link.setAttribute('aria-label', 'Sign in to arrange furniture');
+    link.textContent = 'Sign in'; link.setAttribute('aria-label', app.stage ? 'Sign in to arrange furniture' : 'Sign in');
     toolbar.append(link);
   }
   prepareToolbar();

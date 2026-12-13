@@ -73,6 +73,37 @@ Supported JSON-RPC methods are `initialize`, `ping`, `tools/list` and `tools/cal
 
 After selecting a home on a shared host, start with `get_model_documentation`. Tool discovery exposes only implemented capabilities. Optional `roomContext` receives `{revision,roomId}` and authenticated context; it must resolve records from that exact revision. Additional adapters can be registered with `{name,description,inputSchema,annotations,mutates,execute}`. They must include an explicit `projectId` argument and validate domain changes through the same store; never use an adapter to bypass publication validation. Unsupported geometry tools are not advertised.
 
+## Review a saved 3D view without WebGL
+
+Hosted Workers with the `BROWSER` binding advertise `render_view` on their account and project MCP routes. Refresh tool discovery after the host upgrades. A read grant for the selected home is sufficient. Check `get_model_documentation` with topic `render_view` for the installed controls.
+
+Get the exact `revisionId` from a checkpoint or the `headRevisionId` returned by `list_branches`. Read that revision with `get_project_revision` for the room and level IDs. This example requests a closer view of the conservatory.
+
+```json
+{
+  "name": "render_view",
+  "arguments": {
+    "projectId": "cove",
+    "revisionId": "saved-a",
+    "scope": "room/conservatory",
+    "angle": 45,
+    "zoom": 1.5,
+    "width": 1280
+  }
+}
+```
+
+Only `projectId` and `revisionId` are required. The tool returns a JPEG image block and separate metadata with the selected project, revision, camera and image dimensions. Changing the camera leaves the design untouched.
+
+| Option | Accepted values | Default |
+| --- | --- | --- |
+| `scope` | `house`, `room/<roomId>`, `level/<levelId>` | `house` |
+| `angle` | 0 through 315 degrees in steps of 45 | 0 |
+| `zoom` | 1, 1.5, 2 | 1 |
+| `width` | 640 or 1280 pixels at a 4∶3 aspect ratio | 640 |
+
+If a saved revision lacks retained geometry, try `render_room` for a measured floor plan where available. For a private source draft, use `preview_working_copy` with `view.includeStill` set to `true` on hosts with browser-enabled source builds.
+
 ## Reviewed merge example
 
 1. `list_branches` → read `main` at `revision-a`.

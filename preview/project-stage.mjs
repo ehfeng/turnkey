@@ -60,7 +60,15 @@ export function roomViewBounds(root, model, roomId, roomContext = [],viewOptions
 }
 
 export function createProjectStage(container, options = {}) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  } catch (cause) {
+    // Browsers may deny context creation by returning null or throwing.
+    const error = new Error('Unable to initialize WebGL 2.', {cause});
+    error.code = 'webgl_unavailable';
+    throw error;
+  }
   const environment = roomEnvironmentTextures(renderer);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const background = '#edf0e9';

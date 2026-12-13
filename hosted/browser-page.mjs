@@ -39,7 +39,7 @@ ${canCreate ? '<a href="/new">Create project…</a>' : ''}
 }
 
 export function reviewPage(request, {
-  projectId, title = projectId, revisionId, branch = 'main', output, reviewDataUrl,
+  projectId, title = projectId, revisionId, branch = 'main', output, reviewDataUrl, renderUrl,
   member = false, editorKey = '', workspaceUrl, mainRevisionId, signInUrl = '/edit', layoutApi = '/api/review-layout/',
   roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate,
 }) {
@@ -52,6 +52,7 @@ export function reviewPage(request, {
   const versions = workspaceUrl ?? versionsUrl(base, {projectId, branch, revisionId}, scope);
   const attrs = {
     'project-id': projectId, 'project-revision': revisionId, branch, output: directory,
+    ...(renderUrl ? {'render-url':localPath(renderUrl, base)} : {}),
     'review-data': reviewDataUrl ? localPath(reviewDataUrl, base) : '',
     member: member ? 'true' : 'false', 'editor-key': member ? editorKey : '',
     'layout-api': member && layoutApi ? localPath(layoutApi, base) : '',

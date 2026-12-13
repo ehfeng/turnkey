@@ -7,8 +7,10 @@ function configuration(version) {
 
 // A retained upload inherits the active bindings. A profile alone cannot
 // attach a new namespace or change the identity of an existing one.
-function checkStorageBindings(deployment, active) {
+function checkRequiredBindings(deployment, active) {
   const byName=new Map(active.map(binding=>[binding.name,binding]));
+  if (deployment.browser && byName.get(deployment.browser.binding)?.type!=='browser')
+    throw Error('Active Worker must already bind '+deployment.browser.binding+' to Browser Run.');
   for (const required of deployment.durable_objects?.bindings??[]) {
     const live=byName.get(required.name);
     if (live?.type!=='durable_object_namespace' || !/^[a-f0-9]{32}$/i.test(live.namespace_id??'') ||
@@ -64,7 +66,7 @@ export async function deployRetainedWorker({deployment,code,commit,env}) {
     throw Error('The active version has no assets to retain through its ASSETS binding.');
   if (!expected.runtime || typeof expected.runtime!=='object' || Array.isArray(expected.runtime))
     throw Error('Cloudflare version '+active+' did not report runtime settings.');
-  checkStorageBindings(deployment,expected.bindings);
+  checkRequiredBindings(deployment,expected.bindings);
   const expectedAssetConfig=await assetConfiguration(active);
   const annotation=commit ? 'Git '+commit : 'Turnkey app';
   const metadata={main_module:'index.js',keep_assets:true,annotations:{'workers/message':annotation},

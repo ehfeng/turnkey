@@ -1,10 +1,12 @@
 import {createAccountMcpService} from '../server/account-mcp.mjs';
 import {handleProjectMcpRequest} from '../server/project-mcp.mjs';
+import {renderView} from './worker-render.mjs';
+import {viewTools, viewDocumentation, renderViewImage} from './worker-render-mcp.mjs';
 import {connectorPath} from '../shared/project-links.mjs';
 
 // The directory verifies the bearer token. Only the resulting subject and
 // scope cross the private binding to a coordinator, never a cookie or token.
-export function serveAccountMcp(request, env, directory) {
+export function serveAccountMcp(request, env, directory, render = renderView) {
   const service = createAccountMcpService({
     async authenticate(req, action) {
       const grant = await directory.authorizeAccount(req.headers.get('Authorization'), action);
@@ -40,9 +42,18 @@ export function serveAccountMcp(request, env, directory) {
           const response = await rpc('tools/list', {}, 1);
           const tools = response.ok && (await response.json()).result?.tools;
           if (!Array.isArray(tools)) throw Error('The project catalog is unavailable.');
-          return tools;
+          return env.BROWSER ? viewTools(tools) : tools;
         },
-        execute:(name, args, _request, id) => rpc('tools/call', {name, arguments:args}, id),
+        async execute(name, args, _request, id) {
+          if (env.BROWSER && name === 'render_view') {
+            return renderViewImage(id, args, (revisionId, options) => render(env, projectId, coordinator, revisionId, options));
+          }
+          if (env.BROWSER && name === 'get_model_documentation' && (!args.topic || ['rooms','render_view'].includes(args.topic))) {
+            const query = args.topic === 'render_view' ? {...args,topic:'images'} : args;
+            return viewDocumentation(await rpc('tools/call', {name,arguments:query}, id), args.topic);
+          }
+          return rpc('tools/call', {name, arguments:args}, id);
+        },
       };
     },
   });

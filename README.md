@@ -4,6 +4,12 @@ Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
+## What's new in 0.13.0
+
+The hosted viewer opens in **Plan** when WebGL 2 is unavailable. You can select floors and rooms, inspect measured walls and measure distances. Walkthroughs, furniture editing, evidence and live collaboration still require the interactive viewer.
+
+On hosts with [Browser Run enabled](docs/hosted-worker.md#enable-browser-run-for-3d-stills), signed-in members can also use **3D preview** to rotate and zoom a saved view. The [render_view MCP tool](docs/project-api.md#review-a-saved-3d-view-without-webgl) returns the same JPEG to a connected assistant. Refresh the connector's tool list after enabling the binding. Draft previews still use the source builder.
+
 ## What's new in 0.12.1
 
 The viewer and Versions workspace show **✓ Latest main** when you’re on the newest revision of `main`. On an older revision or another branch, the same spot holds the **Latest main** link. This viewer-only update leaves MCP tools unchanged.

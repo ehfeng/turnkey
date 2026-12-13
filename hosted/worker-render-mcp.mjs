@@ -1,0 +1,128 @@
+import {renderView} from './worker-render.mjs';
+import {withProjectOAuthTools} from '../server/project-oauth.mjs';
+import {validateToolArguments, jsonResponse, readJsonRequest, projectError} from '../server/project-api.mjs';
+import {DesignError} from '../shared/design.mjs';
+import {parseView, viewFields} from '../shared/render-view.mjs';
+
+const name = 'render_view';
+const description = 'Get a server-rendered 3D JPEG of a saved house, level or room. Use this to inspect an exact revision without WebGL in the client.';
+const tool = {
+  name, title:'Render view', description,
+  inputSchema:{type:'object', required:['projectId','revisionId'], additionalProperties:false,
+    properties:{
+      projectId:{type:'string',minLength:1},
+      revisionId:{type:'string',minLength:1,maxLength:1024,description:'Immutable saved revision ID from list_branches or a checkpoint.'},
+      ...viewFields,
+    }},
+  annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
+};
+
+export function viewTools(tools) {
+  return [...tools.filter(t => t.name !== name), tool];
+}
+
+const guide = 'Use render_view with projectId and a saved revisionId. Resolve the branch head with list_branches. '+
+  'Scope defaults to house. Use room/<roomId> or level/<levelId> with an ID from get_project_revision. '+
+  'Set angle to 0 through 315 degrees in steps of 45, zoom to 1, 1.5 or 2, and width to 640 or 1280. '+
+  'Defaults are 0 degrees, 1× and 640 × 480. The JPEG arrives as an MCP image alongside the revision and camera settings. '+
+  'For a floor plan use render_room where available. For a source draft use preview_working_copy with view.includeStill set to true where available.';
+
+// Keep coordinator-specific topics and capabilities, including on older hosts.
+export async function viewDocumentation(response, topic) {
+  if (!response.ok) return response;
+  const rpc = await response.json();
+  const doc = rpc.result?.structuredContent;
+  if (!doc || rpc.result.isError) return jsonResponse(rpc);
+  if (topic === name) {
+    doc.topic = name;
+    doc.text = guide;
+  } else if (topic === 'rooms') {
+    doc.text += ' '+guide;
+  } else if (!topic && Array.isArray(doc.tools) && Array.isArray(doc.topics)) {
+    doc.tools = [...doc.tools.filter(t => t.name !== name), {name,description}];
+    if (!doc.topics.includes(name)) doc.topics.push(name);
+    doc.capabilities = {...doc.capabilities,renderView:true};
+  }
+  rpc.result.content = [{type:'text',text:JSON.stringify(doc)}];
+  return jsonResponse(rpc);
+}
+
+async function capture(args, render) {
+  validateToolArguments(args,tool.inputSchema);
+  const {projectId,revisionId,...fields} = args;
+  const view = parseView(fields);
+  const response = await render(revisionId,view);
+  if (!response.ok || response.headers.get('Content-Type')?.split(';')[0] !== 'image/jpeg') {
+    await response.body?.cancel();
+    throw new DesignError(response.status===404?404:503,'render_unavailable',
+      'Unable to render this view. Check the saved revision and scope or try again later.', {documentationTopic:name});
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length < 4 || bytes[0]!==255 || bytes[1]!==216 || bytes.at(-2)!==255 || bytes.at(-1)!==217)
+    throw new DesignError(503,'render_unavailable','The renderer returned an invalid JPEG.');
+  let binary = '';
+  for (let i=0;i<bytes.length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
+  return {projectId,revisionId,...view,height:view.width*3/4,mimeType:'image/jpeg',data:btoa(binary)};
+}
+
+function toolError(id, error) {
+  const structuredContent = {error:projectError(error).error};
+  return jsonResponse({jsonrpc:'2.0', id, result:{structuredContent, isError:true,
+    content:[{type:'text', text:JSON.stringify(structuredContent)}]}});
+}
+
+export async function renderViewImage(id, args, render) {
+  try {
+    const {data,...structuredContent} = await capture(args, render);
+    return jsonResponse({jsonrpc:'2.0', id, result:{structuredContent, isError:false,
+      content:[{type:'text',text:JSON.stringify(structuredContent)}, {type:'image',mimeType:'image/jpeg',data}]}});
+  } catch (error) {
+    return toolError(id, error);
+  }
+}
+
+// Project-only connectors use their own issuer. Ask that authority to read
+// the exact revision with the caller's credential before invoking private RPCs.
+export async function serveProjectRenderMcp(request, env, projectId, coordinator, forward, render = renderView) {
+  if (!env.BROWSER || request.method !== 'POST' || request.headers.has('Upgrade')) return forward(request);
+  let message;
+  try { message = await readJsonRequest(request.clone()); }
+  catch { return forward(request); }
+  if (message?.jsonrpc !== '2.0' || !Object.hasOwn(message,'id')) return forward(request);
+  const {id,method,params} = message;
+  if (method === 'tools/list') {
+    const response = await forward(request);
+    if (!response.ok) return response;
+    const rpc = await response.json();
+    if (Array.isArray(rpc.result?.tools)) {
+      const [descriptor] = withProjectOAuthTools({listTools:()=>[tool]}).listTools();
+      const properties = {...tool.inputSchema.properties,projectId:{type:'string',const:projectId}};
+      descriptor.inputSchema = {...tool.inputSchema, properties};
+      rpc.result.tools = [...rpc.result.tools.filter(t => t.name !== name), descriptor];
+    }
+    return jsonResponse(rpc);
+  }
+  const args = params?.arguments;
+  if (method !== 'tools/call' || !args || typeof args !== 'object' || Array.isArray(args)) return forward(request);
+  function call(toolName, fields) {
+    const headers = new Headers(request.headers);
+    headers.delete('Content-Length');
+    return forward(new Request(request.url, {method:'POST',headers,
+      body:JSON.stringify({jsonrpc:'2.0',id,method,params:{name:toolName,arguments:fields}})}));
+  }
+  if (params.name === 'get_model_documentation' && (!args.topic || ['rooms',name].includes(args.topic))) {
+    const response = args.topic === name ? await call(params.name,{...args,topic:'images'}) : await forward(request);
+    return viewDocumentation(response,args.topic);
+  }
+  if (params.name !== name) return forward(request);
+  const response = await call('get_project_revision',{projectId:args.projectId,revisionId:args.revisionId});
+  if (!response.ok) return response;
+  const rpc = await response.json();
+  const revision = rpc.result?.structuredContent;
+  if (rpc.error || rpc.result?.isError) return jsonResponse(rpc);
+  if (rpc.jsonrpc !== '2.0' || rpc.id !== id || rpc.result?.isError !== false ||
+      args.projectId !== projectId || revision?.projectId !== projectId || revision.id !== args.revisionId) {
+    return toolError(id, new DesignError(404,'revision_unavailable','The requested project revision is unavailable.'));
+  }
+  return renderViewImage(id, args, (revisionId, options) => render(env, projectId, coordinator, revisionId, options));
+}

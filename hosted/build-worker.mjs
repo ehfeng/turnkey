@@ -66,11 +66,14 @@ export function workerConfig(profile, output=resolve(root,'dist/hosted')) {
   }
   if(profile.compatibilityWorker===name)throw Error('The compatibility service must be a different Worker.');
   const services = profile.compatibilityWorker?[{binding:'COMPATIBILITY',service:check(profile.compatibilityWorker,resourceName,'compatibilityWorker')}]:[];
+  if (profile.browserRun!==undefined && typeof profile.browserRun!=='boolean')
+    throw Error('browserRun must be a boolean.');
   if(profile.routes && !Array.isArray(profile.routes))throw Error('routes must be an array.');
   if(profile.workersDev!==undefined && typeof profile.workersDev!=='boolean')throw Error('workersDev must be a boolean.');
   return {
     name,main:relative(output,resolve(root,'hosted/worker.mjs')),compatibility_date:'2026-11-13',
     workers_dev:profile.workersDev??false,preview_urls:profile.previewUrls??false,routes:profile.routes??[],
+    ...(profile.browserRun ? {browser:{binding:'BROWSER'}} : {}),
     assets:{directory:'./assets',binding:'APP_ASSETS',run_worker_first:true,html_handling:'none',not_found_handling:'none'},
     vars,durable_objects:{bindings},services,r2_buckets:[
       {binding:'PROJECT_ASSETS',bucket_name:check(profile.projectAssets,resourceName,'projectAssets')},
@@ -91,6 +94,12 @@ export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
     outDir:app,emptyOutDir:true,lib:{entry:{'house-review':resolve(root,'hosted/browser.mjs'),onboarding:resolve(root,'hosted/onboarding.mjs')},
       formats:['es'],fileName:(_format,name)=>name+'.js'},
     rolldownOptions:{output:{chunkFileNames:'chunks/[name]-[hash].js'}},chunkSizeWarningLimit:1800
+  }});
+  // Browser Run loads the renderer in an isolated document without module URLs.
+  await build({root,configFile:false,envDir:false,publicDir:false,build:{
+    outDir:app,emptyOutDir:false,lib:{entry:resolve(root,'preview/render-page.mjs'),
+      name:'TurnkeyRenderPage',formats:['iife'],fileName:()=>'render-page.js'},
+    chunkSizeWarningLimit:1800,
   }});
   await copyFile(resolve(root,'hosted/browser.css'),resolve(app,'house.css'));
   await buildWorkspace(assetDirectory);
