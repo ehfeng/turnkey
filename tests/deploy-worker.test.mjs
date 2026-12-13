@@ -4,7 +4,7 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {deployWorker} from '../hosted/deploy-worker.mjs';
-import {scriptVersion,workerVersion} from './fixtures/cloudflare-worker-versions.mjs';
+import {browserBinding,scriptVersion,workerVersion} from './fixtures/cloudflare-worker-versions.mjs';
 
 test('overlapping uploads promote only the version emitted by their own successful command',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'turnkey-deploy-check-'));
@@ -60,7 +60,20 @@ test('retained deployment checks Cloudflare version responses before promotion',
     class_name:'HomeDirectory',script_name:'orchard-accounts'};
   const resourcesWith=directory=>({resources:{script_runtime,bindings:[...bindings,directory]}});
   const configuredBucket={r2_buckets:[{binding:'PROJECT_ASSETS',bucket_name:'orchard-files'}]};
+  const browserConfig={browser:{binding:'BROWSER'}};
   const cases=[
+    {name:'requires Browser Run on the active version before an opted-in upload',config:browserConfig,
+      error:/already bind BROWSER/,uploads:0},
+    {name:'rejects the right browser under the wrong name',config:browserConfig,
+      baselineScript:resourcesWith({...browserBinding,name:'OTHER'}),error:/already bind BROWSER/,uploads:0},
+    {name:'rejects a same-name non-browser binding before upload',config:browserConfig,
+      baselineScript:resourcesWith({name:'BROWSER',type:'plain_text',text:'fixture'}),error:/already bind BROWSER/,uploads:0},
+    {name:'inherits a browser and verifies it before promotion',config:browserConfig,
+      baselineScript:resourcesWith(browserBinding),uploadedScript:resourcesWith(browserBinding),uploads:1},
+    {name:'does not promote when the upload loses the browser',config:browserConfig,
+      baselineScript:resourcesWith(browserBinding),error:/failed verification/,uploads:1},
+    {name:'keeps a browser binding through rollback to a profile without remote rendering',
+      baselineScript:resourcesWith(browserBinding),uploadedScript:resourcesWith(browserBinding),uploads:1},
     {name:'requires the pre-provisioned account namespace before upload',config:requiredNamespaces,
       error:/already bind HOME_DIRECTORY/,uploads:0},
     {name:'rejects a same-name namespace on a different external Worker',config:requiredNamespaces,

@@ -48,6 +48,7 @@ test('the Worker build embeds app assets while retaining existing archive storag
   const output=dirname(configPath);
   const generated=JSON.parse(await readFile(configPath,'utf8'));
   assert.equal(generated.assets,undefined);
+  assert.equal(generated.browser,undefined);
   assert.equal(generated.migrations,undefined);
   assert.deepEqual(generated.services,legacy.services);
   assert.deepEqual(generated.r2_buckets,legacy.r2_buckets);
@@ -86,6 +87,12 @@ test('the Worker build embeds app assets while retaining existing archive storag
   assert.equal(head.headers.get('ETag'),etag);
   assert.equal(await head.text(),'');
   assert.equal((await get(viewerBundle,{headers:{'If-None-Match':etag}})).status,304);
+  const renderBundle=await get('/app/render-page.js');
+  assert.equal(renderBundle.status,200);
+  assert.match(renderBundle.headers.get('Content-Type'),/javascript/);
+  const renderCode=await renderBundle.text();
+  assert.ok(renderCode.length>0);
+  assert.doesNotMatch(renderCode,/^import\s|^export\s|import\s*\(/m);
   const onboardingBundle=await get('/app/onboarding.js');
   assert.equal(onboardingBundle.status,200);
   assert.match(onboardingBundle.headers.get('Content-Type'),/javascript/);
@@ -103,6 +110,16 @@ test('the Worker build embeds app assets while retaining existing archive storag
     newProjectCoordinator:{script:'orchard-homes',className:'Coordinator'},
   };
   const combinedApp=workerConfig(combined);
+  const enabled=workerConfig({...combined,browserRun:true});
+  const browserBinding={binding:'BROWSER'};
+  assert.deepEqual(enabled.browser,browserBinding);
+  assert.equal(workerConfig({...combined,browserRun:false}).browser,undefined);
+  assert.throws(()=>workerConfig({...combined,browserRun:'true'}),/browserRun must be a boolean/);
+  const enabledLocal=localWorkerConfig(enabled,{config:legacy});
+  assert.deepEqual(enabledLocal.config.browser,browserBinding);
+  assert.equal(enabledLocal.aliases.BROWSER,'BROWSER');
+  assert.equal(localWorkerConfig(combinedApp,{config:{...legacy,browser:browserBinding}}).aliases.BROWSER,undefined);
+  assert.throws(()=>localWorkerConfig(enabled,{config:{...legacy,browser:{binding:'OTHER'}}}),/must be named BROWSER/);
   const {config:retained,aliases,vars}=localWorkerConfig(combinedApp,{config:legacy});
   const optional=[
     {name:'HOME_PROJECTS',class_name:'Coordinator',script_name:'orchard-homes'},
@@ -132,7 +149,7 @@ test('the Worker build embeds app assets while retaining existing archive storag
   assert.equal(landing.status,200);
   assert.match(await landing.text(),/data-onboarding="sign-in"/);
 
-  const sharedConfig=await buildWorker({...combined,newProjectCoordinator:undefined},join(root,'shared-coordinator'));
+  const sharedConfig=await buildWorker({...combined,browserRun:true,newProjectCoordinator:undefined},join(root,'shared-coordinator'));
   const shared=await import(pathToFileURL(resolve(dirname(sharedConfig),retained.main)).href);
   const sharedEnv={...env,
     HOME_DIRECTORY:{idFromName:name=>name,get:()=>({projectById:id=>({id,name:'Second home'})})},
@@ -140,6 +157,25 @@ test('the Worker build embeds app assets while retaining existing archive storag
   };
   const scoped=await shared.default.fetch(new Request('https://orchard.example/api/projects/second/mcp'),sharedEnv);
   assert.equal(await scoped.text(),'second');
+
+  // The same live Worker may still have the binding on a rollback. Only
+  // the profile that selected it should advertise it in the MCP catalog.
+  const accountEnv={...env,BROWSER:{script:()=>assert.fail('Discovery should not launch a browser.')},
+    HOME_DIRECTORY:{idFromName:name=>name,get:()=>({
+      authorizeAccount:()=>({actor:{id:'reader'},canWrite:false,homes:[{id:'orchard'}]}),
+    })},
+    RECONCILED_PROJECT:{idFromName:name=>name,get:()=>({
+      productionMcp:()=>Response.json({jsonrpc:'2.0',id:1,result:{tools:[]}}),
+    })},
+  };
+  for (const [app,available] of [[candidate,false],[shared,true]]) {
+    const response=await app.default.fetch(new Request('https://orchard.example/mcp',{
+      method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'}),
+    }),accountEnv);
+    const {result}=await response.json();
+    assert.equal(result.tools.some(tool=>tool.name==='render_view'),available);
+  }
   assert.throws(()=>workerConfig({...combined,homeDirectory:undefined}),/requires homeDirectory/);
   const wrong={...combined,projectCoordinator:{script:'other',className:'Coordinator'}};
   assert.throws(()=>localWorkerConfig(workerConfig(wrong),{config:legacy}),/existing Durable Object binding for PROJECTS/);

@@ -50,6 +50,22 @@ For a local build, run `npm ci` and `npm run build:worker -- --profile /path/to/
 
 The production command uploads with pinned Wrangler, reads the version ID from that invocation's structured output and promotes that exact ID to 100%. The build commit is recorded when available. Worker versions deploy application assets and bindings while preserving externally managed routes. For an existing Worker, run `npm run deploy:worker -- --config /path/to/wrangler.json` to use a locally built profile. [Wrangler version commands](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-upload)
 
+## Enable Browser Run for 3D stills
+
+Set `"browserRun": true` in the deployment profile to give the hosted app a [Cloudflare Browser Run binding](https://developers.cloudflare.com/browser-run/script/) named `BROWSER`. Leave this field out or set it to `false` to disable the integration. The renderer uses the binding directly and needs no Cloudflare API token in the Worker. The app build includes a standalone renderer at `/app/render-page.js`.
+
+For a consolidated Worker, provision the `BROWSER` binding on the active Worker first. The retained uploader checks the binding name and type before uploading and verifies the inherited settings before promotion. Update the pinned deployment profile in the private compatibility archive and its checksum together. For rollback, turn off `browserRun` in the profile. The app stops using the binding and the uploader preserves it on the Worker.
+
+Test on an isolated deployment with a synthetic model. Verify an authenticated request returns a JPEG and that unauthorized requests cannot retrieve private renders. Check the viewer with WebGL disabled and check `render_view` in the authenticated account MCP tool catalog. Local Wrangler mode needs a remote browser binding to exercise `script()`. A dry run alone cannot verify a render.
+
+A request must identify a saved revision with retained model output. The app checks project access and resolves that revision before reading a cached JPEG. The renderer receives projected geometry and a trusted app bundle. It has no project credentials. Only members can request 3D stills. Visitors with access to published designs can still use the plan.
+
+Browser Run sessions can be reused for camera changes in the same Worker isolate and expire after 30 seconds of inactivity. The app writes private JPEGs under `turnkey-source/<projectId>/renders/v1/` in the existing `SOURCE_OUTPUTS` bucket. The cache key includes the project, immutable output, renderer bundle, scope, resolution, angle and zoom. Treat only this image prefix as disposable. Configure a lifecycle rule for this prefix if desired. Browser time and object storage count toward your Cloudflare usage.
+
+The renderer sends at most 48 MiB of compressed geometry per view, split into batches for Browser Run. If a view is too large or incomplete, try a single room or the measured plan. A failed render leaves the saved model intact.
+
+Before rollout, verify the browser and both MCP paths on a staging project. Open an exact revision with WebGL 2 disabled, rotate the room, and confirm a second request for the original angle returns the same image. Check that a signed-out request and a request from a different origin cannot read the cache. Using a read-only MCP grant, check `tools/list`, `get_model_documentation` with topic `render_view`, and an actual image for that room. Repeat with the authenticated production connector after promotion. Project coordinators still supply model selection and existing tools. The hosted app adds the new tool, while the source compute service continues building private drafts independently.
+
 ## Adopt an existing Worker
 
 Deploy onto the existing Worker to preserve its Durable Object namespaces, secrets, archived assets, and custom domain. Supply the existing Worker module and Wrangler JSON configuration from a pinned project release. Store both files in the project's deployment artifact. The module exports the original `default.fetch` handler and its existing Durable Object classes. Set the profile's `name` to that Worker, use that same name in `sessionDirectory.script` and `reviewRooms.script`, and supply these paths in the profile in place of `compatibilityWorker`.

@@ -28,6 +28,9 @@ test('the browser page pins the project and escapes its presentation and local p
   assert.equal(result.headers.get('vary'),'Cookie');
   assert.throws(() => reviewPage(req, {...options,scriptUrl:'https://outsider.example/app.js'}),/same-origin/);
   assert.throws(() => reviewPage(req, {...options,workspaceUrl:'https://viewer.example//outsider.example/'}),/same-origin/);
+  assert.throws(() => reviewPage(req, {...options,renderUrl:'https://outsider.example/image'}),/same-origin/);
+  assert.match(await reviewPage(req,{...options,renderUrl:'/preview?revision=v3&quality=low'}).text(),
+    /data-render-url="\/preview\?revision=v3&amp;quality=low"/);
   assert.equal(await reviewPage(new Request(req,{method:'HEAD'}), options).text(),'');
 });
 
@@ -48,9 +51,7 @@ test('wall aliases and fixtures follow the exact model and saved links preserve 
   assert.equal(saved.hash,'');
 });
 
-test('the hosted browser loads a different project with no house checkout and reopens the pinned wall', {
-  skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
-}, async t => {
+async function serveFixture(t,renderUrl) {
   const root = fileURLToPath(new URL('../',import.meta.url));
   const bundled = await build({root,configFile:false,envFile:false,publicDir:false,logLevel:'silent',
     build:{write:false,lib:{entry:root+'hosted/browser.mjs',formats:['es'],fileName:()=>'house-review.js'}}});
@@ -69,7 +70,7 @@ test('the hosted browser loads a different project with no house checkout and re
     if (url.pathname === '/' || url.pathname === '/arboretum') {
       const main = url.searchParams.get('branch') === 'main';
       const response = reviewPage(new Request(url),url.pathname === '/' ? {...options,workspaceUrl:'/design.html?custom=1'} : {
-        ...options, mainRevisionId:mainHead, ...(main ? {revisionId:mainHead, branch:'main'} : {}),
+        ...options, renderUrl, mainRevisionId:mainHead, ...(main ? {revisionId:mainHead, branch:'main'} : {}),
         member:true, layoutApi:'', roomsApi:'', homes:[{id:options.projectId,name:options.title}],
       });
       res.writeHead(200,Object.fromEntries(response.headers));res.end(await response.text());
@@ -87,6 +88,13 @@ test('the hosted browser loads a different project with no house checkout and re
   });
   await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
   t.after(()=>server.close());
+  return {server,hits,setMain:head=>{mainHead=head;}};
+}
+
+test('the hosted browser loads a different project with no house checkout and reopens the pinned wall', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
+}, async t => {
+  const {server,hits,setMain} = await serveFixture(t,'/preview?revision=receipt-v3');
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
     args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -122,6 +130,8 @@ test('the hosted browser loads a different project with no house checkout and re
   assert.ok((await latest.boundingBox()).x + (await latest.boundingBox()).width <= 375);
   await page.getByRole('button',{name:'Up to Fernery'}).click();
   await page.waitForURL(url => url.searchParams.get('scope')==='room/fernery');
+  assert.equal(await page.locator('#review-stage > canvas').isVisible(),true);
+  assert.equal(await page.getByRole('button',{name:'3D preview'}).count(),0);
   assert.deepEqual(Object.fromEntries((await destination(latest)).searchParams),{branch:'main',scope:'room/fernery'});
   assert.equal((await destination(latest)).hash,'');
   await page.goBack();
@@ -134,7 +144,7 @@ test('the hosted browser loads a different project with no house checkout and re
   assert.equal(await current.isVisible(),true);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.equal(new URL(page.url()).searchParams.get('scope'),'wall/fernery/W8');
-  mainHead = 'receipt-v5';
+  setMain('receipt-v5');
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
   await latest.waitFor();
   assert.equal(await current.count(),0);
@@ -144,4 +154,107 @@ test('the hosted browser loads a different project with no house checkout and re
   assert.equal(await latest.count(),0);
   assert.equal(await current.isVisible(),true);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});
+
+test('without WebGL the hosted review measures SVG plans and shows only current, revision-pinned stills', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
+}, async t => {
+  const renderUrl = '/preview?revision=receipt-v3';
+  const {server} = await serveFixture(t,renderUrl);
+  const origin = 'http://127.0.0.1:'+server.address().port;
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--disable-webgl']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage({viewport:{width:375,height:740}});
+  page.setDefaultTimeout(5000);
+  const errors = [], requests = [];
+  page.on('pageerror',error=>errors.push(error.message));
+  const jpeg = await page.screenshot({type:'jpeg',clip:{x:0,y:0,width:360,height:270}});
+  let next = 'ok';
+  const slow = Promise.withResolvers();
+  await page.route(origin+renderUrl,async route=>{
+    const req = route.request();
+    requests.push([req.method(),req.postDataJSON()]);
+    const mode = next;
+    next = 'ok';
+    if (mode === 'slow') await slow.promise;
+    if (mode === 'fail') return route.fulfill({status:503});
+    await route.fulfill({contentType:'image/jpeg',body:jpeg});
+  });
+  const button = name=>page.getByRole('button',{name,exact:true});
+  const query = key=>new URL(page.url()).searchParams.get(key);
+  const image = page.getByRole('img',{name:/3D preview of/});
+  const plan = page.getByRole('img',{name:'Plan of Garden floor'});
+  await page.goto(origin+'/?room=fernery');
+  assert.equal(await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2')),false);
+  await plan.waitFor();
+  assert.equal(query('view'),'plan');
+  assert.equal(query('scope'),'room/fernery');
+  assert.equal(await button('3D').count()+await button('3D preview').count()+await button('Walk through').count(),0);
+  await button('Measure distance').click();
+  await plan.click({position:{x:75,y:100}});
+  await plan.click({position:{x:170,y:100}});
+  assert.ok((await plan.boundingBox()).width >= 340);
+  assert.ok((await button('Measure distance').boundingBox()).width >= 100);
+  assert.match(await page.locator('.tk-review-reading').innerText(),/^Distance /);
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Wall elevation').selectOption('W8');
+  await page.getByLabel('From left (in)').waitFor();
+  assert.equal(query('scope'),'wall/fernery/W8');
+  await page.goBack();
+  await plan.waitFor();
+
+  await page.goto(origin+'/arboretum?scope=room/fernery&view=plan');
+  await plan.waitFor();
+  assert.equal(requests.length,0);
+  await button('3D preview').click();
+  await image.waitFor();
+  assert.deepEqual(requests[0],['POST',{scope:'room/fernery',angle:0,zoom:1,width:640}]);
+  assert.equal(query('view'),null);
+  assert.equal(query('revision'),'receipt-v3');
+  assert.equal(await button('Measure distance').count(),0);
+  await button('Rotate left').click();
+  await image.waitFor();
+  assert.equal(requests.at(-1)[1].angle,315);
+  await page.getByLabel('Zoom').selectOption('1.5');
+  await image.waitFor();
+  await page.getByLabel('Image width').selectOption('1280');
+  await image.waitFor();
+  assert.deepEqual(requests.at(-1)[1],{scope:'room/fernery',angle:315,zoom:1.5,width:1280});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  next = 'fail';
+  await button('Rotate right').click();
+  await button('Retry preview').waitFor();
+  assert.equal(await image.count(),0);
+  await button('Retry preview').click();
+  await image.waitFor();
+  assert.equal(requests.at(-1)[1].angle,0);
+  next = 'slow';
+  const pending = page.waitForRequest(origin+renderUrl);
+  const cancelled = page.waitForEvent('requestfailed',req=>req.url()===origin+renderUrl);
+  await button('Up to Garden floor').click();
+  await pending;
+  assert.equal(requests.at(-1)[1].scope,'level/garden');
+  await button('Up to Whole house').click();
+  await cancelled;
+  await image.waitFor();
+  slow.resolve();
+  assert.equal(requests.at(-1)[1].scope,'house');
+  assert.match(await image.getAttribute('alt'),/Whole house/);
+  await page.goBack();
+  await image.waitFor();
+  assert.equal(requests.at(-1)[1].scope,'level/garden');
+  // Some hosts actively reject context creation instead of returning null.
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type,...args) {
+      if (type === 'webgl2') throw new DOMException('Denied by host','SecurityError');
+      return original.call(this,type,...args);
+    };
+  });
+  await page.goto(origin+'/arboretum?room=fernery');
+  await image.waitFor();
+  assert.deepEqual(requests.at(-1)[1],{scope:'room/fernery',angle:0,zoom:1,width:640});
+  assert.deepEqual(errors,[]);
 });

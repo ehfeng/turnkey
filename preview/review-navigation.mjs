@@ -54,7 +54,7 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,state,params=new URLSearchParams(),revisionId,onChange,lengthUnit=state.review?.lengthUnit}) {
+export function mountReviewNavigation({host,stage,showStill,state,params=new URLSearchParams(),revisionId,onChange,lengthUnit=state.review?.lengthUnit}) {
   const {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
   function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
@@ -81,6 +81,7 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
   `;
   host.append(style,sheets,bar,dock,message);
   let query=new URLSearchParams(params),selected={},scope='',mode='',room,level,face,measuring=false,walkPick=false,planReturn,start,serial=Promise.resolve(),disposed=false;
+  let closeStill;
   function clearFeedback(){start=null;message.textContent='';}
   function go(id,view) {
     const next=new URLSearchParams(query);next.set('scope',id);
@@ -95,22 +96,24 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
     const r=(kind==='room'||kind==='wall')&&rooms.find(row=>row.id===id);
     const l=levels.find(row=>row.id===(r?r.levelId:kind==='level'?id:null));
     const faces=r?roomFaces(state,r):[], f=kind==='wall'&&faces.find(row=>row.id===faceId||row.featureId===faceId);
+    const modelMode=stage?'3d':showStill?'still':'plan';
     return {room:r||null,level:l,faces,face:f||null,
       scope:f?'wall/'+r.id+'/'+f.id:r?'room/'+r.id:l?'level/'+l.id:'house',
-      mode:f?'wall':p.get('view')==='plan'?'plan':'3d'};
+      mode:f?'wall':p.get('view')==='plan'?'plan':modelMode};
   }
   function navigate(newParams,{emit=true,remember=true}={}) {
     const fromAssembly=mode==='3d' && !room;
     const fromHouse=fromAssembly && scope==='house';
     if(remember){saveCamera();if(scope&&!face)modes.set(scope,mode);}
-    if(stage.isWalking){planReturn=null;stage.endReviewWalk?.();}
+    if(stage?.isWalking){planReturn=null;stage.endReviewWalk?.();}
     query=new URLSearchParams(newParams);selected=resolve(query);({scope,mode,room,level,face}=selected);
     query.set('scope',scope);
     if(mode!=='plan')query.delete('view');
+    else query.set('view','plan');
     measuring=walkPick=false;host.removeAttribute('data-review-measuring');clearFeedback();render();
     const target={...selected};
     serial=serial.catch(()=>{}).then(async()=>{
-      if(disposed||scope!==target.scope||mode!==target.mode)return;
+      if(!stage||disposed||scope!==target.scope||mode!==target.mode)return;
       const levelId=target.room?null:target.level?.id??null;
       if(target.mode!=='3d'){
         if(stage.isDisplaying(state,null))stage.setReviewLevel?.(levelId);
@@ -144,6 +147,7 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
     message.textContent='Distance '+lengthLabel(start.point,point);start=null;
   }
   function render() {
+    closeStill?.();closeStill=undefined;
     bar.replaceChildren();dock.replaceChildren();sheets.replaceChildren();sheets.hidden=mode==='3d';
     host.dataset.reviewScope=scope;host.dataset.reviewView=mode;
     if(scope!=='house'){const [id,name]=parentLocation();bar.append(button('Up to '+name,()=>go(id,modes.get(id)??(face?'3d':mode))));}
@@ -151,11 +155,17 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
     if(level)bar.append(select('Room',[['',level.name],...rooms.filter(r=>r.levelId===level.id).map(r=>[r.id,r.name])],room?.id??'',v=>go(v?'room/'+v:'level/'+level.id,mode)));
     if(room&&selected.faces.length)bar.append(select('Wall elevation',[['','Choose a wall'],...selected.faces.map(f=>[f.id,nameOf(f)])],face?.id??'',v=>go(v?'wall/'+room.id+'/'+v:'room/'+room.id,'3d')));
     if(!face){
-      for(const [label,key] of [['3D','3d'],['Plan','plan']]){
-        const b=button(label,()=>go(scope,key));b.setAttribute('aria-pressed',String(mode===key));dock.append(b);
+      const views=stage ? [['3D','3d']] : showStill ? [['3D preview','still']] : [];
+      if(views.length)views.push(['Plan','plan']);
+      for(const [label,key] of views){
+        const b=button(label,()=>{if(mode!=='still'||mode!==key)go(scope,key);});b.setAttribute('aria-pressed',String(mode===key));dock.append(b);
+      }
+      if(mode==='still'){
+        closeStill=showStill({scope,name:room?.name??level?.name??'Whole house',sheets,dock});
+        return;
       }
       const b=button('Measure distance',()=>setTool('measure'));b.setAttribute('aria-pressed',String(measuring));dock.append(b);
-      if(mode==='plan'){const w=button('Walk through',()=>setTool('walk'));w.setAttribute('aria-pressed',String(walkPick));dock.append(w);}
+      if(stage&&mode==='plan'){const w=button('Walk through',()=>setTool('walk'));w.setAttribute('aria-pressed',String(walkPick));dock.append(w);}
       if(mode==='plan')drawPlans();
     }else drawWall();
     if(mode==='wall')sheets.append(message);else host.append(message);
@@ -302,11 +312,11 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
     measure([p[0]*1000,-p[2]*1000],level?.id??p[1].toFixed(1));
   }
   function keyDown(e){
-    if(e.defaultPrevented||e.key!=='Escape'||stage.isWalking||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
+    if(e.defaultPrevented||e.key!=='Escape'||stage?.isWalking||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
     if(measuring||walkPick){setTool(measuring?'measure':'walk');return;}
     if(scope!=='house'){e.preventDefault();const [parent]=parentLocation();go(parent,modes.get(parent)??(face?'3d':mode));}
   }
-  function floorPick(e){if(!stage.isWalking)go(e.detail.id?'level/'+e.detail.id:'house','3d');}
+  function floorPick(e){if(stage&&!stage.isWalking)go(e.detail.id?'level/'+e.detail.id:'house','3d');}
   function walkExit(event){
     const restored=planReturn;planReturn=null;
     if(event.detail?.wholeHouse)go('house','3d');
@@ -350,7 +360,7 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
   }
   const ready=navigate(query,{emit:false,remember:false});
   return {navigate,readSheetView,applySheetView,sheetRaycast,projectSheetWorld,getParams:()=>new URLSearchParams(query),ready,dispose(){
-    disposed=true;host.removeEventListener('pointerdown',pointerDown,true);host.removeEventListener('pointerup',pointerUp,true);
+    closeStill?.();disposed=true;host.removeEventListener('pointerdown',pointerDown,true);host.removeEventListener('pointerup',pointerUp,true);
     document.removeEventListener('keydown',keyDown,true);host.removeEventListener('turnkey:pick-level',floorPick);host.removeEventListener('turnkey:walk-exit',walkExit);
     host.removeAttribute('data-review-measuring');delete host.dataset.reviewScope;delete host.dataset.reviewView;for(const e of [style,bar,sheets,dock,message])e.remove();
   }};

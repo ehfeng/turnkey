@@ -3,7 +3,7 @@ import {readdir, readFile, realpath, writeFile} from 'node:fs/promises';
 import {relative, resolve, sep} from 'node:path';
 
 const supportedLegacyFields=new Set(['name','main','compatibility_date','compatibility_flags','keep_vars','vars','assets',
-  'durable_objects','r2_buckets','services','workers_dev','preview_urls','route','routes','migrations','previews']);
+  'durable_objects','r2_buckets','browser','services','workers_dev','preview_urls','route','routes','migrations','previews']);
 
 export async function loadLocalCompatibility(profile) {
   const local=profile?.localCompatibility;
@@ -49,6 +49,11 @@ export function localWorkerConfig(app, {config:legacy}) {
       throw Error('Expected existing R2 binding '+bucket.binding+' for the selected bucket.');
     aliases[bucket.binding]=bucket.binding;
   }
+  if (app.browser) {
+    if (legacy.browser && legacy.browser.binding!==app.browser.binding)
+      throw Error('The retained Browser Run binding must be named '+app.browser.binding+'.');
+    aliases.BROWSER=app.browser.binding;
+  }
   return {
     vars:app.vars,
     aliases,
@@ -58,6 +63,7 @@ export function localWorkerConfig(app, {config:legacy}) {
       compatibility_date:legacy.compatibility_date??app.compatibility_date,
       compatibility_flags:legacy.compatibility_flags??[],
       keep_vars:true,
+      ...(app.browser ? {browser:app.browser} : {}),
       durable_objects:{bindings},
       r2_buckets:buckets,
       services:legacy.services??[],
