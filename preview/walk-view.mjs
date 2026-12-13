@@ -44,20 +44,21 @@ export function createWalkView({ canvas, scene, camera, controls, canSteer, canE
     }
   }
 
-  function pickFloor(event) {
+  function pickDestination(event) {
     const rect = canvas.getBoundingClientRect();
     const x = (event.clientX - rect.left) / rect.width, y = (event.clientY - rect.top) / rect.height;
     if (!rect.width || !rect.height || x < 0 || x > 1 || y < 0 || y > 1) return null;
     pointer.set(2 * x - 1, 1 - 2 * y);
     camera.updateWorldMatrix(true, false);
     ray.setFromCamera(pointer, camera);
-    return picker?.pick(ray) ?? null;
+    return picker?.pickDestination(ray, { allowSeats: gestures.entered }) ?? null;
   }
 
   function updateMarker() {
     hoverFrame = undefined;
-    const point = pickFloor(lastPointer);
-    if (!point) return clearMarker();
+    const destination = pickDestination(lastPointer);
+    if (!destination) return clearMarker();
+    const { point } = destination;
     marker.position.copy(point);
     marker.position.y += 0.008;
     // Keep the ring legible in the overview and modest at arm's length.
@@ -73,7 +74,7 @@ export function createWalkView({ canvas, scene, camera, controls, canSteer, canE
   }
 
   const gestures = createWalkControls(canvas, {
-    getCamera: () => camera, target: controls.target, pickFloor, canSteer, canEnter, runAction, onExit,
+    getCamera: () => camera, target: controls.target, pickDestination, canSteer, canEnter, runAction, onExit,
     onEnter: saveOverview,
     destinationZoom: () => interiorZoom,
     onChange() {

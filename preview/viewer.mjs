@@ -766,7 +766,7 @@ function updateFloorNavigation() {
   if (renovation.condition === 'design' && (floorFocus?.focusedId || displayedScope?.startsWith('level/') || (displayedScope === 'house' && plan))) {
     hint += ' · Click a room name for wall references';
   }
-  navigation.textContent = walking ? 'Click the floor to move · Drag to look around · Esc to exit' : hint;
+  navigation.textContent = walking ? 'Click the floor to move · Click a bed or couch to sit · Drag to look around · Esc to exit' : hint;
   if (doors?.available && !plan && !canPickFloor() && !editing) navigation.textContent += ' · Click a closet panel to open or close it';
   const cameraLabel = plan ? 'Floor plan. Use arrow keys to pan.' : '3D design. Use arrow keys to pan.';
   renderer?.domElement.setAttribute('aria-label', walking ? navigation.textContent : cameraLabel + ' ' + navigation.textContent);

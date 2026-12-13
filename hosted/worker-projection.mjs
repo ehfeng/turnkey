@@ -1,3 +1,5 @@
+import {isSeatLabel, isWalkSeat} from '../shared/walk-seat.mjs';
+
 // Public render data deliberately uses its own schema. House records and editable
 // source metadata travel only through the authenticated project API.
 const pick = (row, fields) => Object.fromEntries(fields.split(' ').filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]));
@@ -40,6 +42,7 @@ export function publicProjection(state) {
   // Opaque renderer-local aliases preserve individual assets with shared geometry.
   const used = new Set(state.design.instances.map(r=>r.assetRevision));
   const assets = (state.catalog?.assets ?? []).filter(a=>used.has(a.id));
+  const names = new Map(assets.map(a=>[a.id,a.name]));
   const ids = new Map(assets.map((a,i)=>[a.id,'item-'+i]));
   const catalog = {schemaVersion:1, assets:assets.map(a=>{
     const c = {...pick(a,'widthMm depthMm heightMm offsetMm format'),id:ids.get(a.id),sha256:include(a.sha256)};
@@ -51,6 +54,7 @@ export function publicProjection(state) {
   })};
   const design = {...pick(state.design,'schemaVersion geometryRevision'),instances:state.design.instances.map(row=>{
     const r={...pick(row,'id roomId xMm yMm zMm yawDeg'),assetRevision:ids.get(row.assetRevision)};
+    if(row.walkSeat===true || isSeatLabel(row.id,row.name,row.assetRevision,names.get(row.assetRevision))) r.walkSeat=true;
     if(row.wallMount) r.wallMount=pick(row.wallMount,'side wallId');
     return r;
   })};
@@ -88,7 +92,9 @@ export function publicGeometry(document) {
       if(value.length && typeof value[0]==='object') for(const v of value) clean(v);
       return;
     }
+    const seat = value.matrix && isWalkSeat({name:value.name,userData:value.userData ?? {}});
     if(Object.hasOwn(value,'userData')) value.userData=renderHints(value.userData ?? {});
+    if(seat) (value.userData ??= {}).walkSeat=true;
     delete value.name;
     for(const [k,v] of Object.entries(value)) if(k!=='userData') clean(v);
   }

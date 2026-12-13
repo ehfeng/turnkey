@@ -186,7 +186,7 @@ export function furnitureEditor({ openRoom, getCamera, scene, dispose, onModelCh
       }
       if (target !== attached || projectionPass !== pass) return;
       for (const [group, node] of additions) group.add(node);
-      for (const [node, pose] of placements) placeFromRow(node, pose);
+      for (const [node, pose] of placements) placeFromRow(node, pose, assets.get(pose.asset_path)?.entry);
       for (const [group, node] of drops) { group.remove(node); dispose(node); }
       if (opened && room && !action) {
         const selected = selectedRow();
@@ -390,7 +390,7 @@ export function furnitureEditor({ openRoom, getCamera, scene, dispose, onModelCh
       else session.history.push({ rows: session.rows, csv: session.csv, selected: session.selected });
       for (const [id, group] of additions) { target.add(group); existing.set(id, group); }
       for (const pose of next) {
-        placeFromRow(existing.get(pose.item_id), pose);
+        placeFromRow(existing.get(pose.item_id), pose, entries.get(pose.asset_path));
         existing.delete(pose.item_id);
       }
       for (const group of existing.values()) { target.remove(group); dispose(group); }
