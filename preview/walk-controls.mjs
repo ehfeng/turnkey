@@ -6,6 +6,8 @@ const DRAG_THRESHOLD = 6; // CSS pixels
 const LOOK_SPEED = 0.005; // radians per CSS pixel
 const TRAVEL_MS = 1000;
 const WALK_SPEED = 1.2; // metres per second
+const WASD_SPEED = WALK_SPEED * 2;
+const MAX_KEY_FRAME_SECONDS = 0.05;
 const TURN_SPEED = Math.PI / 2; // radians per second
 const WALK_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
 
@@ -60,7 +62,7 @@ export function createWalkControls(canvas, {
     if (!motion && !keyboard?.resolve) return false;
     if (!canSteer()) { cancelMotion(); return false; }
     if (keyboard?.resolve) {
-      const seconds = MathUtils.clamp((time - keyboard.time) / 1000, 0, 0.05);
+      const seconds = MathUtils.clamp((time - keyboard.time) / 1000, 0, MAX_KEY_FRAME_SECONDS);
       keyboard.time = time;
       moveWithKeys(keyboard.keys, seconds);
       return Boolean(keyboard);
@@ -128,10 +130,19 @@ export function createWalkControls(canvas, {
     if (forward || strafe) {
       const { x, z } = camera.getWorldDirection(direction);
       direction.set(x * forward - z * strafe, 0, z * forward + x * strafe).normalize();
-      proposed.copy(camera.position).addScaledVector(direction, WALK_SPEED * seconds);
-      const position = walkPosition?.(camera.position, proposed);
-      if (position) camera.position.copy(position);
-      else if (!yaw) return;
+      const movingWithWasd = strafe !== 0 || (forward !== 0 && (keys.has('KeyW') || keys.has('KeyS')));
+      const distance = (movingWithWasd ? WASD_SPEED : WALK_SPEED) * seconds;
+      // Keep collision probes within the existing arrow-step distance.
+      const steps = Math.ceil(distance / (WALK_SPEED * MAX_KEY_FRAME_SECONDS));
+      let moved = false;
+      for (let i = 0; i < steps; i++) {
+        proposed.copy(camera.position).addScaledVector(direction, distance / steps);
+        const position = walkPosition?.(camera.position, proposed);
+        if (!position) break;
+        camera.position.copy(position);
+        moved = true;
+      }
+      if (!moved && !yaw) return;
     }
     updatePose(camera, focusDistance, true);
   }

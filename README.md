@@ -4,6 +4,10 @@ Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
+## What's new in 0.14.4
+
+WASD moves twice as fast as the arrow keys in walkthroughs. This feature is viewer-only.
+
 ## What's new in 0.14.3
 
 In a walkthrough, use W and S to walk forward and backward, and A and D to strafe. You can use these keys together with the arrow controls. This feature is viewer-only.
