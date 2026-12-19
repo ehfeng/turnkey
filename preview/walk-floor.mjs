@@ -4,6 +4,7 @@ import { Box3, DoubleSide, Matrix3, Matrix4, Mesh, MeshBasicMaterial, Raycaster,
 export const WALK_EYE_HEIGHT = 1.6; // metres above the picked finish or tread
 const SEATED_EYE_HEIGHT = 0.75; // metres above the cushion or mattress
 const SURFACE_EPSILON = 0.002;
+const FLOOR_FINISH_TOLERANCE = 0.05; // metres from the level's finished floor datum
 const MAX_TREAD_CHANGE = 0.25;
 
 function shown(material) {
@@ -30,15 +31,19 @@ function seatRoot(object) {
   return seat;
 }
 
-function isFloor(object) {
-  let slabName;
+function floorSupport(object) {
+  let slabName, datum;
+  let shell = true;
   for (let node = object; node; node = node.parent) {
-    if (node.userData.walkable !== undefined) return node.userData.walkable;
-    if (node.userData.roomSurface === true) return true;
+    const {walkable, roomSurface, levelId, walkFloorY, roomId, itemId, turnkeyPlacement, wallId, kind, roof, ceiling} = node.userData;
+    if (walkable !== undefined) return Boolean(walkable);
+    if (roomSurface === true) return true;
     if (node.name.endsWith('-slab')) slabName = node.name;
-    if (node.userData.levelId && slabName === node.userData.levelId + '-slab') return true;
+    if (levelId && slabName === levelId + '-slab') return true;
+    if (roomId || itemId || turnkeyPlacement || wallId || roof || ceiling || kind === 'furniture' || kind === 'opening' || kind === 'wall') shell = false;
+    if (Number.isFinite(walkFloorY)) datum ??= node;
   }
-  return false;
+  return shell ? datum : undefined;
 }
 
 // Test the actual body column. A floor can be visible through a faded wall
@@ -105,13 +110,13 @@ function createClearanceTest() {
 /** Pick a visible destination in world metres. Entry and plan picks stay floor-only. */
 export function createFloorPicker(model) {
   const meshes = [], hits = [];
-  const matrix = new Matrix4(), normalMatrix = new Matrix3(), normal = new Vector3();
+  const matrix = new Matrix4(), normalMatrix = new Matrix3(), normal = new Vector3(), floorOrigin = new Vector3();
   const treadReach = MAX_TREAD_CHANGE + SURFACE_EPSILON;
   const treadRay = new Raycaster(undefined, new Vector3(0, -1, 0), 0, 2 * treadReach);
   const pathRay = new Raycaster();
   const clearAt = createClearanceTest();
   let hasFloors = false;
-  model.traverse(object => { if (object.isMesh && isFloor(object)) hasFloors = true; });
+  model.traverse(object => { if (object.isMesh && floorSupport(object)) hasFloors = true; });
 
   function collectMeshes(object, result) {
     if (!object.visible || object.userData.reviewLabel) return;
@@ -169,11 +174,18 @@ export function createFloorPicker(model) {
       const seat = seatRoot(object);
       if (seat) return sitOn(seat, hit);
     }
-    if (!isFloor(object)) return null;
+    const support = floorSupport(object);
+    if (!support) return null;
     // A slab edge or underside does not lead to a standing position.
     const up = topNormal(hit);
-    return up.y > 0.8 && up.dot(raycaster.ray.direction) < 0 && clearAt(point, meshes, WALK_EYE_HEIGHT)
-      ? { point, eyeHeight: WALK_EYE_HEIGHT } : null;
+    if (up.y <= 0.8 || up.dot(raycaster.ray.direction) >= 0) return null;
+    if (support !== true) {
+      // Hosted geometry can omit builder names. Use the actual shell hit near
+      // finished-floor height so a hole or an occluding object stays unpickable.
+      floorOrigin.set(0, support.userData.walkFloorY, 0).applyMatrix4(support.matrixWorld);
+      if (Math.abs(point.y - floorOrigin.y) > FLOOR_FINISH_TOLERANCE) return null;
+    }
+    return clearAt(point, meshes, WALK_EYE_HEIGHT) ? { point, eyeHeight: WALK_EYE_HEIGHT } : null;
   }
 
   function pathBlocked() {

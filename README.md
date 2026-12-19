@@ -4,6 +4,10 @@ Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
+## What's new in 0.14.6
+
+Walkthroughs accept clicks on visible floor finishes between rooms, including shared slabs whose builder names are omitted from hosted previews. This fix is viewer-only.
+
 ## What's new in 0.14.5
 
 Visual Review groups comparisons, photos and changes in the selected view. Photos open in a larger view, with keyboard focus returning to the control that opened it. This update is viewer-only.
@@ -111,7 +115,7 @@ Version 0.7 accepts project-defined columns on furniture and finish schedules. `
 
 The viewer discovers model entries and schedules under the selected root. A project can supply its own viewer integration in `project/viewer.mjs` and Vite plugins from `turnkey.project.mjs`. The build includes the selected project revision in `build-info.json`.
 
-In the 3D whole-house view, click a floor to isolate it, then click the floor surface to start a walkthrough. With the 3D view focused, use W and S or Up and Down to walk, A and D to strafe, and Left and Right to turn. Click another spot to move, drag to look around, or press Escape to exit the walkthrough. The viewer recognizes a level’s `<levelId>-slab` mesh and room floors marked with `userData.roomSurface = true`. Builders can mark additional floor surfaces with `userData.walkable = true` or exclude a surface with `userData.walkable = false`.
+In the 3D whole-house view, click a floor to isolate it, then click the floor surface to start a walkthrough. With the 3D view focused, use W and S or Up and Down to walk, A and D to strafe, and Left and Right to turn. Click another spot to move, drag to look around, or press Escape to exit the walkthrough. The viewer recognizes a level’s `<levelId>-slab` mesh, room floors marked with `userData.roomSurface = true`, and visible level shell surfaces within 50 mm of the finished-floor datum. Builders can mark additional floor surfaces with `userData.walkable = true` or exclude a surface with `userData.walkable = false`.
 
 The walkthrough places your eyes 75 cm above a cushion or mattress. The viewer recognizes beds and couches from furniture names, item IDs, placement IDs and Three.js object names. For a custom builder, name the whole furniture group something like `guest-bed` or `corner-sofa` so a click on the frame or back can find the sitting surface.
 

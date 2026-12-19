@@ -37,6 +37,56 @@ test('floor picks follow the rendered level, finish height, visibility and slab 
   assert.equal(picker.pick(rayFrom([13, 8, 8])), null);
 });
 
+test('an unmarked level shell is walkable at its local datum and keeps real floor openings', () => {
+  const model = new THREE.Group(), level = new THREE.Group(), shell = new THREE.Group();
+  level.userData = { levelId: 'atrium-deck', walkFloorY: .13 };
+  level.position.set(12, 3.4, 8);
+  const shape = new THREE.Shape().moveTo(-2, -2).lineTo(2, -2).lineTo(2, 2).lineTo(-2, 2).closePath();
+  shape.holes.push(new THREE.Path().moveTo(-.5, -.5).lineTo(-.5, .5).lineTo(.5, .5).lineTo(.5, -.5).closePath());
+  const surface = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  surface.rotation.x = -Math.PI / 2;
+  surface.position.y = .14;
+  model.add(level.add(shell.add(surface)));
+
+  const picker = createFloorPicker(model);
+  const ray = rayFrom([13, 7, 8]);
+  assert.ok(picker.hasFloors);
+  assert.ok(picker.pick(ray)?.distanceTo(new THREE.Vector3(13, 3.54, 8)) < 1e-6);
+  assert.equal(picker.pick(rayFrom([12, 7, 8])), null, 'the opening has no floor to select');
+  assert.equal(picker.pick(rayFrom([13, 3, 8], [0, 1, 0])), null, 'the underside is not walkable');
+  const step = picker.walkPosition(new THREE.Vector3(13, 5.14, 8), new THREE.Vector3(13.04, 5.14, 8));
+  assert.ok(step?.distanceTo(new THREE.Vector3(13.04, 5.14, 8)) < 1e-6);
+
+  shell.visible = false;
+  assert.equal(picker.pick(ray), null);
+  shell.visible = true;
+  surface.position.y += .6;
+  assert.equal(picker.pick(ray), null, 'a high ledge is not the level floor');
+  surface.position.y = .14;
+  surface.rotation.x = -Math.PI / 6;
+  assert.equal(picker.pick(ray), null, 'a steep face is not floor even at the datum');
+});
+
+test('inferred floor stays blocked by nearby furniture, wall geometry and explicit opt-outs', () => {
+  const level = new THREE.Group(), threshold = tile(), detail = new THREE.Group();
+  level.userData = { levelId: 'mezzanine', walkFloorY: 0 };
+  threshold.position.y = -.05;
+  const blocker = new THREE.Mesh(new THREE.BoxGeometry(.6, .02, .6), new THREE.MeshBasicMaterial());
+  blocker.position.y = .01;
+  level.add(threshold, detail.add(blocker));
+  const ray = rayFrom([0, 2, 0]);
+  const picker = createFloorPicker(level);
+  for (const data of [{ itemId: 'low-table' }, { turnkeyPlacement: { id: 'floor-cabinet' } },
+    { roomId: 'mezzanine-shop' }, { kind: 'wall' }, { kind: 'opening' }, { kind: 'furniture' }, { walkable: false }]) {
+    detail.userData = data;
+    assert.equal(picker.pick(ray), null, JSON.stringify(data));
+  }
+  detail.visible = false;
+  assert.ok(picker.pick(ray), 'the threshold is selectable when clear');
+  threshold.userData.walkable = false;
+  assert.equal(picker.pick(ray), null, 'an explicitly excluded floor stays excluded');
+});
+
 test('furniture and railings block floor taps, while labels and faded cutaways allow them', () => {
   const model = new THREE.Group(), floor = tile();
   floor.userData.roomSurface = true;
