@@ -20,14 +20,14 @@ function enforcePhysicalCoverage(state) {
   return state.model ? {...state,model:{...state.model,placementValidationVersion:1}} : state;
 }
 function builtState(state,ready) {
-  if (ready.draftPreview || ready.diagnostics?.length) error(409,'placement_validation_failed','A strict build is required for publication.',{diagnostics:ready.diagnostics??[]});
+  if (ready.draftRoomId!==undefined || ready.draftPreview || ready.diagnostics?.length) error(409,'placement_validation_failed','A strict build is required for publication.',{diagnostics:ready.diagnostics??[]});
   const {outputId,viewerUrl,roomFingerprints,sharedFingerprint,spatial,runtimeDigest,sceneFingerprint}=ready;
   if(typeof outputId!=='string' || !outputId || typeof viewerUrl!=='string' || !viewerUrl) throw new Error('A verified source build must return its output ID and viewer URL.');
   return {...state,source:{...state.source,build:{outputId,viewerUrl,...(roomFingerprints?{roomFingerprints}:{}),...(sharedFingerprint?{sharedFingerprint}:{}),...(spatial?{spatial}:{}),...(runtimeDigest?{runtimeDigest}:{}),...(sceneFingerprint?{sceneFingerprint}:{})}}};
 }
 
 export function createSourceWorkingCopies({store, sql, transaction, repository, build, runtimeDigest, retainedSceneFingerprint,
-  shareUnrenderedPreviews=false,makeId=()=>crypto.randomUUID()}) {
+  shareUnrenderedPreviews=false,roomDrafts=false,makeId=()=>crypto.randomUUID()}) {
   const projectId=store.projectId;
   if (!repository?.id || !sourceOid(repository.initialCommit) || typeof build !== 'function') throw new TypeError('A project-scoped Git repository and verified build provider are required.');
   sql.exec('CREATE TABLE IF NOT EXISTS source_drafts (project TEXT, id TEXT, owner TEXT, branch TEXT, base TEXT, version INTEGER, PRIMARY KEY(project,id))');
@@ -229,8 +229,8 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     } catch {return;} // A missing or unreadable manifest requires a fresh build.
     return {...saved,status:'ready',draftPreview:true,profile:{reusedBuildFrom:'revision'}};
   }
-  const buildViewKey=(draftPreview,view,cleanBuild=false)=>canonical({draftPreview,view,
-    ...buildRuntime,...(cleanBuild?{cleanRequest:makeId()}:{})});
+  const buildViewKey=(draftPreview,view,cleanBuild=false,draftRoomId)=>canonical({draftPreview,view,
+    ...buildRuntime,...(draftRoomId?{draftRoomId}:{}),...(cleanBuild?{cleanRequest:makeId()}:{})});
   const strictView=buildViewKey(false,{});
   // A clean build can finish before the corresponding interactive preview.
   // Keep its output for comparison and backup, never for reuse.
@@ -278,7 +278,10 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       state=workingState(row,v);
       if(!state.model?.rooms?.some(room=>room.id===roomId)) error(400,'invalid_view','Select a room in this working copy.');
     }
-    const view=buildViewKey(draftPreview,buildView,cleanBuild);
+    // A room draft has a different inventory. Only camera changes can share
+    // it, and only within that room. Clean checks always use the full scene.
+    const draftRoomId=roomDrafts && draftPreview && !cleanBuild ? roomId : undefined;
+    const view=buildViewKey(draftPreview,buildView,cleanBuild,draftRoomId);
     const keyFor=value=>canonical([row.id,input.draftVersion,value]);
     const key=keyFor(view);
     const reply=result=>buildView.roomId ? result : scopedPreview(result,requestedView);
@@ -293,11 +296,14 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(building.has(key)) return reply(await building.get(key));
     const task=(async()=>{
       state??=workingState(row,v);
-      const share=draftPreview && shareUnrenderedPreviews && !cleanBuild;
+      const share=draftPreview && shareUnrenderedPreviews && !cleanBuild && !draftRoomId;
       const published=share && !buildView.includeStill && input.draftVersion===0 ? await publishedPreview(row,state) : null;
       const {strictValidated,...raw}=published ?? await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,
-        draftVersion:input.draftVersion,view:buildView,cacheOwner,cleanBuild});
+        draftVersion:input.draftVersion,view:draftRoomId?{...buildView,roomId:draftRoomId}:buildView,cacheOwner,cleanBuild});
       if(!['ready','failed','pending'].includes(raw?.status)) throw new Error('The source builder returned an invalid build result.');
+      if(raw.status==='ready' && (raw.draftRoomId!==draftRoomId || (draftRoomId && (raw.draftPreview!==true || strictValidated)))) {
+        error(502,'source_build_scope_mismatch','The builder returned a different preview scope than requested.');
+      }
       if(raw.status==='ready' && (!raw.outputId||typeof raw.viewerUrl!=='string')) throw new Error('The builder did not return retained render output.');
       const result=scopedPreview({...raw,...(draftPreview && strictValidated?{draftPreview:true}:{}),
         previewId:raw.previewId??makeId(),draftVersion:input.draftVersion},buildView);

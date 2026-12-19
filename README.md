@@ -4,6 +4,10 @@ Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
+## What's new in 0.18.0
+
+Hosts can [enable room drafts](templates/hosted-source/README.md#room-drafts) for projects with independent room builders. Pass `view.roomId` to `preview_working_copy` to compile the room and shared geometry it needs. A room draft can use lighter clothing meshes and smaller textures. Review and publication always use the complete design at original detail.
+
 ## What's new in 0.17.0
 
 Hosted previews can reuse normalized geometry and placement measurements for unchanged parts. The compiler still verifies asset bytes and checks the complete design. MCP clients can use [`profile.geometry`](docs/hosted-authoring.md) to compare decoding and assembly costs with the amount of geometry each room loads. No new arguments are required.

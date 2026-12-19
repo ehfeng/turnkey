@@ -37,7 +37,10 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest,sourceOptions={}) {
   let source;
   const store=createProjectStore({projectId:'moss',sql,transaction,validateState:(s,p,c)=>guardSourcePublication(source,s,p,c)});
   const base=store.initializeProject({branch:'main',operationId:'init',actor:'owner',state:{
-    model:{schemaVersion:1,levels:[{id:'loft',name:'Loft',elevationMm:0}],rooms:[{id:'observatory',name:'Observatory',levelId:'loft',polygonMm:[[0,0],[4000,0],[0,4000]]}],walls:[],openings:[]},
+    model:{schemaVersion:1,levels:[{id:'loft',name:'Loft',elevationMm:0}],rooms:[
+      {id:'observatory',name:'Observatory',levelId:'loft',polygonMm:[[0,0],[4000,0],[0,4000]]},
+      {id:'annex',name:'Annex',levelId:'loft',polygonMm:[[5000,0],[9000,0],[5000,4000]]}
+    ],walls:[],openings:[]},
     boards:{},viewer:{},design:{schemaVersion:1,geometryRevision:'fixture',instances:[]}
   }}).revisionId;
   source=createSourceWorkingCopies({store,sql,transaction,repository,runtimeDigest,...sourceOptions,async build({sourceCommit,state,workingCopyId,draftPreview,view,cacheOwner,cleanBuild}) {
@@ -88,7 +91,7 @@ test('room and house previews share a scene build while stills and strict review
     return draftPreview ? {draftPreview:true} : {};
   },undefined,{shareUnrenderedPreviews:true});
   const docs=await call('get_model_documentation',{topic:'source_authoring'});
-  for(const field of ['view.orbitDeg','updateMatrixWorld(true)','profile.reusedBuildFrom','profile.incremental','profile.geometry','cleanBuild']) assert.ok(docs.text.includes(field));
+  for(const field of ['view.orbitDeg','updateMatrixWorld(true)','profile.reusedBuildFrom','profile.incremental','profile.geometry','draftRoomId','cleanBuild']) assert.ok(docs.text.includes(field));
   const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
   const {workingCopyId,draftVersion}=draft;
   const preview=(view,user)=>call('preview_working_copy',{workingCopyId,draftVersion,...(view?{view}:{})},user);
@@ -118,6 +121,96 @@ test('room and house previews share a scene build while stills and strict review
     {draftPreview:true,view:stillView},
     {draftPreview:false,view:{}}
   ]);
+});
+
+test('room drafts stay private to their room and version while review, clean checks and publication use the full scene',async t=>{
+  const builds=[],runtimeDigest='c'.repeat(64),sceneFingerprint='f'.repeat(64);
+  const {call,base,accept,store}=await fixture(t,(_,draftPreview,view,{cleanBuild})=>{
+    builds.push({draftPreview,view,cleanBuild});
+    if(!draftPreview || cleanBuild || !view.roomId) {
+      const outputId='d'.repeat(64);
+      return {runtimeDigest,sceneFingerprint,strictValidated:true,outputId,viewerUrl:'/source-previews/'+outputId};
+    }
+    const outputId=(view.roomId==='annex'?'a':'b').repeat(64);
+    return {runtimeDigest,outputId,viewerUrl:'/source-previews/'+outputId,draftRoomId:view.roomId,draftPreview:true,
+      profile:{geometry:{preparedHits:2}},...(view.includeStill?{still:{data:'test'}}:{})};
+  },runtimeDigest,{roomDrafts:true,shareUnrenderedPreviews:true,retainedSceneFingerprint:async()=>sceneFingerprint});
+  const open=(fromRevisionId,operationId)=>call('open_working_copy',{branch:'main',fromRevisionId,operationId});
+  const draft=await open(base,'first');
+  const preview=({workingCopyId,draftVersion},view)=>call('preview_working_copy',{workingCopyId,draftVersion,view});
+  const scope={roomId:'observatory'};
+  const [room,opposite,annex]=await Promise.all([
+    preview(draft,scope),preview(draft,{...scope,orbitDeg:180}),preview(draft,{roomId:'annex'})
+  ]);
+  assert.equal(room.draftRoomId,'observatory');
+  assert.equal(room.draftPreview,true);
+  assert.equal(room.profile.geometry.preparedHits,2);
+  assert.match(room.viewerUrl,/\?scope=room%2Fobservatory$/);
+  assert.equal(opposite.previewId,room.previewId);
+  assert.equal(opposite.viewerUrl,room.viewerUrl+'&orbitDeg=180');
+  assert.equal(annex.draftRoomId,'annex');
+  assert.notEqual(annex.outputId,room.outputId);
+  assert.equal(builds.length,2);
+  const still=await preview(draft,{...scope,includeStill:true,orbitDeg:90});
+  assert.equal(still.draftRoomId,scope.roomId);
+  assert.notEqual(still.previewId,room.previewId);
+  assert.match(still.viewerUrl,/\?scope=room%2Fobservatory&orbitDeg=90$/);
+  const accepted=await accept(draft,'publish');
+  const full=store.getRevision(accepted.revisionId).state.source.build;
+  assert.notEqual(full.outputId,room.outputId);
+  assert.doesNotMatch(full.viewerUrl,/scope=/);
+  assert.deepEqual(builds.slice(3),[{draftPreview:false,view:{},cleanBuild:false}]);
+  assert.deepEqual(await preview(draft,scope),room);
+  const next=await open(accepted.revisionId,'again');
+  const house=await preview(next,{});
+  assert.equal(house.profile.reusedBuildFrom,'revision');
+  assert.equal(house.outputId,full.outputId);
+  const rebuilt=await preview(next,scope);
+  assert.equal(rebuilt.draftRoomId,scope.roomId);
+  assert.notEqual(rebuilt.previewId,room.previewId);
+  const clean=await preview(next,{...scope,cleanBuild:true});
+  assert.equal(clean.draftRoomId,undefined);
+  assert.equal(clean.outputId,full.outputId);
+  assert.deepEqual(builds.slice(4),[
+    {draftPreview:true,view:scope,cleanBuild:false},
+    {draftPreview:true,view:{},cleanBuild:true}
+  ]);
+});
+
+test('review does not wait for an in-flight room draft or compare its output with full clean evidence',async t=>{
+  const started=Promise.withResolvers(),resume=Promise.withResolvers();
+  const {call,base}=await fixture(t,async(_,draftPreview,view)=>{
+    if(!draftPreview) return {strictValidated:true};
+    started.resolve();
+    await resume.promise;
+    return {draftPreview:true,draftRoomId:view.roomId,outputId:'e'.repeat(64)};
+  },undefined,{roomDrafts:true,shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion};
+  const pending=call('preview_working_copy',{...input,view:{roomId:'observatory'}});
+  await started.promise;
+  try {
+    const report=await call('review_working_copy',input);
+    const clean=await call('review_working_copy',{...input,cleanBuild:true});
+    assert.equal(clean.outputId,report.outputId);
+  } finally {resume.resolve();}
+  const room=await pending;
+  assert.notEqual((await call('review_working_copy',input)).outputId,room.outputId);
+});
+
+test('missing, unexpected and contradictory room receipts are rejected before caching',async t=>{
+  let receipt;
+  const {call,base}=await fixture(t,()=>receipt,undefined,{roomDrafts:true,shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion},view={roomId:'observatory'};
+  for(receipt of [{strictValidated:true},{draftPreview:true,draftRoomId:'annex'},
+    {draftRoomId:view.roomId},{draftRoomId:view.roomId,draftPreview:true,strictValidated:true}]) {
+    await assert.rejects(call('preview_working_copy',{...input,view}),/source_build_scope_mismatch/);
+  }
+  receipt={draftRoomId:view.roomId,draftPreview:true};
+  await assert.rejects(call('review_working_copy',input),/source_build_scope_mismatch/);
+  await assert.rejects(call('preview_working_copy',{...input,view:{...view,cleanBuild:true}}),/source_build_scope_mismatch/);
+  assert.equal((await call('preview_working_copy',{...input,view})).draftRoomId,view.roomId);
 });
 
 test('an exact validated preview supplies the strict scene for review, never the report or a scoped URL',async t=>{

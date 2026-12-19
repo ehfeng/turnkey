@@ -15,6 +15,14 @@ The membership service accepts `POST /project-membership` over the private bindi
 
 For a migrated native model, `turnkey prepare-source` writes `migration.json`, `source-bindings.json` and a bare repository. Import its baseline commit into the private source repository, hash the exact bytes of `source-bindings.json`, and store them at `turnkey-source/<projectId>/bindings/<sha256>` in the private output bucket. Configure `SOURCE_REVISION_BINDINGS` as a JSON object mapping the exact historical design revision ID to that SHA-256. The first working copy reads that verified mapping and carries it through review into the accepted state. A local host can read the two migration files alongside its `source.git` and project database.
 
+## Room drafts
+
+Set `SOURCE_ROOM_DRAFTS` to the boolean `true` on the project Worker to opt into partial room previews. Enable it only when room builders can run without side effects from skipped builders. Include room assignments on meshes and instances, and scope shared assets through the project's room bindings. Level builders that can supply selected features still run. Omit the flag to retain complete previews.
+
+The optional `SOURCE_DRAFT_DETAIL` object maps mesh IDs to display settings. For example, `{"wardrobe":{"clothingNames":["Shirts"],"clothingSuffixes":["-hooks"]},"tile-wall":{"maxTextureSize":384}}` selects clothing by exact node name or suffix and bounds the long edge of supported embedded PNGs in pixels. Unsupported meshes and images retain their original data. Pin a new runtime digest when changing the configuration. The equivalent options on `createCloudflareSourceHost` and local `sourceAuthoring` are `roomDrafts` and `draftDetail`.
+
+Room drafts can read verified cached parts. They never populate the strict cache or supply a publishable build. See [the MCP workflow](../../docs/hosted-authoring.md) for full previews and review.
+
 ## Incremental builds
 
 The compute Worker accepts `SOURCE_INCREMENTAL_RETAINED` as a JSON array of up to 128 lowercase SHA-256 digests for audited retained source graphs. When the variable is absent or the list is empty, builds use the shared runtime. Pin the runtime archive on both Workers. Use a new archive digest when changing policy to invalidate saved previews.

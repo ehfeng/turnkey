@@ -5,7 +5,7 @@ import {BoxGeometry, Mesh, MeshBasicMaterial} from 'three';
 import {sourcePreviewOutput} from '../server/authoring-output.mjs';
 import {captureSourceStill} from '../server/authoring-still.mjs';
 
-function galleryPreview() {
+function galleryPreview(draftRoomId) {
   // Opposite faces of a two-sided exhibit are red and blue. Keep it off the
   // origin to catch rotations around the world instead of the camera target.
   const panel = new Mesh(new BoxGeometry(2, 2, .1),
@@ -20,7 +20,7 @@ function galleryPreview() {
       walls:[], openings:[], meshes:[{id:'exhibit',roomId:'gallery',assetRevision,editableParameters:[]}]},
     design: {schemaVersion:1,geometryRevision:'fixture',instances:[]},
   };
-  return sourcePreviewOutput({state,blobs:new Map([[assetRevision,bytes]])});
+  return sourcePreviewOutput({state,draftRoomId,blobs:new Map([[assetRevision,bytes]])});
 }
 
 test('the room JPEG shows the same opposite side as its viewer URL', {
@@ -94,5 +94,12 @@ test('a room preview can show the other side of retained geometry without draggi
     assert.deepEqual(await color(), expected);
     assert.equal(await button('Opposite side').count(), 0);
   }
+  const draft=await galleryPreview('gallery');
+  for(const [key,value] of draft.files) files.set(key,value);
+  await page.goto(origin+'/index.html?revision=unavailable&scope=house&orbitDeg=180',{waitUntil:'commit'});
+  await page.waitForURL(url=>url.searchParams.get('scope')==='room/gallery' && !url.searchParams.has('revision'));
+  await page.locator('#status').waitFor({state:'hidden'});
+  assert.deepEqual(await color(),blue);
+  assert.ok(await page.getByText('Room draft').isVisible());
   assert.deepEqual(errors, []);
 });
