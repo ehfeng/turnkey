@@ -26,9 +26,9 @@ function fixture(measured) {
   return {scene,geometry};
 }
 
-test('review draws measured floors before retained assets, respects deep links and keeps a changed camera', {
-  skip:!process.env.PLAYWRIGHT_MODULE,timeout:60000,
-}, async t=>{
+const browserTest = {skip:!process.env.PLAYWRIGHT_MODULE,timeout:60000};
+
+async function reviewPage(t) {
   const entry = name=>fileURLToPath(new URL('../preview/'+name+'.mjs',import.meta.url));
   const bundled = await build({configFile:false,envFile:false,publicDir:false,logLevel:'silent',
     build:{write:false,lib:{entry:{stage:entry('project-stage'),navigation:entry('review-navigation')},
@@ -44,6 +44,11 @@ test('review draws measured floors before retained assets, respects deep links a
     if (path==='/') return route.fulfill({contentType:'text/html',body:'<main style="width:560px;height:360px"></main>'});
     return files.has(path) ? route.fulfill({contentType:'text/javascript',body:files.get(path)}) : route.abort();
   });
+  return page;
+}
+
+test('review draws measured floors before retained assets, respects deep links and keeps a changed camera', browserTest, async t=>{
+  const page = await reviewPage(t);
   for (const [scope,measured] of [['house',true],['level/terrace',true],['room/studio',true],['room/studio',false],['level/terrace',false]]) {
     await page.goto('http://review.test/?scope='+scope);
     const first = await page.evaluate(async ({scene,geometry})=>{
@@ -90,6 +95,20 @@ test('review draws measured floors before retained assets, respects deep links a
     },fixture(measured));
     assert.deepEqual(first.events,measured?['request','shell']:['request']);
     assert.equal(first.capture,false);
+    const loading=page.getByRole('status').filter({hasText:'Loading details…'});
+    assert.equal(await loading.isVisible(),measured);
+    if(scope==='house'){
+      assert.equal(await loading.evaluate(node=>getComputedStyle(node,'::before').animationName),'none');
+      // Navigation and measurement stay usable during the partial draw.
+      const button=name=>page.getByRole('button',{name,exact:true});
+      await button('Measure distance').click();
+      assert.ok(await page.getByText('Choose two points on the same floor.').isVisible());
+      assert.ok(await loading.isVisible());
+      await button('Plan').click();
+      assert.ok(await loading.isHidden());
+      await button('3D').click();
+      assert.ok(await loading.isVisible());
+    }
     if(measured){
       assert.ok(first.frames[0]?.green>100,scope+' shows a measured floor');
       assert.equal(first.frames[0].red>100,scope==='house',scope);
@@ -105,6 +124,7 @@ test('review draws measured floors before retained assets, respects deep links a
     if(scope==='level/terrace' && measured) await checkWalkEntry(false);
     await page.getByRole('button',{name:'Fit view',exact:true}).click();
     const last=await page.evaluate(()=>window.finish());
+    await loading.waitFor({state:'hidden'});
     assert.ok(last.complete && last.capture);
     assert.ok(last.frames.at(-1).blue>100 && last.frames.at(-1).green===0,'authored floor replaces measured floor in '+scope);
     if (scope!=='house') assert.ok(last.frames.every(frame=>frame.red===0),'never shows an unrelated floor');
@@ -114,4 +134,32 @@ test('review draws measured floors before retained assets, respects deep links a
     }
     if(scope==='level/terrace' && measured) await checkWalkEntry(true);
   }
+});
+
+test('returning to 3D restores the shell orbit when details finished while Plan was open', browserTest, async t=>{
+  const page = await reviewPage(t);
+  await page.goto('http://review.test/');
+  const result = await page.evaluate(async ({scene,geometry})=>{
+    const {createProjectStage} = await import('/stage.js');
+    const {mountReviewNavigation} = await import('/navigation.js');
+    const host = document.querySelector('main');
+    const shell = Promise.withResolvers(), assets = Promise.withResolvers();
+    const stage = createProjectStage(host,{authored:true,floorNavigation:true,assetBase:'./blobs/',
+      async fetchAsset(){await assets.promise;return new Response(geometry);}});
+    const nav = mountReviewNavigation({host,stage,state:scene,onShell:shell.resolve});
+    await shell.promise;
+    const initial = stage.readPose();
+    stage.orbit(-35);
+    const moved = stage.readPose();
+    const plan = nav.navigate('scope=house&view=plan');
+    assets.resolve();
+    await plan;
+    const planVisible = host.dataset.reviewView==='plan' && !host.querySelector('.tk-review-loading');
+    await nav.navigate('scope=house');
+    return {initial,moved,planVisible,final:stage.readPose(),complete:stage.status().complete && stage.canCapture(scene,null)};
+  },fixture(true));
+  assert.ok(result.planVisible && result.complete);
+  assert.notDeepEqual(result.initial,result.moved);
+  assert.deepEqual(result.final,result.moved);
+  await page.locator('.tk-review-loading').waitFor({state:'hidden'});
 });

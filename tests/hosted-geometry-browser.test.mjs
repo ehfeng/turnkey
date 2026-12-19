@@ -11,8 +11,9 @@ import {digest} from '../hosted/worker-storage.mjs';
 const project = 'orchard';
 const preview = '/api/public/'+project+'/preview/';
 const geometry = preview+'geometry/v6/';
+const browserTest = {skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000};
 
-async function fixture() {
+async function fixture(t) {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const bundle = await build({root, configFile:false, envFile:false, publicDir:false, logLevel:'silent',
     build:{write:false, lib:{entry:root+'hosted/browser.mjs', formats:['es'], fileName:()=>'house-review.js'}}});
@@ -47,7 +48,9 @@ async function fixture() {
   for (const [revision, color] of [['first',red],['second',blue]]) {
     const model = {schemaVersion:1, levels:[{id:'loft',name:'Loft',elevationMm:0}],
       rooms:[{id:'studio',name:'Studio',levelId:'loft',finishId:'plum',polygonMm:[[0,0],[5000,0],[5000,3000],[0,3000]]}],
-      finishes:[{id:'plum',color:'#ff00ff'}], walls:[], openings:[], meshes:[
+      finishes:[{id:'plum',color:'#ff00ff'},{id:'lemon',color:'#ffff00'}],
+      walls:[{id:'back',roomIds:['studio'],startMm:[0,3000],endMm:[5000,3000],heightMm:2400,thicknessMm:100,finishId:'lemon'}],
+      openings:[], meshes:[
         {id:'fixed',levelId:'loft',positionMm:[1200,1500,500],assetRevision:fixed},
         {id:'display',levelId:'loft',positionMm:[3800,1500,500],assetRevision:retained},
       ]};
@@ -73,36 +76,6 @@ async function fixture() {
     const reply = await worker.fetch(new Request(url,{headers:req.headers}), env);
     res.writeHead(reply.status, Object.fromEntries(reply.headers)).end(Buffer.from(await reply.arrayBuffer()));
   });
-  return {server,requests,hold,advance:()=>{head='second';},fixed,retained,red,blue,outputs};
-}
-
-// Sample actual WebGL pixels. A mounted canvas or hidden loading notice alone
-// doesn't prove the measured floor or either retained asset has been drawn.
-function waitForFrame(page, expected) {
-  return page.waitForFunction(expected=>{
-    const canvas = document.querySelector('#review-stage > canvas');
-    if (!canvas) return false;
-    const ctx = document.createElement('canvas').getContext('2d');
-    ctx.drawImage(canvas,0,0,160,100);
-    const {data} = ctx.getImageData(0,0,160,100);
-    let floor=0, green=0, red=0, blue=0;
-    for (let i=0; i<data.length; i+=4) {
-      const r=data[i], g=data[i+1], b=data[i+2];
-      if (r>160 && g<80 && b>160) floor++;
-      if (r<80 && g>160 && b<80) green++;
-      if (r>160 && g<80 && b<80) red++;
-      if (r<80 && g<80 && b>160) blue++;
-    }
-    if (floor<100) return false;
-    if (expected==='shell') return !green && !red && !blue;
-    return green>20 && (expected==='first' ? red>20 && !blue : blue>20 && !red);
-  },expected);
-}
-
-test('latest main reuses public geometry across outputs and refreshes changed files, including reload and back', {
-  skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000,
-}, async t=>{
-  const {server,requests,hold,advance,fixed,retained,red,blue,outputs} = await fixture();
   await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
   t.after(()=>{hold.resolve();server.close();});
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
@@ -112,14 +85,52 @@ test('latest main reuses public geometry across outputs and refreshes changed fi
   const page = await browser.newPage({viewport:{width:960,height:640}});
   page.setDefaultTimeout(10000);
   const latest = 'http://127.0.0.1:'+server.address().port+'/?branch=main';
+  const removeAsset = hash=>objects.delete(prefix+'files/'+hash);
+  return {page,latest,requests,hold,advance:()=>{head='second';},removeAsset,fixed,retained,red,blue,outputs};
+}
+
+// Sample actual WebGL pixels. A mounted canvas or hidden loading notice alone
+// doesn't prove the measured shell or either retained asset has been drawn.
+function waitForFrame(page, expected) {
+  return page.waitForFunction(expected=>{
+    const canvas = document.querySelector('#review-stage > canvas');
+    if (!canvas) return false;
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(canvas,0,0,160,100);
+    const {data} = ctx.getImageData(0,0,160,100);
+    let floor=0, wall=0, green=0, red=0, blue=0;
+    for (let i=0; i<data.length; i+=4) {
+      const r=data[i], g=data[i+1], b=data[i+2];
+      if (r>160 && g<80 && b>160) floor++;
+      if (r>160 && g>160 && b<80) wall++;
+      if (r<80 && g>160 && b<80) green++;
+      if (r>160 && g<80 && b<80) red++;
+      if (r<80 && g<80 && b>160) blue++;
+    }
+    if (floor<100 || wall<100) return false;
+    if (expected==='shell') return !green && !red && !blue;
+    if (expected==='missing') return green>20 && !red && !blue;
+    return green>20 && (expected==='first' ? red>20 && !blue : blue>20 && !red);
+  },expected);
+}
+
+async function openShell(page,latest) {
+  await page.goto(latest,{waitUntil:'domcontentloaded'});
+  await waitForFrame(page,'shell');
+  await page.getByRole('status').filter({hasText:'Loading details…'}).waitFor({state:'visible'});
+  assert.equal(await page.locator('#review-status').isVisible(),false);
+}
+
+test('latest main reuses public geometry across outputs and refreshes changed files, including reload and back', browserTest, async t=>{
+  const {page,latest,requests,hold,advance,fixed,retained,red,blue,outputs} = await fixture(t);
   async function check(revision) {
     await waitForFrame(page,revision);
+    await page.locator('.tk-review-loading').waitFor({state:'hidden'});
     await page.waitForURL(url=>url.searchParams.get('revision')===revision);
     assert.equal(await page.locator('body').getAttribute('data-project-revision'),revision);
     assert.doesNotMatch(await page.locator('body').innerText(),/geometry is unavailable/i);
   }
-  await page.goto(latest,{waitUntil:'domcontentloaded'});
-  await waitForFrame(page,'shell');
+  await openShell(page,latest);
   hold.resolve();
   await check('first');
   advance();
@@ -135,4 +146,16 @@ test('latest main reuses public geometry across outputs and refreshes changed fi
   assert.deepEqual(requests.filter(([url])=>!url.includes('/scene.json')).sort(),[
     [geometry+fixed+'/'+fixed,first], [geometry+retained+'/'+red,first], [geometry+retained+'/'+blue,second],
   ].sort());
+});
+
+test('a missing retained asset leaves the other details visible and replaces the loading status with a warning', browserTest, async t=>{
+  const {page,latest,hold,removeAsset,retained,red} = await fixture(t);
+  removeAsset(red);
+  await openShell(page,latest);
+  const missing = page.waitForResponse(response=>new URL(response.url()).pathname===geometry+retained+'/'+red);
+  hold.resolve();
+  assert.equal((await missing).status(),404);
+  await waitForFrame(page,'missing');
+  await page.getByRole('status').filter({hasText:'Some geometry is unavailable'}).waitFor({state:'visible'});
+  await page.locator('.tk-review-loading').waitFor({state:'hidden'});
 });

@@ -4,6 +4,10 @@ Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
+## What's new in 0.21.1
+
+The 3D viewer shows **Loading details…** beside the floor selector while you explore the early view of the walls and floors. It clears when the detailed view draws. If a file is missing, the viewer reports the incomplete view. This change is viewer-only and leaves MCP tools unchanged.
+
 ## What's new in 0.21.0
 
 The 3D viewer prepares shaders and textures together for the first detailed frame. It decodes supported images as bitmaps. The hosted viewer also [caches large geometry attributes in binary form](docs/hosted-worker.md#browser-caching). The first visit refreshes the geometry cache. These optimizations are viewer-only and leave saved designs, project builders and MCP tools unchanged.
