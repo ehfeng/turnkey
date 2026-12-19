@@ -120,14 +120,17 @@ export async function modelFile(request, env, outputId, path, isPublic) {
   if (!geometry) return new Response(request.method==='HEAD'?null:retained.scene,{headers});
   const hash = geometry[1];
   if (!retained.hashes.has(hash)) return missing();
-  const cachedObject = await env.SOURCE_OUTPUTS.get('turnkey-public/render-v3/geometry/'+hash);
+  // Projection v4 preserves serialized hinge controls. Never reuse a v3
+  // projection when the retained source is available to regenerate it.
+  const cachedObject = await env.SOURCE_OUTPUTS.get('turnkey-public/render-v4/geometry/'+hash);
   if (cachedObject) return new Response(request.method==='HEAD'?null:cachedObject.body,{headers});
   const sourceHash = retained.files[path];
   const item = digestPattern.test(sourceHash) && await env.SOURCE_OUTPUTS.get('turnkey-source/'+env.PROJECT_ID+'/files/'+sourceHash);
   if (!item) {
-    // Earlier projections lack seat hints. Keep archived geometry available
-    // when there is no source left to project again.
-    const legacy = await env.SOURCE_OUTPUTS.get('turnkey-public/render-v2/geometry/'+hash);
+    // Older projections lack newer interaction hints. Keep source-less
+    // archives available, preferring their most recent retained projection.
+    const legacy = await env.SOURCE_OUTPUTS.get('turnkey-public/render-v3/geometry/'+hash)
+      ?? await env.SOURCE_OUTPUTS.get('turnkey-public/render-v2/geometry/'+hash);
     return legacy ? new Response(request.method==='HEAD'?null:legacy.body,{headers}) : missing();
   }
   const bytes = await item.arrayBuffer();

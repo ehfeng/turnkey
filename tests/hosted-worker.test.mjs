@@ -18,7 +18,7 @@ class Bucket {
     return bytes ? {size:bytes.length,body:bytes, arrayBuffer:async()=>bytes, json:async()=>JSON.parse(new TextDecoder().decode(bytes))} : null;
   }
 }
-async function fixture() {
+async function fixture({hinged=false}={}) {
   const projectAssets=new Bucket(),source=new Bucket(),assets='turnkey-projects/courtyard/review/files/';
   const put=async(bucket,prefix,value)=>{
     const bytes=encoder.encode(JSON.stringify(value)),hash=await digest(bytes);
@@ -31,7 +31,8 @@ async function fixture() {
   const sceneDoc={model:{levels:[{id:'mezzanine',name:'Mezzanine'}],rooms:[{id:'studio',name:'Studio'}],meshes:[]},
     design:{instances:[]},catalog:{assets:[]},records:{evidence:[{title:'Private site report'}]}};
   const seat=await put(source,'turnkey-source/courtyard/files/',{
-    metadata:{type:'Object'},object:{type:'Group',name:'private-bed',matrix:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]},
+    metadata:{type:'Object'},object:{type:'Group',name:hinged?'private-entrance':'private-bed',matrix:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],
+      ...(hinged?{userData:{hingedDoor:{position:1,angleRad:-Math.PI/2,closedRotationY:0,privateNote:'not public'}}}:{})},
   });
   sceneDoc.model.meshes.push({id:'fixture',assetRevision:seat.sha256});
   source.add('turnkey-public/render-v2/geometry/'+seat.sha256,encoder.encode('{"object":{}}'));
@@ -110,6 +111,22 @@ test('hosted models refresh old projections for seat hints and preserve source-l
   assert.equal(object.name,undefined);
   env.SOURCE_OUTPUTS.files.delete('turnkey-source/courtyard/files/'+hash);
   assert.deepEqual(await (await get(blob)).json(),{object:{}});
+});
+test('hosted models regenerate an older cached projection when hinge metadata is now supported',async()=>{
+  const {get,output,env}=await fixture({hinged:true});
+  const path='/api/public/courtyard/preview/'+output+'/';
+  const {model}=await (await get(path+'scene.json?render=4')).json();
+  const hash=model.meshes[0].assetRevision;
+  const blob=path+'blobs/'+hash+'?render=4';
+  const stale={object:{userData:{}}};
+  env.SOURCE_OUTPUTS.add('turnkey-public/render-v3/geometry/'+hash,encoder.encode(JSON.stringify(stale)));
+  // Existing source remains authoritative even if a prior projection is present.
+  const {object}=await (await get(blob)).json();
+  assert.equal(object.type,'Group');
+  assert.deepEqual(object.userData,{hingedDoor:{position:1,angleRad:-Math.PI/2,closedRotationY:0}});
+  env.SOURCE_OUTPUTS.files.delete('turnkey-source/courtyard/files/'+hash);
+  // Source-less archives remain accessible from the most recent old projection.
+  assert.deepEqual(await (await get(blob)).json(),stale);
 });
 test('editing requires membership, a same-origin request and the coordinator edit service',async()=>{
   const {get,testToken}=await fixture();
