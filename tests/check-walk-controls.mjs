@@ -332,3 +332,37 @@ test('a tap still steps after the lease arrives, but a queued tap is discarded o
   await complete;
   closeTo(camera.position, moved);
 });
+
+test('WASD strafes relative to the view and combines with arrow keys at walking speed', () => {
+  const { camera, controls, advance, key } = fixture();
+  controls.start({ entered: true });
+  camera.lookAt(camera.position.clone().add(new Vector3(1, -1, -1)));
+  const orientation = camera.quaternion.clone();
+  const forward = new Vector3(1, 0, -1).normalize();
+  const right = new Vector3(1, 0, 1).normalize();
+
+  key('keydown', 'ArrowUp');
+  key('keydown', 'z', { code: 'KeyW' });
+  const start = camera.position.clone();
+  advance(40);
+  const step = camera.position.clone().sub(start);
+  closeTo(step.clone().normalize(), forward);
+
+  key('keyup', 'ArrowUp');
+  advance(40);
+  closeTo(camera.position, start.clone().addScaledVector(step, 2));
+
+  key('keydown', 'd');
+  const beforeDiagonal = camera.position.clone();
+  advance(40);
+  closeTo(camera.position.clone().sub(beforeDiagonal), forward.clone().add(right).setLength(step.length()));
+
+  key('keyup', 'Z', { code: 'KeyW' });
+  const beforeStrafe = camera.position.clone();
+  advance(40);
+  closeTo(camera.position.clone().sub(beforeStrafe), right.clone().setLength(step.length()));
+  assert.ok(camera.quaternion.equals(orientation));
+
+  key('keyup', 'D');
+  assert.equal(advance(40), false);
+});

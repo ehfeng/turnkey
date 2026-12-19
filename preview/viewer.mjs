@@ -766,10 +766,10 @@ function updateFloorNavigation() {
   if (renovation.condition === 'design' && (floorFocus?.focusedId || displayedScope?.startsWith('level/') || (displayedScope === 'house' && plan))) {
     hint += ' · Click a room name for wall references';
   }
-  navigation.textContent = walking ? '↑ ↓ to walk · ← → to turn · Click to move or sit · Drag to look around · Esc to exit' : hint;
+  navigation.textContent = walking ? 'WASD to move · ↑ ↓ to walk · ← → to turn · Click to move or sit · Drag to look around · Esc to exit' : hint;
   if (doors?.available && !plan && !canPickFloor() && !editing) navigation.textContent += ' · Click a closet panel to open or close it';
   const cameraLabel = plan ? 'Floor plan. Use arrow keys to pan.' : '3D design. Use arrow keys to pan.';
-  const walkLabel = 'Walkthrough. Use Up and Down to walk, Left and Right to turn. Click the floor to move or a bed or couch to sit. Drag to look around. Press Escape to exit.';
+  const walkLabel = 'Walkthrough. Use W and S or Up and Down to walk, A and D to strafe, and Left and Right to turn. Click the floor to move or a bed or couch to sit. Drag to look around. Press Escape to exit.';
   renderer?.domElement.setAttribute('aria-label', walking ? walkLabel : cameraLabel + ' ' + navigation.textContent);
   exitWalkButton.hidden = !walking;
   exitWalkButton.disabled = !canSteer;

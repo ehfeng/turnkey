@@ -5,7 +5,7 @@ import test from 'node:test';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3 } from 'three';
 import { sourcePreviewOutput } from '../server/authoring-output.mjs';
 
-test('the source preview walks by click and keyboard and sits on a sofa and bed', {
+test('the source preview walks by click, arrows and WASD and sits on a sofa and bed', {
   skip: !process.env.PLAYWRIGHT_MODULE,
 }, async t => {
   const levels = [
@@ -81,6 +81,8 @@ test('the source preview walks by click and keyboard and sits on a sofa and bed'
   const overview = await page.evaluate(() => window.pose);
   await canvas.focus();
   await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('w');
+  await page.keyboard.press('a');
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.deepEqual(await page.evaluate(() => window.pose), overview);
   const rect = await canvas.boundingBox();
@@ -139,22 +141,30 @@ test('the source preview walks by click and keyboard and sits on a sofa and bed'
   for (const seat of seats) await moveTo(seat, .75);
   await moveTo({ x: 7, z: -4.8, height: 0 }, 1.6);
 
+  const up = new Vector3(0, 1, 0);
   const forward = heading(pose).setY(0).normalize();
-  for (const [key, direction] of [['ArrowDown', -1], ['ArrowUp', 1]]) {
+  const backward = forward.clone().negate();
+  const right = forward.clone().cross(up);
+  const left = right.clone().negate();
+  for (const [key, direction] of [
+    ['ArrowDown', backward], ['ArrowUp', forward],
+    ['s', backward], ['w', forward], ['a', left], ['d', right],
+  ]) {
     const position = pose.position;
     await page.keyboard.down(key);
     try {
       await page.waitForFunction(({ position, direction }) => window.pose.position.reduce(
         (distance, coordinate, i) => distance + (coordinate - position[i]) * direction[i], 0,
-      ) > .12, { position, direction: forward.clone().multiplyScalar(direction).toArray() }, { timeout: 5000 });
+      ) > .12, { position, direction: direction.toArray() }, { timeout: 5000 });
     } finally {
       await page.keyboard.up(key);
     }
     pose = await page.evaluate(() => window.pose);
     assert.ok(Math.abs(pose.position[1] - position[1]) < 1e-6);
+    const displacement = new Vector3(...pose.position).sub(new Vector3(...position)).normalize();
+    assert.ok(displacement.distanceTo(direction) < 1e-6);
     assert.ok(heading(pose).distanceTo(initialHeading) < 1e-6);
   }
-  const up = new Vector3(0, 1, 0);
   for (const [key, angle] of [['ArrowLeft', Math.PI / 2], ['ArrowRight', -Math.PI / 2]]) {
     const position = pose.position;
     const turnDirection = heading(pose).setY(0).applyAxisAngle(up, angle).toArray();
