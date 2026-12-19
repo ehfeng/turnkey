@@ -264,6 +264,11 @@ export function createProjectStage(container, options = {}) {
     if (unplaced.children.length) model.root.add(unplaced);
     restoreEntities = () => {
       model.root.remove(...groups.values(), unplaced);
+      // The reconciler can reuse these wrappers after a mesh changes ownership.
+      for (const object of entities) {
+        delete object.userData.walkFloorY;
+        delete object.userData.walkable;
+      }
       model.root.add(...entities);
     };
     if (groups.size) floorFocus = createFloorFocus({ THREE, root: model.root, invalidate: animation.request,
