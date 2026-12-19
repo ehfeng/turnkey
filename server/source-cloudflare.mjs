@@ -102,7 +102,9 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       const credential=await repo.createToken('read',300);
       let result;
       try {
-        result=await (await call('jobs/'+job+'/build',{state:input.state,draftPreview:input.draftPreview===true,view:input.view??{},repositoryId:id,remote:info.remote,token:credential.plaintext,commit:input.sourceCommit})).json();
+        const cacheOwner=typeof input.cacheOwner==='string' ? await hexDigest(encode.encode(JSON.stringify([projectId,input.cacheOwner]))) : undefined;
+        result=await (await call('jobs/'+job+'/build',{state:input.state,draftPreview:input.draftPreview===true,view:input.view??{},repositoryId:id,
+          remote:info.remote,token:credential.plaintext,commit:input.sourceCommit,cacheOwner,cleanBuild:input.cleanBuild===true})).json();
       } finally {await repo.revokeToken(credential.id);}
       if(result.status==='failed') return result;
       if(runtimeDigest && result.runtimeDigest!==runtimeDigest) throw projectError(503,'source_runtime_mismatch','The source builder did not run the configured Turnkey release.');
@@ -121,7 +123,10 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       });
       await bucket.put(prefix+'manifests/'+result.outputId,JSON.stringify({files:Object.fromEntries(entries)}));
       return {status:'ready',...(result.strictValidated===true ? {strictValidated:true} : {}),
-        ...(result.draftPreview ? {draftPreview:true} : {}),...(result.diagnostics?.length ? {diagnostics:result.diagnostics} : {}),...(result.still?{still:result.still}:{}),outputId:result.outputId,viewerUrl:base+result.outputId+'/index.html',sceneFingerprint:result.manifest.files['scene.json'],roomFingerprints:result.roomFingerprints,sharedFingerprint:result.sharedFingerprint,...(sha.test(result.runtimeDigest)?{runtimeDigest:result.runtimeDigest}:{})};
+        ...(result.draftPreview ? {draftPreview:true} : {}),...(result.diagnostics?.length ? {diagnostics:result.diagnostics} : {}),
+        ...(result.still?{still:result.still}:{}),outputId:result.outputId,viewerUrl:base+result.outputId+'/index.html',
+        sceneFingerprint:result.manifest.files['scene.json'],roomFingerprints:result.roomFingerprints,sharedFingerprint:result.sharedFingerprint,
+        ...(sha.test(result.runtimeDigest)?{runtimeDigest:result.runtimeDigest}:{}),...(result.profile?{profile:result.profile}:{})};
     } finally {
       repo[Symbol.dispose]?.();
       await call('jobs/'+job,null,'DELETE').catch(()=>{});

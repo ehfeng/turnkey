@@ -10,8 +10,9 @@ import { createHash } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createArtifactsGitWorker,fetchArtifactsSource } from './source-git-node.mjs';
-import { compileSourceInWorker } from './authoring-local.mjs';
+import { compileSourceInWorker,sourceBuildFailure } from './authoring-local.mjs';
 import { sourcePreviewOutput } from './authoring-output.mjs';
+import { createPartCache } from './source-part-cache.mjs';
 
 const hash=/^[0-9a-f]{64}$/;
 const maxAssetBytes=128*1024*1024;
@@ -25,8 +26,11 @@ async function json(req) {
   }
   return JSON.parse(Buffer.concat(chunks).toString());
 }
-export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000}) {
+export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000,incrementalPolicy=[]}) {
   if(!remotes || !Number.isSafeInteger(ttlMs)||ttlMs<60_000) throw new TypeError('Configure allowed project repositories and a build lifetime.');
+  if(!Array.isArray(incrementalPolicy) || incrementalPolicy.length>128 ||
+     incrementalPolicy.some(key=>typeof key!=='string'||!hash.test(key))) throw new TypeError('Invalid retained builder policy.');
+  const parts=createPartCache();
   const jobs=new Map();
   const remoteAllowed=(id,url)=>Object.hasOwn(remotes,id)&&remotes[id]===url;
   const git=createArtifactsGitWorker({allowedRemote:remoteAllowed});
@@ -90,14 +94,19 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
         return send(200,{sha});
       }
       if(action==='build'&&req.method==='POST') {
-        const {repositoryId,remote,token,commit,state,view={},draftPreview=false}=await json(req);
+        const {repositoryId,remote,token,commit,state,view={},draftPreview=false,cacheOwner,cleanBuild}=await json(req);
         if(job.repositoryId!==repositoryId || !remoteAllowed(repositoryId,remote) || job.building) return send(409,{error:'Invalid job binding.'});
         job.building=true;
         try {
           const repositoryPath=join(directory,'source.git'),blobRoot=join(directory,'blobs');
           await mkdir(repositoryPath,{mode:0o700});
           await fetchArtifactsSource(repositoryPath,{remote,token,commit},url=>remoteAllowed(repositoryId,url));
-          const compiled=await compileSourceInWorker({repositoryPath,sourceCommit:commit,state,blobRoot,draftPreview});
+          // A clean build executes the same plan but neither reads nor populates the cache.
+          const scope=incrementalPolicy.length && cleanBuild!==true && typeof cacheOwner==='string' &&
+            hash.test(cacheOwner) && hash.test(runtimeDigest) ? JSON.stringify([repositoryId,runtimeDigest,cacheOwner]) : null;
+          const partCache=scope ? parts.snapshot(scope,directory) : undefined;
+          const compiled=await compileSourceInWorker({repositoryPath,sourceCommit:commit,state,blobRoot,draftPreview,
+            incrementalPolicy,runtimeDigest,partCache});
           const {files,...output}=await sourcePreviewOutput(compiled);
           for(const [path,bytes] of files) {
             const file=join(directory,'output',path);
@@ -105,9 +114,10 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           }
           job.ready=true;
           const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(files,view.roomId,view.orbitDeg) : null;
+          if(partCache && compiled.strictValidated && !output.diagnostics?.length) await parts.promote(scope,partCache,compiled.partCacheUpdates);
           const validation=compiled.strictValidated ? {strictValidated:true} : {draftPreview:true};
-          return send(200,{status:'ready',...validation,...(still?{still}:{}),...output,runtimeDigest});
-        } catch(error) {return send(200,{status:'failed',diagnostics:[{message:String(error.message).slice(0,1500),details:error.details??{}}]});}
+          return send(200,{status:'ready',...validation,...(still?{still}:{}),...output,runtimeDigest,profile:compiled.profile});
+        } catch(error) {return send(200,{...sourceBuildFailure(error),runtimeDigest});}
       }
       if(action?.startsWith('output/')&&req.method==='GET'&&job.ready) {
         const name=action.slice(7);
@@ -122,6 +132,10 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
     }
   });
   const timer=setInterval(()=>{for(const [id,job] of jobs) if(job.expires<Date.now()) void clear(id).catch(()=>{});},60_000).unref();
-  server.on('close',()=>{clearInterval(timer);for(const id of jobs.keys()) void clear(id).catch(()=>{});});
+  server.on('close',()=>{
+    clearInterval(timer);
+    for(const id of jobs.keys()) void clear(id).catch(()=>{});
+    void parts.close();
+  });
   return server;
 }

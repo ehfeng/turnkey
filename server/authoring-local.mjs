@@ -5,15 +5,83 @@ import { mkdir,mkdtemp,readFile,rename,rm,writeFile } from 'node:fs/promises';
 import { dirname,join } from 'node:path';
 import { sourcePreviewOutput } from './authoring-output.mjs';
 
-export function compileSourceInWorker(inputs) {
+const timeoutKind='source_preview_timeout';
+const elapsed=start=>Math.round(performance.now()-start);
+
+export function sourceBuildFailure(error,{flattenDetails=false,pipeline}={}) {
+  const profile=error.profile;
+  const message=String(error.message).slice(0,1500);
+  if(error.kind===timeoutKind) {
+    return {status:'failed',diagnostics:[{kind:timeoutKind,message,details:{...profile,...error.details,...(pipeline?{pipeline}:{})}}]};
+  }
+  const details=error.details??{};
+  const diagnostic=flattenDetails ? {message,...details} : {message,details};
+  return {status:'failed',diagnostics:[diagnostic],...(profile||pipeline ? {profile:{...profile,...(pipeline?{pipeline}:{})}} : {})};
+}
+
+export function compileSourceInWorker(inputs,{compilerTimeoutMs=120_000,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000}={}) {
+  if(![compilerTimeoutMs,quickjsTimeoutMs,assemblyReserveMs].every(ms=>Number.isSafeInteger(ms)&&ms>0) ||
+      compilerTimeoutMs>180_000 || quickjsTimeoutMs>120_000 || assemblyReserveMs>=compilerTimeoutMs || assemblyReserveMs>30_000) {
+    throw new TypeError('Configure bounded compiler, QuickJS and assembly budgets.');
+  }
+  const deadlineAt=Date.now()+compilerTimeoutMs;
+  const started=performance.now();
   return new Promise((resolve,reject) => {
     const worker = new Worker(new URL('./authoring-child.mjs',import.meta.url),{
-      workerData:inputs,execArgv:[],resourceLimits:{maxOldGenerationSizeMb:384}
+      workerData:{...inputs,deadlineAt,quickjsTimeoutMs,assemblyReserveMs},execArgv:[],resourceLimits:{maxOldGenerationSizeMb:384}
     });
-    const timeout = setTimeout(() => {reject(Error('Source preview build timed out.'));void worker.terminate();},60_000);
-    worker.once('message',message => message.error ? reject(Object.assign(Error(message.error),{details:message.details})) : resolve(message.result));
-    worker.once('error',reject);
-    worker.once('exit',code => {clearTimeout(timeout);if(code) reject(Error('Source builder exited with code '+code));});
+    const completedStagesMs={};
+    const builderTimings=[],runtimeTimings=[];
+    let stage='Start compiler',stageStart=started,activeBuilder,activeStart,metrics,selectedJobs,incremental,omittedBuilderTimings=0;
+    function snapshot() {
+      return {compilerTimeoutMs,quickjsTimeoutMs,assemblyReserveMs,elapsedMs:elapsed(started),stage,stageElapsedMs:elapsed(stageStart),
+        completedStagesMs:{...completedStagesMs},builderTimings:[...builderTimings],runtimeTimings:[...runtimeTimings],omittedBuilderTimings,
+        ...(activeBuilder ? {activeBuilder:{...activeBuilder,elapsedMs:elapsed(activeStart)}} : {}),
+        ...(selectedJobs!==undefined ? {selectedJobs} : {}),...(incremental?{incremental}:{}),...(metrics?{metrics}:{})};
+    }
+    const timeout = setTimeout(() => {
+      const profile=snapshot();
+      reject(Object.assign(Error('Source preview build timed out.'),{kind:timeoutKind,profile,details:{...profile,timeoutScope:'compiler'}}));
+      void worker.terminate();
+    },Math.max(0,deadlineAt-Date.now()));
+    worker.on('message',message => {
+      metrics=message.metrics??metrics;
+      if (message.stage) {
+        const now=performance.now();
+        completedStagesMs[stage]=Math.round(now-stageStart);
+        stage=message.stage;
+        stageStart=now;
+        return;
+      }
+      const event=message.profile;
+      if(event) {
+        if(event.type==='selection') selectedJobs=event.selectedJobs;
+        else if(event.type==='incremental') {
+          const {type,...summary}=event;
+          incremental=summary;
+        }
+        else if(event.type==='builder') {
+          if(event.status==='started') {
+            activeBuilder=event;
+            activeStart=performance.now();
+          } else {
+            if(builderTimings.length<512) builderTimings.push(event);
+            else omittedBuilderTimings++;
+            if(activeBuilder?.index===event.index) activeBuilder=null;
+          }
+        } else if(runtimeTimings.length<64) runtimeTimings.push(event);
+        return;
+      }
+      clearTimeout(timeout);
+      const profile=snapshot();
+      if (message.error) {
+        const details=message.kind===timeoutKind ? {...profile,...message.details} : message.details;
+        reject(Object.assign(Error(message.error),{kind:message.kind,details,profile}));
+      }
+      else resolve({...message.result,profile});
+    });
+    worker.once('error',error=>{clearTimeout(timeout);reject(Object.assign(error,{profile:snapshot()}));});
+    worker.once('exit',code=>{clearTimeout(timeout);reject(Object.assign(Error('Source builder exited with code '+code),{profile:snapshot()}));});
   });
 }
 const media = new Map([['index.html','text/html; charset=utf-8'],['viewer.css','text/css'],['viewer.js','text/javascript']]);
@@ -70,8 +138,8 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
         const validation=result.strictValidated ? {strictValidated:true} : {draftPreview:true};
         return {status:'ready',...validation,...(output.diagnostics ? {diagnostics:output.diagnostics} : {}),...(still?{still}:{}),
           outputId,viewerUrl:routeBase+outputId+'/index.html',sceneFingerprint:output.manifest.files['scene.json'],
-          roomFingerprints,sharedFingerprint};
-      } catch(error) {return {status:'failed',diagnostics:[{message:error.message,...error.details}]};}
+          roomFingerprints,sharedFingerprint,profile:result.profile};
+      } catch(error) {return sourceBuildFailure(error,{flattenDetails:true});}
     },
     async route(request) {
       const url = new URL(request.url);
