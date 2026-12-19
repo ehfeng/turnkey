@@ -120,7 +120,8 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
         await bucket.put(key,file.body,{sha256:hash});
       });
       await bucket.put(prefix+'manifests/'+result.outputId,JSON.stringify({files:Object.fromEntries(entries)}));
-      return {status:'ready',...(result.draftPreview ? {draftPreview:true} : {}),...(result.diagnostics?.length ? {diagnostics:result.diagnostics} : {}),...(result.still?{still:result.still}:{}),outputId:result.outputId,viewerUrl:base+result.outputId+'/index.html',sceneFingerprint:result.manifest.files['scene.json'],roomFingerprints:result.roomFingerprints,sharedFingerprint:result.sharedFingerprint,...(sha.test(result.runtimeDigest)?{runtimeDigest:result.runtimeDigest}:{})};
+      return {status:'ready',...(result.strictValidated===true ? {strictValidated:true} : {}),
+        ...(result.draftPreview ? {draftPreview:true} : {}),...(result.diagnostics?.length ? {diagnostics:result.diagnostics} : {}),...(result.still?{still:result.still}:{}),outputId:result.outputId,viewerUrl:base+result.outputId+'/index.html',sceneFingerprint:result.manifest.files['scene.json'],roomFingerprints:result.roomFingerprints,sharedFingerprint:result.sharedFingerprint,...(sha.test(result.runtimeDigest)?{runtimeDigest:result.runtimeDigest}:{})};
     } finally {
       repo[Symbol.dispose]?.();
       await call('jobs/'+job,null,'DELETE').catch(()=>{});
@@ -142,7 +143,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const {files}=await object.json();
     return await hexDigest(encode.encode(JSON.stringify(files)))===outputId ? files['scene.json'] : null;
   }
-  return {repository,build,runtimeDigest,previewRoute,retainedSceneFingerprint};
+  return {repository,build,runtimeDigest,previewRoute,retainedSceneFingerprint,shareUnrenderedPreviews:true};
 }
 
 export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin}) {

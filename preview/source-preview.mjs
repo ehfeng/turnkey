@@ -2,6 +2,28 @@ import {createProjectStage} from './project-stage.mjs';
 import {mountReviewNavigation} from './review-navigation.mjs';
 
 const notice = document.getElementById('status');
+function roomCamera(host, stage, roomId, params) {
+  const angle = Number(params.get('orbitDeg'));
+  if (angle && Math.abs(angle) <= 360) stage.orbit(angle);
+  if (params.get('still') === '1') return;
+  const group = document.createElement('div');
+  group.className = 'room-camera';
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', 'Room camera');
+  function button(label, action) {
+    const control = document.createElement('button');
+    control.type = 'button';
+    control.textContent = label;
+    control.onclick = action;
+    group.append(control);
+  }
+  button('Rotate left', () => stage.orbit(-45));
+  button('Opposite side', () => stage.orbit(180));
+  button('Rotate right', () => stage.orbit(45));
+  button('Fit view', () => stage.fit(roomId));
+  host.append(group);
+}
+
 async function openPreview() {
 try {
   const params = new URLSearchParams(location.search);
@@ -27,6 +49,7 @@ try {
     await stage.update(state,roomId);
     if (!stage.status().complete) throw Error('The retained preview has unavailable geometry.');
     stage.fit(roomId);
+    if (roomId && !params.has('compareCamera')) roomCamera(host, stage, roomId, params);
   }
   notice.hidden = true;
   if (issues.length) {

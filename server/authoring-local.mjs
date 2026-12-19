@@ -66,8 +66,11 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
           catch(error) {if (!['EEXIST','ENOTEMPTY'].includes(error.code)) throw error;}
         } finally {await rm(temp,{recursive:true,force:true});}
         const {outputId,roomFingerprints,sharedFingerprint}=output;
-        const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(output.files,view.roomId) : null;
-        return {status:'ready',...(output.diagnostics ? {diagnostics:output.diagnostics} : {}),...(draftPreview ? {draftPreview:true} : {}),...(still?{still}:{}),outputId,viewerUrl:routeBase+outputId+'/index.html',sceneFingerprint:output.manifest.files['scene.json'],roomFingerprints,sharedFingerprint};
+        const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(output.files,view.roomId,view.orbitDeg) : null;
+        const validation=result.strictValidated ? {strictValidated:true} : {draftPreview:true};
+        return {status:'ready',...validation,...(output.diagnostics ? {diagnostics:output.diagnostics} : {}),...(still?{still}:{}),
+          outputId,viewerUrl:routeBase+outputId+'/index.html',sceneFingerprint:output.manifest.files['scene.json'],
+          roomFingerprints,sharedFingerprint};
       } catch(error) {return {status:'failed',diagnostics:[{message:error.message,...error.details}]};}
     },
     async route(request) {

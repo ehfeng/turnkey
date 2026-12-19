@@ -4,6 +4,12 @@ Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
+## What's new in 0.15.0
+
+For source edits, `review_working_copy` can reuse a preview that passed every strict check. An unchanged working copy can reopen its published scene. New revisions include the IDs of rooms with changed geometry in `affectedObjectIds`.
+
+In a standalone room preview, choose **Opposite side** to see behind an object or **Fit view** to restore the default camera. Chat clients can pass `view.roomId` and `view.orbitDeg: 180` to `preview_working_copy` for the same angle in the viewer and optional still.
+
 ## What's new in 0.14.6
 
 Walkthroughs accept clicks on visible floor finishes between rooms, including shared slabs whose builder names are omitted from hosted previews. This fix is viewer-only.

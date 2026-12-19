@@ -180,11 +180,13 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const id=makeId();
     const fields = revisionFields(input);
     const diff = diffProjectStates(parent.state,state);
-    const groups = projectChangeGroups(parent.state,state,diff);
-    fields.affectedObjectIds = [...new Set([...fields.affectedObjectIds,...groups.map(group=>group.objectId).filter(Boolean)])];
     const annotated = state.source || parent.state.source || input.intent !== undefined || input.summaries !== undefined;
     const impact = annotated ? reviewDesignChanges(parent.state,state,diff) : null;
     if (impact) Object.assign(fields,validateRevisionAnnotation(input,impact));
+    // The review attributes built geometry to room IDs. Raw build metadata
+    // only records fingerprint changes and lacks the corresponding object IDs.
+    const groups = impact?.changes ?? projectChangeGroups(parent.state,state,diff);
+    fields.affectedObjectIds = [...new Set([...fields.affectedObjectIds,...groups.map(group=>group.objectId).filter(Boolean)])];
     const roomIds = [...new Set([...(eventDetails.roomIds ?? []),...(impact?.roomIds ?? groups.flatMap(group=>group.roomIds))])].sort();
     const rev={schemaVersion:1,id,projectId,parentRevisionIds:parents,createdAt:now(),actor:input.actor,...fields,operationId:input.operationId,completeness:'complete',components:storeComponents(state),...extra};
     sql.exec('INSERT INTO project_revisions(project,id,document) VALUES(?,?,?)',projectId,id,canonical(rev));

@@ -34,6 +34,21 @@ test('captured source edits preserve native assembly, support refactors, and dia
   assert.deepEqual({...mesh,assetRevision:hash},state.model.meshes[0]);
   assert.equal(JSON.parse(revised.blobs.get(mesh.assetRevision)).geometries[0].type,'SphereGeometry');
   assert.notEqual(revised.roomFingerprints.study,original.roomFingerprints.study);
+
+  // A retained builder may add geometry to a live object. Turnkey must write
+  // the final local matrices even when no renderer has drawn it.
+  changes=[path];
+  code=`import {applyPlacement} from 'turnkey/frame';
+    export function editRetainedPart({THREE,document}) {
+      const root=new THREE.ObjectLoader().parse(document);
+      const panel=new THREE.Mesh(new THREE.BoxGeometry(.5,1,.025));
+      applyPlacement(panel,{xMm:250,yMm:750,zMm:500});
+      root.add(panel);
+      return root;
+    }`;
+  const placed=await compile();
+  const document=JSON.parse(placed.blobs.get(placed.state.model.meshes[0].assetRevision));
+  assert.deepEqual(document.object.children[0].matrix.slice(12,15),[.25,.5,-.75]);
 });
 
 test('a retained builder edits both the whole-house part and its distinct standalone room geometry',async()=>{

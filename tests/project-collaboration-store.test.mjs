@@ -179,6 +179,21 @@ test('legacy board shapes remain readable and writable through the historical pr
   assert(groups.some(group=>group.path==='/boards/memberships'));
 });
 
+test('mixed revisions retain typed object IDs and only add rooms with changed build fingerprints',t=>{
+  const {store,root}=fixture(t,{validateState:()=>true});
+  const state=store.getRevision(root).state;
+  state.source={commit:'a'.repeat(40),build:{roomFingerprints:{study:'one',hall:'two',studio:'three'}}};
+  const initial=store.commit({actor,branch:'main',expectedHeadRevisionId:root,operationId:'attach',state,
+    intent:'Attach the built rooms',summaries:['study','hall','studio',null].map(roomId=>({roomId,text:'Initial build.'}))});
+  state.design.instances[0].xMm=200;
+  state.source.commit='b'.repeat(40);
+  state.source.build.roomFingerprints.hall='four';
+  const changed=store.commit({actor,branch:'main',expectedHeadRevisionId:initial.revisionId,operationId:'mixed',state,
+    intent:'Improve circulation',summaries:[{roomId:'study',text:'Moved chair.'},{roomId:'hall',text:'Widened aisle.'}]});
+  assert.deepEqual(store.getRevision(changed.revisionId).affectedObjectIds,['a','hall']);
+  assert.deepEqual(store.events().events.at(-1).roomIds,['hall','study']);
+});
+
 test('a completed job creates its proposal, receipt and event atomically at the exact source revision',t=>{
   const {store,root,write} = fixture(t);
   const input={actor,branch:'main',expectedHeadRevisionId:root,proposalBranch:'study-option',operationId:'job-completion',

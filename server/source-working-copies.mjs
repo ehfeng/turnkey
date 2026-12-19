@@ -26,7 +26,8 @@ function builtState(state,ready) {
   return {...state,source:{...state.source,build:{outputId,viewerUrl,...(roomFingerprints?{roomFingerprints}:{}),...(sharedFingerprint?{sharedFingerprint}:{}),...(spatial?{spatial}:{}),...(runtimeDigest?{runtimeDigest}:{}),...(sceneFingerprint?{sceneFingerprint}:{})}}};
 }
 
-export function createSourceWorkingCopies({store, sql, transaction, repository, build, runtimeDigest, retainedSceneFingerprint, makeId=()=>crypto.randomUUID()}) {
+export function createSourceWorkingCopies({store, sql, transaction, repository, build, runtimeDigest, retainedSceneFingerprint,
+  shareUnrenderedPreviews=false,makeId=()=>crypto.randomUUID()}) {
   const projectId=store.projectId;
   if (!repository?.id || !sourceOid(repository.initialCommit) || typeof build !== 'function') throw new TypeError('A project-scoped Git repository and verified build provider are required.');
   sql.exec('CREATE TABLE IF NOT EXISTS source_drafts (project TEXT, id TEXT, owner TEXT, branch TEXT, base TEXT, version INTEGER, PRIMARY KEY(project,id))');
@@ -212,49 +213,149 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     return {path,sourceCommit:v.commit,startLine:start,text:slice.join('\n'),totalLines:lines.length};
   }
   const building=new Map();
+  // Local builds have no deployment digest. Only reuse a published output
+  // without one if this very builder has already validated it.
+  const localOutputs=new Set();
+  const buildRuntime=runtimeDigest ? {runtimeDigest} : {session:crypto.randomUUID()};
+  async function publishedPreview(row,state) {
+    const base=store.getRevision(row.base).state;
+    const saved=base.source?.build;
+    if(!saved?.outputId || !saved.viewerUrl || !saved.sceneFingerprint || !retainedSceneFingerprint ||
+       saved.runtimeDigest!==runtimeDigest || (!runtimeDigest && !localOutputs.has(saved.outputId))) return;
+    // A reconcile can create version zero with new inputs or a different tree.
+    if(!equal(base,{...state,source:{...state.source,build:saved}})) return;
+    try {
+      if(await retainedSceneFingerprint(saved.outputId)!==saved.sceneFingerprint) return;
+    } catch {return;} // A missing or unreadable manifest requires a fresh build.
+    return {...saved,status:'ready',draftPreview:true,profile:{reusedBuildFrom:'revision'}};
+  }
+  const buildViewKey=(draftPreview,view,cleanBuild=false)=>canonical({draftPreview,view,
+    ...buildRuntime,...(cleanBuild?{cleanRequest:makeId()}:{})});
+  const strictView=buildViewKey(false,{});
+  function cachedBuild(row,draftVersion,view) {
+    const prior=first('SELECT result FROM source_builds WHERE project=? AND draft=? AND version=? AND view=?',row.id,draftVersion,view);
+    return prior && JSON.parse(prior.result);
+  }
+  const rejectMismatch=()=>error(409,'source_rebuild_mismatch','The builds differ for this exact draft.');
+  function markMismatch(row,draftVersion,sourceCommit) {
+    const mismatch={sourceCommit,...buildRuntime,rebuildMismatch:true};
+    sql.exec('INSERT OR REPLACE INTO source_reports VALUES(?,?,?,?,?)',
+      projectId,row.id,draftVersion,makeId(),canonical(mismatch));
+    rejectMismatch();
+  }
+  function retainValidatedScene(row,draftVersion,commit,raw,share) {
+    if(!runtimeDigest) {
+      localOutputs.add(raw.outputId);
+      if(localOutputs.size>128) localOutputs.delete(localOutputs.values().next().value);
+    }
+    if(!share) return;
+    // Stills and interactive room links must all show the same scene.
+    const prior=cachedBuild(row,draftVersion,strictView);
+    if(prior && prior.outputId!==raw.outputId) markMismatch(row,draftVersion,commit);
+    // Keep the unscoped scene only. Review still computes the diff, checks
+    // the model and issues its own report for this version.
+    const {still,...scene}=raw;
+    sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,draftVersion,
+      strictView,canonical({...scene,profile:{reusedBuildFrom:'preview'}}));
+  }
+  function scopedPreview(result,{roomId,orbitDeg}) {
+    if(!result.viewerUrl || !roomId) return result;
+    const separator=result.viewerUrl.includes('?')?'&':'?';
+    const params=new URLSearchParams({scope:'room/'+roomId});
+    if(orbitDeg) params.set('orbitDeg',orbitDeg);
+    return {...result,viewerUrl:result.viewerUrl+separator+params};
+  }
   async function preview(input,ctx,draftPreview=true) {
-    const row=draft(input.workingCopyId,ownerOf(ctx)),v=version(row,input.draftVersion);
-    // The default camera on a private preview can show invalid geometry.
-    // Review must never reuse that response as its strict build receipt.
-    const view=canonical({draftPreview,view:input.view??{},...(runtimeDigest?{runtimeDigest}:{})}),key=canonical([row.id,input.draftVersion,view]);
-    const prior=first('SELECT result FROM source_builds WHERE project=? AND draft=? AND version=? AND view=?',row.id,input.draftVersion,view);
-    if(prior) return JSON.parse(prior.result);
-    if(building.has(key)) return building.get(key);
+    const cacheOwner=ownerOf(ctx),row=draft(input.workingCopyId,cacheOwner),v=version(row,input.draftVersion);
+    const {cleanBuild=false,...requestedView}=input.view??{};
+    const buildView=shareUnrenderedPreviews && !requestedView.includeStill ? {} : requestedView;
+    const {roomId,orbitDeg}=requestedView;
+    if(orbitDeg!==undefined && (!roomId || !Number.isFinite(orbitDeg) || Math.abs(orbitDeg)>360)) {
+      error(400,'invalid_view','Use orbitDeg from -360 to 360 with a roomId.');
+    }
+    let state;
+    if(roomId) {
+      state=workingState(row,v);
+      if(!state.model?.rooms?.some(room=>room.id===roomId)) error(400,'invalid_view','Select a room in this working copy.');
+    }
+    const view=buildViewKey(draftPreview,buildView,cleanBuild);
+    const keyFor=value=>canonical([row.id,input.draftVersion,value]);
+    const key=keyFor(view);
+    const reply=result=>buildView.roomId ? result : scopedPreview(result,requestedView);
+    if(view===strictView && shareUnrenderedPreviews) {
+      // Concurrent review may join a preview, but only an explicit strict
+      // receipt below can save it a build.
+      const pending=building.get(keyFor(buildViewKey(true,{})));
+      if(pending) await pending;
+    }
+    const prior=cachedBuild(row,input.draftVersion,view);
+    if(prior) return reply(prior);
+    if(building.has(key)) return reply(await building.get(key));
     const task=(async()=>{
-      const state=workingState(row,v);
-      const raw=await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,draftVersion:input.draftVersion,view:input.view??{}});
+      state??=workingState(row,v);
+      const share=draftPreview && shareUnrenderedPreviews && !cleanBuild;
+      const published=share && !buildView.includeStill && input.draftVersion===0 ? await publishedPreview(row,state) : null;
+      const {strictValidated,...raw}=published ?? await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,
+        draftVersion:input.draftVersion,view:buildView,cacheOwner,cleanBuild});
       if(!['ready','failed','pending'].includes(raw?.status)) throw new Error('The source builder returned an invalid build result.');
       if(raw.status==='ready' && (!raw.outputId||typeof raw.viewerUrl!=='string')) throw new Error('The builder did not return retained render output.');
-      if (input.view?.roomId && !state.model?.rooms?.some(room=>room.id===input.view.roomId)) error(400,'invalid_view','Select a room in this working copy.');
-      const scoped=raw.viewerUrl && input.view?.roomId ? {viewerUrl:raw.viewerUrl+(raw.viewerUrl.includes('?')?'&':'?')+new URLSearchParams({scope:'room/'+input.view.roomId})} : {};
-      const result={...raw,...scoped,previewId:raw.previewId??makeId(),draftVersion:input.draftVersion};
+      const result=scopedPreview({...raw,...(draftPreview && strictValidated?{draftPreview:true}:{}),
+        previewId:raw.previewId??makeId(),draftVersion:input.draftVersion},buildView);
       if(raw.status==='ready' && (draftPreview || (!raw.draftPreview && !raw.diagnostics?.length))) {
+        // Only the compiler can attest to passing every strict check. A
+        // diagnostic-free response from an older provider is insufficient.
+        if(strictValidated===true && !raw.draftPreview && !raw.diagnostics?.length && raw.runtimeDigest===runtimeDigest) {
+          retainValidatedScene(row,input.draftVersion,v.commit,raw,share);
+        }
         sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,view,canonical(result));
       }
       return result;
     })();
     building.set(key,task);
-    try{return await task;} finally{building.delete(key);}
+    try{return reply(await task);} finally{building.delete(key);}
   }
   async function reviewed(input,ctx) {
     const row=draft(input.workingCopyId,ownerOf(ctx)),v=version(row,input.draftVersion);
-    const ready=await preview({workingCopyId:row.id,draftVersion:input.draftVersion},ctx,false);
-    if(ready.status!=='ready') error(409,'source_build_incomplete','A successful build is required for review.',{status:ready.status,diagnostics:ready.diagnostics??[]});
+    const reportForVersion=()=>first('SELECT id,document FROM source_reports WHERE project=? AND draft=? AND version=?',row.id,input.draftVersion);
+    const priorForBuild=()=>{
+      const retained=reportForVersion(), report=retained&&JSON.parse(retained.document);
+      // A local restart may change the viewer bytes even for an identical
+      // scene. Compare reports and mismatches in the same scope as builds.
+      if(report?.sourceCommit===v.commit && report.runtimeDigest===buildRuntime.runtimeDigest &&
+         report.session===buildRuntime.session) return report;
+    };
+    if(priorForBuild()?.rebuildMismatch) rejectMismatch();
+    const ready=await preview({workingCopyId:row.id,draftVersion:input.draftVersion,...(input.cleanBuild?{view:{cleanBuild:true}}:{})},ctx,false);
+    if(ready.status!=='ready') error(409,'source_build_incomplete','A successful build is required for review.',{
+      status:ready.status,diagnostics:ready.diagnostics??[],...(ready.profile?{profile:ready.profile}:{})
+    });
+    const prior=priorForBuild();
+    if(prior?.rebuildMismatch) rejectMismatch();
+    const cached=cachedBuild(row,input.draftVersion,strictView);
+    if((prior?.outputId && prior.outputId!==ready.outputId) || (cached && cached.outputId!==ready.outputId)) {
+      markMismatch(row,input.draftVersion,v.commit);
+    }
     const state=builtState(workingState(row,v),ready);
     const report=reviewDesignChanges(store.getRevision(row.base).state,state);
     report.diagnostics=state.model ? modelRelationships(state.model,state.records,state.design,state.catalog) : [];
+    report.sourceCommit=v.commit;
+    report.outputId=ready.outputId;
+    if(ready.sceneFingerprint) report.sceneFingerprint=ready.sceneFingerprint;
     const reportId=makeId();
-    if(runtimeDigest) report.runtimeDigest=runtimeDigest;
     sql.exec(`INSERT INTO source_reports VALUES(?,?,?,?,?)
       ON CONFLICT(project,draft,version) DO UPDATE SET id=excluded.id,document=excluded.document
-      WHERE json_extract(source_reports.document,'$.runtimeDigest') IS NOT json_extract(excluded.document,'$.runtimeDigest')`,
-      projectId,row.id,input.draftVersion,reportId,canonical(report));
-    const retained=first('SELECT id,document FROM source_reports WHERE project=? AND draft=? AND version=?',row.id,input.draftVersion);
-    return {state,report:JSON.parse(retained.document),reportId:retained.id};
+      WHERE ? OR json_extract(source_reports.document,'$.runtimeDigest') IS NOT json_extract(excluded.document,'$.runtimeDigest')
+        OR json_extract(source_reports.document,'$.session') IS NOT json_extract(excluded.document,'$.session')
+        OR json_extract(source_reports.document,'$.sourceCommit') IS NOT json_extract(excluded.document,'$.sourceCommit')
+        OR json_extract(source_reports.document,'$.outputId') IS NOT json_extract(excluded.document,'$.outputId')`,
+      projectId,row.id,input.draftVersion,reportId,canonical({...report,...buildRuntime}),input.cleanBuild?1:0);
+    const retained=reportForVersion();
+    const {session,...savedReport}=JSON.parse(retained.document);
+    return {state,report:savedReport,reportId:retained.id,profile:ready.profile};
   }
   async function review(input,ctx) {
-    const {report,reportId,state}=await reviewed(input,ctx);
-    return {...report,reportId,draftVersion:input.draftVersion,viewerUrl:state.source.build.viewerUrl};
+    const {report,reportId,state,profile}=await reviewed(input,ctx);
+    return {...report,reportId,draftVersion:input.draftVersion,viewerUrl:state.source.build.viewerUrl,...(profile?{profile}:{})};
   }
   let approved=null;
   function guard(state,parent,context) {
@@ -311,6 +412,10 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       return ()=>{
         expect(draft(row.id,owner),row.version);
         currentHead(row.branch,row.base);
+        const retained=first('SELECT id,document FROM source_reports WHERE project=? AND draft=? AND version=?',row.id,row.version);
+        if (!retained || retained.id!==reportId || JSON.parse(retained.document).rebuildMismatch) {
+          error(409,'stale_review','Review this exact working-copy version again before publishing.');
+        }
         approved=canonical(state);
         try {
           const receipt=store.commit({actor:ctx.actor,branch:row.branch,expectedHeadRevisionId:row.base,operationId:input.operationId,state,
