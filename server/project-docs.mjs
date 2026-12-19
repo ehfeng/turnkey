@@ -138,7 +138,7 @@ const topics = {
     'When editRetainedPart builds a Three.js object, return the live Object3D so Turnkey updates transforms. If you serialize it yourself, call root.updateMatrixWorld(true) after the last edit and before toJSON(). Direct JSON edits must preserve local matrices.',
     'Pass the returned draftVersion to preview_working_copy. Set view.roomId to inspect a room. Add view.orbitDeg (−360 to 360) to rotate the camera, for example 180 for the opposite side. Set view.includeStill to true for an image from that angle.',
     'Call review_working_copy on the same version for a strict review. It also returns a viewerUrl, so you can go straight to review when you only need the validated scene. profile.reusedBuildFrom identifies a validated preview reused for review or a published revision reopened without changes.',
-    'Incremental builds can reuse isolated parts while other builders run together on every edit. Check profile.incremental for eligible, reused and rebuilt counts. The complete design still passes through validation.',
+    'Incremental builds can reuse isolated parts while other builders run together on every edit. Check profile.incremental for eligible, reused and rebuilt counts. See profile.geometry for cache, parsing and assembly timings and counts. The complete design still passes through validation.',
     'Set view.cleanBuild on previews or cleanBuild on reviews to compare with a fresh rebuild.',
     'Publish using commit_working_copy with the matching reportId, intent and a summary for every affected room or shared change. reconcile_working_copy creates a new draft if the branch advances.'
   ].join(' '),

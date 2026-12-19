@@ -4,6 +4,10 @@ Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
+## What's new in 0.17.0
+
+Hosted previews can reuse normalized geometry and placement measurements for unchanged parts. The compiler still verifies asset bytes and checks the complete design. MCP clients can use [`profile.geometry`](docs/hosted-authoring.md) to compare decoding and assembly costs with the amount of geometry each room loads. No new arguments are required.
+
 ## What's new in 0.16.0
 
 Hosted QuickJS builds can reuse verified parts even when other builders need to run together. A new preview still checks the complete scene. MCP clients can see how many parts ran in `profile.incremental` and compare the result with a clean build. See [host configuration](templates/hosted-source/README.md#incremental-builds).

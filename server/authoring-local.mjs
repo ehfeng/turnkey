@@ -32,12 +32,12 @@ export function compileSourceInWorker(inputs,{compilerTimeoutMs=120_000,quickjsT
     });
     const completedStagesMs={};
     const builderTimings=[],runtimeTimings=[];
-    let stage='Start compiler',stageStart=started,activeBuilder,activeStart,metrics,selectedJobs,incremental,omittedBuilderTimings=0;
+    let stage='Start compiler',stageStart=started,activeBuilder,activeStart,metrics,selectedJobs,incremental,geometry,omittedBuilderTimings=0;
     function snapshot() {
       return {compilerTimeoutMs,quickjsTimeoutMs,assemblyReserveMs,elapsedMs:elapsed(started),stage,stageElapsedMs:elapsed(stageStart),
         completedStagesMs:{...completedStagesMs},builderTimings:[...builderTimings],runtimeTimings:[...runtimeTimings],omittedBuilderTimings,
         ...(activeBuilder ? {activeBuilder:{...activeBuilder,elapsedMs:elapsed(activeStart)}} : {}),
-        ...(selectedJobs!==undefined ? {selectedJobs} : {}),...(incremental?{incremental}:{}),...(metrics?{metrics}:{})};
+        ...(selectedJobs!==undefined ? {selectedJobs} : {}),...(incremental?{incremental}:{}),...(geometry?{geometry}:{}),...(metrics?{metrics}:{})};
     }
     const timeout = setTimeout(() => {
       const profile=snapshot();
@@ -56,6 +56,7 @@ export function compileSourceInWorker(inputs,{compilerTimeoutMs=120_000,quickjsT
       const event=message.profile;
       if(event) {
         if(event.type==='selection') selectedJobs=event.selectedJobs;
+        else if(event.type==='geometry') geometry=event.summary;
         else if(event.type==='incremental') {
           const {type,...summary}=event;
           incremental=summary;

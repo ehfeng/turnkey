@@ -88,7 +88,7 @@ test('room and house previews share a scene build while stills and strict review
     return draftPreview ? {draftPreview:true} : {};
   },undefined,{shareUnrenderedPreviews:true});
   const docs=await call('get_model_documentation',{topic:'source_authoring'});
-  for(const field of ['view.orbitDeg','updateMatrixWorld(true)','profile.reusedBuildFrom','profile.incremental','cleanBuild']) assert.ok(docs.text.includes(field));
+  for(const field of ['view.orbitDeg','updateMatrixWorld(true)','profile.reusedBuildFrom','profile.incremental','profile.geometry','cleanBuild']) assert.ok(docs.text.includes(field));
   const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
   const {workingCopyId,draftVersion}=draft;
   const preview=(view,user)=>call('preview_working_copy',{workingCopyId,draftVersion,...(view?{view}:{})},user);
