@@ -5,6 +5,9 @@ const PITCH_LIMIT = MathUtils.degToRad(85);
 const DRAG_THRESHOLD = 6; // CSS pixels
 const LOOK_SPEED = 0.005; // radians per CSS pixel
 const TRAVEL_MS = 1000;
+const WALK_SPEED = 1.2; // metres per second
+const TURN_SPEED = Math.PI / 2; // radians per second
+const ARROW_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
 // A critically damped spring accelerates from rest and settles without overshoot.
 // Taper its clock at the end so velocity reaches zero at the exact arrival time.
@@ -17,6 +20,7 @@ function travelProgress(t) {
 export function createWalkControls(canvas, {
   getCamera, target, pickDestination, canSteer, onChange, onExit, runAction = action => action(),
   canEnter = () => false, onEnter, reducedMotion, destinationZoom = camera => camera.zoom,
+  walkPosition, invalidate = () => {},
 }) {
   const doc = canvas.ownerDocument;
   const win = doc.defaultView;
@@ -24,23 +28,36 @@ export function createWalkControls(canvas, {
   const prefersReducedMotion = reducedMotion ?? (() => motionPreference?.matches);
   const rotation = new Euler(0, 0, 0, 'YXZ');
   const direction = new Vector3();
+  const proposed = new Vector3();
   let active = false, entered = false, generation = 0;
-  let gesture, motion;
+  let gesture, motion, keyboard;
 
-  function updatePose(camera, focusDistance) {
+  function updatePose(camera, focusDistance, fromKeyboard = false) {
     camera.getWorldDirection(direction);
     target.copy(camera.position).addScaledVector(direction, focusDistance);
-    onChange();
+    onChange(fromKeyboard);
+  }
+
+  function stopKeyboard() {
+    keyboard?.resolve?.();
+    keyboard = undefined;
   }
 
   function cancelMotion() {
     motion?.resolve();
     motion = undefined;
+    stopKeyboard();
   }
 
   function step(time) {
-    if (!motion) return false;
+    if (!motion && !keyboard?.resolve) return false;
     if (!canSteer()) { cancelMotion(); return false; }
+    if (keyboard?.resolve) {
+      const seconds = MathUtils.clamp((time - keyboard.time) / 1000, 0, 0.05);
+      keyboard.time = time;
+      moveWithKeys(keyboard.keys, seconds);
+      return Boolean(keyboard);
+    }
     const { camera, from, to, startLook, endLook, fromZoom, toZoom, focusDistance, started } = motion;
     const t = MathUtils.clamp((time - started) / TRAVEL_MS, 0, 1);
     const arrived = t === 1 || doc.hidden || prefersReducedMotion();
@@ -78,15 +95,37 @@ export function createWalkControls(canvas, {
     return complete;
   }
 
+  function rotate(camera, yaw, pitch = 0) {
+    rotation.setFromQuaternion(camera.quaternion, 'YXZ');
+    rotation.y += yaw;
+    rotation.x = MathUtils.clamp(rotation.x + pitch, -PITCH_LIMIT, PITCH_LIMIT);
+    camera.quaternion.setFromEuler(rotation);
+  }
+
   function turn(dx, dy) {
     const camera = getCamera();
     // A look gesture takes over the entry rotation. Travel can finish under the new heading.
     if (motion) motion.endLook = undefined;
-    rotation.setFromQuaternion(camera.quaternion, 'YXZ');
-    rotation.y += dx * LOOK_SPEED;
-    rotation.x = MathUtils.clamp(rotation.x + dy * LOOK_SPEED, -PITCH_LIMIT, PITCH_LIMIT);
-    camera.quaternion.setFromEuler(rotation);
+    rotate(camera, dx * LOOK_SPEED, dy * LOOK_SPEED);
     updatePose(camera, camera.position.distanceTo(target));
+  }
+
+  function moveWithKeys(keys, seconds) {
+    const yaw = Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'));
+    const stride = Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown'));
+    if (!seconds || (!yaw && !stride)) return;
+    const camera = getCamera();
+    const focusDistance = camera.position.distanceTo(target);
+    if (yaw) rotate(camera, yaw * TURN_SPEED * seconds);
+    if (stride) {
+      camera.getWorldDirection(direction);
+      direction.y = 0;
+      proposed.copy(camera.position).addScaledVector(direction.normalize(), stride * WALK_SPEED * seconds);
+      const position = walkPosition?.(camera.position, proposed);
+      if (position) camera.position.copy(position);
+      else if (!yaw) return;
+    }
+    updatePose(camera, focusDistance, true);
   }
 
   function clearGesture() {
@@ -154,6 +193,7 @@ export function createWalkControls(canvas, {
         if (!canEnter()) return;
         onEnter?.();
         active = true;
+        canvas.focus({ preventScroll: true });
       }
       return moveTo(destination, pick.eyeHeight);
     });
@@ -165,17 +205,52 @@ export function createWalkControls(canvas, {
   function keydown(event) {
     if (active && event.key === 'Escape' && canSteer() && !event.defaultPrevented) onExit();
   }
+  async function onArrowKeyDown(event) {
+    const { key } = event;
+    if (!entered || event.target !== canvas || event.defaultPrevented || !ARROW_KEYS.has(key)) return;
+    // Bypass orbit and its per-key collaboration handler while in the walkthrough.
+    event.stopPropagation();
+    if (modified(event)) return;
+    event.preventDefault();
+    if (!canSteer() || motion || event.repeat) return;
+    if (keyboard) { keyboard.keys.add(key); return; }
+    const press = keyboard = { keys: new Set([key]) };
+    try {
+      await runAction(() => {
+        if (keyboard !== press || !canSteer()) return;
+        // A quick tap still takes a step if its keyup arrived before the lease.
+        if (!press.keys.size) return moveWithKeys(new Set([key]), 1 / 30);
+        press.time = win.performance.now();
+        const complete = new Promise(resolve => { press.resolve = resolve; });
+        moveWithKeys(press.keys, 1 / 30);
+        invalidate();
+        return complete;
+      });
+    } finally {
+      if (keyboard === press) stopKeyboard();
+    }
+  }
+  function onArrowKeyUp(event) {
+    if (keyboard?.keys.delete(event.key) && !keyboard.keys.size && keyboard.resolve) stopKeyboard();
+  }
   function visibilityChanged() {
-    if (doc.hidden) step(Infinity);
+    if (doc.hidden) {
+      stopKeyboard();
+      step(Infinity);
+    }
   }
   function blur(event) {
-    if (event.target === win) clearGesture();
+    if (event.target === win) {
+      clearGesture();
+      stopKeyboard();
+    }
   }
 
   const listeners = [
     [doc, 'pointerdown', down, true], [canvas, 'pointerdown', capture],
     [doc, 'pointermove', move, true], [doc, 'pointerup', up, true], [doc, 'pointercancel', cancel, true],
     [canvas, 'lostpointercapture', cancel], [win, 'blur', blur], [doc, 'keydown', keydown],
+    [doc, 'keydown', onArrowKeyDown, true], [doc, 'keyup', onArrowKeyUp, true], [canvas, 'blur', stopKeyboard],
     [doc, 'visibilitychange', visibilityChanged],
   ];
   for (const [node, name, handler, capture] of listeners) node.addEventListener(name, handler, capture);

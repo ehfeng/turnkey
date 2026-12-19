@@ -77,10 +77,12 @@ export function createWalkView({ canvas, scene, camera, controls, canSteer, canE
     getCamera: () => camera, target: controls.target, pickDestination, canSteer, canEnter, runAction, onExit,
     onEnter: saveOverview,
     destinationZoom: () => interiorZoom,
-    onChange() {
+    walkPosition: (from, proposed) => picker?.walkPosition(from, proposed),
+    invalidate,
+    onChange(fromKeyboard) {
       clearMarker();
       showInterior(true);
-      onChange();
+      onChange(fromKeyboard);
     },
   });
   function hover(event) {

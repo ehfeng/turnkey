@@ -4,13 +4,18 @@ import { Box3, DoubleSide, Matrix3, Matrix4, Mesh, MeshBasicMaterial, Raycaster,
 export const WALK_EYE_HEIGHT = 1.6; // metres above the picked finish or tread
 const SEATED_EYE_HEIGHT = 0.75; // metres above the cushion or mattress
 const SURFACE_EPSILON = 0.002;
+const MAX_TREAD_CHANGE = 0.25;
 
 function shown(material) {
   return material?.visible && material.colorWrite && (!material.transparent || material.opacity > 0);
 }
 
-function pickable({ object, face }) {
-  const material = Array.isArray(object.material) ? object.material[face.materialIndex] : object.material;
+function hitMaterial({ object, face }) {
+  return Array.isArray(object.material) ? object.material[face.materialIndex] : object.material;
+}
+
+function pickable(hit) {
+  const material = hitMaterial(hit);
   return shown(material) && (!material.transparent || material.opacity > 0.03);
 }
 
@@ -101,6 +106,9 @@ function createClearanceTest() {
 export function createFloorPicker(model) {
   const meshes = [], hits = [];
   const matrix = new Matrix4(), normalMatrix = new Matrix3(), normal = new Vector3();
+  const treadReach = MAX_TREAD_CHANGE + SURFACE_EPSILON;
+  const treadRay = new Raycaster(undefined, new Vector3(0, -1, 0), 0, 2 * treadReach);
+  const pathRay = new Raycaster();
   const clearAt = createClearanceTest();
   let hasFloors = false;
   model.traverse(object => { if (object.isMesh && isFloor(object)) hasFloors = true; });
@@ -167,5 +175,37 @@ export function createFloorPicker(model) {
     return up.y > 0.8 && up.dot(raycaster.ray.direction) < 0 && clearAt(point, meshes, WALK_EYE_HEIGHT)
       ? { point, eyeHeight: WALK_EYE_HEIGHT } : null;
   }
-  return { hasFloors, pickDestination, pick: ray => pickDestination(ray)?.point ?? null };
+
+  function pathBlocked() {
+    hits.length = 0;
+    pathRay.intersectObjects(meshes, false, hits);
+    return hits.some(hit => shown(hitMaterial(hit)));
+  }
+
+  function walkPosition(from, proposed) {
+    const feetY = from.y - WALK_EYE_HEIGHT;
+    treadRay.ray.origin.set(proposed.x, feetY + treadReach, proposed.z);
+    const point = pickDestination(treadRay)?.point;
+    if (!point) return null;
+
+    // A thin partition can fit between two clear standing points. Check the
+    // short path from both sides so a single-sided mesh blocks either direction.
+    const pathY = Math.max(feetY, point.y) + WALK_EYE_HEIGHT / 2;
+    const { origin, direction } = pathRay.ray;
+    origin.set(from.x, pathY, from.z);
+    direction.set(point.x - from.x, 0, point.z - from.z);
+    pathRay.far = direction.length();
+    if (pathRay.far) {
+      direction.divideScalar(pathRay.far);
+      if (pathBlocked()) return null;
+      origin.set(point.x, pathY, point.z);
+      direction.negate();
+      if (pathBlocked()) return null;
+    }
+
+    point.y += WALK_EYE_HEIGHT;
+    return point;
+  }
+
+  return { hasFloors, pickDestination, pick: ray => pickDestination(ray)?.point ?? null, walkPosition };
 }

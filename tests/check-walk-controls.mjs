@@ -6,9 +6,12 @@ import { createWalkControls } from '../preview/walk-controls.mjs';
 function eventTarget() {
   const handlers = new Map();
   return {
-    addEventListener(type, fn) { handlers.set(type, fn); },
-    removeEventListener(type) { handlers.delete(type); },
-    fire(type, args) { handlers.get(type)?.(args); },
+    addEventListener(type, fn) {
+      if (!handlers.has(type)) handlers.set(type, new Set());
+      handlers.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { handlers.get(type)?.delete(fn); },
+    fire(type, args) { for (const fn of handlers.get(type) ?? []) fn(args); },
   };
 }
 
@@ -29,6 +32,7 @@ function fixture({ runAction, reduced = true, destinationZoom, canEnter } = {}) 
   const controls = createWalkControls(canvas, { getCamera: () => camera, target,
     canSteer: () => state.steer, canEnter,
     pickDestination: () => state.floor && { point: state.floor, eyeHeight: state.eyeHeight ?? 1.6 },
+    walkPosition: (_from, proposed) => proposed,
     onChange() {}, runAction,
     reducedMotion: () => state.reduced, destinationZoom,
     onExit: () => controls.stop(),
@@ -44,7 +48,12 @@ function fixture({ runAction, reduced = true, destinationZoom, canEnter } = {}) 
     fire('pointerdown'); fire('pointermove', { clientX: x, clientY: y }); fire('pointerup', { clientX: x, clientY: y });
   };
   const advance = ms => controls.step(state.now += ms);
-  return { camera, canvas, doc, win, target, state, controls, fire, click, drag, captures, advance };
+  const key = (type, key, fields) => {
+    const event = { key, target: canvas, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...fields };
+    doc.fire(type, event);
+    return event;
+  };
+  return { camera, canvas, doc, win, target, state, controls, fire, click, drag, captures, advance, key };
 }
 
 const closeTo = (a, b) => assert.ok(a.distanceTo(b) < 1e-8, `Expected ${a.toArray()} to be near ${b.toArray()}`);
@@ -266,4 +275,60 @@ test('sitting glides to eye height above the cushion and the next floor tap stan
   advance(1000);
   closeTo(camera.position, new Vector3(4, -1.4, 5));
   assert.ok(camera.quaternion.equals(look));
+});
+
+test('held arrows use one steering action and stop when focus or steering is lost', async () => {
+  const actions = [];
+  const { camera, controls, canvas, state, advance, key } = fixture({ runAction: action => {
+    const complete = action();
+    actions.push(complete);
+    return complete;
+  } });
+  const original = camera.position.clone();
+  assert.ok(!key('keydown', 'ArrowUp').defaultPrevented);
+  controls.start({ entered: true });
+  assert.ok(!key('keydown', 'ArrowUp', { target: {} }).defaultPrevented);
+  assert.ok(!key('keydown', 'ArrowUp', { ctrlKey: true }).defaultPrevented);
+  closeTo(camera.position, original);
+
+  assert.ok(key('keydown', 'ArrowUp').defaultPrevented);
+  assert.ok(advance(100));
+  key('keydown', 'ArrowUp', { repeat: true });
+  assert.equal(actions.length, 1);
+  assert.ok(camera.position.z < original.z);
+  const moved = camera.position.clone();
+  canvas.fire('blur');
+  assert.equal(advance(100), false);
+  await actions[0];
+  closeTo(camera.position, moved);
+
+  key('keydown', 'ArrowDown');
+  state.steer = false;
+  const beforeLoss = camera.position.clone();
+  assert.equal(advance(100), false);
+  await actions[1];
+  closeTo(camera.position, beforeLoss);
+});
+
+test('a tap still steps after the lease arrives, but a queued tap is discarded on exit', async () => {
+  let grant, complete;
+  const { camera, controls, advance, key } = fixture({
+    runAction: action => { complete = new Promise(resolve => { grant = () => resolve(action()); }); return complete; },
+  });
+  controls.start({ entered: true });
+  const original = camera.position.clone();
+  key('keydown', 'ArrowUp');
+  key('keyup', 'ArrowUp');
+  closeTo(camera.position, original);
+  grant();
+  assert.ok(camera.position.z < original.z);
+  assert.equal(advance(100), false);
+  await complete;
+
+  const moved = camera.position.clone();
+  key('keydown', 'ArrowUp');
+  controls.stop();
+  grant();
+  await complete;
+  closeTo(camera.position, moved);
 });
