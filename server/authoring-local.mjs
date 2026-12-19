@@ -87,7 +87,7 @@ export function compileSourceInWorker(inputs,{compilerTimeoutMs=120_000,quickjsT
 }
 const media = new Map([['index.html','text/html; charset=utf-8'],['viewer.css','text/css'],['viewer.js','text/javascript']]);
 
-export async function startLocalSourcePreview({directory,repositoryPath,projectId}) {
+export async function startLocalSourcePreview({directory,repositoryPath,projectId,roomDrafts=false,draftDetail}) {
   const root = join(directory,'source-previews');
   await mkdir(root,{recursive:true,mode:0o700});
   const signingKey = randomBytes(32);
@@ -119,9 +119,11 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
         return createHash('sha256').update(JSON.stringify(files)).digest('hex')===outputId ? files['scene.json'] : null;
       }catch{return null;}
     },
-    async build({sourceCommit,state,view={},draftPreview=false}) {
+    async build({sourceCommit,state,view={},draftPreview=false,cleanBuild=false}) {
       try {
-        const result = await compileSourceInWorker({repositoryPath,sourceCommit,state,draftPreview,blobRoot:join(directory,'blobs')});
+        const draftRoomId=roomDrafts && draftPreview && !cleanBuild ? view.roomId : undefined;
+        const result = await compileSourceInWorker({repositoryPath,sourceCommit,state,draftPreview,blobRoot:join(directory,'blobs'),
+          ...(draftRoomId?{draftRoomId,draftDetail}:{})});
         const output = await sourcePreviewOutput(result);
         const temp = await mkdtemp(join(root,'.build-'));
         try {
@@ -136,7 +138,7 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
         } finally {await rm(temp,{recursive:true,force:true});}
         const {outputId,roomFingerprints,sharedFingerprint}=output;
         const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(output.files,view.roomId,view.orbitDeg) : null;
-        const validation=result.strictValidated ? {strictValidated:true} : {draftPreview:true};
+        const validation=result.strictValidated ? {strictValidated:true} : {draftPreview:true,...(result.draftRoomId?{draftRoomId:result.draftRoomId}:{})};
         return {status:'ready',...validation,...(output.diagnostics ? {diagnostics:output.diagnostics} : {}),...(still?{still}:{}),
           outputId,viewerUrl:routeBase+outputId+'/index.html',sceneFingerprint:output.manifest.files['scene.json'],
           roomFingerprints,sharedFingerprint,profile:result.profile};

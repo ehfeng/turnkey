@@ -3,6 +3,7 @@
 // by the project HTTP API.
 import {createArtifactsSourceRepository} from './source-artifacts.mjs';
 import {projectError} from '../shared/project.mjs';
+import {draftRoomInputs} from './draft-room.mjs';
 
 const sha=/^[a-f0-9]{64}$/;
 const safeFile=name=>/^(index\.html|viewer\.(?:css|js)|scene\.json|blobs\/[a-f0-9]{64})$/.test(name);
@@ -45,7 +46,7 @@ function assetInputs(state) {
   }
   return hashes;
 }
-export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},runtimeDigest,compute,bucket,retained,previewOrigin,previewSecret}) {
+export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},runtimeDigest,compute,bucket,retained,previewOrigin,previewSecret,roomDrafts=false,draftDetail}) {
   const origin=new URL(previewOrigin);
   if(origin.protocol!=='https:' || origin.origin!==previewOrigin || origin.username || origin.password) throw new TypeError('Configure a dedicated HTTPS preview origin.');
   if(!compute?.fetch || !bucket?.put || !retained?.get || typeof previewSecret!=='string' || previewSecret.length<32) throw new TypeError('Configure private compute, preview storage and signing credentials.');
@@ -95,7 +96,8 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       const info=await repo.info();
       if(info.id!==id || input.projectId!==projectId) throw new Error('Project source identity mismatch.');
       await call('jobs/'+job,{repositoryId:id});
-      await transferBatch(assetInputs(input.state),async hash=>{
+      const draftRoomId=roomDrafts && input.draftPreview===true && !input.cleanBuild ? input.view?.roomId : undefined;
+      await transferBatch(draftRoomInputs(input.state,draftRoomId)??assetInputs(input.state),async hash=>{
         const asset=await retained.get(hash);
         if(asset) await call('jobs/'+job+'/assets/'+hash,asset.body,'PUT');
       });
@@ -104,10 +106,13 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       try {
         const cacheOwner=typeof input.cacheOwner==='string' ? await hexDigest(encode.encode(JSON.stringify([projectId,input.cacheOwner]))) : undefined;
         result=await (await call('jobs/'+job+'/build',{state:input.state,draftPreview:input.draftPreview===true,view:input.view??{},repositoryId:id,
+          ...(draftRoomId?{draftRoomId,draftDetail}:{}),
           remote:info.remote,token:credential.plaintext,commit:input.sourceCommit,cacheOwner,cleanBuild:input.cleanBuild===true})).json();
       } finally {await repo.revokeToken(credential.id);}
       if(result.status==='failed') return result;
       if(runtimeDigest && result.runtimeDigest!==runtimeDigest) throw projectError(503,'source_runtime_mismatch','The source builder did not run the configured Turnkey release.');
+      if(result.draftRoomId!==draftRoomId || (draftRoomId && (!result.draftPreview || result.strictValidated)))
+        throw Error('The build did not match the requested draft scope.');
       const entries=Object.entries(result.manifest?.files??{}).sort(([a],[b])=>a<b?-1:a>b?1:0);
       if(!['scene.json','viewer.js','viewer.css','index.html'].every(name=>entries.some(([path])=>path===name))
           ||entries.some(([name,hash])=>!safeFile(name)||!sha.test(hash))
@@ -123,6 +128,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       });
       await bucket.put(prefix+'manifests/'+result.outputId,JSON.stringify({files:Object.fromEntries(entries)}));
       return {status:'ready',...(result.strictValidated===true ? {strictValidated:true} : {}),
+        ...(draftRoomId?{draftRoomId}:{}),
         ...(result.draftPreview ? {draftPreview:true} : {}),...(result.diagnostics?.length ? {diagnostics:result.diagnostics} : {}),
         ...(result.still?{still:result.still}:{}),outputId:result.outputId,viewerUrl:base+result.outputId+'/index.html',
         sceneFingerprint:result.manifest.files['scene.json'],roomFingerprints:result.roomFingerprints,sharedFingerprint:result.sharedFingerprint,
@@ -148,7 +154,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const {files}=await object.json();
     return await hexDigest(encode.encode(JSON.stringify(files)))===outputId ? files['scene.json'] : null;
   }
-  return {repository,build,runtimeDigest,previewRoute,retainedSceneFingerprint,shareUnrenderedPreviews:true};
+  return {repository,build,runtimeDigest,previewRoute,retainedSceneFingerprint,shareUnrenderedPreviews:true,roomDrafts};
 }
 
 export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin}) {
@@ -184,6 +190,7 @@ export function sourceHostFromBindings({env,projectId,retained}) {
   const runtimeDigest=env.SOURCE_RUNTIME_SHA256;
   if(!sha.test(runtimeDigest)) throw new TypeError('Pin SOURCE_RUNTIME_SHA256 on the project and compute Workers.');
   return createCloudflareSourceHost({projectId,artifacts:env.SOURCE_ARTIFACTS,name:env.SOURCE_REPOSITORY_NAME,
+    roomDrafts:env.SOURCE_ROOM_DRAFTS===true,draftDetail:env.SOURCE_DRAFT_DETAIL,
     id:env.SOURCE_REPOSITORY_ID,initialCommit:env.SOURCE_INITIAL_COMMIT,entrypoints:env.SOURCE_ENTRYPOINTS??[],revisionBindings:env.SOURCE_REVISION_BINDINGS??{},
     runtimeDigest,compute:env.SOURCE_COMPUTE.get(env.SOURCE_COMPUTE.idFromName(JSON.stringify([projectId,runtimeDigest]))),
     bucket:env.SOURCE_OUTPUTS,retained,previewOrigin:env.SOURCE_PREVIEW_ORIGIN,previewSecret:env.SOURCE_PREVIEW_SECRET});

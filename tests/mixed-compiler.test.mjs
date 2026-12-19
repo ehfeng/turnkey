@@ -34,10 +34,11 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
 `,{mode:0o755});
   process.env.PATH=directory+delimiter+path;
   const bytes=Buffer.from(JSON.stringify(new Group().toJSON())),assetRevision=digest(bytes);
-  const meshes=['stone','tile'].map(id=>({id,roomId:'gallery',assetRevision,editableParameters:[]}));
+  const meshes=['stone','tile'].map(id=>({id,roomId:id==='stone'?'gallery':'annex',assetRevision,editableParameters:[]}));
   const parts=meshes.map(({id})=>({id,kind:'mesh',path:id+'.mjs',baselineSha256:assetRevision}));
   const state={source:{commit},model:{schemaVersion:1,levels:[{id:'loft',name:'Loft',elevationMm:0}],
-    rooms:[{id:'gallery',name:'Gallery',levelId:'loft',polygonMm:[[0,0],[4000,0],[4000,3300],[0,3300]]}],
+    rooms:[{id:'gallery',name:'Gallery',levelId:'loft',polygonMm:[[0,0],[4000,0],[4000,3300],[0,3300]]},
+      {id:'annex',name:'Annex',levelId:'loft',polygonMm:[[4000,0],[6000,0],[6000,3300],[4000,3300]]}],
     walls:[],openings:[],meshes},design:{instances:[]},importProvenance:{sourceBindings:{version:1,baselineCommit,parts}}};
   const server=createSourceComputeServer({remotes:{[repositoryId]:remote},runtimeDigest:digest('runtime'),incrementalPolicy:[digest('enabled')]});
   t.after(()=>server.close());
@@ -47,32 +48,50 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
     server.emit('request',Object.assign(stream,{url,method}),{writeHead(code){this.code=code;},
       end(body){if(this.code>=400) reject(Error(body));else resolve(JSON.parse(body));}});
   });
-  async function run(cacheOwner,cleanBuild=false) {
+  async function build(cacheOwner,options) {
     const url='/jobs/'+randomUUID();
     await request(url,{repositoryId});
     try {
       await request(url+'/assets/'+assetRevision,bytes,'PUT');
-      const result=await request(url+'/build',{repositoryId,remote,token:'test',commit,state,cacheOwner,cleanBuild});
-      assert.equal(result.strictValidated,true,JSON.stringify(result.diagnostics));
-      assert.equal(result.profile.incremental.eligible,1);
-      const {geometry,incremental}=result.profile;
-      assert.equal(geometry.preparedHits,incremental.reused);
-      assert.equal(geometry.output.blobs,2);
-      assert.ok(geometry.output.sceneBytes>0);
-      assert.equal(geometry.house.bytes,geometry.output.bytes);
-      assert.deepEqual(geometry.rooms.gallery,geometry.house);
-      assert.equal(geometry.originalParseBytes,bytes.length*(2-incremental.reused));
-      if(incremental.reused) {
-        assert.ok(geometry.preparedBytes>0);
-        assert.equal(geometry.assemblyParseBytes,0);
-        assert.ok(geometry.analysisHits>0);
-      } else assert.equal(geometry.analysisHits,0);
-      return [result.outputId,result.profile.incremental.reused];
+      const result=await request(url+'/build',{repositoryId,remote,token:'test',commit,state,cacheOwner,...options});
+      assert.equal(result.status,'ready',JSON.stringify(result.diagnostics));
+      return result;
     } finally {await request(url,null,'DELETE');}
   }
+  async function run(cacheOwner,cleanBuild=false,options={}) {
+    const result=await build(cacheOwner,{...options,cleanBuild});
+    assert.equal(result.strictValidated,true);
+    assert.equal(result.draftRoomId,undefined);
+    const {geometry,incremental}=result.profile;
+    assert.equal(incremental.eligible,1);
+    assert.equal(geometry.preparedHits,incremental.reused);
+    assert.equal(geometry.output.blobs,2);
+    assert.ok(geometry.output.sceneBytes>0);
+    assert.equal(geometry.house.bytes,geometry.output.bytes);
+    assert.equal(geometry.rooms.gallery.blobs,1);
+    assert.equal(geometry.rooms.gallery.bytes+geometry.rooms.annex.bytes,geometry.house.bytes);
+    assert.equal(geometry.originalParseBytes,bytes.length*(2-incremental.reused));
+    if(incremental.reused) {
+      assert.ok(geometry.preparedBytes>0);
+      assert.equal(geometry.assemblyParseBytes,0);
+      assert.ok(geometry.analysisHits>0);
+    } else assert.equal(geometry.analysisHits,0);
+    return [result.outputId,incremental.reused];
+  }
   const a=digest('editor'),b=digest('other');
+  const scope={draftRoomId:'gallery',view:{roomId:'gallery'}};
+  const draft=await build(a,{...scope,draftPreview:true});
+  assert.equal(draft.draftRoomId,'gallery');
+  assert.equal(draft.draftPreview,true);
+  assert.equal(draft.strictValidated,undefined);
+  assert.deepEqual(Object.keys(draft.roomFingerprints),['gallery']);
+  assert.deepEqual(Object.keys(draft.profile.geometry.rooms),['gallery']);
+  assert.equal(Object.keys(draft.manifest.files).filter(path=>path.startsWith('blobs/')).length,1);
   const [output,reused]=await run(a);
-  assert.equal(reused,0);
+  assert.notEqual(draft.outputId,output);
+  assert.equal(reused,0,'A partial draft must not populate the strict cache');
+  assert.deepEqual(await run(a,false,scope),[output,1]);
+  assert.deepEqual(await run(a,true,{...scope,draftPreview:true}),[output,0]);
   assert.deepEqual(await run(a),[output,1]);
   assert.deepEqual(await run(a,true),[output,0]);
   assert.deepEqual(await run(b,true),[output,0]);

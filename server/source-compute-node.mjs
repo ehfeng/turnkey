@@ -94,7 +94,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
         return send(200,{sha});
       }
       if(action==='build'&&req.method==='POST') {
-        const {repositoryId,remote,token,commit,state,view={},draftPreview=false,cacheOwner,cleanBuild}=await json(req);
+        const {repositoryId,remote,token,commit,state,view={},draftPreview=false,cacheOwner,cleanBuild,draftRoomId,draftDetail}=await json(req);
         if(job.repositoryId!==repositoryId || !remoteAllowed(repositoryId,remote) || job.building) return send(409,{error:'Invalid job binding.'});
         job.building=true;
         try {
@@ -105,7 +105,9 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           const scope=incrementalPolicy.length && cleanBuild!==true && typeof cacheOwner==='string' &&
             hash.test(cacheOwner) && hash.test(runtimeDigest) ? JSON.stringify([repositoryId,runtimeDigest,cacheOwner]) : null;
           const partCache=scope ? parts.snapshot(scope,directory) : undefined;
+          const roomDraft=draftPreview===true && !cleanBuild && draftRoomId && draftRoomId===view.roomId;
           const compiled=await compileSourceInWorker({repositoryPath,sourceCommit:commit,state,blobRoot,draftPreview,
+            ...(roomDraft?{draftRoomId,draftDetail}:{}),
             incrementalPolicy,runtimeDigest,partCache});
           const {files,...output}=await sourcePreviewOutput(compiled);
           for(const [path,bytes] of files) {
@@ -115,7 +117,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           job.ready=true;
           const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(files,view.roomId,view.orbitDeg) : null;
           if(partCache && compiled.strictValidated && !output.diagnostics?.length) await parts.promote(scope,partCache,compiled.partCacheUpdates);
-          const validation=compiled.strictValidated ? {strictValidated:true} : {draftPreview:true};
+          const validation=compiled.strictValidated ? {strictValidated:true} : {draftPreview:true,...(compiled.draftRoomId?{draftRoomId:compiled.draftRoomId}:{})};
           return send(200,{status:'ready',...validation,...(still?{still}:{}),...output,runtimeDigest,profile:compiled.profile});
         } catch(error) {return send(200,{...sourceBuildFailure(error),runtimeDigest});}
       }

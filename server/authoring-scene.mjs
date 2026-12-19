@@ -11,6 +11,7 @@ import { roomProjection } from './room-projection.mjs';
 import {validateRoomEnvironment} from '../shared/room-environment.mjs';
 import { validatePendingPlacements } from './retained-placements.mjs';
 import { planRetainedUnit } from './source-part-plan.mjs';
+import { draftRoomPlan } from './draft-room.mjs';
 
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const sha = id => /^(?:sha256:)?([a-f0-9]{64})$/.exec(id)?.[1];
@@ -169,7 +170,7 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
   return {documents,cacheWrites,prepared};
 }
 
-export async function compileSourceScene({state,read,readAsset,changedPathsSince,draftPreview=false,onStage=()=>{},onProfile=()=>{},deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
+export async function compileSourceScene({state,read,readAsset,changedPathsSince,draftPreview=false,draftRoomId,draftDetail={},onStage=()=>{},onProfile=()=>{},deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
   incrementalPolicy,runtimeDigest,partCache}) {
   onStage('Validate model and find source builders');
   if (!state.model) throw Error('A native room and level model is required for a source-backed preview.');
@@ -181,6 +182,8 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   // all the same checks as a strict build can be reused for review.
   const diagnostics = draftPreview ? [] : undefined;
   validateProjectModel(model,preview.records,design,preview.catalog,diagnostics);
+  const draftRoom=draftPreview ? draftRoomPlan(state,draftRoomId) : null;
+  const rooms=draftRoom ? model.rooms.filter(room=>room.id===draftRoomId) : model.rooms;
   const manifest = JSON.parse(read('turnkey.source.json')?.toString('utf8') ?? '{}');
   const geometry={cacheReadMs:0,preparedBytes:0,originalReadMs:0,originalReadBytes:0,originalParseMs:0,originalParseBytes:0,assemblyParseMs:0,
     assemblyParseBytes:0,normalizeMs:0,pendingMs:0,measureMs:0,projectionMs:0,assetReadMs:0,
@@ -207,11 +210,11 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     return capturedBytes.get(hash);
   }
   const inputs=new WeakMap();
-  const captured = await retainedPartJobs({state,preview,readAsset:readCaptured,changedPathsSince,read,imports:manifest.imports??{},
+  const captured = await retainedPartJobs({state,preview,draftRoom,readAsset:readCaptured,changedPathsSince,read,imports:manifest.imports??{},
     parseDocument:bytes=>parse(bytes,'original'),deferDocuments:Boolean(partCache?.getPrepared),
     ...(incrementalPolicy?.length?{describePart:(job,part)=>inputs.set(job,part)}:{})});
   const jobs = captured ?? [];
-  for (const room of captured ? [] : model.rooms) {
+  for (const room of captured ? [] : rooms) {
     const path = sourcePath(manifest.rooms?.[room.id]?.path ?? 'rooms/' + room.id + '/model/build.mjs');
     if (!read(path)) {
       if (manifest.rooms?.[room.id]) throw Error('Missing room builder ' + path);
@@ -222,10 +225,11 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     jobs.push({roomId:room.id,path,method:'buildRoom',option,furniture:schedule ? resolveFurniture(parseFurniture(schedule.toString('utf8')),option) : []});
   }
   for (const [assetId,path] of Object.entries(captured ? {} : manifest.assets ?? {})) {
+    if(draftRoom && !draftRoom.assets.has(assetId)) continue;
     if (!preview.catalog.assets.some(a => a.id === assetId)) throw Error('Unknown catalog asset ' + assetId);
     jobs.push({assetId,path:sourcePath(path),method:'buildAsset'});
   }
-  if (!captured && !jobs.length) throw Error('No source builders were found. Add a room builder or bind an asset in turnkey.source.json.');
+  if (!draftRoom && !captured && !jobs.length) throw Error('No source builders were found. Add a room builder or bind an asset in turnkey.source.json.');
   onProfile({type:'selection',selectedJobs:jobs.length});
   if (jobs.length) onStage('Run source builders');
   const {documents,cacheWrites,prepared}=await buildDocuments(jobs,{inputs,read,state,manifest,geometry,
@@ -234,9 +238,9 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   geometry.preparedHits=prepared.size;
   const blobs = new Map();
   const rebuiltScopes=new Map();
-  const roomAssets = new Map(model.rooms.map(room => [room.id,[]]));
+  const roomAssets = new Map(rooms.map(room => [room.id,[]]));
   const roomScopes=state.importProvenance?.sourceBindings?.roomScopes??manifest.roomScopes??{};
-  for(const room of model.rooms) {
+  for(const room of rooms) {
     const options=roomScopes[room.id]?.viewOptions;
     if(options) (preview.roomViewOptions??={})[room.id]=options;
   }
@@ -290,6 +294,13 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     } else {
       preview.catalog.assets.find(asset => asset.id === job.assetId).sha256 = hash;
     }
+  }
+  // Builders still see the complete typed project. Only assemble selected
+  // meshes, variants and furniture. Keep the wall and room topology intact.
+  if(draftRoom) {
+    model.meshes=(model.meshes??[]).filter(mesh=>mesh.roomId===draftRoomId || draftRoom.meshes.has(mesh.id));
+    design.instances=design.instances.filter(instance=>instance.roomId===draftRoomId);
+    preview.catalog.assets=preview.catalog.assets.filter(asset=>draftRoom.assets.has(asset.id));
   }
   const assets = new Map(preview.catalog.assets.map(row => [row.id,row]));
   const meshHashes=new Map((model.meshes??[]).map(mesh=>[mesh.id,sha(mesh.assetRevision)]));
@@ -365,7 +376,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
       wholePlacements.set(entry.id,physical);
       placements.push(...physical);
       if (!entry.roomId || entry.replaces?.group==='rooms') {
-        for(const room of model.rooms.filter(room=>room.levelId===entry.levelId && (!entry.roomId || room.id===entry.roomId || roomScopes[room.id]?.floors?.[entry.id]))) {
+        for(const room of rooms.filter(room=>room.levelId===entry.levelId && (!entry.roomId || room.id===entry.roomId || roomScopes[room.id]?.floors?.[entry.id]))) {
           const scope=roomScopes[room.id];
           let projected;
           if(scope?.omittedMeshes?.[entry.id]===hash) {
@@ -416,7 +427,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
       checkEnvelope(bounds,asset.placementEnvelope,entry.assetRevision);
       measured.add(entry.assetRevision);
     }
-    if (entry.roomId) roomAssets.get(entry.roomId).push([entry.id,authored]);
+    if (entry.roomId) roomAssets.get(entry.roomId)?.push([entry.id,authored]);
   }
   onStage('Validate placements');
   if (placements.length) validateProceduralPlacements(preview,placements,diagnostics);
@@ -426,10 +437,8 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     if(physical.length) validateProceduralPlacements(preview,physical,diagnostics);
   }
   if (diagnostics?.length) preview.draftPlacementDiagnostics=[...new Map(diagnostics.map(row=>[JSON.stringify(row),row])).values()];
-  const roomFingerprints = Object.fromEntries([...roomAssets].map(([id,items]) => [id,digest(encode(items))]));
-  const sharedFingerprint = digest(encode((model.meshes ?? []).filter(row => !row.roomId)));
   const start=performance.now();
-  if(!diagnostics?.length && partCache) {
+  if(!draftRoom && !diagnostics?.length && partCache) {
     for(const [i,key] of cacheWrites) {
       if(partCache.putPrepared) await partCache.putPrepared(key,prepared.get(i));
       else await partCache.put(key,documents[i]);
@@ -444,18 +453,63 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     for(const hash of hashes.keys()) bytes+=blobs.get(hash)?.byteLength??0;
     return {blobs:hashes.size,bytes};
   }
-  function viewSize(roomId) {
+  function viewHashes(roomId) {
     const hashes=new Set();
     for(const ref of viewAssetRevisions(model,design,roomId,preview.roomContext)) {
       const hash=sha(assets.get(ref)?.sha256??ref);
       hashes.add(preview.presentationAssets?.[hash]??hash);
     }
-    return sizes(hashes);
+    return hashes;
   }
+  if(draftRoom) {
+    // A room draft is a rendering, never a revision. Keep the evidence IDs
+    // needed by the wall validator without embedding the project's archive.
+    preview.records={evidence:(preview.records.evidence??[]).map(({id})=>({id}))};
+    preview.draftRoomId=draftRoomId;
+    const visible=viewHashes(draftRoomId);
+    const options=new Map();
+    for(const mesh of model.meshes) {
+      if(!Object.hasOwn(draftDetail,mesh.id)) continue;
+      const hash=sha(assets.get(mesh.assetRevision)?.sha256??mesh.assetRevision);
+      const authored=preview.presentationAssets?.[hash]??hash;
+      if(visible.has(authored)) options.set(authored,draftDetail[mesh.id]);
+    }
+    if(options.size) {
+      const startDetail=performance.now();
+      const {draftDetail:reduce}=await import('./draft-detail.mjs');
+      const detail={assets:0,sourceBytes:0,previewBytes:0};
+      for(const [hash,policy] of options) {
+        const bytes=blobs.get(hash),doc=JSON.parse(bytes);
+        const result=await reduce(doc,policy);
+        if(result===doc) continue;
+        validateDocument(result);
+        const reduced=encode(result);
+        if(reduced.length>=bytes.length) continue;
+        const replacement=retain(reduced);
+        // Preserve material UUIDs and the physical geometry used above.
+        for(const ref of viewAssetRevisions(model,design,draftRoomId,preview.roomContext)) {
+          const original=sha(assets.get(ref)?.sha256??ref);
+          if((preview.presentationAssets?.[original]??original)===hash)
+            (preview.presentationAssets??={})[original]=replacement;
+        }
+        detail.assets++;
+        detail.sourceBytes+=bytes.length;
+        detail.previewBytes+=reduced.length;
+      }
+      geometry.detail={...detail,elapsedMs:Math.round(performance.now()-startDetail)};
+    }
+    const needed=viewHashes(draftRoomId);
+    for(const hash of needed) if(!blobs.has(hash)) throw Error('Missing draft room geometry '+hash);
+    for(const hash of blobs.keys()) if(!needed.has(hash)) blobs.delete(hash);
+  }
+  const roomFingerprints = Object.fromEntries([...roomAssets].map(([id,items]) => [id,digest(encode(items))]));
+  const sharedFingerprint = digest(encode((model.meshes ?? []).filter(row => !row.roomId)));
   geometry.output={...sizes(blobs),sceneBytes:Buffer.byteLength(JSON.stringify(preview))};
-  geometry.house=viewSize();
-  geometry.rooms=Object.fromEntries(model.rooms.slice(0,128).map(room=>[room.id,viewSize(room.id)]));
+  if(!draftRoom) geometry.house=sizes(viewHashes());
+  const views=rooms.slice(0,128).map(room=>[room.id,viewHashes(room.id)]);
+  geometry.rooms=Object.fromEntries(views.map(([id,hashes])=>[id,sizes(hashes)]));
+  geometry.viewFingerprints=Object.fromEntries(views.map(([id,hashes])=>[id,digest(encode([...hashes].sort()))]));
   for(const key of Object.keys(geometry)) if(key.endsWith('Ms')) geometry[key]=Math.round(geometry[key]*10)/10;
   onProfile({type:'geometry',summary:geometry});
-  return {state:preview,blobs,roomFingerprints,sharedFingerprint,strictValidated:!diagnostics?.length};
+  return {state:preview,blobs,roomFingerprints,sharedFingerprint,...(draftRoom?{draftRoomId}:{}),strictValidated:!draftRoom && !diagnostics?.length};
 }

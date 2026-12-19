@@ -79,7 +79,7 @@ function wallSourceKey(part,read,imports,cache,commit) {
 // A migration maps a captured native part to one editable source entry and
 // pins the starting Git tree. Existing parts stay in their measured frames.
 export async function retainedPartJobs({state,preview,readAsset,changedPathsSince,read,imports={},describePart,
-  parseDocument=JSON.parse,deferDocuments=false}) {
+  parseDocument=JSON.parse,deferDocuments=false,draftRoom}) {
   const binding=state.importProvenance?.sourceBindings;
   if (!binding && !state.importProvenance?.meshInventory) return null;
   if (binding?.version!==1 || !sourceOid(binding.baselineCommit) || !Array.isArray(binding.parts) ||
@@ -89,10 +89,12 @@ export async function retainedPartJobs({state,preview,readAsset,changedPathsSinc
   const cache=new Map();
   const wallGraphs=new Map();
   const meshParts=describePart ? new Map(binding.parts.filter(part=>part.kind==='mesh').map(part=>[part.id,part])) : null;
+  const selected=draftRoom ? binding.parts.filter(part=>
+    (part.kind==='mesh'?draftRoom.meshes:draftRoom.assets).has(part.id)) : binding.parts;
   if (changed.size && read.prefetch) {
-    read.prefetch(binding.parts.map(part=>part.path).filter(path=>/\.[cm]?js$/.test(path)));
+    read.prefetch(selected.map(part=>part.path).filter(path=>/\.[cm]?js$/.test(path)));
   }
-  for (const part of binding.parts) {
+  for (const part of selected) {
     const key=JSON.stringify([part.kind,part.id]);
     if (targets.has(key) || !['mesh','asset'].includes(part.kind)) throw Error('Invalid or duplicate retained source target '+key);
     targets.add(key);
@@ -160,6 +162,7 @@ export async function retainedPartJobs({state,preview,readAsset,changedPathsSinc
     };
     add({path,method:'editRetainedPart',furniture,retained:{kind:part.kind,id:part.id,paths,document:undefined,pendingPlacements,poseChanged}},authored,bytes);
     if(part.kind==='mesh') for(const [roomId,scope] of Object.entries(binding.roomScopes??{})) {
+      if(draftRoom && roomId!==draftRoom.roomId) continue;
       const scoped=scope.walls?.[part.id]??scope.floors?.[part.id]??scope.parts?.[part.id];
       if(scoped?.baselineSha256!==hash) continue;
       const scopedBytes=await readAsset(scoped.sha256);
@@ -170,6 +173,7 @@ export async function retainedPartJobs({state,preview,readAsset,changedPathsSinc
   }
   const workspaceRoot=binding.workspaceRoot && sourcePath(binding.workspaceRoot)+'/';
   const unbound=[...changed].filter(path=>!affected.has(path) && !(workspaceRoot && path.startsWith(workspaceRoot)));
-  if (unbound.length) throw Error('Source changes outside the verified captured-part bindings require a new capture: '+unbound.slice(0,8).join(', '));
+  // Only the complete graph can decide whether an edit has no binding.
+  if (!draftRoom && unbound.length) throw Error('Source changes outside the verified captured-part bindings require a new capture: '+unbound.slice(0,8).join(', '));
   return jobs;
 }

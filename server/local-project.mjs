@@ -195,7 +195,8 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
       let config=sourceConfig;
       if (!config?.repository) {
         const {startLocalSourcePreview}=await import('./authoring-local.mjs');
-        sourcePreview=await startLocalSourcePreview({directory,repositoryPath,projectId});
+        const roomDrafts=sourceConfig?.roomDrafts===true;
+        sourcePreview=await startLocalSourcePreview({directory,repositoryPath,projectId,roomDrafts,draftDetail:sourceConfig?.draftDetail});
         // The restored Git repository keeps its hosted identity. The project ID
         // also scopes local requests, but it can differ from the Artifacts ID.
         const sourceIds=sql.exec(`SELECT DISTINCT json_extract(c.content,'$.repositoryId') AS id
@@ -218,7 +219,7 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
           const row=Array.from(sql.exec('SELECT document FROM source_migration_bindings WHERE project=? AND revision=?',projectId,revisionId))[0];
           return row ? JSON.parse(row.document) : null;
         };
-        config={repository,build:sourcePreview.build,retainedSceneFingerprint:sourcePreview.retainedSceneFingerprint,shareUnrenderedPreviews:true};
+        config={repository,build:sourcePreview.build,retainedSceneFingerprint:sourcePreview.retainedSceneFingerprint,shareUnrenderedPreviews:true,roomDrafts};
       }
       sourceAuthoring=createSourceWorkingCopies({store,sql,transaction,...config});
     }

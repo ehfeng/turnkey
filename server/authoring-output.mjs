@@ -18,6 +18,17 @@ body{background:#e8ede7;color:#202923;font:16px system-ui}
 @media(max-width:410px){.room-camera button{padding:.35rem .4rem;font-size:13px}}
 `;
 let bundle;
+// A copied draft URL can lose its query string. Restore the only valid
+// camera scope before loading the viewer, even on an opaque preview origin.
+function openDraft(roomId) {
+  const url=new URL(location.href);
+  const params=url.searchParams;
+  if(params.get('scope')==='room/'+roomId && !params.has('revision')) return true;
+  params.set('scope','room/'+roomId);
+  params.delete('revision');
+  location.replace(url.href);
+  return false;
+}
 function viewerScript() {
   if (!bundle) {
     bundle = build({configFile:false,envFile:false,publicDir:false,logLevel:'silent',
@@ -31,6 +42,13 @@ function viewerScript() {
 export async function sourcePreviewOutput(compiled) {
   const files = new Map([['index.html',Buffer.from(html)],['viewer.css',Buffer.from(css)],['viewer.js',Buffer.from(await viewerScript())],
     ['scene.json',Buffer.from(JSON.stringify(compiled.state))]]);
+  if(compiled.draftRoomId) {
+    const label=compiled.profile?.geometry?.detail?.assets ? 'Room draft · Reduced detail' : 'Room draft';
+    files.set('viewer.js',Buffer.concat([Buffer.from('if(('+openDraft.toString()+')('+JSON.stringify(compiled.draftRoomId)+')){\n'),
+      files.get('viewer.js'),Buffer.from('\n}')]));
+    files.set('index.html',Buffer.from(html.replace('</body>','<aside class="draft-label">'+label+'</aside></body>')));
+    files.set('viewer.css',Buffer.from(css+'.draft-label{position:fixed;right:1rem;bottom:1rem;padding:.35rem .65rem;border-radius:.4rem;background:#18312de6;color:white;font:500 .85rem system-ui;pointer-events:none}'));
+  }
   for (const [id,bytes] of compiled.blobs) files.set('blobs/'+id,bytes);
   const manifest = {files:Object.fromEntries([...files.keys()].sort().map(path=>[path,hash(files.get(path))]))};
   return {outputId:hash(JSON.stringify(manifest.files)),manifest,files,...(compiled.state.draftPlacementDiagnostics?.length ? {diagnostics:compiled.state.draftPlacementDiagnostics} : {}),roomFingerprints:compiled.roomFingerprints,sharedFingerprint:compiled.sharedFingerprint};

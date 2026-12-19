@@ -23,14 +23,15 @@ test('private source preview binds a retained inventory to an authorized actor, 
   const runtimeDigest=digest('turnkey-release');
   const profile={incremental:{eligible:2,reused:1,rebuilt:2}};
   const requests=[];
-  let runningRelease=runtimeDigest;
+  let runningRelease=runtimeDigest,missingRoomMarker=false;
   const compute={async fetch(req){
     const path=new URL(req.url).pathname;
     if(path.endsWith('/build')) {
       const input=await req.json();
       assert.equal(input.token,'ephemeral');
       requests.push(input);
-      return Response.json({status:'ready',runtimeDigest:runningRelease,manifest:{files:inventory},outputId,roomFingerprints:{atelier:digest('room')},profile});
+      const draft=input.draftRoomId && !missingRoomMarker ? {draftPreview:true,draftRoomId:input.draftRoomId} : {};
+      return Response.json({status:'ready',...draft,runtimeDigest:runningRelease,manifest:{files:inventory},outputId,roomFingerprints:{atelier:digest('room')},profile});
     }
     if(path.includes('/output/')) {
       const bytes=files[path.split('/').at(-1)];
@@ -52,6 +53,23 @@ test('private source preview binds a retained inventory to an authorized actor, 
   assert.equal(requests[1].cleanBuild,true);
   await host.build(input);
   assert.ok(!Object.hasOwn(requests[2],'cacheOwner'));
+  const reads=[],draftDetail={shelf:{maxTextureSize:384}};
+  const configured=createCloudflareSourceHost({projectId:'atelier',artifacts:{get:async()=>repo},name:'house',id:'private',
+    initialCommit:'c'.repeat(40),compute,runtimeDigest,bucket,retained:{get:async hash=>{reads.push(hash);return null;}},
+    previewOrigin,previewSecret:secret,roomDrafts:true,draftDetail});
+  const roomRequest={...input,draftPreview:true,view:{roomId:'loft'},state:{
+    model:{rooms:[{id:'loft'},{id:'shop'}],meshes:['loft','shop'].map(roomId=>({id:roomId,roomId,assetRevision:digest(roomId)}))}}};
+  const scoped=await configured.build(roomRequest);
+  assert.equal(configured.roomDrafts,true);
+  assert.equal(scoped.draftRoomId,'loft');
+  assert.deepEqual(reads.splice(0),[digest('loft')]);
+  assert.deepEqual(requests.at(-1).draftDetail,draftDetail);
+  await configured.build({...roomRequest,cleanBuild:true});
+  assert.deepEqual(reads.splice(0),[digest('loft'),digest('shop')]);
+  assert.equal(requests.at(-1).draftRoomId,undefined);
+  assert.equal(requests.at(-1).draftDetail,undefined);
+  missingRoomMarker=true;
+  await assert.rejects(configured.build(roomRequest),/requested draft scope/);
   runningRelease=digest('previous release');
   await assert.rejects(host.build({projectId:'atelier',sourceCommit:'c'.repeat(40),state:{}}),/configured Turnkey release/);
   const start=new Request('https://app.invalid'+result.viewerUrl);
