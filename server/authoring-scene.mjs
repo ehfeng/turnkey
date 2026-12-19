@@ -9,6 +9,7 @@ import { retainedPartJobs } from './authoring-retained.mjs';
 import { roomProjection } from './room-projection.mjs';
 import {validateRoomEnvironment} from '../shared/room-environment.mjs';
 import { validatePendingPlacements } from './retained-placements.mjs';
+import { planRetainedUnit } from './source-part-plan.mjs';
 
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const sha = id => /^(?:sha256:)?([a-f0-9]{64})$/.exec(id)?.[1];
@@ -24,10 +25,36 @@ function stableDocument(document) {
     if (uuid.test(item.uuid) && !ids.has(item.uuid)) {
       ids.set(item.uuid,'00000000-0000-4000-8000-' + (ids.size+1).toString(16).padStart(12,'0'));
     }
-    for (const value of Object.values(item)) visit(value);
+    for (const value of Array.isArray(item) ? item : Object.values(item)) {
+      if (typeof value === 'object') visit(value);
+    }
   };
   visit(document);
-  return Buffer.from(JSON.stringify(document,(_,v) => typeof v === 'string' ? ids.get(v) ?? v : v));
+  // Keep large numeric buffers on JSON.stringify's native path. Projections
+  // share nodes with other rooms, so copy only branches with rewritten IDs.
+  function normalize(value) {
+    if (typeof value === 'string') return ids.get(value) ?? value;
+    if (!value || typeof value !== 'object') return value;
+    let result=value;
+    if (Array.isArray(value)) {
+      for (let i=0;i<value.length;i++) {
+        if (typeof value[i]==='number') continue;
+        const next=normalize(value[i]);
+        if (next===value[i]) continue;
+        if (result===value) result=value.slice();
+        result[i]=next;
+      }
+    } else {
+      for (const key of Object.keys(value)) {
+        const next=normalize(value[key]);
+        if (next===value[key]) continue;
+        if (result===value) result={...value};
+        result[key]=next;
+      }
+    }
+    return result;
+  }
+  return encode(ids.size ? normalize(document) : document);
 }
 
 function checkEnvelope(document, envelope, id) {
@@ -51,10 +78,84 @@ function checkEnvelope(document, envelope, id) {
   }
 }
 
-export async function compileSourceScene({state, read, readAsset, changedPathsSince, draftPreview = false}) {
+async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy,runtimeDigest,partCache,
+  deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile}) {
+  const options={read,state,runtime:manifest.runtime,imports:manifest.imports,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,onProfile};
+  const full=async reason=>{
+    onProfile({type:'incremental',eligible:0,reused:0,rebuilt:jobs.length,reason});
+    return {documents:jobs.length?await runSourceBuilders({...options,jobs}):[],cacheWrites:[]};
+  };
+  if(!incrementalPolicy?.length || manifest.runtime && manifest.runtime!=='quickjs') return full('unconfigured');
+  if(jobs.some(job=>inputs.get(job)?.uncertain)) return full('unresolved_dependency');
+  const plans=jobs.map(job=>{
+    const part=inputs.get(job);
+    return part && planRetainedUnit({job,...part,read,imports:manifest.imports,runtimeDigest,policy:incrementalPolicy});
+  });
+  const shared=[];
+  for(const [index,plan] of plans.entries()) if(!plan) shared.push(index);
+  if(shared.length===jobs.length && jobs.length) return full('ineligible');
+  const moduleSizes=new Map(plans.flatMap(plan=>plan?.moduleSizes??[]));
+  const moduleLimit=32*1024*1024;
+  let moduleBytes=[...moduleSizes.values()].reduce((total,bytes)=>total+bytes,0);
+  if(moduleBytes>moduleLimit) return full('module_budget');
+
+  // The complete build has one runtime budget, including a conservative retry
+  // through the shared runtime when an isolated boundary cannot be enforced.
+  options.deadlineAt=Math.min(deadlineAt??Infinity,Date.now()+quickjsTimeoutMs+assemblyReserveMs);
+  const documents=new Array(jobs.length),cacheWrites=[],parts=[];
+  const profileFor=indices=>event=>onProfile(event.type==='builder'?{...event,index:indices[event.index]}:event);
+  if(shared.length) {
+    // Ordinary builders can share module state and the complete project. Keep
+    // them together, including standalone room variants, in their original order.
+    // Count their actual imports against the same budget as the isolated graphs.
+    const readShared=path=>{
+      const bytes=read(path);
+      if(bytes && !moduleSizes.has(path)) {
+        moduleSizes.set(path,bytes.byteLength);
+        moduleBytes+=bytes.byteLength;
+      }
+      return bytes;
+    };
+    const built=await runSourceBuilders({...options,read:readShared,jobs:shared.map(i=>jobs[i]),onProfile:profileFor(shared)});
+    if(moduleBytes>moduleLimit) return full('module_budget');
+    for(const [i,index] of shared.entries()) documents[index]=built[i];
+  }
+  let reused=0;
+  try {
+    for(const [index,job] of jobs.entries()) {
+      const plan=plans[index];
+      const identity={partId:job.retained.id,...(job.retained.scopeRoomId?{scopeRoomId:job.retained.scopeRoomId}:{})};
+      if(!plan) {
+        parts.push({...identity,status:'rebuilt',reason:'ineligible'});
+        continue;
+      }
+      const document=await partCache?.get(plan.key);
+      if(document) {
+        documents[index]=document;
+        reused++;
+        parts.push({...identity,status:'reused'});
+        continue;
+      }
+      const [built]=await runSourceBuilders({...options,jobs:[job],state:undefined,isolation:{allowedPaths:new Set(plan.allowedPaths)},
+        onProfile:profileFor([index])});
+      documents[index]=built;
+      cacheWrites.push({key:plan.key,document:built});
+      parts.push({...identity,status:'rebuilt'});
+    }
+  } catch(error) {
+    if(error.kind!=='source_incremental_boundary') throw error;
+    return full('boundary');
+  }
+  onProfile({type:'incremental',eligible:plans.length-shared.length,reused,rebuilt:jobs.length-reused,parts});
+  return {documents,cacheWrites};
+}
+
+export async function compileSourceScene({state,read,readAsset,changedPathsSince,draftPreview=false,onStage=()=>{},onProfile=()=>{},deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
+  incrementalPolicy,runtimeDigest,partCache}) {
+  onStage('Validate model and find source builders');
   if (!state.model) throw Error('A native room and level model is required for a source-backed preview.');
-  const {model,design,catalog,records} = structuredClone(state);
-  const preview = {model,design,catalog:catalog ?? {assets:[]},records:records ?? {}};
+  const preview = structuredClone({model:state.model,design:state.design,catalog:state.catalog ?? {assets:[]},records:state.records ?? {}});
+  const {model,design}=preview;
   model.placementValidationVersion = 1;
   // A preview can render placement errors. Keep every issue from the initial
   // model through the whole-house and room checks so only a scene that passed
@@ -62,7 +163,9 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
   const diagnostics = draftPreview ? [] : undefined;
   validateProjectModel(model,preview.records,design,preview.catalog,diagnostics);
   const manifest = JSON.parse(read('turnkey.source.json')?.toString('utf8') ?? '{}');
-  const captured = await retainedPartJobs({state,preview,readAsset,changedPathsSince,read});
+  const inputs=new WeakMap();
+  const captured = await retainedPartJobs({state,preview,readAsset,changedPathsSince,read,imports:manifest.imports??{},
+    ...(incrementalPolicy?.length?{describePart:(job,part)=>inputs.set(job,part)}:{})});
   const jobs = captured ?? [];
   for (const room of captured ? [] : model.rooms) {
     const path = sourcePath(manifest.rooms?.[room.id]?.path ?? 'rooms/' + room.id + '/model/build.mjs');
@@ -79,7 +182,11 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
     jobs.push({assetId,path:sourcePath(path),method:'buildAsset'});
   }
   if (!captured && !jobs.length) throw Error('No source builders were found. Add a room builder or bind an asset in turnkey.source.json.');
-  const documents = jobs.length ? await runSourceBuilders({jobs,read,state,runtime:manifest.runtime,imports:manifest.imports}) : [];
+  onProfile({type:'selection',selectedJobs:jobs.length});
+  if (jobs.length) onStage('Run source builders');
+  const {documents,cacheWrites}=await buildDocuments(jobs,{inputs,read,state,manifest,
+    incrementalPolicy:captured?incrementalPolicy:undefined,runtimeDigest,partCache,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,onProfile});
+  onStage('Assemble geometry');
   const blobs = new Map();
   const rebuiltScopes=new Map();
   const roomAssets = new Map(model.rooms.map(room => [room.id,[]]));
@@ -139,24 +246,29 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
     const asset = assets.get(entry.assetRevision);
     const hash = sha(asset?.sha256 ?? entry.assetRevision);
     if (!hash) throw Error('Unresolved geometry for ' + entry.assetRevision);
+    let original,presentation;
     if (!blobs.has(hash)) {
       const bytes = await readAsset(hash);
       if (!bytes || digest(bytes) !== hash) throw Error('Missing or damaged retained geometry ' + hash);
-      validateDocument(JSON.parse(bytes));
-      retain(bytes);
+      original=JSON.parse(bytes);
+      validateDocument(original);
+      blobs.set(hash,bytes);
     }
     const authored=presentationAssets[hash]??hash;
-    if(authored!==hash) {
+    if(authored===hash) presentation=original;
+    else {
       if(!/^[a-f0-9]{64}$/.test(authored)) throw Error('Invalid presentation asset for '+entry.id);
       if(!blobs.has(authored)) {
         const bytes=await readAsset(authored);
         if(!bytes || digest(bytes)!==authored) throw Error('Missing captured presentation asset for '+entry.id);
-        validateDocument(JSON.parse(bytes));retain(bytes);
+        presentation=JSON.parse(bytes);
+        validateDocument(presentation);
+        blobs.set(authored,bytes);
       }
       (preview.presentationAssets??={})[hash]=authored;
     }
     if (!instances.has(entry)) {
-      const document=JSON.parse(blobs.get(authored));
+      const document=presentation??JSON.parse(blobs.get(authored));
       const pending=state.importProvenance?.sourceBindings?.pendingPlacements?.filter(row=>row.meshId===entry.id);
       const physical=measuredProceduralPlacements(model,entry,document,pending);
       wholePlacements.set(entry.id,physical);
@@ -189,7 +301,8 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
               if(!scopedPlacements.has(room.id)) scopedPlacements.set(room.id,new Map());
               scopedPlacements.get(room.id).set(entry.id,measuredProceduralPlacements(model,{...entry,roomId:room.id},scopedDocument));
             }
-            projected=retain(bytes);
+            blobs.set(expected,bytes);
+            projected=expected;
           } else if(!entry.replaces) {
             const selected=roomProjection(document,room.id,scope?.selectors);
             if(selected) projected=retain(stableDocument(selected));
@@ -201,11 +314,12 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
       }
     }
     if (instances.has(entry) && !measured.has(entry.assetRevision)) {
-      checkEnvelope(JSON.parse(blobs.get(hash)),asset?.placementEnvelope,entry.assetRevision);
+      checkEnvelope(original??JSON.parse(blobs.get(hash)),asset?.placementEnvelope,entry.assetRevision);
       measured.add(entry.assetRevision);
     }
     if (entry.roomId) roomAssets.get(entry.roomId).push([entry.id,authored]);
   }
+  onStage('Validate placements');
   if (placements.length) validateProceduralPlacements(preview,placements,diagnostics);
   else validateProjectModel(model,preview.records,design,preview.catalog,diagnostics);
   for(const replacements of scopedPlacements.values()) {
@@ -215,5 +329,6 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
   if (diagnostics?.length) preview.draftPlacementDiagnostics=[...new Map(diagnostics.map(row=>[JSON.stringify(row),row])).values()];
   const roomFingerprints = Object.fromEntries([...roomAssets].map(([id,items]) => [id,digest(encode(items))]));
   const sharedFingerprint = digest(encode((model.meshes ?? []).filter(row => !row.roomId)));
+  if(!diagnostics?.length && partCache) for(const {key,document} of cacheWrites) await partCache.put(key,document);
   return {state:preview,blobs,roomFingerprints,sharedFingerprint,strictValidated:!diagnostics?.length};
 }
