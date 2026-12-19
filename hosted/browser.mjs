@@ -1,5 +1,6 @@
 import {mountHouseReview, reviewLocation} from '../preview/house-review.mjs';
 import {mountFallbackReview} from './browser-fallback.mjs';
+import {geometryFetcher, RENDER_VERSION} from './browser-geometry.mjs';
 import {projectReview, savedLayoutLocation} from './browser-review.mjs';
 import {prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
 import {watchMain} from '../preview/watch-main.mjs';
@@ -52,12 +53,21 @@ function updateLatestMain(head) {
   else document.querySelector('.house-project').append(next);
 }
 
+function reviewWarning(message, error) {
+  const warning = document.createElement('output');
+  warning.textContent = message;
+  warning.title = error.message;
+  toolbar.append(warning);
+}
+
 async function loadProjectReview() {
-  if (!settings.reviewData) return {};
   const url = projectUrl(settings.reviewData);
   const descriptor = await json(url);
   if (descriptor.schemaVersion !== 1) throw Error('Unsupported project review format.');
-  if (descriptor.fixturesUrl) descriptor.fixtures = await json(projectUrl(descriptor.fixturesUrl, url));
+  if (descriptor.fixturesUrl) {
+    try { descriptor.fixtures = await json(projectUrl(descriptor.fixturesUrl, url)); }
+    catch (error) { reviewWarning('Door and light controls unavailable.', error); }
+  }
   if (descriptor.evidenceUrl) descriptor.evidenceUrl = projectUrl(descriptor.evidenceUrl, url).href;
   return descriptor;
 }
@@ -115,12 +125,19 @@ async function start() {
   if (settings.directory === 'signed-in') restoreInvitation();
   const revisionId = settings.projectRevision, projectId = settings.projectId;
   const output = projectUrl(settings.output);
-  const [state, descriptor] = await Promise.all([json(new URL('scene.json?render=4', output)),loadProjectReview()]);
-  projectReview(state, descriptor);
-  if (!settings.directory && typeof descriptor.title === 'string' && descriptor.title.trim()) {
-    document.querySelector('.house-project h1').textContent = descriptor.title;
-    document.title = descriptor.title+' · Turnkey';
-  }
+  const metadata = settings.reviewData && loadProjectReview().catch(error => {
+    reviewWarning('Review information unavailable.', error);
+    return {};
+  });
+  const state = await json(new URL('scene.json?render='+RENDER_VERSION, output));
+  const reviewReady = metadata && metadata.then(descriptor => {
+    projectReview(state, descriptor);
+    if (!settings.directory && typeof descriptor.title === 'string' && descriptor.title.trim()) {
+      document.querySelector('.house-project h1').textContent = descriptor.title;
+      document.title = descriptor.title+' · Turnkey';
+    }
+    return descriptor;
+  });
   const localAssets = new Map(), service = furnitureService(localAssets);
   const published = new Set([
     ...(state.model.meshes ?? []).map(mesh => mesh.assetRevision),
@@ -128,23 +145,42 @@ async function start() {
     ...(state.catalog?.assets ?? []).map(asset => asset.sha256), ...Object.values(state.presentationAssets ?? {}),
   ].filter(Boolean).map(hash => hash.replace(/^sha256:/, '')));
   const assetBase = new URL('blobs/', output).href;
+  function setLocation(params, replace = false) {
+    const next = reviewLocation(location.href, params, revisionId);
+    if (next.href !== location.href) {
+      if (replace) history.replaceState(null, '', next);
+      else history.pushState(null, '', next);
+    }
+    updateVersionLinks(params);
+  }
+  function showView({navigation, restore}) {
+    setLocation(navigation.getParams(), true);
+    window.addEventListener('popstate', () => {
+      const params = new URLSearchParams(location.search);
+      if (params.get('revision') === revisionId) {
+        updateVersionLinks(params);
+        void restore(params);
+      }
+      else location.reload();
+    });
+    notice.hidden = true;
+  }
   const review = {
     host: document.querySelector('#review-stage'), tools: toolbar, state, revisionId, projectId, branch:settings.branch,
     assetBase, assetUrl:hash => localAssets.get(hash) ?? (published.has(hash) || !service
-      ? assetBase+hash+'?render=4' : '/api/projects/'+encodeURIComponent(projectId)+'/blobs/'+hash),
-    evidenceUrl:descriptor.evidenceUrl, furnitureService:service, reviewSessions:settings.roomsApi || false,
-    onLocation(params) {
-      const next = reviewLocation(location.href, params, revisionId);
-      if (next.href !== location.href) history.pushState(null, '', next);
-      updateVersionLinks(params);
-    },
+      ? assetBase+hash+'?render='+RENDER_VERSION : '/api/projects/'+encodeURIComponent(projectId)+'/blobs/'+hash),
+    fetchAsset:geometryFetcher(output, projectId, state),
+    reviewReady, furnitureService:service, reviewSessions:settings.roomsApi || false,
+    onFirstView:showView, onLocation:setLocation,
   };
   let app;
   try {
     app = await mountHouseReview(review);
   } catch (error) {
     if (error.code !== 'webgl_unavailable') throw error;
+    await reviewReady;
     app = mountFallbackReview(review, settings.renderUrl && projectUrl(settings.renderUrl));
+    showView(app);
   }
   if (settings.member !== 'true' && settings.directory !== 'signed-in' && settings.signIn) {
     const link = document.createElement('a');
@@ -163,18 +199,12 @@ async function start() {
     toolbar.append(link);
   }
   prepareToolbar();
-  history.replaceState(null, '', reviewLocation(location.href, app.navigation.getParams(), revisionId));
-  updateVersionLinks(app.navigation.getParams());
+  // A wall selected during loading may now have a project-specific alias.
+  setLocation(app.navigation.getParams(), true);
   if (settings.member === 'true' && settings.branch === 'main') watchMain(projectId, updateLatestMain);
-  window.addEventListener('popstate', () => {
-    const params = new URLSearchParams(location.search);
-    if (params.get('revision') === revisionId) {
-      updateVersionLinks(params);
-      void app.restore(params);
-    }
-    else location.reload();
-  });
-  notice.hidden = true;
 }
 
-start().catch(error => { notice.textContent = 'Unable to open this design. '+error.message; });
+start().catch(error => {
+  notice.textContent = 'Unable to open this design. '+error.message;
+  notice.hidden = false;
+});

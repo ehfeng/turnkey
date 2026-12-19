@@ -54,8 +54,8 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,showStill,state,params=new URLSearchParams(),revisionId,onChange,lengthUnit=state.review?.lengthUnit}) {
-  const {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
+export function mountReviewNavigation({host,stage,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit}) {
+  let {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
   function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
   const savedViews=new Map(), poses=new Map(), modes=new Map(), wallGeometry=new Map();
@@ -127,8 +127,9 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
     else query.set('view','plan');
     measuring=walkPick=false;host.removeAttribute('data-review-measuring');clearFeedback();render();
     const target={...selected};
+    const isCurrent=()=>!disposed && scope===target.scope && mode===target.mode;
     serial=serial.catch(()=>{}).then(async()=>{
-      if(!stage||disposed||scope!==target.scope||mode!==target.mode)return;
+      if(!stage||!isCurrent())return;
       const levelId=target.room?null:target.level?.id??null;
       if(target.mode!=='3d'){
         if(stage.isDisplaying(state,null))stage.setReviewLevel?.(levelId);
@@ -136,7 +137,10 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
       }
       const r=target.room?.id??null;
       const sameAssembly=fromAssembly && !target.room && stage.isDisplaying(state,null);
-      if(!stage.isDisplaying(state,r)){await stage.update(state,r);if(disposed||scope!==target.scope||mode!==target.mode)return;stage.fit(r);}
+      if(!stage.isDisplaying(state,r)){
+        await stage.update(state,r,{fitView:true,levelId,onShell,isCurrent});
+        if(!isCurrent())return;
+      }
       stage.setReviewLevel?.(levelId,{animate:sameAssembly});
       // A floor entered from the house inherits the live orbit, even on a repeat visit.
       if(!(sameAssembly && fromHouse && target.level) && poses.has(scope))stage.applyPose(poses.get(scope));
@@ -186,7 +190,7 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
     }else drawWall();
     if(mode==='wall')sheets.append(message);else host.append(message);
     dock.append(button('Fit view',()=>{
-      if(mode==='3d'){stage.fit(room?.id);stage.setReviewLevel?.(room?null:level?.id??null);}
+      if(mode==='3d')stage.fit(room?.id,room?null:level?.id??null);
       else{for(const key of [...savedViews.keys()])if(key.startsWith(scope+'|'))savedViews.delete(key);render();}
     }));
     if(mode==='plan')host.dispatchEvent(new CustomEvent('turnkey:plan-render'));
@@ -376,8 +380,17 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
     const matrix=drawing?.getScreenCTM();if(!matrix)return null;
     return new DOMPoint(world[0]*1000,world[mode==='wall'?1:2]*1000).matrixTransform(matrix);
   }
+  // Refresh labels in the current view without interrupting an orbit or walk.
+  function refreshReview() {
+    ({unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit ?? state.review?.lengthUnit));
+    if (!room && mode === '3d') return;
+    selected = resolve(query);
+    ({scope,mode,room,level,face} = selected);
+    query.set('scope',scope);
+    render();
+  }
   const ready=navigate(query,{emit:false,remember:false});
-  return {navigate,readSheetView,applySheetView,sheetRaycast,projectSheetWorld,getParams:()=>new URLSearchParams(query),ready,dispose(){
+  return {navigate,refreshReview,readSheetView,applySheetView,sheetRaycast,projectSheetWorld,getParams:()=>new URLSearchParams(query),ready,dispose(){
     closeStill?.();disposed=true;host.removeEventListener('pointerdown',pointerDown,true);host.removeEventListener('pointerup',pointerUp,true);
     document.removeEventListener('keydown',keyDown,true);host.removeEventListener('turnkey:pick-level',floorPick);host.removeEventListener('turnkey:walk-exit',walkExit);
     host.removeAttribute('data-review-walk-pick');host.removeAttribute('data-review-measuring');delete host.dataset.reviewScope;delete host.dataset.reviewView;for(const e of [style,bar,sheets,dock,message])e.remove();

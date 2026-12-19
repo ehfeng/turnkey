@@ -8,11 +8,16 @@ export {reviewLocation} from './review-location.mjs';
 
 /** Mount the review tools on a host-selected, immutable model and its blob directory. */
 export async function mountHouseReview({host, tools, state, assetBase, revisionId, branch, projectId,
-  lengthUnit, evidenceUrl, furnitureService, reviewSessions, assetUrl, onLocation, params = new URLSearchParams(location.search)}) {
+  lengthUnit, evidenceUrl, furnitureService, reviewSessions, assetUrl, fetchAsset, reviewReady,
+  onFirstView, onLocation, params = new URLSearchParams(location.search)}) {
   if (!revisionId) throw Error('Choose an exact house revision.');
   const initial = new URLSearchParams(params);
   if (!initial.has('scope') && initial.get('room')) initial.set('scope','room/'+initial.get('room'));
-  const stage = createProjectStage(host, {reviewTools:tools,assetBase,assetUrl,authored:true,floorNavigation:true,reviewFixtures:true});
+  // A wall link may name an alias, and sheets use the supplied length unit.
+  // A 3D view can show the model and accept navigation before either arrives.
+  const sheet = initial.get('scope')?.startsWith('wall/') || initial.get('view') === 'plan';
+  if (sheet && reviewReady) await reviewReady;
+  const stage = createProjectStage(host, {reviewTools:tools,assetBase,assetUrl,fetchAsset,authored:true,floorNavigation:true,reviewFixtures:true});
   let navigation, evidence, furniture, session, locationReplay = false;
   let activeParams = initial;
   const updateLocation = next => {
@@ -22,8 +27,20 @@ export async function mountHouseReview({host, tools, state, assetBase, revisionI
     furniture?.refresh();
     session?.publish();
   };
-  navigation = mountReviewNavigation({host,stage,state,params:initial,revisionId,lengthUnit,onChange:updateLocation});
-  await navigation.ready;
+  function firstView() {
+    onFirstView?.({navigation,restore});
+    onFirstView = undefined;
+  }
+  navigation = mountReviewNavigation({host,stage,state,params:initial,revisionId,lengthUnit,onChange:updateLocation,onShell:firstView});
+  const metadata = reviewReady && reviewReady.then(descriptor => {
+    evidenceUrl ??= descriptor.evidenceUrl;
+    if (!sheet) {
+      navigation.refreshReview();
+      activeParams = navigation.getParams();
+      if (descriptor.fixtures) stage.refreshReviewFixtures();
+    }
+  });
+  await Promise.all([navigation.ready.then(firstView), metadata]);
   evidence = await mountReviewEvidence({host,stage,state,params:activeParams,revisionId,projectId,manifestUrl:evidenceUrl,
     navigate:p=>navigation.navigate(p), onChange:updateLocation});
   if (furnitureService) furniture = mountReviewFurniture({host,tools,stage,state,revisionId,branch,projectId,lengthUnit,service:furnitureService,

@@ -2,6 +2,16 @@
 
 A clean app checkout builds the Cloudflare Worker, browser and versions workspace. The Worker can serve a fixed project or route multiple homes through one account directory. House geometry, review files and photos are loaded for the selected project revision. Application deployments and project revisions are independent.
 
+## Browser caching
+
+Each visit resolves the requested branch, checkpoint or revision on the server. The HTML stays uncached and starts fetching the selected scene and review information while the viewer loads. In 3D, measured floors and walls can appear before detailed models and lighting controls. Plan and wall links wait for the project's measurement units and wall labels.
+
+The browser can reuse published geometry for 90 days, subject to eviction. The URL includes the project, projection version, logical asset ID and digest of the retained file. On a miss the viewer sends the selected output in the `X-Turnkey-Output` header. The Worker verifies publication and checks the asset against that output's projected scene and file manifest. A new revision that moves a chair can reuse the chair's geometry. Replacing its geometry requests a new file. A previously public file may remain in that browser's cache after publication changes.
+
+Private geometry has separate URLs and varies by cookie. Every reuse requires server validation of membership, revision, output and asset. An authorized browser with a matching ETag can reuse the local body after a 304 response. Unpublished drafts, source files and evidence do not use the geometry cache. Older scenes without file digests use the existing output URLs. The consolidated Worker also gives content-versioned viewer scripts and styles a 90-day lifetime.
+
+When changing the geometry projection, bump `RENDER_VERSION` in `hosted/browser-geometry.mjs` and review the stored projection version in `hosted/worker-storage.mjs`. To verify a release, leave browser caching enabled and open two successive revisions. Check that the new scene loads, unchanged published files come from the browser cache and changed files draw correctly. The viewer Worker supplies this behavior. The project coordinators and preview compiler need no upgrade. MCP clients continue to resolve revisions through the existing tools.
+
 ## Deploy a consolidated Worker from GitHub Actions
 
 The `Check viewer` workflow runs the tests for pull requests, `main`, and release tags. A successful push to `main` also deploys its exact commit to the production Worker. GitHub serializes production deployments and skips queued commits that `main` has superseded. Use the GitHub workflow as the production deploy trigger.

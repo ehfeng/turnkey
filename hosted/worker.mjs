@@ -8,6 +8,7 @@ import {routeReviewRoom} from './worker-rooms.mjs';
 import {routeWorkspace} from './worker-workspace.mjs';
 import {serveProjectMaterial} from './project-materials.mjs';
 import {reviewPage} from './browser-page.mjs';
+import {geometryPath} from './browser-geometry.mjs';
 import {routeLayoutRequest} from './worker-layout.mjs';
 import {digest, digestPattern, modelFailure, missing, modelFile, privateHeaders, reviewFile} from './worker-storage.mjs';
 
@@ -152,6 +153,28 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
     const hash=await inventoryPointer(context.namespace,id,coordinator,revision);
     return hash?reviewFile(request,storage,hash,path.slice(base.length+split+1),Boolean(visible)):missing();
   }
+  // The URL identifies immutable projected bytes. The current output grants
+  // access on a miss or revalidation, without splitting the cache by revision.
+  const publishedGeometry = publicBase+geometryPath;
+  const privateGeometry = prefix+'review-model/'+geometryPath;
+  if (path.startsWith(publishedGeometry) || path.startsWith(privateGeometry)) {
+    if (!isRead) return readonly();
+    const published = path.startsWith(publishedGeometry);
+    const route = published ? publishedGeometry : privateGeometry;
+    const pair = /^([a-f0-9]{64})\/([a-f0-9]{64})$/.exec(path.slice(route.length));
+    const output = request.headers.get('X-Turnkey-Output');
+    if (!pair || !digestPattern.test(output)) return missing();
+    if (published) {
+      if (!await coordinator.publicBrowserOutput(output)) return missing();
+    } else {
+      if (!await member()) return new Response(null,{status:403,headers:privateHeaders});
+      const revision = decodeSegment(request.headers.get('X-Turnkey-Revision') || '');
+      if (!revision) return missing();
+      const selected = await coordinator.browserSelection({branch:'main',revision},false);
+      if (selected?.revisionId!==revision || selected.outputId!==output) return missing();
+    }
+    return modelFile(request,storage,output,'blobs/'+pair[1],published,pair[2]);
+  }
   if(path.startsWith(publicBase)) {
     const match=/^([a-f0-9]{64})\/(scene\.json|blobs\/[a-f0-9]{64})$/.exec(path.slice(publicBase.length));
     if (match) {
@@ -179,7 +202,8 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
   if (!context.viewerPage) return compatibility ? compatibility() : missing();
   // A method error must not confirm a private slug to a nonmember.
   if (!isRead) return directory && !await member() ? context.missingPage() : readonly();
-  return viewHome(request, context, rooms, Boolean(env.BROWSER));
+  const viewerFiles = assets && Object.hasOwn(assets,'viewerFiles') ? assets.viewerFiles : undefined;
+  return viewHome(request, context, rooms, Boolean(env.BROWSER), viewerFiles);
 }
 
 // The original router alone knows which detached captures were published. Its
@@ -197,7 +221,7 @@ async function publicCapture(request, context) {
   return context.missingPage();
 }
 
-async function viewHome(request, context, rooms, canRender) {
+async function viewHome(request, context, rooms, canRender, viewerFiles) {
   const {project, coordinator, member, storage, directory, compatibility, original} = context;
   const {id} = project;
   const url = new URL(request.url);
@@ -278,6 +302,7 @@ async function viewHome(request, context, rooms, canRender) {
     const returnTo = link.pathname+link.search;
     const signInUrl = directory ? signInPath(returnTo) : '/edit?'+new URLSearchParams({returnTo,publicView:returnTo});
     return reviewPage(request, {projectId:id, title:project.name, revisionId:selected.revisionId, branch:selected.branch || sel.branch, output,
+      scriptUrl:viewerFiles?.scriptUrl, styleUrl:viewerFiles?.styleUrl,
       renderUrl:canRender && viewer ? prefix+'render-view/'+revisionPath : undefined,
       reviewDataUrl:hash ? prefix+'review/'+revisionPath+'/review.json' : undefined, member:Boolean(viewer),
       editorKey:viewer ? await digest(encoder.encode(original ? viewer.subject : JSON.stringify([id,viewer.subject]))) : '',

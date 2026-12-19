@@ -1,4 +1,5 @@
 import {latestMainUrl, versionsUrl} from './browser-links.mjs';
+import {RENDER_VERSION} from './browser-geometry.mjs';
 
 const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
 const escape = value => String(value).replace(/[&<>"']/g, character => entities[character]);
@@ -11,13 +12,14 @@ function localPath(value, base) {
   return url.pathname + url.search;
 }
 
-function page(request, {title, attrs, content, script, style = '/app/house.css', state, status = 200}) {
+function page(request, {title, attrs, content, script, style = '/app/house.css', fetchPreloads = [], state, status = 200}) {
   const base = new URL(request.url);
+  const preloads = fetchPreloads.map(path=>'<link rel="preload" as="fetch" href="'+escape(localPath(path,base))+'" crossorigin="anonymous">\n').join('');
   const bodyAttributes = Object.entries(attrs).map(([key,value]) => `data-${key}="${escape(value)}"`).join(' ');
   const body = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)} · Turnkey</title>
 <link rel="stylesheet" href="${escape(localPath(style, base))}">
-<script type="module" src="${escape(localPath(script, base))}"></script></head><body ${bodyAttributes}>
+${preloads}<script type="module" src="${escape(localPath(script, base))}"></script></head><body ${bodyAttributes}>
 ${content}</body></html>`;
   const socketOrigin = base.origin.replace(/^http/, 'ws');
   return new Response(request.method === 'HEAD' ? null : body, {status, headers: {
@@ -72,7 +74,8 @@ export function reviewPage(request, {
   const content = `<header class="house-header"><div class="house-project">${heading}${versionsLink}${mainControl}</div>
 <div id="review-tools" role="group" aria-label="House review controls"></div></header>
 <main id="review-stage" aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
-  return page(request, {title, attrs, content, script:scriptUrl, style:styleUrl, state:homes ? 'ready' : undefined});
+  const fetchPreloads = [directory+'scene.json?render='+RENDER_VERSION, attrs['review-data']].filter(Boolean);
+  return page(request, {title, attrs, content, script:scriptUrl, style:styleUrl, fetchPreloads, state:homes ? 'ready' : undefined});
 }
 
 function creationForm(host) {

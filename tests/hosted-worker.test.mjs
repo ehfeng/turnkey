@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHostedWorker, fetchProject} from '../hosted/worker.mjs';
 import {digest} from '../hosted/worker-storage.mjs';
 import {workerConfig} from '../hosted/build-worker.mjs';
+import {createAppAssets} from '../hosted/worker-app-assets.mjs';
 
 const encoder=new TextEncoder(), site='https://courtyard.example';
 const binding=value=>({idFromName:name=>name,get:()=>value});
@@ -90,6 +91,18 @@ test('host resolves branch, checkpoint and private revision before serving the a
   const head=await get(prefix+'first/review.json',{method:'HEAD'});
   assert.equal(head.status,200);assert.equal(await head.text(),'');
 });
+test('the current viewer build pins its entry and style while unversioned and stale URLs revalidate',async()=>{
+  const {env,get}=await fixture();
+  const script='/app/house-review.js', style='/app/house.css', chunk='/app/chunks/three.core-Boan2DvF.js';
+  const asset={body:btoa('js'),size:2,etag:'a'.repeat(64)};
+  env.APP_ASSETS=createAppAssets({[script]:asset,[style]:{...asset,etag:'b'.repeat(64)},[chunk]:asset});
+  const page=await (await get('/?branch=main')).text();
+  const versioned=script+'?v='+asset.etag;
+  assert.ok(page.includes('src="'+versioned+'"'));
+  assert.ok(page.includes('href="'+style+'?v='+'b'.repeat(64)+'"'));
+  for (const path of [versioned,chunk]) assert.equal((await get(path)).headers.get('Cache-Control'),'public, max-age=7776000, immutable');
+  for (const path of [script,style,script+'?v=old']) assert.match((await get(path)).headers.get('Cache-Control'),/must-revalidate/);
+});
 test('retained model output is checked for visibility and projected before public delivery',async()=>{
   const {get,output}=await fixture();
   const path='/api/public/courtyard/preview/'+output+'/';
@@ -99,6 +112,64 @@ test('retained model output is checked for visibility and projected before publi
   assert.equal((await get(path+'blobs/'+'f'.repeat(64))).status,404);
   assert.equal((await get(path.replace(output,'9'.repeat(64))+'scene.json')).status,404);
   assert.equal((await get('/api/review-model/option-private/'+output+'/scene.json')).status,403);
+});
+test('only published, manifest-pinned projected geometry gets 90 days of browser reuse',async()=>{
+  const {get,output,env}=await fixture();
+  const base='/api/public/courtyard/preview/';
+  const page=await get('/?branch=main');
+  assert.equal(page.headers.get('Cache-Control'),'private, no-store');
+  const html=await page.text();
+  assert.ok(html.includes('rel="preload" as="fetch" href="'+base+output+'/scene.json?render=5" crossorigin="anonymous"'));
+  assert.ok(html.includes('rel="preload" as="fetch" href="/api/projects/courtyard/review/first/review.json"'));
+  const scene=await (await get(base+output+'/scene.json?render=5')).json();
+  const hash=scene.model.meshes[0].assetRevision;
+  assert.deepEqual(scene.geometryFiles,{[hash]:hash});
+  const path=base+'geometry/v5/'+hash+'/'+hash;
+  const headers={'X-Turnkey-Output':output};
+  const asset=await get(path,{headers});
+  assert.equal(asset.status,200);
+  assert.equal(asset.headers.get('Cache-Control'),'private, max-age=7776000, immutable');
+  assert.equal(asset.headers.get('Vary'),null);
+  assert.equal((await asset.json()).object.name,undefined);
+  const validators={...headers,'If-None-Match':asset.headers.get('ETag')};
+  assert.equal((await get(path,{headers:validators})).status,304);
+  assert.equal((await get(path,{method:'POST',headers})).status,405);
+  for (const [url,opts] of [
+    [path,{}], [path,{headers:{...validators,'X-Turnkey-Output':'0'.repeat(64)}}],
+    [path.replace(hash,'1'.repeat(64)),{headers:validators}],
+    [path.slice(0,-64)+'2'.repeat(64),{headers:validators}],
+  ]) {
+    const reply=await get(url,opts);
+    assert.equal(reply.status,404);
+    assert.match(reply.headers.get('Cache-Control'),/no-store/);
+  }
+  env.SOURCE_OUTPUTS.files.delete('turnkey-source/courtyard/files/'+hash);
+  const fallback=await get(path,{headers});
+  assert.deepEqual(await fallback.json(),{object:{}});
+  assert.match(fallback.headers.get('Cache-Control'),/no-store/);
+  assert.equal(fallback.headers.get('ETag'),null);
+  env.PROJECTS.get().publicBrowserOutput=()=>false;
+  assert.equal((await get(path,{headers:validators})).status,404);
+});
+
+test('private projected geometry revalidates membership and selected revision before returning 304',async()=>{
+  const {get,output,testToken,env}=await fixture();
+  const headers={Cookie:'__Host-turnkey-editor='+testToken,'X-Turnkey-Output':output,'X-Turnkey-Revision':'option-private'};
+  const scene=await (await get('/api/review-model/option-private/'+output+'/scene.json?render=5',{headers})).json();
+  const hash=scene.model.meshes[0].assetRevision;
+  const path='/api/projects/courtyard/review-model/geometry/v5/'+hash+'/'+scene.geometryFiles[hash];
+  const res=await get(path,{headers});
+  assert.equal(res.status,200);
+  assert.equal(res.headers.get('Cache-Control'),'private, no-cache, must-revalidate');
+  assert.equal(res.headers.get('Vary'),'Cookie');
+  assert.equal((await res.json()).object.name,undefined);
+  const validators={...headers,'If-None-Match':res.headers.get('ETag')};
+  assert.equal((await get(path,{headers:validators})).status,304);
+  assert.equal((await get(path,{headers:{...validators,'X-Turnkey-Revision':'missing'}})).status,404);
+  assert.equal((await get(path,{headers:{...validators,'X-Turnkey-Output':'1'.repeat(64)}})).status,404);
+  assert.equal((await get(path,{headers:{...validators,Cookie:''}})).status,403);
+  env.SESSION_DIRECTORY.get().getEditorSession=async()=>null;
+  assert.equal((await get(path,{headers:validators})).status,403);
 });
 test('hosted models refresh old projections for seat hints and preserve source-less archives',async()=>{
   const {get,output,env}=await fixture();
