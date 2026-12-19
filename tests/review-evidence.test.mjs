@@ -32,20 +32,25 @@ test('review evidence belongs to the selected floor, room and wall',()=>{
   assert.deepEqual(reviewReferenceModels(rows,'room/workshop','before'),rows.slice(0,1));
   assert.deepEqual(reviewReferenceModels(rows,'wall/workshop/W1','before'),[]);
 });
-test('room evidence and plans select exact historical assets without replacing the current camera', {skip:!process.env.PLAYWRIGHT_MODULE}, async t=>{
+async function reviewEvidencePreview(t, pageOptions) {
   const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
   const bundled=await build({configFile:false,logLevel:'silent',build:{write:false,lib:{
     entry:new URL('../preview/review-evidence.mjs',import.meta.url).pathname,name:'ReviewEvidence',formats:['iife']}}});
   const script=bundled[0].output.find(x=>x.type==='chunk').code;
-  const file='a'.repeat(64)+'.json.gz',pic='b'.repeat(64)+'.png';
+  const file='a'.repeat(64)+'.json.gz',pic='b'.repeat(64)+'.png',study='c'.repeat(64)+'.png';
   const group=new Group();group.add(new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial()));
   const revision='survey-week-15',scope='room/workshop';
   const manifest={sourceRevision:revision,schemaVersion:1,
-    images:[{scope,kind:'original',title:'Original workshop',file:pic}],
+    images:[
+      {scope,kind:'original',title:'Original workshop',caption:'Workshop before the desk and roof were changed.',file:pic},
+      {scope,kind:'study',title:'Workshop lighting study',caption:'An archived study of light over the workbench.',file:study},
+    ],
     models:[{scope,id:'before',title:'Before renovation',file,plan:pic,bounds:[50,60,200,300]}],
     history:[{title:'Workshop enlarged',scopes:[scope],date:'2026-11-11',revision:'git:'+revision}]};
-  const data=new Map([['/client.js',['text/javascript',script]],['/collection.json',['application/json',JSON.stringify(manifest)]],
-    ['/'+file,['application/octet-stream',gzipSync(JSON.stringify(group.toJSON()))]],['/'+pic,['image/png',Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cHZsAAAAASUVORK5CYII=','base64')]]]);
+  const fixtureImage=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cHZsAAAAASUVORK5CYII=','base64');
+  const data=new Map([['/client.js',['text/javascript; charset=utf-8',script]],['/collection.json',['application/json',JSON.stringify(manifest)]],
+    ['/'+file,['application/octet-stream',gzipSync(JSON.stringify(group.toJSON()))]],
+    ['/'+pic,['image/png',fixtureImage]],['/'+study,['image/png',fixtureImage]]]);
   const pose={position:[7,6,5],target:[1,2,3],zoom:1.8};
   data.set('/api/projects/fixture/branches',['application/json',JSON.stringify({branches:[
     {name:'main',headRevisionId:'current-point'},{name:'Blue wood',headRevisionId:'blue-point'}]})]);
@@ -62,8 +67,10 @@ test('room evidence and plans select exact historical assets without replacing t
   }
   const server=createServer((req,res)=>{
     const item=data.get(new URL(req.url,'http://localhost').pathname);
-    res.setHeader('Content-Type',item?.[0]||'text/html');
-    res.end(item?.[1]||`<main><section class="tk-review-sheet"><svg data-level-id="ground" viewBox="10 20 300 400"></svg></section></main>
+    res.setHeader('Content-Type',item?.[0]||'text/html; charset=utf-8');
+    res.end(item?.[1]||`<meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>body{margin:0}main{position:relative;height:100dvh;overflow:hidden}</style>
+      <main><section class="tk-review-sheet"><svg data-level-id="ground" viewBox="10 20 300 400"></svg></section></main>
       <script src="/client.js"></script><script>const host=document.querySelector('main');
       const pose=${JSON.stringify(pose)}; const stage={readPose:()=>pose,applyPose(p){window.applied=p;},setReviewReference(o){window.reference=o?.children.length??0;}};
       window.ready=ReviewEvidence.mountReviewEvidence({host,stage,state:{model:{rooms:[{id:'workshop',levelId:'ground'}]}},projectId:'fixture',params:new URLSearchParams('scope=room/workshop&previews=on'),revisionId:'current-point',manifestUrl:'/collection.json'});</script>`);
@@ -72,8 +79,14 @@ test('room evidence and plans select exact historical assets without replacing t
   await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox']});
   t.after(()=>browser.close());
-  const page=await browser.newPage();
+  const page=await browser.newPage(pageOptions);
+  page.setDefaultTimeout(10000);
   await page.goto('http://127.0.0.1:'+server.address().port+'/projects/house/view?tenant=fixture&branch=main&checkpoint=latest&view=plan#room=qa&token=invite');
+  return {page,pose,revision,scope};
+}
+
+test('room evidence and plans select exact historical assets without replacing the current camera', {skip:!process.env.PLAYWRIGHT_MODULE}, async t=>{
+  const {page,pose,revision,scope}=await reviewEvidencePreview(t);
   async function expectProjectLink(label,revisionId){
     const url=new URL(await page.getByRole('link',{name:label}).getAttribute('href'));
     assert.equal(url.pathname,'/projects/house/view');
@@ -81,6 +94,8 @@ test('room evidence and plans select exact historical assets without replacing t
     assert.equal(url.hash,'');
   }
   await page.getByAltText('Original workshop').waitFor();
+  const compare=page.getByRole('button',{name:'Compare',exact:true});
+  await compare.click();
   await page.getByLabel('Compare design').selectOption('before');
   await page.waitForFunction(()=>window.reference>0);
   await page.getByRole('button',{name:'Exit comparison'}).click();
@@ -109,7 +124,79 @@ test('room evidence and plans select exact historical assets without replacing t
   await page.getByRole('button',{name:'Changes in this view'}).click();
   await page.getByRole('link',{name:'Workshop enlarged'}).waitFor();
   assert.equal(await page.getByRole('link',{name:'Changed workshop desk'}).count(),0);
+  await compare.click();
   await page.getByRole('button',{name:'Compare side by side'}).click();
   await page.getByText('Sign in to compare project branches.').waitFor();
   assert.equal(await page.locator('dialog[open]').count(),0);
+});
+
+test('visual review fits a phone and preserves keyboard focus through evidence interactions', {skip:!process.env.PLAYWRIGHT_MODULE}, async t=>{
+  const viewport={width:375,height:640};
+  const {page}=await reviewEvidencePreview(t,{viewport});
+  const panel=page.locator('.tk-review-evidence');
+  const compare=page.getByRole('button',{name:'Compare',exact:true});
+  const photos=page.getByRole('button',{name:'Photos & previews'});
+  const picker=page.getByLabel('Jump to preview');
+  const focused=page.locator(':focus');
+  await page.getByAltText('Original workshop').waitFor();
+  const bounds=await panel.boundingBox();
+  assert.ok(bounds.x>=0 && bounds.x+bounds.width<=viewport.width);
+  assert.ok(bounds.y>=0 && bounds.y+bounds.height<=viewport.height);
+
+  await compare.focus();
+  await compare.press('Enter');
+  await picker.waitFor({state:'hidden'});
+  assert.equal(await compare.and(focused).count(),1);
+  await photos.focus();
+  await photos.press('Enter');
+  await picker.waitFor();
+  assert.equal(await photos.and(focused).count(),1);
+  await picker.focus();
+  await picker.selectOption({label:'Workshop lighting study'});
+  await page.getByAltText('Workshop lighting study').waitFor();
+  assert.equal(await picker.and(focused).count(),1);
+
+  const enlarge=page.getByRole('button',{name:'Enlarge photo'});
+  await enlarge.focus();
+  await enlarge.press('Enter');
+  const photoDialog=page.getByRole('dialog',{name:'Workshop lighting study'});
+  await photoDialog.getByRole('button',{name:'Close',exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await photoDialog.waitFor({state:'hidden'});
+  assert.equal(await enlarge.and(focused).count(),1);
+
+  await compare.click();
+  const comparison=page.getByLabel('Compare design');
+  await comparison.selectOption('before');
+  await page.waitForFunction(()=>window.reference>0);
+  const exit=page.getByRole('button',{name:'Exit comparison'});
+  await exit.focus();
+  await exit.press('Enter');
+  await exit.waitFor({state:'hidden'});
+  assert.equal(await comparison.and(focused).count(),1);
+
+  const failFirstRequest=Promise.withResolvers();
+  t.after(()=>failFirstRequest.resolve());
+  let requests=0;
+  await page.route(url=>url.pathname==='/api/projects/fixture/history',async route=>{
+    if(++requests===1){
+      await failFirstRequest.promise;
+      return route.fulfill({status:503,body:'Try again'});
+    }
+    return route.continue();
+  });
+  const history=page.getByRole('button',{name:'Changes in this view'});
+  const archive=page.getByRole('link',{name:'Workshop enlarged'});
+  await history.focus();
+  await history.press('Enter');
+  await page.getByText('Loading changes…',{exact:true}).waitFor();
+  await archive.waitFor();
+  assert.equal(await history.and(focused).count(),1);
+  failFirstRequest.resolve();
+  await page.getByText('Couldn’t load project changes.',{exact:true}).waitFor();
+  assert.equal(await archive.isVisible(),true);
+  await page.getByRole('button',{name:'Retry loading changes'}).click();
+  await page.getByRole('link',{name:'Changed workshop desk'}).waitFor();
+  assert.equal(await archive.isVisible(),true);
+  assert.equal(requests,2);
 });

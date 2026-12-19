@@ -102,11 +102,26 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
       mode:f?'wall':p.get('view')==='plan'?'plan':modelMode};
   }
   function navigate(newParams,{emit=true,remember=true}={}) {
+    const next = new URLSearchParams(newParams);
+    const evidenceKeys = ['previews', 'history'];
+    if (evidenceKeys.some(key => query.get(key) !== next.get(key))) {
+      const viewParams = params => {
+        const copy = new URLSearchParams(params);
+        for (const key of evidenceKeys) copy.delete(key);
+        copy.sort();
+        return copy.toString();
+      };
+      if (viewParams(query) === viewParams(next)) {
+        query = next;
+        if (emit) onChange?.(new URLSearchParams(query));
+        return serial;
+      }
+    }
     const fromAssembly=mode==='3d' && !room;
     const fromHouse=fromAssembly && scope==='house';
     if(remember){saveCamera();if(scope&&!face)modes.set(scope,mode);}
     if(stage?.isWalking){planReturn=null;stage.endReviewWalk?.();}
-    query=new URLSearchParams(newParams);selected=resolve(query);({scope,mode,room,level,face}=selected);
+    query=next;selected=resolve(query);({scope,mode,room,level,face}=selected);
     query.set('scope',scope);
     if(mode!=='plan')query.delete('view');
     else query.set('view','plan');
@@ -312,7 +327,7 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
     measure([p[0]*1000,-p[2]*1000],level?.id??p[1].toFixed(1));
   }
   function keyDown(e){
-    if(e.defaultPrevented||e.key!=='Escape'||stage?.isWalking||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
+    if(e.defaultPrevented||e.key!=='Escape'||stage?.isWalking||e.target.closest?.('dialog[open], .tk-review-evidence[open]')||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
     if(measuring||walkPick){setTool(measuring?'measure':'walk');return;}
     if(scope!=='house'){e.preventDefault();const [parent]=parentLocation();go(parent,modes.get(parent)??(face?'3d':mode));}
   }

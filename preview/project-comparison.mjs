@@ -159,7 +159,12 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
       select.add(option);
     }
     select.value = head.name;
-    select.onchange = () => { choices[slot] = select.value; draw(); };
+    select.onchange = () => {
+      const focused = select.matches(':focus');
+      choices[slot] = select.value;
+      draw();
+      if (focused) cards.children[slot]?.querySelector('select')?.focus({preventScroll:true});
+    };
     label.append(select);
     const viewport = element('div'), status = element('p','Loading preview…');
     viewport.className = 'comparison-view';
