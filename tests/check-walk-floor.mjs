@@ -96,6 +96,46 @@ test('instances use their own face orientation, allowing treads but rejecting th
   assert.equal(picker.pick(rayFrom([0, 1, 4], [0, -.1, -1])), null);
 });
 
+test('keyboard steps follow nearby treads and stop at floor edges', () => {
+  const room = new THREE.Group(), floor = tile(), tread = tile(), lowerFloor = tile();
+  floor.userData.roomSurface = true;
+  tread.userData.walkable = lowerFloor.userData.walkable = true;
+  floor.position.y = -.05;
+  tread.scale.x = .25;
+  tread.position.set(1.22, .17, 0);
+  lowerFloor.position.set(-1, -3.05, 0);
+  room.add(floor, tread, lowerFloor);
+  const { walkPosition } = createFloorPicker(room);
+  const start = new THREE.Vector3(.95, 1.6, 0);
+  const proposed = new THREE.Vector3(1, 1.6, 0);
+  const raised = walkPosition(start, proposed);
+  assert.ok(raised.distanceTo(new THREE.Vector3(1, 1.82, 0)) < 1e-6);
+  assert.ok(walkPosition(raised, start).distanceTo(start) < 1e-6);
+  assert.equal(proposed.y, 1.6);
+
+  // Even a walkable floor directly below the edge cannot catch a walking step.
+  assert.equal(walkPosition(new THREE.Vector3(-.98, 1.6, 0), new THREE.Vector3(-1.03, 1.6, 0)), null);
+  tread.position.y = .28;
+  assert.equal(walkPosition(start, proposed), null);
+});
+
+test('keyboard steps stop at an obstruction between clear endpoints', () => {
+  const room = new THREE.Group(), floor = tile();
+  floor.userData.roomSurface = true;
+  floor.position.y = -.05;
+  const partition = new THREE.Mesh(new THREE.PlaneGeometry(1, 2),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: .025 }));
+  partition.rotation.y = Math.PI / 2;
+  partition.position.y = 1;
+  room.add(floor, partition);
+  const { walkPosition } = createFloorPicker(room);
+  const left = new THREE.Vector3(-.02, 1.6, 0), right = new THREE.Vector3(.02, 1.6, 0);
+  assert.equal(walkPosition(left, right), null);
+  assert.equal(walkPosition(right, left), null);
+  partition.visible = false;
+  assert.ok(walkPosition(left, right).distanceTo(right) < 1e-6);
+});
+
 const inside = { allowSeats: true };
 function furnishedRoom() {
   const room = new THREE.Group(), floor = tile(), item = new THREE.Group();
