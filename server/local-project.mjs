@@ -218,7 +218,7 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
           const row=Array.from(sql.exec('SELECT document FROM source_migration_bindings WHERE project=? AND revision=?',projectId,revisionId))[0];
           return row ? JSON.parse(row.document) : null;
         };
-        config={repository,build:sourcePreview.build,retainedSceneFingerprint:sourcePreview.retainedSceneFingerprint};
+        config={repository,build:sourcePreview.build,retainedSceneFingerprint:sourcePreview.retainedSceneFingerprint,shareUnrenderedPreviews:true};
       }
       sourceAuthoring=createSourceWorkingCopies({store,sql,transaction,...config});
     }

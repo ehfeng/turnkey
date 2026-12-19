@@ -56,7 +56,11 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
   const {model,design,catalog,records} = structuredClone(state);
   const preview = {model,design,catalog:catalog ?? {assets:[]},records:records ?? {}};
   model.placementValidationVersion = 1;
-  validateProjectModel(model,preview.records,design,preview.catalog,draftPreview ? [] : undefined);
+  // A preview can render placement errors. Keep every issue from the initial
+  // model through the whole-house and room checks so only a scene that passed
+  // all the same checks as a strict build can be reused for review.
+  const diagnostics = draftPreview ? [] : undefined;
+  validateProjectModel(model,preview.records,design,preview.catalog,diagnostics);
   const manifest = JSON.parse(read('turnkey.source.json')?.toString('utf8') ?? '{}');
   const captured = await retainedPartJobs({state,preview,readAsset,changedPathsSince,read});
   const jobs = captured ?? [];
@@ -202,7 +206,6 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
     }
     if (entry.roomId) roomAssets.get(entry.roomId).push([entry.id,authored]);
   }
-  const diagnostics = draftPreview ? [] : undefined;
   if (placements.length) validateProceduralPlacements(preview,placements,diagnostics);
   else validateProjectModel(model,preview.records,design,preview.catalog,diagnostics);
   for(const replacements of scopedPlacements.values()) {
@@ -212,5 +215,5 @@ export async function compileSourceScene({state, read, readAsset, changedPathsSi
   if (diagnostics?.length) preview.draftPlacementDiagnostics=[...new Map(diagnostics.map(row=>[JSON.stringify(row),row])).values()];
   const roomFingerprints = Object.fromEntries([...roomAssets].map(([id,items]) => [id,digest(encode(items))]));
   const sharedFingerprint = digest(encode((model.meshes ?? []).filter(row => !row.roomId)));
-  return {state:preview,blobs,roomFingerprints,sharedFingerprint};
+  return {state:preview,blobs,roomFingerprints,sharedFingerprint,strictValidated:!diagnostics?.length};
 }

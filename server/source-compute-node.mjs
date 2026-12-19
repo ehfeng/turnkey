@@ -104,8 +104,9 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
             await mkdir(dirname(file),{recursive:true});await writeFile(file,bytes,{mode:0o600});
           }
           job.ready=true;
-          const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(files,view.roomId) : null;
-          return send(200,{status:'ready',...(draftPreview ? {draftPreview:true} : {}),...(still?{still}:{}),...output,runtimeDigest});
+          const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(files,view.roomId,view.orbitDeg) : null;
+          const validation=compiled.strictValidated ? {strictValidated:true} : {draftPreview:true};
+          return send(200,{status:'ready',...validation,...(still?{still}:{}),...output,runtimeDigest});
         } catch(error) {return send(200,{status:'failed',diagnostics:[{message:String(error.message).slice(0,1500),details:error.details??{}}]});}
       }
       if(action?.startsWith('output/')&&req.method==='GET'&&job.ready) {

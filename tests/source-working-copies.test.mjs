@@ -13,7 +13,7 @@ import { createProjectService } from '../server/project-api.mjs';
 import { handleProjectMcpRequest } from '../server/project-mcp.mjs';
 import { reviewDesignChanges } from '../shared/revision-annotation.mjs';
 
-async function fixture(t,buildExtras=()=>({}),runtimeDigest) {
+async function fixture(t,buildExtras=()=>({}),runtimeDigest,sourceOptions={}) {
   const dir=await mkdtemp(join(tmpdir(),'turnkey-source-test-'));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const git=args=>execFileSync('git',args,{cwd:dir,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -40,11 +40,11 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest) {
     model:{schemaVersion:1,levels:[{id:'loft',name:'Loft',elevationMm:0}],rooms:[{id:'observatory',name:'Observatory',levelId:'loft',polygonMm:[[0,0],[4000,0],[0,4000]]}],walls:[],openings:[]},
     boards:{},viewer:{},design:{schemaVersion:1,geometryRevision:'fixture',instances:[]}
   }}).revisionId;
-  source=createSourceWorkingCopies({store,sql,transaction,repository,runtimeDigest,async build({sourceCommit,state,workingCopyId,draftPreview}) {
+  source=createSourceWorkingCopies({store,sql,transaction,repository,runtimeDigest,...sourceOptions,async build({sourceCommit,state,workingCopyId,draftPreview,view,cacheOwner,cleanBuild}) {
     const bytes=await repository.read(sourceCommit,'design/vessel.mjs');
     if(bytes.toString().includes('broken')) return {status:'failed',diagnostics:['vessel syntax error']};
     const outputId=createHash('sha256').update(bytes).update(JSON.stringify(state)).digest('hex');
-    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...buildExtras(workingCopyId,draftPreview)};
+    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...await buildExtras(workingCopyId,draftPreview,view,{cacheOwner,cleanBuild})};
   }});
   const service=createProjectService({store,authorize:(req)=>({actor:req.headers.get('x-user')}),sourceAuthoring:source});
   const call=async(name,input,user='owner')=>{
@@ -63,7 +63,7 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest) {
     assert.deepEqual(await call('commit_working_copy',input),receipt);
     return receipt;
   }
-  return {call,base,store,repository,accept,sql};
+  return {call,base,store,repository,accept,sql,transaction};
 }
 
 test('a runtime upgrade rebuilds a saved draft and replaces its earlier strict report',async t=>{
@@ -79,6 +79,268 @@ test('a runtime upgrade rebuilds a saved draft and replaces its earlier strict r
   assert.notEqual(next.reportId,prior.reportId);
   assert.equal(next.runtimeDigest,current);
   assert.equal((await call('review_working_copy',{workingCopyId,draftVersion})).reportId,next.reportId);
+});
+
+test('room and house previews share a scene build while stills and strict review keep separate receipts',async t=>{
+  const builds=[];
+  const {call,base}=await fixture(t,(_,draftPreview,view)=>{
+    builds.push({draftPreview,view});
+    return draftPreview ? {draftPreview:true} : {};
+  },undefined,{shareUnrenderedPreviews:true});
+  const docs=await call('get_model_documentation',{topic:'source_authoring'});
+  for(const field of ['view.orbitDeg','updateMatrixWorld(true)','profile.reusedBuildFrom']) assert.ok(docs.text.includes(field));
+  const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const {workingCopyId,draftVersion}=draft;
+  const preview=(view,user)=>call('preview_working_copy',{workingCopyId,draftVersion,...(view?{view}:{})},user);
+  const scope={roomId:'observatory',includeStill:false};
+  await assert.rejects(preview({roomId:'absent'}),/invalid_view/);
+  await assert.rejects(preview({orbitDeg:180}),/invalid_view/);
+  await assert.rejects(preview({...scope,orbitDeg:361}),/Invalid numeric value/);
+  assert.deepEqual(builds,[]);
+  const [room,house]=await Promise.all([preview(scope),preview()]);
+  assert.equal(room.previewId,house.previewId);
+  assert.match(room.viewerUrl,/\?scope=room%2Fobservatory$/);
+  assert.doesNotMatch(house.viewerUrl,/scope=/);
+  assert.deepEqual(await preview(scope),room);
+  const opposite=await preview({...scope,orbitDeg:180});
+  assert.equal(opposite.previewId,room.previewId);
+  assert.equal(opposite.viewerUrl,room.viewerUrl+'&orbitDeg=180');
+  await assert.rejects(preview(scope,'different'),/working_copy_not_found/);
+  const stillView={...scope,includeStill:true,orbitDeg:-90};
+  const still=await preview(stillView);
+  assert.match(still.viewerUrl,/scope=room%2Fobservatory&orbitDeg=-90$/);
+  assert.notEqual(still.previewId,house.previewId);
+  assert.deepEqual(await preview(stillView),still);
+  const report=await call('review_working_copy',{workingCopyId,draftVersion});
+  assert.ok(report.reportId);
+  assert.deepEqual(builds,[
+    {draftPreview:true,view:{}},
+    {draftPreview:true,view:stillView},
+    {draftPreview:false,view:{}}
+  ]);
+});
+
+test('an exact validated preview supplies the strict scene for review, never the report or a scoped URL',async t=>{
+  const builds=[],runtimeDigest='c'.repeat(64);
+  const {call,base,accept,store}=await fixture(t,(_,draftPreview,view,{cleanBuild})=>{
+    builds.push({draftPreview,cleanBuild});
+    return {strictValidated:true,runtimeDigest,profile:{elapsedMs:17000},...(view.includeStill?{still:{data:'test'}}:{})};
+  },runtimeDigest,{shareUnrenderedPreviews:true});
+  const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const {workingCopyId,draftVersion}=draft, input={workingCopyId,draftVersion};
+  const preview=await call('preview_working_copy',{...input,view:{roomId:'observatory'}});
+  assert.match(preview.viewerUrl,/scope=room%2Fobservatory/);
+  assert.equal(preview.draftPreview,true);
+  assert.equal(preview.profile.elapsedMs,17000);
+  await assert.rejects(call('review_working_copy',input,'other'),/working_copy_not_found/);
+  const review=await call('review_working_copy',input);
+  assert.equal(review.outputId,preview.outputId);
+  assert.doesNotMatch(review.viewerUrl,/scope=/);
+  assert.notEqual(review.reportId,preview.previewId);
+  assert.deepEqual(review.profile,{reusedBuildFrom:'preview'});
+  assert.deepEqual(builds,[{draftPreview:true,cleanBuild:false}]);
+  const verified=await call('review_working_copy',{...input,cleanBuild:true});
+  assert.notEqual(verified.reportId,review.reportId);
+  assert.equal(verified.outputId,review.outputId);
+  const edited=await call('edit_working_files',{workingCopyId,expectedDraftVersion:0,operationId:'edit',
+    edits:[{op:'replace',path:'design/vessel.mjs',oldText:'12',newText:'13'}]});
+  const still=await call('preview_working_copy',{workingCopyId,draftVersion:1,view:{roomId:'observatory',includeStill:true}});
+  const accepted=await accept(edited,'publish');
+  assert.notEqual(still.outputId,preview.outputId);
+  const build=store.getRevision(accepted.revisionId).state.source.build;
+  assert.equal(build.outputId,still.outputId);
+  assert.doesNotMatch(build.viewerUrl,/scope=/);
+  assert.equal(build.still,undefined);
+  assert.deepEqual(builds,[{draftPreview:true,cleanBuild:false},{draftPreview:false,cleanBuild:true},{draftPreview:true,cleanBuild:false}]);
+});
+
+test('unverified, diagnostic, draft-only, mismatched runtime and clean previews never supply strict builds',async t=>{
+  const runtimeDigest='c'.repeat(64);
+  for(const [extra,cleanBuild=false] of [[null],[{diagnostics:[{kind:'floor_contact'}]}],
+    [{draftPreview:true}],[{runtimeDigest:'d'.repeat(64)}],[{},true]]) {
+    const builds=[];
+    const {call,base}=await fixture(t,(_,draftPreview)=>{
+      builds.push(draftPreview);
+      return draftPreview && extra ? {strictValidated:true,runtimeDigest,...extra} : {runtimeDigest};
+    },runtimeDigest,{shareUnrenderedPreviews:true});
+    const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+    await call('preview_working_copy',{workingCopyId,draftVersion,view:{cleanBuild}});
+    await call('review_working_copy',{workingCopyId,draftVersion});
+    assert.deepEqual(builds,[true,false]);
+  }
+});
+
+test('a parallel review can use an in-flight validated preview but a different still invalidates it',async t=>{
+  const builds=[];
+  const {call,base}=await fixture(t,(_,draftPreview,view)=>{
+    builds.push(draftPreview);
+    return {strictValidated:true,...(view.includeStill?{outputId:'d'.repeat(64)}:{})};
+  },undefined,{shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion};
+  const [preview,report]=await Promise.all([call('preview_working_copy',input),call('review_working_copy',input)]);
+  assert.equal(preview.outputId,report.outputId);
+  assert.deepEqual(builds,[true]);
+  await assert.rejects(call('preview_working_copy',{...input,view:{includeStill:true}}),/source_rebuild_mismatch/);
+  await assert.rejects(call('review_working_copy',input),/source_rebuild_mismatch/);
+});
+
+test('the unchanged published scene can be opened only for matching inputs, runtime and retained manifest',async t=>{
+  const runtimeDigest='c'.repeat(64),sceneFingerprint='a'.repeat(64);
+  let retained=sceneFingerprint,builds=0;
+  const {call,base,accept,store}=await fixture(t,()=>{
+    builds++;
+    return {runtimeDigest,sceneFingerprint};
+  },runtimeDigest,{shareUnrenderedPreviews:true,retainedSceneFingerprint:async()=>{
+    if(retained instanceof Error) throw retained;
+    return retained;
+  }});
+  const open=(fromRevisionId,operationId)=>call('open_working_copy',{branch:'main',fromRevisionId,operationId});
+  const {revisionId}=await accept(await open(base,'first'),'publish');
+  const baseline=store.getRevision(revisionId).state.source.build;
+  const {workingCopyId,draftVersion}=await open(revisionId,'inspect');
+  const input={workingCopyId,draftVersion};
+  const preview=await call('preview_working_copy',{...input,view:{roomId:'observatory'}});
+  assert.equal(preview.outputId,baseline.outputId);
+  assert.match(preview.viewerUrl,/scope=room%2Fobservatory/);
+  assert.equal(preview.profile.reusedBuildFrom,'revision');
+  assert.equal(builds,1);
+  await call('preview_working_copy',{...input,view:{cleanBuild:true}});
+  await call('preview_working_copy',{...input,view:{includeStill:true}});
+  assert.equal(builds,3);
+  const edit=await call('set_working_inputs',{workingCopyId,expectedDraftVersion:0,operationId:'typed',components:{records:{notes:[]}}});
+  await call('preview_working_copy',{workingCopyId,draftVersion:edit.draftVersion});
+  assert.equal(builds,4);
+  for(const hash of [null,'b'.repeat(64),Error('invalid manifest')]) {
+    retained=hash;
+    const fresh=await open(revisionId,crypto.randomUUID());
+    const rebuilt=await call('preview_working_copy',{workingCopyId:fresh.workingCopyId,draftVersion:0});
+    assert.equal(rebuilt.profile?.reusedBuildFrom,undefined);
+  }
+  assert.equal(builds,7);
+});
+
+test('a restarted local service does not trust a previous session preview for review',async t=>{
+  const {call,base,store,sql,transaction,repository}=await fixture(t,()=>({strictValidated:true}),undefined,{shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion};
+  await call('preview_working_copy',input);
+  const outputId='f'.repeat(64);
+  const restarted=createSourceWorkingCopies({store,sql,transaction,repository,shareUnrenderedPreviews:true,
+    build:async()=>({status:'ready',outputId,viewerUrl:'/source-previews/'+outputId})});
+  const review=await restarted.review(input,{actor:'owner'});
+  assert.equal(review.outputId,outputId);
+});
+
+test('local reviews compare builds only within one compiler session',async t=>{
+  const sceneFingerprint='a'.repeat(64);
+  const {call,base,store,sql,transaction,repository}=await fixture(t,()=>({sceneFingerprint}));
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion},ctx={actor:'owner'};
+  const original=await call('review_working_copy',input);
+  const restart=()=>createSourceWorkingCopies({store,sql,transaction,repository,
+    async build({cleanBuild}) {
+      const outputId=(cleanBuild?'c':'b').repeat(64);
+      return {status:'ready',outputId,sceneFingerprint,viewerUrl:'/source-previews/'+outputId};
+    }});
+  // A new viewer bundle changes the output ID even for an identical scene.
+  const upgraded=restart();
+  const next=await upgraded.review(input,ctx);
+  assert.equal(next.sceneFingerprint,original.sceneFingerprint);
+  assert.notEqual(next.outputId,original.outputId);
+  assert.notEqual(next.reportId,original.reportId);
+  assert.equal(next.session,undefined);
+  assert.deepEqual(await upgraded.review(input,ctx),next);
+  const current=restart();
+  const firstReview=await current.review(input,ctx);
+  assert.equal(firstReview.outputId,next.outputId);
+  assert.notEqual(firstReview.reportId,next.reportId);
+  await assert.rejects(current.review({...input,cleanBuild:true},ctx),/builds differ/);
+  await assert.rejects(current.review(input,ctx),/builds differ/);
+  assert.equal((await restart().review(input,ctx)).outputId,next.outputId);
+});
+
+test('a divergent clean preview invalidates a previously reviewed scene and blocks publication',async t=>{
+  const {call,base,store}=await fixture(t,(_id,_draft,_view,{cleanBuild})=>({
+    strictValidated:true,...(cleanBuild?{outputId:'d'.repeat(64)}:{})
+  }),undefined,{shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion};
+  await call('preview_working_copy',input);
+  const saved=await call('review_working_copy',input);
+  await assert.rejects(call('preview_working_copy',{...input,view:{cleanBuild:true,roomId:'observatory'}}),/source_rebuild_mismatch/);
+  await assert.rejects(call('review_working_copy',input),/source_rebuild_mismatch/);
+  await assert.rejects(call('commit_working_copy',{workingCopyId,expectedDraftVersion:draftVersion,expectedHeadRevisionId:base,
+    reportId:saved.reportId,intent:'Publish the earlier view',summaries:[],operationId:'blocked'}),/source_rebuild_mismatch/);
+  assert.equal(store.listBranches()[0].headRevisionId,base);
+});
+
+test('a clean preview finishing first detects a divergent strict build already in progress',async t=>{
+  const started=Promise.withResolvers(),resume=Promise.withResolvers();
+  const {call,base}=await fixture(t,async(_id,draftPreview)=>{
+    if(draftPreview) return {strictValidated:true,outputId:'d'.repeat(64)};
+    started.resolve();
+    await resume.promise;
+    return {strictValidated:true};
+  },undefined,{shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion};
+  const review=call('review_working_copy',input);
+  await started.promise;
+  try {
+    const preview=await call('preview_working_copy',{...input,view:{cleanBuild:true}});
+    assert.equal(preview.status,'ready');
+  } finally {resume.resolve();}
+  await assert.rejects(review,/source_rebuild_mismatch/);
+  await assert.rejects(call('review_working_copy',input),/source_rebuild_mismatch/);
+});
+
+test('a divergent first clean review blocks the attested preview even without a prior report',async t=>{
+  const {call,base}=await fixture(t,(_id,_preview,_view,{cleanBuild})=>cleanBuild?
+    {outputId:'d'.repeat(64)}:{strictValidated:true},undefined,{shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion};
+  await call('preview_working_copy',input);
+  await assert.rejects(call('review_working_copy',{...input,cleanBuild:true}),/source_rebuild_mismatch/);
+  await assert.rejects(call('review_working_copy',input),/source_rebuild_mismatch/);
+});
+
+test('an exact private clean review rebuilds with scope and replaces the receipt for the same output',async t=>{
+  const builds=[],runtimeDigest='c'.repeat(64);
+  const {call,base}=await fixture(t,(_,draftPreview,view,mode)=>{
+    builds.push({draftPreview,view,...mode});
+    return {runtimeDigest};
+  },runtimeDigest);
+  const {workingCopyId,draftVersion,sourceCommit}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion};
+  const prepare=overrides=>call('review_working_copy',{...input,...overrides});
+  const normal=await prepare();
+  await assert.rejects(call('review_working_copy',{...input,cleanBuild:true},'different'),/working_copy_not_found/);
+  const clean=await prepare({cleanBuild:true});
+  assert.equal(clean.sourceCommit,sourceCommit);
+  assert.equal(clean.runtimeDigest,runtimeDigest);
+  assert.equal(clean.outputId,normal.outputId);
+  assert.notEqual(clean.reportId,normal.reportId);
+  assert.deepEqual(await prepare(),clean);
+  assert.equal(builds.length,2);
+  assert.deepEqual(builds.map(({draftPreview,cleanBuild,view})=>({draftPreview,cleanBuild,view})),[
+    {draftPreview:false,cleanBuild:false,view:{}},
+    {draftPreview:false,cleanBuild:true,view:{}}
+  ]);
+  assert.equal(builds[0].cacheOwner,builds[1].cacheOwner);
+  assert.ok(builds[0].cacheOwner);
+});
+
+test('a divergent clean build blocks review and acceptance for the exact draft and runtime',async t=>{
+  const {call,base,store}=await fixture(t,(_id,_preview,_view,{cleanBuild})=>cleanBuild?{outputId:'d'.repeat(64)}:{},'c'.repeat(64));
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion};
+  const saved=await call('review_working_copy',input);
+  await assert.rejects(call('review_working_copy',{...input,cleanBuild:true}),/source_rebuild_mismatch/);
+  await assert.rejects(call('review_working_copy',input),/source_rebuild_mismatch/);
+  await assert.rejects(call('commit_working_copy',{workingCopyId,expectedDraftVersion:draftVersion,expectedHeadRevisionId:base,
+    reportId:saved.reportId,intent:'Review the exact output',summaries:[],operationId:'reject-divergent-output'}),/source_rebuild_mismatch/);
+  assert.equal(store.listBranches()[0].headRevisionId,base);
 });
 
 test('MCP edits an isolated exact Git tree, retains failed drafts, and requires the matching review for publication',async t=>{
@@ -198,4 +460,33 @@ test('merge and restore refuse a provider that returns a draft preview to their 
     operationId:'strict-restore',intent:'Restore original',summaries:[]}),/strict build/);
   assert.deepEqual(strictRequests,[['merge-strict-merge',false],['restore-strict-restore',false]]);
   assert.equal(store.listBranches().find(branch=>branch.name==='draft-option').headRevisionId,option.revisionId);
+});
+
+test('MCP revision, event and branch sync retain the reviewed room ID for source geometry',async t=>{
+  const {call,base,accept}=await fixture(t);
+  const docs=await call('get_model_documentation',{topic:'revisions'});
+  assert.match(docs.text,/affectedObjectIds/);
+  const open=(fromRevisionId,operationId)=>call('open_working_copy',{branch:'main',fromRevisionId,operationId});
+  const initial=await accept(await open(base,'attach'),'baseline');
+  const {cursor}=await call('get_branch_snapshot',{branch:'main'});
+  const {workingCopyId}=await open(initial.revisionId,'open');
+  const edited=await call('edit_working_files',{workingCopyId,expectedDraftVersion:0,operationId:'shape',
+    edits:[{op:'write',path:'design/vessel.mjs',text:'export const segments = 24;\n'}]});
+  const report=await call('review_working_copy',{workingCopyId,draftVersion:edited.draftVersion});
+  assert.deepEqual(report.roomIds,['observatory']);
+  assert.equal(report.shared,false);
+  const {revisionId}=await accept(edited,'publish');
+  const revision=await call('get_project_revision',{revisionId});
+  const {events}=await call('list_project_events',{});
+  const {changes}=await call('get_branch_changes',{branch:'main',cursor,includePatch:true});
+  for (const record of [revision,events.at(-1),changes[0],changes[0].patch.revision]) {
+    assert.equal(record.revisionId??record.id,revisionId);
+    assert.deepEqual(record.affectedObjectIds,['observatory']);
+  }
+
+  const next=await open(revisionId,'reopen');
+  const refactor=await call('edit_working_files',{workingCopyId:next.workingCopyId,expectedDraftVersion:0,operationId:'refactor',
+    edits:[{op:'write',path:'helpers.mjs',text:'export {};\n'}]});
+  const saved=await accept(refactor,'publish-refactor');
+  assert.deepEqual((await call('get_project_revision',{revisionId:saved.revisionId})).affectedObjectIds,[]);
 });

@@ -20,8 +20,14 @@ export function sourceWorkingTools(service) {
     ['read_working_input','readInput',false,'Read a typed component, collection or single named record from this exact working version.',{...version,component:{type:'string',enum:['model','design','catalog','records']},group:id,id},[...Object.keys(version),'component']],
     ['set_working_inputs','replaceInputs',true,'Replace the supplied model, design, catalog or records components on this private draft. Use this for new catalog assets, measured support geometry and incomplete multi-step edits. Review validates the assembled result.',{...mutation,components:{type:'object',properties:Object.fromEntries(['model','design','catalog','records'].map(name=>[name,{type:'object'}])),additionalProperties:false}}],
     ['edit_working_model','updateModel',true,'Apply typed model or placement changes to the same private design snapshot.',{...mutation,edits:{type:'array',minItems:1,maxItems:100,items:{type:'object'}},selection:{type:'object'}},[...Object.keys(mutation),'edits']],
-    ['preview_working_copy','preview',true,'Build an exact source and model snapshot and return its private 3D preview. Renderable placement problems are shown with diagnostics. Review and publication require a valid placement.',{...version,view:{type:'object',properties:{roomId:id,includeStill:{type:'boolean',description:'Return a rendered image of the house or selected room to the chat client.'}},additionalProperties:false}},Object.keys(version)],
-    ['review_working_copy','review',true,'Review the exact build, affected rooms and unattributed source changes before publication.',version],
+    ['preview_working_copy','preview',true,'Open a private 3D preview of the exact snapshot. Returns the source of a reused build when available. Renderable placement problems are shown with diagnostics. Review and publication require a valid placement.',{...version,view:{type:'object',properties:{
+      roomId:id,
+      orbitDeg:{type:'number',minimum:-360,maximum:360,description:'With roomId, orbit the preview and optional still relative to the default camera. Use 180 for the opposite side.'},
+      includeStill:{type:'boolean',description:'Return a rendered image of the house or selected room to the chat client.'},
+      cleanBuild:{type:'boolean',description:'Rebuild the exact snapshot without using a previous build.'}
+    },additionalProperties:false}},Object.keys(version)],
+    ['review_working_copy','review',true,'Review the exact strict build, affected rooms and unattributed source changes before publication. Reuses an already validated preview when available. Returns a viewer URL and a separate report ID.',{...version,
+      cleanBuild:{type:'boolean',description:'Run a fresh strict review with every part rebuilt.'}},Object.keys(version)],
     ['reconcile_working_copy','reconcile',true,'Merge a pinned working version onto the current branch head into a separate working copy.',{...version,ontoRevisionId:id,operationId:id}],
     ['commit_working_copy','commit',true,'Publish the verified design, review ID, intent and room summaries at its exact expected branch head.',{...mutation,expectedHeadRevisionId:id,reportId:id,...summaryFields}],
   ];
