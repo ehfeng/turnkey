@@ -4,6 +4,12 @@ Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
+## What's new in 0.19.0
+
+In the hosted viewer, **Furniture** opens a browser draft shared with a connected agent in the same tab. Click a library product and press on the room plan. Drag to aim its front, or click to accept the initial angle. Drag a piece to move it or a corner to turn it. **Save layout** submits the final changes together. [Gestures and WebMCP tools](docs/local-preview.md#arrange-furniture-in-the-hosted-viewer)
+
+The page provides `turnkey_preview_state`, `turnkey_preview_apply` and `turnkey_preview_undo` while the panel is open. Each gesture or agent batch is one undo step. Project MCP clients can discover this workflow under `get_model_documentation` with `topic: "local_preview"`. Only a connected browser client can inspect the unsaved layout.
+
 ## What's new in 0.18.0
 
 Hosts can [enable room drafts](templates/hosted-source/README.md#room-drafts) for projects with independent room builders. Pass `view.roomId` to `preview_working_copy` to compile the room and shared geometry it needs. A room draft can use lighter clothing meshes and smaller textures. Review and publication always use the complete design at original detail.

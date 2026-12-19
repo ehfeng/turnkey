@@ -1,5 +1,44 @@
 # Local furniture previews and browser tools
 
+## Arrange furniture in the hosted viewer
+
+Open **Furniture** in a viewer with an authenticated `furnitureService`. Choose a room, then click a product in **Library**. Floor pieces use Plan. Wall fixtures still use the wall picker in 3D.
+
+| Action | Gesture |
+| --- | --- |
+| Place a copy | Hover to preview its footprint. Press to anchor the center, drag toward the front, then release. A click keeps the starting angle. |
+| Move or rotate | Drag the body from any point, or drag one of the four corners to turn about the visible center. Hold Shift to snap to 15°. |
+| Fine positioning | Arrow keys nudge one inch along the displayed plan axes. Shift reduces that to ⅛ inch. R and Shift+R turn by 15° in either direction. |
+| Cancel or undo | Escape cancels a gesture. Undo and Redo use Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z. A batch of agent edits counts as one step. |
+
+The browser keeps the layout and history in session storage for this editor, project, branch and base revision. Open Furniture again after a reload in the same tab to recover it. Save before closing the tab. Sharing with a separate live review requires explicitly checking **Layout options → Share layout draft with this review**. Local imports cannot be shared this way.
+
+**Save layout** sends the final changes for server review, then submits the resulting receipt for one revision. Repeated moves of the same piece count once. Each save supports up to 100 project edits and 8 product imports. A failed save retains the draft. If the branch advanced, use **Layout options → Save as alternative** with a new branch name.
+
+### Work with the same draft through WebMCP
+
+On a supported secure top-level page, opening Furniture registers these three site tools. Closing it revokes them. Hosts without WebMCP retain the same manual controls. A server MCP connection alone cannot reach this tab.
+
+1. Call `turnkey_preview_state({})` to read the last completed layout. Inspect `design.instances`, `resources.rooms`, `resources.assets`, `selectedId`, `changes`, `sharing` and `undoSource`. The opaque `revision` identifies this browser draft. The saved project revision is `baseRevisionId`.
+2. Call `turnkey_preview_apply` with `expectedRevision` set to that `revision` and 1–100 `operations`. Use the room and asset IDs from the response. A rejected batch changes nothing. Read again after a stale revision or while a gesture is in progress.
+3. Use `turnkey_preview_undo` with the current `expectedRevision` to undo the last command, which may be a human edit. There is no site tool for saving, resetting the draft or importing products.
+
+For example, given a selected chair in the returned state, an agent can make a single adjustment and undo it with the new revision.
+
+```js
+const draft = await call('turnkey_preview_state', {});
+const seat = draft.design.instances.find(item => item.id === draft.selectedId);
+const moved = await call('turnkey_preview_apply', {
+  expectedRevision: draft.revision,
+  operations: [{type: 'move', id: seat.id, pose: {xMm: seat.xMm + 150}}],
+});
+await call('turnkey_preview_undo', {expectedRevision: moved.revision});
+```
+
+The operation shapes below use room-local millimetres. For a floor placement, use the product's `floorZMm`. Positive yaw turns counterclockwise from a front direction of +Y. The anchor can differ from the footprint center. Rotate the asset's `offsetMm` by the yaw and add it to the anchor to find the center. Room polygons use the level frame. New wall mounts require a face pick in the viewer.
+
+## Other preview integrations
+
 In the database-backed design editor, `inspect_design_preview` returns the complete draft state. Pass `includeState: false` to `edit_design_preview` or `undo_design_preview` for a compact receipt containing the branch, pinned base, draft revision and undo status. The default response includes the state and queued operations. Capture the displayed 640 × 480 PNG with `capture_design_preview` using the receipt’s exact base and draft revision. Edit and capture receipts report `complete`, `unavailableAssetIds` and `unmeasuredRoomIds` so the caller can identify missing visual evidence.
 
 `turnkey/local-preview-session` exposes a reusable, in-memory draft session.

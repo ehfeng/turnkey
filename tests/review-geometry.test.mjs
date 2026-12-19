@@ -1,6 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {clearSpan,levelWallData,reviewLengths,roomFaces,wallPoint} from '../preview/review-geometry.mjs';
+import {clearSpan,floorAnchorZ,footprint,footprintDimensions,levelWallData,reviewLengths,roomFaces,wallPoint} from '../preview/review-geometry.mjs';
+
+test('floor height uses the lowest measured solid within the product envelope',()=>{
+  const asset={placementEnvelope:{minMm:[-50,-50,-20],maxMm:[50,50,500]}};
+  assert.equal(floorAnchorZ(asset),20);
+  asset.placementEnvelope.solids=[{minMm:[-10,-10,15]},{minMm:[-5,-5,0]}];
+  assert.equal(floorAnchorZ(asset),0);
+  assert.equal(floorAnchorZ({}),0);
+});
+
+test('the plan derives an off-center footprint from an envelope in a rotated room',()=>{
+  const asset={id:'cart',placementEnvelope:{support:'floor',minMm:[-200,20,-10],maxMm:[600,420,500]}};
+  const room={id:'atelier',levelId:'loft',originMm:[1500,0],yawDeg:90};
+  const item={roomId:room.id,xMm:1000,yMm:500,zMm:10,yawDeg:90,assetRevision:asset.id};
+  assert.deepEqual(footprintDimensions(asset),{widthMm:800,depthMm:400,offsetMm:[200,220]});
+  const points=footprint({catalog:{assets:[asset]}},room,item);
+  assert.deepEqual(points.map(p=>p.map(Math.round)),[[1200,980],[400,980],[400,580],[1200,580]]);
+});
+
+test('explicit footprint measurements override envelope defaults independently',()=>{
+  const placementEnvelope={support:'floor',minMm:[-200,0,0],maxMm:[200,240,550]};
+  const dimensions={widthMm:450,depthMm:250,offsetMm:[5,90]};
+  assert.deepEqual(footprintDimensions({...dimensions,placementEnvelope}),dimensions);
+  assert.deepEqual(footprintDimensions({widthMm:450,placementEnvelope}),{widthMm:450,depthMm:240,offsetMm:[0,120]});
+  assert.deepEqual(footprintDimensions({widthMm:450,depthMm:250}),{...dimensions,offsetMm:[0,0]});
+  assert.equal(footprintDimensions({widthMm:450}),null);
+  assert.equal(footprintDimensions(undefined),null);
+});
 
 test('only a door over continuous measured floor lets the hover guide reach the next wall',()=>{
   const rooms=[{id:'workshop',levelId:'terrace',polygonMm:[[50,0],[1950,0],[1950,2900],[50,2900]]},

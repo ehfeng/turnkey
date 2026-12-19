@@ -43,6 +43,12 @@ test('real stateless MCP handshake, notifications, tool discovery and documentat
   const documentation = await (await handleProjectMcpRequest(rpc('tools/call', { name: 'get_model_documentation', arguments: { projectId: discoveredProject, topic: 'coordinates' } }), service)).json();
   assert.equal(documentation.result.isError, false);
   assert.match(documentation.result.structuredContent.text, /millimeters/);
+  const preview = await (await handleProjectMcpRequest(rpc('tools/call', { name: 'get_model_documentation',
+    arguments: { projectId: discoveredProject, topic: 'local_preview' } }), service)).json();
+  for (const tool of ['turnkey_preview_state','turnkey_preview_apply','turnkey_preview_undo']) {
+    assert.ok(preview.result.structuredContent.text.includes(tool));
+    assert.ok(!names.includes(tool), 'A remote MCP server cannot access the browser draft.');
+  }
   assert.deepEqual(JSON.parse(documentation.result.content[0].text), documentation.result.structuredContent);
 });
 
