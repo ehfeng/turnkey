@@ -237,7 +237,7 @@ export function createProjectStage(container, options = {}) {
     const roomLevels = new Map(rooms.map(room => [room.id, room.levelId]));
     const wallLevels = new Map(walls.map(wall => [wall.id, wall.levelId ?? roomLevels.get(wall.roomIds[0])]));
     const meshLevels = new Map(meshes.map(mesh => [mesh.id, mesh.levelId ?? roomLevels.get(mesh.roomId)]));
-    const floors = new Set(meshes.filter(mesh => mesh.replaces?.group === 'rooms').map(mesh => mesh.id));
+    const meshById = new Map(meshes.map(mesh => [mesh.id, mesh]));
     const furnitureLevels = new Map(state.design?.instances.map(item => [item.id, roomLevels.get(item.roomId)]));
     const idsByKind = { room: roomLevels, wall: wallLevels, mesh: meshLevels, furniture: furnitureLevels };
     const groups = new Map();
@@ -256,12 +256,19 @@ export function createProjectStage(container, options = {}) {
         groups.set(id, group);
         model.root.add(group);
       }
-      if (kind === 'room' || (kind === 'mesh' && floors.has(entityId))) object.userData.walkable = true;
+      const mesh = kind === 'mesh' ? meshById.get(entityId) : undefined;
+      if (kind === 'room' || mesh?.replaces?.group === 'rooms') object.userData.walkable = true;
+      if (mesh?.levelId && !mesh.roomId && !mesh.replaces) object.userData.walkFloorY = -(mesh.positionMm?.[2] ?? 0) / 1000;
       groups.get(id).add(object);
     }
     if (unplaced.children.length) model.root.add(unplaced);
     restoreEntities = () => {
       model.root.remove(...groups.values(), unplaced);
+      // The reconciler can reuse these wrappers after a mesh changes ownership.
+      for (const object of entities) {
+        delete object.userData.walkFloorY;
+        delete object.userData.walkable;
+      }
       model.root.add(...entities);
     };
     if (groups.size) floorFocus = createFloorFocus({ THREE, root: model.root, invalidate: animation.request,

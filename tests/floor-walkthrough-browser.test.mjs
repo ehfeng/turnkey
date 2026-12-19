@@ -2,8 +2,53 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3 } from 'three';
+import { build } from 'vite';
+import { publicGeometry, publicProjection } from '../hosted/worker-projection.mjs';
 import { sourcePreviewOutput } from '../server/authoring-output.mjs';
+
+async function openPreview(t, files) {
+  const types = { 'index.html': 'text/html', 'viewer.css': 'text/css', 'viewer.js': 'text/javascript', 'scene.json': 'application/json' };
+  const server = createServer((request, response) => {
+    const file = request.url.split('?')[0].slice(1);
+    if (!file) {
+      response.setHeader('Content-Type', 'text/html');
+      response.end(`<script>addEventListener('message', ({data}) => {
+        if (data.type === 'turnkey.compare.camera') window.pose = data.pose;
+        if (data.type === 'turnkey.preview.point') window.hit = data.hit;
+      });</script><iframe src="/index.html?compareCamera=1" style="width:1000px;height:720px;border:0"></iframe>`);
+      return;
+    }
+    if (!files.has(file)) { response.writeHead(404).end(); return; }
+    response.setHeader('Content-Type', types[file] ?? 'application/json');
+    response.end(files.get(file));
+  });
+  t.after(() => server.close());
+  await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
+
+  const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE,
+    args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1200, height: 850 }, reducedMotion: 'reduce' });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const frame = page.frameLocator('iframe');
+  const canvas = frame.locator('canvas');
+  await page.waitForFunction(() => window.pose?.position);
+  const rect = await canvas.boundingBox();
+  const camera = new PerspectiveCamera(40, rect.width / rect.height);
+  function project(pose, world) {
+    camera.position.fromArray(pose.position);
+    camera.zoom = pose.zoom;
+    camera.lookAt(new Vector3(...pose.target));
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const point = new Vector3(...world).project(camera);
+    return [rect.x + (point.x + 1) * rect.width / 2, rect.y + (1 - point.y) * rect.height / 2];
+  }
+  return { page, frame, canvas, project };
+}
 
 test('the source preview walks by click, arrows and WASD and sits on a sofa and bed', {
   skip: !process.env.PLAYWRIGHT_MODULE,
@@ -49,35 +94,9 @@ test('the source preview walks by click, arrows and WASD and sits on a sofa and 
     model: { schemaVersion: 1, levels, rooms, walls: [], openings: [], meshes },
     design: { schemaVersion: 1, geometryRevision: 'fixture', instances: [] },
   }, blobs });
-  const types = { 'index.html': 'text/html', 'viewer.css': 'text/css', 'viewer.js': 'text/javascript', 'scene.json': 'application/json' };
-  const server = createServer((request, response) => {
-    const file = request.url.split('?')[0].slice(1);
-    if (!file) {
-      response.setHeader('Content-Type', 'text/html');
-      response.end(`<script>addEventListener('message', ({data}) => {
-        if (data.type === 'turnkey.compare.camera') window.pose = data.pose;
-        if (data.type === 'turnkey.preview.point') window.hit = data.hit;
-      });</script><iframe src="/index.html?compareCamera=1" style="width:1000px;height:720px;border:0"></iframe>`);
-      return;
-    }
-    if (!files.has(file)) { response.writeHead(404).end(); return; }
-    response.setHeader('Content-Type', types[file] ?? 'application/json');
-    response.end(files.get(file));
-  });
-  t.after(() => server.close());
-  await new Promise((resolve, reject) => server.listen(0, '127.0.0.1', resolve).once('error', reject));
-
-  const { chromium } = await import(process.env.PLAYWRIGHT_MODULE);
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE,
-    args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] });
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1200, height: 850 }, reducedMotion: 'reduce' });
-  await page.goto('http://127.0.0.1:' + server.address().port);
-  const frame = page.frameLocator('iframe');
-  const canvas = frame.locator('canvas');
+  const { page, frame, canvas, project } = await openPreview(t, files);
   const wholeHouse = frame.getByRole('button', { name: 'Whole house' });
   const exit = frame.getByRole('button', { name: 'Exit walkthrough' });
-  await page.waitForFunction(() => window.pose?.position);
   const overview = await page.evaluate(() => window.pose);
   await canvas.focus();
   await page.keyboard.press('ArrowUp');
@@ -85,17 +104,6 @@ test('the source preview walks by click, arrows and WASD and sits on a sofa and 
   await page.keyboard.press('a');
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.deepEqual(await page.evaluate(() => window.pose), overview);
-  const rect = await canvas.boundingBox();
-  const camera = new PerspectiveCamera(40, rect.width / rect.height);
-  function project(pose, world) {
-    camera.position.fromArray(pose.position);
-    camera.zoom = pose.zoom;
-    camera.lookAt(new Vector3(...pose.target));
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const point = new Vector3(...world).project(camera);
-    return [rect.x + (point.x + 1) * rect.width / 2, rect.y + (1 - point.y) * rect.height / 2];
-  }
   const loft = project(overview, [7.1, 3.4, -2.5]);
 
   await page.mouse.click(...loft);
@@ -199,4 +207,138 @@ test('the source preview walks by click, arrows and WASD and sits on a sofa and 
   await exit.waitFor({ state: 'hidden' });
   await wholeHouse.waitFor({ state: 'hidden' });
   await waitForOverview();
+});
+
+async function publishedDoorway() {
+  const levelId = 'sunroom';
+  const elevation = 2.75;
+  const shellOffsetMm = 80;
+  const levels = [{ id: levelId, name: 'Sunroom Level', elevationMm: elevation * 1000 }];
+  const room = (id, name, near, far) => ({
+    id, name, levelId, polygonMm: [[-3000, near], [3000, near], [3000, far], [-3000, far]],
+  });
+  const rooms = [room('fern-room', 'Fern Room', 0, 4920), room('palm-room', 'Palm Room', 5080, 9000)];
+  const walls = [{
+    id: 'garden-divider', levelId, roomIds: rooms.map(room => room.id),
+    startMm: [-3000, 5000], endMm: [3000, 5000], thicknessMm: 160, heightMm: 2600,
+  }];
+  const openings = [{
+    id: 'garden-passage', wallId: 'garden-divider', kind: 'door',
+    offsetMm: 1100, widthMm: 1400, sillMm: 0, heightMm: 2200,
+  }];
+  const slab = new Mesh(new BoxGeometry(6, .12, 9), new MeshBasicMaterial({ color: 0xb4a18d }));
+  slab.name = levelId + '-slab';
+  slab.position.set(0, -.07 - shellOffsetMm / 1000, -4.5);
+  const threshold = new Mesh(new BoxGeometry(.6, .04, .16), new MeshBasicMaterial({ color: 0x887361 }));
+  threshold.position.set(-1.2, .01 - shellOffsetMm / 1000, -5);
+  const shell = new Group().add(slab, threshold);
+  shell.updateMatrixWorld();
+  const publishedShell = publicGeometry(shell.toJSON());
+  assert.equal(publishedShell.object.children[0].name, undefined);
+  const bytes = Buffer.from(JSON.stringify(publishedShell));
+  const assetRevision = createHash('sha256').update(bytes).digest('hex');
+  const { scene } = publicProjection({
+    model: {
+      schemaVersion: 1, levels, rooms, walls, openings,
+      meshes: [{ id: 'garden-shell', levelId, assetRevision, editableParameters: [], positionMm: [0, 0, shellOffsetMm] }],
+    },
+    design: { schemaVersion: 1, geometryRevision: 'fixture', instances: [] },
+  });
+  const { files } = await sourcePreviewOutput({ state: scene, blobs: new Map([[assetRevision, bytes]]) });
+  return { files, scene, levelId, elevation };
+}
+
+test('the walkthrough can click an untagged threshold and slab from published geometry', {
+  skip: !process.env.PLAYWRIGHT_MODULE,
+}, async t => {
+  const { files, elevation } = await publishedDoorway();
+  const { page, frame, project } = await openPreview(t, files);
+  const getPose = () => page.evaluate(() => window.pose);
+  const wholeHouse = frame.getByRole('button', { name: 'Whole house' });
+  const exit = frame.getByRole('button', { name: 'Exit walkthrough' });
+  const destinationMarker = frame.locator('canvas[data-walk-target]');
+  const overview = await getPose();
+  const entryPixel = project(overview, [.6, elevation, -3.2]);
+  async function enterWalkthrough() {
+    await page.mouse.click(...entryPixel);
+    await wholeHouse.waitFor({ timeout: 5000 });
+    await page.mouse.move(entryPixel[0] + 1, entryPixel[1]);
+    await destinationMarker.waitFor({ timeout: 5000 });
+    await page.mouse.click(...entryPixel);
+    await exit.waitFor({ timeout: 5000 });
+    await page.waitForFunction(y => Math.abs(window.pose.position[1] - y) < .001, elevation + 1.6, { timeout: 5000 });
+    return getPose();
+  }
+  async function clickDestination(pose, point) {
+    const pixel = project(pose, point);
+    await page.mouse.move(...pixel);
+    await destinationMarker.waitFor({ timeout: 5000 });
+    await page.mouse.click(...pixel);
+    await page.waitForFunction(([x, y, z]) => {
+      const [eyeX, eyeY, eyeZ] = window.pose.position;
+      return Math.abs(eyeY - y - 1.6) < .001 && Math.hypot(eyeX - x, eyeZ - z) < .03;
+    }, point, { timeout: 5000 });
+  }
+  const entry = await enterWalkthrough();
+  const thresholdPoint = [-1.2, elevation + .03, -5];
+  await page.mouse.move(...project(entry, thresholdPoint));
+  await destinationMarker.waitFor({ timeout: 5000 });
+
+  const wallPixel = project(entry, [-2.3, elevation + .03, -5]);
+  await page.mouse.move(...wallPixel);
+  await destinationMarker.waitFor({ state: 'hidden', timeout: 5000 });
+  await page.mouse.click(...wallPixel);
+  assert.deepEqual(await getPose(), entry);
+
+  await clickDestination(entry, thresholdPoint);
+  await page.keyboard.press('Escape');
+  await exit.waitFor({ state: 'hidden', timeout: 5000 });
+  await page.waitForFunction(y => Math.abs(window.pose.position[1] - y) < .001, overview.position[1], { timeout: 5000 });
+  await clickDestination(await enterWalkthrough(), [-1.7, elevation - .01, -5]);
+});
+
+test('a reused mesh loses inferred floor picking when it becomes room-owned', {
+  skip: !process.env.PLAYWRIGHT_MODULE,
+}, async t => {
+  const { files, scene, levelId, elevation } = await publishedDoorway();
+  const entry = fileURLToPath(new URL('../preview/project-stage.mjs', import.meta.url));
+  const bundle = await build({
+    configFile: false, envFile: false, publicDir: false, logLevel: 'silent',
+    build: { write: false, lib: { entry, name: 'WalkthroughStage', formats: ['iife'] } },
+  });
+  const output = (Array.isArray(bundle) ? bundle[0] : bundle).output;
+  files.set('viewer.js', Buffer.from(output.find(file => file.type === 'chunk').code + `
+    void (async () => {
+      const state = await (await fetch('./scene.json')).json();
+      const stage = WalkthroughStage.createProjectStage(document.querySelector('main'), {
+        assetBase: './blobs/', floorNavigation: true,
+      });
+      await stage.update(state);
+      stage.fit();
+      document.querySelector('#status').hidden = true;
+      window.stage = stage;
+      parent.postMessage({ type: 'turnkey.compare.camera', pose: stage.readPose() }, '*');
+    })();
+  `));
+  const { page, frame, project } = await openPreview(t, files);
+  const main = frame.locator('main');
+  const marker = frame.locator('canvas[data-walk-target]');
+  async function hoverThreshold() {
+    const pose = await main.evaluate((_, levelId) => {
+      if (!window.stage.startReviewWalk(levelId, [-1200, 2500])) throw Error('Could not enter walkthrough');
+      return window.stage.readPose();
+    }, levelId);
+    await page.mouse.move(0, 0);
+    await page.mouse.move(...project(pose, [-1.2, elevation + .03, -5]));
+    await main.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  await hoverThreshold();
+  assert.equal(await marker.count(), 1);
+
+  const roomOwned = structuredClone(scene);
+  delete roomOwned.model.meshes[0].levelId;
+  roomOwned.model.meshes[0].roomId = 'fern-room';
+  await main.evaluate((_, state) => window.stage.update(state), roomOwned);
+  await hoverThreshold();
+  assert.equal(await marker.count(), 0);
 });

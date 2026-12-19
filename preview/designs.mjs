@@ -450,6 +450,7 @@ export async function loadCatalog() {
       floorGroups.set(levelId, floor);
       floor.userData.levelId = levelId;
       floor.userData.elevationMm = module.elevationMm;
+      floor.userData.walkFloorY = 0;
       root.add(floor);
     }
 
@@ -462,6 +463,7 @@ export async function loadCatalog() {
           continue;
         }
         const room = await roomForView(module, roomId, false);
+        room.userData.roomId ??= roomId;
         if (module.placement === undefined || module.placement) {
           applyPlacement(room, module.placement ?? {});
         } else {
