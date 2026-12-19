@@ -63,10 +63,16 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
   const sheets=element('section');sheets.className='tk-review-sheets';
   const dock=element('div');dock.className='tk-review-tools';
   const message=element('output');message.className='tk-review-reading';message.setAttribute('aria-live','polite');
+  const loading=element('output');loading.className='tk-review-loading';loading.setAttribute('role','status');
   const style=element('style');
   style.textContent=`
     .tk-review-nav,.tk-review-tools,.tk-review-reading{position:absolute;z-index:3;left:.65rem;display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;max-width:calc(100% - 1.3rem);font:14px system-ui;color:#152e2c}
-    .tk-review-nav{top:.65rem}.tk-review-tools{bottom:.65rem}.tk-review-reading{bottom:3.4rem;pointer-events:none;background:#fff;padding:.25rem .5rem}
+    .tk-review-nav{top:.65rem;pointer-events:none}.tk-review-nav :is(button,select){pointer-events:auto}.tk-review-tools{bottom:.65rem}.tk-review-reading{bottom:3.4rem;pointer-events:none;background:#fff;padding:.25rem .5rem}
+    .tk-review-loading{display:inline-flex;align-items:center;gap:.5rem;padding:.5rem .8rem;border-radius:2rem;background:#214d40;color:white;box-shadow:0 2px 6px #16312624;font-weight:500;line-height:1.25;pointer-events:none}
+    .tk-review-loading:empty{display:none}
+    .tk-review-loading::before{content:"";width:.85rem;height:.85rem;border:2px solid #ffffff66;border-top-color:white;border-right-color:white;border-radius:50%}
+    @media(prefers-reduced-motion:no-preference){.tk-review-loading::before{animation:tk-loading-spin .85s linear infinite}}
+    @keyframes tk-loading-spin{to{transform:rotate(1turn)}}
     .tk-review-sheets>.tk-review-reading{position:static;min-height:1.1rem;background:transparent;padding:0}
     .tk-review-reading:empty,.tk-review-sheets[hidden],.tk-review-tools:empty{display:none}
     .tk-review-nav button,.tk-review-nav select,.tk-review-tools button,.tk-review-tools select,.tk-review-form button{font:inherit;padding:.42rem .62rem;color:inherit;background:#fff;border:1px solid #99a9a1;border-radius:.35rem;max-width:100%}
@@ -81,7 +87,8 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
   `;
   host.append(style,sheets,bar,dock,message);
   let query=new URLSearchParams(params),selected={},scope='',mode='',room,level,face,measuring=false,walkPick=false,planReturn,start,serial=Promise.resolve(),disposed=false;
-  let closeStill;
+  let closeStill, navigationId=0;
+  function loadingDetails() { loading.textContent='Loading details…'; }
   function clearFeedback(){start=null;message.textContent='';}
   function go(id,view) {
     const next=new URLSearchParams(query);next.set('scope',id);
@@ -117,6 +124,7 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
         return serial;
       }
     }
+    const id=++navigationId;
     const fromAssembly=mode==='3d' && !room;
     const fromHouse=fromAssembly && scope==='house';
     if(remember){saveCamera();if(scope&&!face)modes.set(scope,mode);}
@@ -125,8 +133,14 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
     query.set('scope',scope);
     if(mode!=='plan')query.delete('view');
     else query.set('view','plan');
+    // The opening notice covers the initial blank canvas. Once there's a
+    // view to interact with, keep the pending state separate from tool hints.
+    if (id>1 && mode==='3d' && !stage.isDisplaying(state,room?.id??null)) loadingDetails();
+    else loading.textContent='';
     measuring=walkPick=false;host.removeAttribute('data-review-measuring');clearFeedback();render();
     const target={...selected};
+    // A return to the same view can use the pending draw. Only the latest
+    // navigation can clear its indicator or report an error.
     const isCurrent=()=>!disposed && scope===target.scope && mode===target.mode;
     serial=serial.catch(()=>{}).then(async()=>{
       if(!stage||!isCurrent())return;
@@ -138,14 +152,25 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
       const r=target.room?.id??null;
       const sameAssembly=fromAssembly && !target.room && stage.isDisplaying(state,null);
       if(!stage.isDisplaying(state,r)){
-        await stage.update(state,r,{fitView:true,levelId,onShell,isCurrent});
+        let drewShell=false;
+        await stage.update(state,r,{fitView:true,levelId,isCurrent,onShell(){
+          drewShell=true;
+          // Standalone previews without this callback retain their opening notice.
+          if (!isCurrent() || !onShell) return;
+          loadingDetails();
+          onShell();
+        }});
         if(!isCurrent())return;
+        // The stage preserved any orbit made on this shell. A saved pose
+        // from a detour to Plan would overwrite a more recent camera move.
+        if(drewShell)poses.delete(scope);
       }
       stage.setReviewLevel?.(levelId,{animate:sameAssembly});
       // A floor entered from the house inherits the live orbit, even on a repeat visit.
       if(!(sameAssembly && fromHouse && target.level) && poses.has(scope))stage.applyPose(poses.get(scope));
       if(!stage.status().complete)message.textContent='Some geometry is unavailable in this revision.';
-    }).catch(e=>{if(!disposed)message.textContent=e.message;});
+    }).catch(e=>{if(id===navigationId && isCurrent())message.textContent=e.message;})
+      .finally(()=>{if(!disposed && id===navigationId)loading.textContent='';});
     if(emit)onChange?.(new URLSearchParams(query));
     return serial;
   }
@@ -174,6 +199,7 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
     bar.append(select('Floor',[['','Whole house'],...levels.map(l=>[l.id,l.name])],level?.id??'',v=>go(v?'level/'+v:'house',mode)));
     if(level)bar.append(select('Room',[['',level.name],...rooms.filter(r=>r.levelId===level.id).map(r=>[r.id,r.name])],room?.id??'',v=>go(v?'room/'+v:'level/'+level.id,mode)));
     if(room&&selected.faces.length)bar.append(select('Wall elevation',[['','Choose a wall'],...selected.faces.map(f=>[f.id,nameOf(f)])],face?.id??'',v=>go(v?'wall/'+room.id+'/'+v:'room/'+room.id,'3d')));
+    if(mode==='3d')bar.append(loading);
     if(!face){
       const views=stage ? [['3D','3d']] : showStill ? [['3D preview','still']] : [];
       if(views.length)views.push(['Plan','plan']);
