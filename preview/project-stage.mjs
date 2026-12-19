@@ -211,7 +211,7 @@ export function createProjectStage(container, options = {}) {
     if (walking) hint = 'Click the floor to move. Click a bed or couch to sit. Drag to look around.';
     else if (focused && walkView.available) hint = 'Click the floor to enter the walkthrough.';
     else if (floorFocus && !focused) hint = 'Click a floor to isolate it. Drag to orbit.';
-    if (doors.available && (walking || focused || !floorFocus)) hint += ' Click a closet panel to open or close it.';
+    if (doors.available && (walking || focused || !floorFocus)) hint += ' Click a door or closet panel to open or close it.';
     canvas.setAttribute('aria-label', hint);
   }
 
@@ -455,7 +455,7 @@ export function createProjectStage(container, options = {}) {
       const hit=visibleReviewHit(clientX,clientY);
       for(let node=hit?.object;node;node=node.parent) {
         const {kind,entityId,wallId}=node.userData;
-        if (kind==='furniture' || node.userData.inlineSlidingDoor) return null;
+        if (kind==='furniture' || node.userData.inlineSlidingDoor || node.userData.hingedDoor) return null;
         if (kind==='wall') return entityId;
         if (wallId && (displayedState?.model.walls.some(w=>w.id===wallId) ||
             displayedState?.review?.wallRooms?.[displayedRoom]?.walls.some(f=>f.id===wallId))) return wallId;

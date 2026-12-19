@@ -80,6 +80,11 @@ function renderHints(data) {
     if(Array.isArray(footprint) && footprint.every(p=>vector(p,2))) out.roomRegion.footprint=footprint;
   }
   if(data.wallPlane && vector(data.wallPlane.point,3) && vector(data.wallPlane.normal,3)) out.wallPlane=pick(data.wallPlane,'point normal');
+  const hinge=data.hingedDoor;
+  if(hinge && Number.isFinite(hinge.position) && hinge.position>=0 && hinge.position<=1 &&
+    Number.isFinite(hinge.angleRad) && Math.abs(hinge.angleRad)>0 && Math.abs(hinge.angleRad)<=Math.PI &&
+    Number.isFinite(hinge.closedRotationY) && Math.abs(hinge.closedRotationY)<=2*Math.PI)
+    out.hingedDoor=pick(hinge,'position angleRad closedRotationY');
   if(data.turnkeyRoomEnvironment) out.turnkeyRoomEnvironment=pick(data.turnkeyRoomEnvironment,'sigma matteScale reflectiveMetalness');
   return out;
 }

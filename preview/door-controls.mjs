@@ -1,5 +1,5 @@
 import { Raycaster } from 'three';
-import { inlineSlidingDoorHit, setInlineSlidingDoorPosition } from '../lib/doors.mjs';
+import { inlineSlidingDoorHit, setInlineSlidingDoorPosition, hingedDoorHit, setHingedDoorPosition, validHingedDoor } from '../lib/doors.mjs';
 
 const TRAVEL_MS = 900;
 
@@ -25,7 +25,7 @@ export function createDoorControls(canvas, { getCamera, enabled, invalidate }) {
       if (!material?.visible || !material.colorWrite || (material.transparent && material.opacity <= 0.03)) continue;
       let node = object;
       while (node && node.visible) node = node.parent;
-      if (!node) return inlineSlidingDoorHit(object);
+      if (!node) return hingedDoorHit(object) ?? inlineSlidingDoorHit(object);
     }
   }
 
@@ -63,13 +63,15 @@ export function createDoorControls(canvas, { getCamera, enabled, invalidate }) {
     const hit = pick(event);
     if (!hit) return;
     event.preventDefault(); // Don't mark a fixture point on the wall behind this panel.
-    const { group, side } = hit;
-    const current = group.userData.inlineSlidingDoor.position;
-    const target = (moving.get(group)?.target ?? Math.sign(current)) === side ? 0 : side;
+    const { group, side, hinged } = hit;
+    const current = hinged ? group.userData.hingedDoor.position : group.userData.inlineSlidingDoor.position;
+    const target = hinged ? ((moving.get(group)?.target ?? (current >= .5 ? 1 : 0)) === 1 ? 0 : 1)
+      : (moving.get(group)?.target ?? Math.sign(current)) === side ? 0 : side;
+    const setPosition = hinged ? setHingedDoorPosition : setInlineSlidingDoorPosition;
     if (view.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       moving.delete(group);
-      setInlineSlidingDoorPosition(group, target);
-    } else moving.set(group, { target });
+      setPosition(group, target);
+    } else moving.set(group, { target, hinged });
     invalidate();
   }
   function cancel() { tap = null; clearHover(); }
@@ -80,7 +82,7 @@ export function createDoorControls(canvas, { getCamera, enabled, invalidate }) {
     cancel();
     model = root;
     doors = [];
-    root?.traverse(node => { if (node.userData.inlineSlidingDoor) doors.push(node); });
+    root?.traverse(node => { if (node.userData.inlineSlidingDoor || validHingedDoor(node.userData.hingedDoor)) doors.push(node); });
     for (const group of moving.keys()) if (!doors.includes(group)) moving.delete(group);
   }
   return {
@@ -88,14 +90,15 @@ export function createDoorControls(canvas, { getCamera, enabled, invalidate }) {
     get available() { return doors.length > 0; },
     step(time) {
       for (const [group, motion] of moving) {
-        const current = group.userData.inlineSlidingDoor.position;
+        const current = motion.hinged ? group.userData.hingedDoor.position : group.userData.inlineSlidingDoor.position;
+        const setPosition = motion.hinged ? setHingedDoorPosition : setInlineSlidingDoorPosition;
         const remaining = motion.target - current;
         const distance = Math.min(time - (motion.last ?? time), 80) / TRAVEL_MS;
         motion.last = time;
         if (Math.abs(remaining) <= distance) {
-          setInlineSlidingDoorPosition(group, motion.target);
+          setPosition(group, motion.target);
           moving.delete(group);
-        } else setInlineSlidingDoorPosition(group, current + Math.sign(remaining) * distance);
+        } else setPosition(group, current + Math.sign(remaining) * distance);
       }
       return moving.size > 0;
     },
