@@ -10,6 +10,8 @@ The browser can reuse published geometry for 90 days, subject to eviction. The U
 
 Private geometry has separate URLs and varies by cookie. Every reuse requires server validation of membership, revision, output and asset. An authorized browser with a matching ETag can reuse the local body after a 304 response. Unpublished drafts, source files and evidence do not use the geometry cache. Older scenes without file digests use the existing output URLs. The consolidated Worker also gives content-versioned viewer scripts and styles a 90-day lifetime.
 
+The v6 browser projection packs large floating-point mesh attributes as base64-encoded Float32 buffers. The viewer unpacks them before constructing the Three.js scene. The v5 route remains available to open tabs. Direct blob reads, stored projections and project files retain ordinary Three.js arrays. The browser can decode compatible texture images as bitmaps and falls back to the Three.js image loader when needed.
+
 When changing the geometry projection, bump `RENDER_VERSION` in `hosted/browser-geometry.mjs` and review the stored projection version in `hosted/worker-storage.mjs`. To verify a release, leave browser caching enabled and open two successive revisions. Check that the new scene loads, unchanged published files come from the browser cache and changed files draw correctly. The viewer Worker supplies this behavior. The project coordinators and preview compiler need no upgrade. MCP clients continue to resolve revisions through the existing tools.
 
 ## Deploy a consolidated Worker from GitHub Actions
