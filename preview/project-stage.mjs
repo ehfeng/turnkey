@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createHouseModelScene, viewAssetRevisions } from '../lib/house-model.mjs';
 import { planToScene } from '../lib/frame.mjs';
 import { createWallTransparency } from './wall-transparency.mjs';
+import { modelInteriorWalls } from './wall-classification.mjs';
 import { createFloorFocus } from './floor-focus.mjs';
 import { enableFloorPicking } from './floor-picking.mjs';
 import { createRenderScheduler } from './render-scheduler.mjs';
@@ -520,10 +521,13 @@ export function createProjectStage(container, options = {}) {
         const { bounds, region, sampleObjects } = roomId
           ? roomViewBounds(model.root, state.model, roomId, state.roomContext,state.roomViewOptions?.[roomId]) : {};
         selectedBounds = bounds;
+        const knownWalls = new Set(state.model.walls.map(wall => wall.id));
+        const interiorWalls = modelInteriorWalls(state.model);
         const wallMeshes = new Map((state.model.meshes ?? []).filter(mesh => mesh.replaces?.group === 'walls')
           .map(mesh => [mesh.id, mesh.replaces.id]));
         createCutaway = () => createWallTransparency(model.root, {
           roomRegion: region, sampleObjects, willShow: floorFocus?.willShow, editMaterial: floorFocus?.editMaterial,
+          interiorWallFor: id => knownWalls.has(id) ? interiorWalls.has(id) : undefined,
           wallFor(node) {
             const { kind, entityId } = node.userData;
             if (kind === 'wall') return entityId;
