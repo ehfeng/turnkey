@@ -15,7 +15,7 @@ function eventTarget() {
   };
 }
 
-function fixture({ runAction, reduced = true, destinationZoom, canEnter } = {}) {
+function fixture({ runAction, reduced = true, destinationZoom, canEnter, walkPosition = (_from, proposed) => proposed } = {}) {
   const win = eventTarget();
   const doc = Object.assign(eventTarget(), { defaultView: win });
   const captures = new Set();
@@ -32,7 +32,7 @@ function fixture({ runAction, reduced = true, destinationZoom, canEnter } = {}) 
   const controls = createWalkControls(canvas, { getCamera: () => camera, target,
     canSteer: () => state.steer, canEnter,
     pickDestination: () => state.floor && { point: state.floor, eyeHeight: state.eyeHeight ?? 1.6 },
-    walkPosition: (_from, proposed) => proposed,
+    walkPosition,
     onChange() {}, runAction,
     reducedMotion: () => state.reduced, destinationZoom,
     onExit: () => controls.stop(),
@@ -365,4 +365,32 @@ test('WASD strafes relative to the view and combines with arrow keys at walking 
 
   key('keyup', 'D');
   assert.equal(advance(40), false);
+});
+
+test('WASD doubles arrow movement and checks for obstacles along each step', () => {
+  let obstacleZ = -Infinity;
+  const probes = [];
+  const { camera, controls, advance, key } = fixture({
+    walkPosition(from, proposed) {
+      probes.push(from.distanceTo(proposed));
+      return proposed.z >= obstacleZ ? proposed : null;
+    },
+  });
+  controls.start({ entered: true });
+  const start = camera.position.clone();
+  key('keydown', 'ArrowUp');
+  key('keyup', 'ArrowUp');
+  const afterArrow = camera.position.clone();
+  const arrowStep = afterArrow.clone().sub(start);
+  assert.ok(Math.abs(arrowStep.length() - 0.04) < 1e-8);
+
+  key('keydown', 'w');
+  closeTo(camera.position, afterArrow.addScaledVector(arrowStep, 2));
+  const beforeObstacle = camera.position.clone();
+  obstacleZ = beforeObstacle.z - 0.07;
+  advance(50);
+  closeTo(camera.position, beforeObstacle.addScaledVector(arrowStep, 1.5));
+  assert.equal(probes.length, 5);
+  assert.ok(probes.every(distance => distance <= 0.06 + 1e-8));
+  key('keyup', 'w');
 });

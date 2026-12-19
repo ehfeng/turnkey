@@ -141,6 +141,25 @@ test('the source preview walks by click, arrows and WASD and sits on a sofa and 
   for (const seat of seats) await moveTo(seat, .75);
   await moveTo({ x: 7, z: -4.8, height: 0 }, 1.6);
 
+  async function tapDistance(key, code) {
+    const start = pose.position;
+    // Dispatch both events in one task so each tap contributes only its initial step.
+    await canvas.evaluate((element, { key, code }) => {
+      const options = { key, code, bubbles: true, cancelable: true };
+      element.dispatchEvent(new KeyboardEvent('keydown', options));
+      element.dispatchEvent(new KeyboardEvent('keyup', options));
+    }, { key, code });
+    await page.waitForFunction(start => window.pose.position.some(
+      (coordinate, i) => Math.abs(coordinate - start[i]) > 1e-6,
+    ), start, { timeout: 5000 });
+    pose = await page.evaluate(() => window.pose);
+    return new Vector3(...pose.position).distanceTo(new Vector3(...start));
+  }
+  const arrowStep = await tapDistance('ArrowDown', 'ArrowDown');
+  const wasdStep = await tapDistance('s', 'KeyS');
+  assert.ok(Math.abs(arrowStep - .04) < 1e-6, `Expected the existing arrow step, measured ${arrowStep} m`);
+  assert.ok(Math.abs(wasdStep - 2 * arrowStep) < 1e-6, `Expected twice the arrow step, measured ${wasdStep} m`);
+
   const up = new Vector3(0, 1, 0);
   const forward = heading(pose).setY(0).normalize();
   const backward = forward.clone().negate();
