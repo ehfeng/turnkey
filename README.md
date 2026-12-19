@@ -4,6 +4,10 @@ Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
+## What's new in 0.20.0
+
+The hosted viewer shows measured floors and walls as the house opens. Detailed geometry and review controls load in parallel. Browsers can [reuse unchanged geometry across revisions](docs/hosted-worker.md#browser-caching) for up to 90 days on published projects. Private geometry requires an access check on every reuse. These changes are viewer-only and leave MCP tools and arguments unchanged.
+
 ## What's new in 0.19.0
 
 In the hosted viewer, **Furniture** opens a browser draft shared with a connected agent in the same tab. Click a library product and press on the room plan. Drag to aim its front, or click to accept the initial angle. Drag a piece to move it or a corner to turn it. **Save layout** submits the final changes together. [Gestures and WebMCP tools](docs/local-preview.md#arrange-furniture-in-the-hosted-viewer)

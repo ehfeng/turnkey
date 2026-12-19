@@ -99,7 +99,8 @@ export function createProjectStage(container, options = {}) {
   async function loadAsset(hash) {
     misses.set(hash, Date.now() + 30000);
     try {
-      const response = await fetch(options.assetUrl?.(hash) ?? options.assetBase + hash, { credentials: 'same-origin' });
+      const url = options.assetUrl?.(hash) ?? options.assetBase + hash;
+      const response = await (options.fetchAsset ?? fetch)(url, { credentials: 'same-origin' });
       if (!response.ok) return;
       const document = await response.json();
       // Migrated meshes use self-contained Three.js JSON from this revision.
@@ -122,12 +123,12 @@ export function createProjectStage(container, options = {}) {
   });
   scene.add(model.root);
   const frames = new Set();
-  let displayedState, displayedRoom, displayedDesign;
+  let displayedState, displayedRoom, displayedDesign, displayedFixtures;
   let cutaway, selectedBounds, restoreMaterials;
   let reviewReference, referenceCutaway;
   let createCutaway, floorFocus, floorFrameTime, restoreEntities, endPick;
   let walkFloorId;
-  let disposed = false;
+  let disposed = false, readyToRender = false;
   function exitWalk({wholeHouse=false,notify=true}={}) {
     if (!walkView?.stage) return;
     floorFocus?.focus(wholeHouse ? null : walkFloorId,{immediate:true});
@@ -161,7 +162,8 @@ export function createProjectStage(container, options = {}) {
   const walkView = options.floorNavigation ? createWalkView({
     canvas, scene, camera, controls,
     canSteer: () => !disposed && !endPick && !fixtures?.claimed && !container.hasAttribute('data-review-measuring'),
-    canEnter: () => Boolean(floorFocus?.focusedId && !floorFocus.transitioning && walkView.available && !endPick && !reviewReference),
+    // Replacing the measured shell resets the walkable surfaces and camera.
+    canEnter: () => Boolean(displayedState && floorFocus?.focusedId && !floorFocus.transitioning && walkView.available && !endPick && !reviewReference),
     onExit: () => exitWalk({wholeHouse:true}),
     invalidate: animation.request,
     onChange() {
@@ -209,7 +211,7 @@ export function createProjectStage(container, options = {}) {
     navigation.textContent = walking ? 'Exit walkthrough' : 'Whole house';
     let hint = '3D design. Drag to orbit.';
     if (walking) hint = 'Walkthrough. Use W and S or Up and Down to walk, A and D to strafe, and Left and Right to turn. WASD moves twice as fast. Click the floor to move or a bed or couch to sit. Drag to look around. Press Escape to exit.';
-    else if (focused && walkView.available) hint = 'Click the floor to enter the walkthrough.';
+    else if (displayedState && focused && walkView.available) hint = 'Click the floor to enter the walkthrough.';
     else if (floorFocus && !focused) hint = 'Click a floor to isolate it. Drag to orbit.';
     if (doors.available && (walking || focused || !floorFocus)) hint += ' Click a door or closet panel to open or close it.';
     canvas.setAttribute('aria-label', hint);
@@ -291,6 +293,9 @@ export function createProjectStage(container, options = {}) {
     return { complete: !unavailableAssetIds.length && !unmeasuredRoomIds.length, unavailableAssetIds, unmeasuredRoomIds };
   }
   const render = time => {
+    // A camera or resize event can arrive before the requested floor has
+    // geometry. Never expose other floors as a substitute for that view.
+    if (!readyToRender && !reviewReference) return;
     if (walkView?.stage === 'inside' && cutaway) {
       const reveal = walkView.wallReveal;
       if (reveal < 1) cutaway.reveal?.(reveal);
@@ -330,9 +335,12 @@ export function createProjectStage(container, options = {}) {
   resize();
   const observer = new ResizeObserver(resize);
   observer.observe(container);
-  function fit(roomId) {
+  function fit(roomId, levelId = null) {
     exitWalk();
-    selectFloor(null);
+    selectFloor(levelId);
+    fitCamera(roomId);
+  }
+  function fitCamera(roomId) {
     const bounds = roomId && selectedBounds ? selectedBounds : new THREE.Box3().setFromObject(model.root);
     if (bounds.isEmpty()) return render();
     const sphere = bounds.getBoundingSphere(new THREE.Sphere());
@@ -488,7 +496,14 @@ export function createProjectStage(container, options = {}) {
       frames.add(listener);
       return () => frames.delete(listener);
     },
-    async update(state, roomId, { fitView = false, onShell } = {}) {
+    refreshReviewFixtures() {
+      if (disposed || !fixtures || !displayedState || displayedFixtures === displayedState.reviewFixtures) return;
+      fixtures.detach();
+      displayedFixtures = displayedState.reviewFixtures;
+      fixtures.attach(model.root, displayedFixtures);
+      render();
+    },
+    async update(state, roomId, { fitView = false, levelId, onShell, isCurrent } = {}) {
       const ids = viewAssetRevisions(state.model, state.design, roomId, state.roomContext);
       const entries = state.catalog?.assets ?? [];
       aliases = new Map(
@@ -505,7 +520,7 @@ export function createProjectStage(container, options = {}) {
       const needed = hashes.filter(hash => hash && !cached.has(hash) && (misses.get(hash) ?? 0) <= Date.now());
       const modelOptions = { draftDiagnostics: options.draftPreview ? [] : undefined, design: state.design, records: state.records, roomContext: state.roomContext, roomId: roomId || null, validatedState: state };
       function updateScene() {
-        const selectedFloor = !roomId && (walkFloorId??floorFocus?.focusedId);
+        const selectedFloor = !roomId && (fitView ? levelId : walkFloorId ?? floorFocus?.focusedId);
         exitWalk();
         clearFloors();
         cutaway?.dispose();
@@ -518,13 +533,13 @@ export function createProjectStage(container, options = {}) {
         doors.setModel(model.root);
         restoreMaterials = applyRoomEnvironments(model.root, environment.get);
         environment.finishUpdate();
-        fixtures?.attach(model.root,state.reviewFixtures);
+        displayedFixtures = state.reviewFixtures;
+        fixtures?.attach(model.root, displayedFixtures);
         if (floorPicker && !roomId) {
           arrangeFloors(state);
           if (selectedFloor) floorFocus?.focus(selectedFloor, { immediate: true });
           setWalkFloor();
         }
-        updateNavigation();
         if (!roomId && !options.authored && !state.source && !state.roomContext?.length) return;
         const { bounds, region, sampleObjects } = roomId
           ? roomViewBounds(model.root, state.model, roomId, state.roomContext,state.roomViewOptions?.[roomId]) : {};
@@ -544,25 +559,34 @@ export function createProjectStage(container, options = {}) {
         });
         cutaway = createCutaway();
       }
+      // Start the requests before submitting the first frame so transfer can
+      // overlap scene construction and shader compilation.
+      const assets = Promise.all(needed.map(loadAsset));
       let shellCamera;
       if (!displayedState && needed.length && fitView) {
         // Measured walls and floors are already in the snapshot. Show them
         // while retained meshes load, but only acknowledge the final frame.
         updateScene();
-        fit(roomId);
-        shellCamera = cameraChanges;
-        onShell?.();
+        readyToRender = model.root.children.length > 0 && (!levelId || floorFocus?.focusedId === levelId);
+        if (readyToRender) {
+          updateNavigation();
+          fitCamera(roomId);
+          shellCamera = cameraChanges;
+          onShell?.();
+        }
       }
-      await Promise.all(needed.map(loadAsset));
-      if (disposed) return model.root.userData;
+      await assets;
+      if (disposed || (isCurrent && !isCurrent())) return model.root.userData;
       updateScene();
+      readyToRender = true;
       // Respect navigation during loading. An untouched camera still fits the
       // exact retained geometry, which may extend past the measured shell.
-      if (fitView && (shellCamera === undefined || cameraChanges === shellCamera)) fit(roomId);
+      if (fitView && (shellCamera === undefined || cameraChanges === shellCamera)) fitCamera(roomId);
       else render();
       displayedState = state;
       displayedDesign = modelOptions.design;
       displayedRoom = roomId;
+      updateNavigation();
       return model.root.userData;
     },
     fit,

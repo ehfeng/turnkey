@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import test from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {BoxGeometry, Mesh, MeshBasicMaterial} from 'three';
+import {build} from 'vite';
+import {createHostedWorker} from '../hosted/worker.mjs';
+import {digest} from '../hosted/worker-storage.mjs';
+
+const project = 'orchard';
+const preview = '/api/public/'+project+'/preview/';
+const geometry = preview+'geometry/v5/';
+
+async function fixture() {
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const bundle = await build({root, configFile:false, envFile:false, publicDir:false, logLevel:'silent',
+    build:{write:false, lib:{entry:root+'hosted/browser.mjs', formats:['es'], fileName:()=>'house-review.js'}}});
+  const app = new Map((Array.isArray(bundle) ? bundle : [bundle]).flatMap(result=>result.output)
+    .map(file=>['/app/'+file.fileName, file.code]));
+  app.set('/app/house.css', await readFile(root+'hosted/browser.css'));
+  const worker = createHostedWorker(null, {fetch(request) {
+    const path = new URL(request.url).pathname;
+    return new Response(app.get(path), {status:app.has(path)?200:404,
+      headers:{'Content-Type':path.endsWith('.css')?'text/css':'text/javascript'}});
+  }});
+
+  const objects = new Map(), prefix = 'turnkey-source/'+project+'/';
+  const bucket = {get(key) {
+    const bytes = objects.get(key);
+    return bytes && {body:bytes, size:bytes.length, arrayBuffer:()=>bytes, json:()=>JSON.parse(bytes)};
+  }};
+  async function file(document) {
+    const bytes = Buffer.from(JSON.stringify(document)), hash = await digest(bytes);
+    objects.set(prefix+'files/'+hash, bytes);
+    return hash;
+  }
+  const cube = color => file(new Mesh(new BoxGeometry(1,1,1), new MeshBasicMaterial({color})).toJSON());
+  const fixed = await cube(0x00ff00), red = await cube(0xff0000), blue = await cube(0x0000ff);
+  // A retained asset's logical ID can differ from the actual file in the output manifest.
+  const retained = await digest(Buffer.from('retained display'));
+  const outputs = new Map();
+  for (const [revision, color] of [['first',red],['second',blue]]) {
+    const model = {schemaVersion:1, levels:[{id:'loft',name:'Loft',elevationMm:0}],
+      rooms:[{id:'studio',name:'Studio',levelId:'loft',finishId:'plum',polygonMm:[[0,0],[5000,0],[5000,3000],[0,3000]]}],
+      finishes:[{id:'plum',color:'#ff00ff'}], walls:[], openings:[], meshes:[
+        {id:'fixed',levelId:'loft',positionMm:[1200,1500,500],assetRevision:fixed},
+        {id:'display',levelId:'loft',positionMm:[3800,1500,500],assetRevision:retained},
+      ]};
+    const scene = await file({model, design:{schemaVersion:1,geometryRevision:revision,instances:[]}});
+    const files = {'scene.json':scene, ['blobs/'+fixed]:fixed, ['blobs/'+retained]:color};
+    const output = await digest(Buffer.from(JSON.stringify(files)));
+    objects.set(prefix+'manifests/'+output, Buffer.from(JSON.stringify({files})));
+    outputs.set(revision, output);
+  }
+  let head = 'first';
+  const coordinator = {
+    browserSelection({revision=head,branch}) { return {revisionId:revision,branch,outputId:outputs.get(revision)}; },
+    publicBrowserOutput(output) { return [...outputs.values()].includes(output); },
+    productionBrowserRead() { return Response.json({state:{records:{evidence:[]}}}); },
+  };
+  const env = {PROJECT_ID:project, PROJECTS:{idFromName:id=>id,get:()=>coordinator}, SOURCE_OUTPUTS:bucket};
+  const hold = Promise.withResolvers(), requests = [];
+  // Use a real HTTP server. Playwright request interception disables Chromium's HTTP cache.
+  const server = createServer(async (req,res) => {
+    const url = new URL(req.url, 'http://'+req.headers.host);
+    if (url.pathname.startsWith(preview)) requests.push([req.url, req.headers['x-turnkey-output']]);
+    if (url.pathname.startsWith(geometry)) await hold.promise;
+    const reply = await worker.fetch(new Request(url,{headers:req.headers}), env);
+    res.writeHead(reply.status, Object.fromEntries(reply.headers)).end(Buffer.from(await reply.arrayBuffer()));
+  });
+  return {server,requests,hold,advance:()=>{head='second';},fixed,retained,red,blue,outputs};
+}
+
+// Sample actual WebGL pixels. A mounted canvas or hidden loading notice alone
+// doesn't prove the measured floor or either retained asset has been drawn.
+function waitForFrame(page, expected) {
+  return page.waitForFunction(expected=>{
+    const canvas = document.querySelector('#review-stage > canvas');
+    if (!canvas) return false;
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(canvas,0,0,160,100);
+    const {data} = ctx.getImageData(0,0,160,100);
+    let floor=0, green=0, red=0, blue=0;
+    for (let i=0; i<data.length; i+=4) {
+      const r=data[i], g=data[i+1], b=data[i+2];
+      if (r>160 && g<80 && b>160) floor++;
+      if (r<80 && g>160 && b<80) green++;
+      if (r>160 && g<80 && b<80) red++;
+      if (r<80 && g<80 && b>160) blue++;
+    }
+    if (floor<100) return false;
+    if (expected==='shell') return !green && !red && !blue;
+    return green>20 && (expected==='first' ? red>20 && !blue : blue>20 && !red);
+  },expected);
+}
+
+test('latest main reuses public geometry across outputs and refreshes changed files, including reload and back', {
+  skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000,
+}, async t=>{
+  const {server,requests,hold,advance,fixed,retained,red,blue,outputs} = await fixture();
+  await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
+  t.after(()=>{hold.resolve();server.close();});
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true, executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage({viewport:{width:960,height:640}});
+  page.setDefaultTimeout(10000);
+  const latest = 'http://127.0.0.1:'+server.address().port+'/?branch=main';
+  async function check(revision) {
+    await waitForFrame(page,revision);
+    await page.waitForURL(url=>url.searchParams.get('revision')===revision);
+    assert.equal(await page.locator('body').getAttribute('data-project-revision'),revision);
+    assert.doesNotMatch(await page.locator('body').innerText(),/geometry is unavailable/i);
+  }
+  await page.goto(latest,{waitUntil:'domcontentloaded'});
+  await waitForFrame(page,'shell');
+  hold.resolve();
+  await check('first');
+  advance();
+  await page.goto(latest);
+  await check('second');
+  const first = outputs.get('first'), second = outputs.get('second');
+  assert.deepEqual(requests.map(([url])=>url).filter(url=>url.includes('/scene.json')),
+    [preview+first+'/scene.json?render=5',preview+second+'/scene.json?render=5']);
+  await page.reload();
+  await check('second');
+  await page.goBack();
+  await check('first');
+  assert.deepEqual(requests.filter(([url])=>!url.includes('/scene.json')).sort(),[
+    [geometry+fixed+'/'+fixed,first], [geometry+retained+'/'+red,first], [geometry+retained+'/'+blue,second],
+  ].sort());
+});

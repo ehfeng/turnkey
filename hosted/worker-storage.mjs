@@ -1,4 +1,5 @@
 import {publicProjection, publicGeometry} from './worker-projection.mjs';
+import {RENDER_VERSION} from './browser-geometry.mjs';
 
 export const digestPattern = /^[0-9a-f]{64}$/;
 export async function digest(bytes) {
@@ -99,6 +100,14 @@ async function retainedScene(env, outputId) {
     const bytes = await scene.arrayBuffer();
     if (await digest(bytes)!==files['scene.json']) return {failure:'scene_invalid'};
     const projected = publicProjection(JSON.parse(new TextDecoder().decode(bytes)));
+    // Native previews can retain a different file under the same logical
+    // asset ID. Expose only geometry referenced by the projected scene.
+    const geometryFiles = {};
+    for (const hash of projected.hashes) {
+      const file = files['blobs/'+hash];
+      if (digestPattern.test(file)) geometryFiles[hash] = file;
+    }
+    projected.scene.geometryFiles = geometryFiles;
     return {files, hashes:projected.hashes, scene: JSON.stringify(projected.scene)};
   }, 4, result => !result.failure);
 }
@@ -109,7 +118,7 @@ export async function modelFailure(env, outputId) {
   return (await retainedScene(env, outputId)).failure;
 }
 
-export async function modelFile(request, env, outputId, path, isPublic) {
+export async function modelFile(request, env, outputId, path, isPublic, expectedFile) {
   const geometry = /^blobs\/([a-f0-9]{64})$/.exec(path);
   if (!geometry && path !== 'scene.json') return missing();
   const retained = await retainedScene(env, outputId);
@@ -120,16 +129,33 @@ export async function modelFile(request, env, outputId, path, isPublic) {
   if (!geometry) return new Response(request.method==='HEAD'?null:retained.scene,{headers});
   const hash = geometry[1];
   if (!retained.hashes.has(hash)) return missing();
+  const sourceHash = retained.files[path];
+  if (expectedFile !== undefined) {
+    if (sourceHash !== expectedFile || !digestPattern.test(sourceHash)) return missing();
+    // Only browsers may keep a long-lived copy. Private geometry always
+    // revalidates under the current session and exact revision before reuse.
+    if (isPublic) {
+      delete headers.Vary;
+      headers['Cache-Control'] = 'private, max-age=7776000, immutable'; // 90 days
+    } else headers['Cache-Control'] = 'private, no-cache, must-revalidate';
+    const tag = 'v'+RENDER_VERSION+'-'+hash+'-'+sourceHash;
+    headers.ETag = '"'+tag+'"';
+    if (ifNoneMatch(request,tag)) return new Response(null,{status:304,headers});
+  }
   // Projection v4 preserves serialized hinge controls. Never reuse a v3
   // projection when the retained source is available to regenerate it.
-  const cachedObject = await env.SOURCE_OUTPUTS.get('turnkey-public/render-v4/geometry/'+hash);
+  const cachedObject = sourceHash === hash && await env.SOURCE_OUTPUTS.get('turnkey-public/render-v4/geometry/'+hash);
   if (cachedObject) return new Response(request.method==='HEAD'?null:cachedObject.body,{headers});
-  const sourceHash = retained.files[path];
   const item = digestPattern.test(sourceHash) && await env.SOURCE_OUTPUTS.get('turnkey-source/'+env.PROJECT_ID+'/files/'+sourceHash);
   if (!item) {
     // Older projections lack newer interaction hints. Keep source-less
     // archives available, preferring their most recent retained projection.
-    const legacy = await env.SOURCE_OUTPUTS.get('turnkey-public/render-v3/geometry/'+hash)
+    if (expectedFile !== undefined) {
+      headers['Cache-Control'] = 'private, no-store';
+      delete headers.ETag;
+    }
+    const legacy = (sourceHash !== hash ? await env.SOURCE_OUTPUTS.get('turnkey-public/render-v4/geometry/'+hash) : null)
+      ?? await env.SOURCE_OUTPUTS.get('turnkey-public/render-v3/geometry/'+hash)
       ?? await env.SOURCE_OUTPUTS.get('turnkey-public/render-v2/geometry/'+hash);
     return legacy ? new Response(request.method==='HEAD'?null:legacy.body,{headers}) : missing();
   }
