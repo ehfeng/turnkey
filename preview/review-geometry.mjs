@@ -80,12 +80,33 @@ export function fixturesOnFace(state,room,face) {
       width:asset?.widthMm,height:asset?.heightMm,bottom:asset?.placementEnvelope?.minMm?.[2]};
   }).filter(p=>p.x>=0 && p.x<=width);
 }
+
+// Project validation uses the lowest solid for floor contact, including
+// products whose outer envelope contains space beneath their feet.
+export function floorAnchorZ(asset) {
+  const envelope=asset?.placementEnvelope;
+  if(!envelope)return 0;
+  return 0-Math.min(...(envelope.solids??[envelope]).map(box=>box.minMm[2]));
+}
+
+// Explicit plan dimensions override the measured envelope. Its midpoint
+// supplies the missing offset for assets with an off-center anchor.
+export function footprintDimensions(asset) {
+  const {minMm,maxMm}=asset?.placementEnvelope??{};
+  const widthMm=asset?.widthMm??(maxMm?.[0]-minMm?.[0]);
+  const depthMm=asset?.depthMm??(maxMm?.[1]-minMm?.[1]);
+  if (![widthMm,depthMm].every(n=>Number.isFinite(n)&&n>0)) return null;
+  const offsetMm=asset.offsetMm??(minMm&&maxMm
+    ? [(minMm[0]+maxMm[0])/2,(minMm[1]+maxMm[1])/2] : [0,0]);
+  return {widthMm,depthMm,offsetMm};
+}
+
 export function footprint(state,room,item) {
-  const asset=state.catalog?.assets?.find(a=>a.id===item.assetRevision);
-  if (!asset?.widthMm || !asset.depthMm) return null;
+  const size=footprintDimensions(state.catalog?.assets?.find(a=>a.id===item.assetRevision));
+  if (!size) return null;
   const a=(item.yawDeg??0)*Math.PI/180;
   return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([sx,sy])=>{
-    const x=sx*asset.widthMm/2+(asset.offsetMm?.[0]??0), y=sy*asset.depthMm/2+(asset.offsetMm?.[1]??0);
+    const x=sx*size.widthMm/2+size.offsetMm[0], y=sy*size.depthMm/2+size.offsetMm[1];
     return roomToLevel(room,item.xMm+x*Math.cos(a)-y*Math.sin(a),item.yMm+x*Math.sin(a)+y*Math.cos(a));
   });
 }

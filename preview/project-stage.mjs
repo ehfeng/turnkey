@@ -122,7 +122,7 @@ export function createProjectStage(container, options = {}) {
   });
   scene.add(model.root);
   const frames = new Set();
-  let displayedState, displayedRoom;
+  let displayedState, displayedRoom, displayedDesign;
   let cutaway, selectedBounds, restoreMaterials;
   let reviewReference, referenceCutaway;
   let createCutaway, floorFocus, floorFrameTime, restoreEntities, endPick;
@@ -429,7 +429,8 @@ export function createProjectStage(container, options = {}) {
     get isWalking() { return Boolean(walkView?.stage); },
     pickSurface,
     cancelPick:()=>endPick?.(),
-    isDisplaying: (state, roomId) => state === displayedState && roomId === displayedRoom,
+    // A plan can replace the browser draft without rebuilding a hidden 3D scene.
+    isDisplaying: (state, roomId) => state === displayedState && roomId === displayedRoom && state?.design === displayedDesign,
     canCapture(state, roomId) {
       return this.isDisplaying(state, roomId) && !(model.root.userData.unavailableAssetIds ?? []).some(id => {
         const hash = resolvedHash(id);
@@ -560,6 +561,7 @@ export function createProjectStage(container, options = {}) {
       if (fitView && (shellCamera === undefined || cameraChanges === shellCamera)) fit(roomId);
       else render();
       displayedState = state;
+      displayedDesign = modelOptions.design;
       displayedRoom = roomId;
       return model.root.userData;
     },

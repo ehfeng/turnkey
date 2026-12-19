@@ -1,186 +1,335 @@
-import {footprint,levelToRoom} from './review-geometry.mjs';
 import {poseOnSurface} from './surface-placement.mjs';
-import {createReviewImport} from './review-import.mjs';
+import {createFurniturePanel} from './review-furniture-panel.mjs';
+import {mountFurnitureGestures} from './review-furniture-gestures.mjs';
+import {registerReviewFurnitureTools,validateReviewFurnitureEdits} from './review-furniture-tools.mjs';
+import {readFurnitureHistory,furnitureBase,furnitureSnapshot,furnitureChanges} from './review-furniture-draft.mjs';
 
-function button(label, fn) {
-  const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b;
-}
-function labelled(label, control) {
-  const wrap=document.createElement('label');wrap.append(label,control);return wrap;
-}
 const copy=value=>structuredClone(value);
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const isPrefix=(prefix,full)=>prefix.length<=full.length && prefix.every((e,i)=>same(e,full[i]));
 
-export function mountReviewFurniture({host,tools,stage,state,revisionId,branch,service,getParams,navigate,onDraft}) {
-  const panel=document.createElement('section');panel.className='review-layout';panel.hidden=true;host.append(panel);
-  const status=document.createElement('output');status.setAttribute('aria-live','polite');
-  const items=document.createElement('select'),catalog=document.createElement('select'),alternative=document.createElement('input');
-  const sharing=document.createElement('input');sharing.type='checkbox';
-  let base, edits=[], imports=[], steps=[], pending, ghost, reviewed, op, busy=false, importing=false;
-  let incoming, followed, dismissed, applyingRemote=false, disposed=false;
-  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-  const isPrefix=(prefix,full)=>prefix.length<=full.length && prefix.every((e,i)=>same(e,full[i]));
-  const decisions=document.createElement('div');decisions.hidden=true;
-  const preserve=button('Keep my draft',()=>{dismissed=incoming?.edits;incoming=null;decisions.hidden=true;status.textContent='Kept your local draft.';});
-  const accept=button('Use shared draft',()=>run(async()=>{if(incoming)await applyIncoming(incoming);}));
-  decisions.append(document.createTextNode('Your local layout and the shared layout have different edits. '),preserve,accept);
-  const key='turnkey:layout:'+JSON.stringify([service.editorId,branch,revisionId]);
+export function mountReviewFurniture({host,tools,stage,state,revisionId,branch,projectId,lengthUnit,service,getParams,navigate,onDraft}) {
+  const ui=createFurniturePanel({host,tools,state,lengthUnit,onImport,act});
+  const {panel,status,items,sharing,alternative,decisions}=ui;
+  const loadError=document.createElement('output');
+  loadError.setAttribute('role','alert');
   const room=()=>state.model.rooms.find(r=>'room/'+r.id===getParams().get('scope'));
-  function remember(){
-    try {if(edits.length||imports.length)sessionStorage.setItem(key,JSON.stringify({edits,imports,steps,op,reviewed,alternative:alternative.value}));
-      else sessionStorage.removeItem(key);} catch {status.textContent='This draft exceeds browser storage. Keep this tab open.';}
-  }
-  function invalidate(){reviewed=null;op=undefined;save.disabled=true;remember();}
-  async function run(fn){
-    if(busy||applyingRemote)return;
-    busy=true;panel.setAttribute('aria-busy','true');
-    try{await fn();}catch(e){status.textContent=e.message;}finally{busy=false;panel.removeAttribute('aria-busy');void considerIncoming();}
-  }
-  function pick(input, rows) {
-    const selected=input.value;input.replaceChildren(...rows.map(([id,label])=>new Option(label,id)));
-    if(rows.some(([id])=>id===selected))input.value=selected;
-  }
-  function refresh(){
-    cancel();
-    if(!base)return;
-    pick(catalog,state.catalog.assets.map(a=>[a.id,a.name||a.label||a.id]));
-    pick(items,state.design.instances.filter(i=>i.roomId===room()?.id).map(i=>[i.id,i.name||state.catalog.assets.find(a=>a.id===i.assetRevision)?.name||i.id]));
-    save.disabled=!reviewed;
-  }
-  function rebuild() {
-    const instances=base.design.instances.map(copy);
-    for(const e of edits) {
-      if(e.type==='place_furniture')instances.push(copy(e.instance));
-      else {
-        const index=instances.findIndex(i=>i.id===e.id);
-        if(index<0)throw Error('A placement in this draft is missing from its base revision.');
-        if(e.type==='remove_furniture')instances.splice(index,1);else Object.assign(instances[index],copy(e.pose));
-      }
-    }
-    state.design={...base.design,instances};
-    state.catalog={...base.catalog,assets:[...base.catalog.assets,...imports.map(i=>i.asset)]};
-  }
-  async function redraw(){
-    rebuild();const params=getParams();await stage.update(state,room()?.id??null);
-    await navigate(params);refresh();
-  }
-  async function open(){
-    if(!base){
-      const loaded=await service.load(revisionId);
-      if(!Array.isArray(loaded?.catalog?.assets)||!Array.isArray(loaded?.design?.instances))throw Error('The pinned furniture catalog is unavailable.');
-      base=loaded;
-      const stored=JSON.parse(sessionStorage.getItem(key)||'null');
-      if(stored){({edits,imports,op,reviewed}=stored);alternative.value=stored.alternative||'';steps=stored.steps??[...imports.map(()=>'import'),...edits.map(()=>'edit')];}
-      for(const item of imports)service.attach?.(item);
-      await redraw();
-    }
-    panel.hidden=false;refresh();status.textContent=room()?'Choose an item or a catalog product.':'Open a room to place furniture.';
-  }
-  function cancel(){pending=null;ghost?.remove();ghost=null;host.removeAttribute('data-review-placing');}
   const currentItem=()=>state.design.instances.find(i=>i.id===items.value);
-  function choose(mode) {
-    if(!room())throw Error('Open a room first.');
+  const scope=[service.editorId,branch,revisionId];
+  const key='turnkey:layout:'+JSON.stringify(projectId?[projectId,...scope]:scope);
+  const oldKey='turnkey:layout:'+JSON.stringify(scope);
+  let base, draft, history={undo:[],redo:[]}, changes=[], revision, operationId, reviewed;
+  let busy=false, disposed=false, pickingWall=false, connection, incoming, followed, dismissed, activeScope;
+  const gestures=mountFurnitureGestures({
+    host,state,room,currentItem,status,visible:()=>!panel.hidden,
+    enabled:()=>!panel.hidden && !!base && !busy && !disposed,
+    select:ui.select,commit:(next,pose)=>run(()=>place(next,pose)),onCancel:considerIncoming,
+  });
+
+  function update() {
+    ui.update({busy:busy&&!pickingWall,changes:changes.length+(draft?.imports.length??0),
+      previous:history.undo.at(-1),next:history.redo.at(-1)});
+  }
+  function remember() {
+    try {
+      if(history.undo.length||history.redo.length)sessionStorage.setItem(key,JSON.stringify({
+        ...history,operationId,reviewed,alternative:alternative.value,selectedId:items.value,
+      }));
+      else sessionStorage.removeItem(key);
+      if(oldKey!==key)sessionStorage.removeItem(oldKey);
+    } catch {
+      status.textContent='Browser storage unavailable or full. Keep this tab open until you save.';
+    }
+  }
+  function invalidate() {
+    operationId=reviewed=undefined;
+    remember();
+  }
+  function refresh() {
+    gestures.cancel();
+    if(!base)return;
+    const nextScope=getParams().get('scope');
+    if(activeScope!==nextScope) {
+      activeScope=nextScope;
+      revision=crypto.randomUUID();
+      status.textContent=room()?'Choose a product or drag a piece in Plan.':'Choose a room to arrange furniture.';
+      if(pickingWall)stage.cancelPick();
+    }
+    ui.refresh(room(),items.value);
+    gestures.refresh();
+    update();
+  }
+  async function exclusive(fn) {
+    if(disposed||busy)throw Error('Wait for the current edit to finish.');
+    busy=true;
+    update();
+    try {return await fn();}
+    finally {busy=false;update();considerIncoming();}
+  }
+  function run(fn) {
+    return exclusive(fn).catch(error=>{
+      if(fn===open && panel.hidden && !disposed) {
+        loadError.textContent=error.message+' Click Furniture to retry.';
+        ui.toggle.after(loadError);
+      } else status.textContent=error.message;
+    });
+  }
+
+  // Project one candidate into the existing viewer. On failure, neither the
+  // undo cursor nor the stored draft moves. Plan edits need no 3D asset fetch.
+  async function draw(snapshot) {
+    state.design=snapshot.design;
+    state.catalog=snapshot.catalog;
+    if(getParams().get('view')!=='plan')await stage.update(state,room()?.id??null);
+    if(!disposed)await navigate(getParams());
+  }
+  async function project(next,selectedId,message,{signal,restore=false}={}) {
+    const candidate=furnitureSnapshot(base,next.undo);
+    const delta=furnitureChanges(base.design,candidate.design);
+    if(!restore && (delta.length>100 || candidate.imports.length>8))
+      throw Error('Save this layout first. A single save supports 100 changes and 8 imports.');
+    const previous=draft??{design:state.design,catalog:state.catalog};
+    const before=items.value;
+    gestures.cancel();
+    signal?.throwIfAborted();
+    try {
+      await draw(candidate);
+      signal?.throwIfAborted();
+      if(disposed)throw Error('Furniture editor closed.');
+    } catch(error) {
+      if(!disposed) {
+        await draw(previous);
+        ui.refresh(room(),before);
+        gestures.refresh();
+      }
+      throw error;
+    }
+    draft=candidate;
+    changes=delta;
+    history=next;
+    revision=crypto.randomUUID();
+    ui.refresh(room(),selectedId);
+    gestures.refresh();
+    status.textContent=message;
+    if(!restore)invalidate();
+    onDraft?.();
+  }
+
+  async function open() {
+    loadError.remove();
+    let selectedId=items.value;
+    if(!base) {
+      const loaded=await service.load(revisionId);
+      if(disposed)return;
+      if(!Array.isArray(loaded?.catalog?.assets)||!Array.isArray(loaded?.design?.instances))throw Error('The pinned furniture catalog is unavailable.');
+      base=furnitureBase(loaded,state);
+      let stored;
+      try {stored=JSON.parse(sessionStorage.getItem(key)??sessionStorage.getItem(oldKey)??'null');}
+      catch {status.textContent='Could not read the stored draft.';}
+      if(stored) {
+        ({operationId,reviewed}=stored);
+        alternative.value=stored.alternative||'';
+        selectedId=stored.selectedId;
+      }
+      try {
+        const restored=readFurnitureHistory(stored);
+        for(const step of [...restored.undo,...restored.redo])if(step.product)service.attach?.(step.product);
+        await project(restored,selectedId,'',{restore:true});
+      } catch(error) {base=undefined;throw error;}
+    }
+    if(disposed)return;
+    panel.hidden=false;
+    revision=crypto.randomUUID();
+    ui.refresh(room(),selectedId);
+    gestures.refresh();
+    status.textContent=room()?'Choose a product or drag a piece in Plan.':'Choose a room to arrange furniture.';
+    connection=new AbortController();
+    try {
+      const registration=await registerReviewFurnitureTools({
+        state,revisionId,branch,signal:connection.signal,
+        read:()=>({revision,roomId:room()?.id,selectedId:items.value||null,sharing:sharing.checked,changes,
+          dirty:!!(changes.length||draft.imports.length),canUndo:!!history.undo.length,
+          undoSource:history.undo.at(-1)?.source??(history.undo.length?'user':null),
+          busy,editable:!panel.hidden&&!disposed&&!busy&&!gestures.pending}),
+        apply:(edits,options)=>agentEdit(options,()=>change(edits,'agent',options)),
+        undo:options=>agentEdit(options,()=>travel('undo',options)),
+      });
+      ui.agent.hidden=!registration.available;
+    } catch {
+      status.textContent='Browser agent tools unavailable. You can still arrange furniture here.';
+    }
+  }
+  function close() {
+    connection?.abort();
+    panel.hidden=true;
+    gestures.cancel();
+    stage.cancelPick();
+    update();
+    ui.toggle.focus();
+  }
+  function agentEdit({expectedRevision,signal},fn) {
+    signal.throwIfAborted();
+    if(expectedRevision!==revision || gestures.pending || panel.hidden)throw Error('Read the current furniture draft before editing.');
+    return exclusive(fn);
+  }
+
+  async function change(edits,source='user',options={}) {
+    if(source==='user')validateReviewFurnitureEdits(state,edits);
+    const last=edits.at(-1);
+    const selectedId=last.instance?.id??last.id;
+    const step={source,edits,before:items.value,after:selectedId};
+    await project({undo:[...history.undo,step],redo:[]},selectedId,
+      source==='agent'?'Agent edited the draft. Undo reverts the whole batch.':'Drag to move · Corners rotate · Shift snaps to 15°',options);
+  }
+  function travel(direction,options) {
+    const back=direction==='undo',other=back?'redo':'undo';
+    const step=history[direction].at(-1);
+    if(!step)return;
+    const next={[direction]:history[direction].slice(0,-1),[other]:[...history[other],step]};
+    return project(next,back?step.before:step.after,
+      (back?'Undid ':'Redid ')+(step.source==='agent'?'agent edits.':step.product?'product import.':'layout change.'),options);
+  }
+  function onImport(product) {
+    return exclusive(async()=>{
+      if(!state.catalog.assets.some(a=>a.id===product.asset.id)) {
+        service.attach?.(product);
+        const step={product,before:items.value,after:items.value};
+        ui.search.value='';
+        await project({undo:[...history.undo,step],redo:[]},items.value,'Added to the local library. Save layout to keep it.');
+      }
+      ui.add.open=false;
+    });
+  }
+
+  function place(next,pose) {
+    return change([next.mode==='move'
+      ? {type:'move_furniture',id:next.item.id,pose}
+      : {type:'place_furniture',instance:{...pose,id:crypto.randomUUID(),assetRevision:next.asset.id}}]);
+  }
+  async function begin(mode,assetId) {
+    const destination=room()?.id;
+    if(!destination)throw Error('Open a room first.');
     const item=mode==='place'?null:currentItem();
     if(mode!=='place'&&!item)throw Error('Select a placed item.');
-    const asset=state.catalog.assets.find(a=>a.id===(item?.assetRevision??catalog.value));
+    const asset=state.catalog.assets.find(a=>a.id===(item?.assetRevision??assetId));
     if(!asset)throw Error('Select a catalog product.');
-    return {mode,item,asset,angle:item?.yawDeg??0};
+    const next={mode,item,asset,angle:item?.yawDeg??0};
+    const wall=asset.placementEnvelope?.support==='wall';
+    const params=new URLSearchParams(getParams());
+    if(wall)params.delete('view');else params.set('view','plan');
+    await navigate(params);
+    if(disposed||panel.hidden||room()?.id!==destination)return;
+    if(!wall)return gestures.begin(next);
+    status.textContent='Pick a wall face to mount this item. Esc cancels.';
+    pickingWall=true;update();
+    try {
+      const hit=await stage.pickSurface();
+      if(room()?.id!==destination)throw Error('The destination room changed.');
+      await place(next,poseOnSurface(state,hit,destination,asset.id,next.angle));
+    } finally {pickingWall=false;}
   }
-  async function begin(mode){
-    const next=choose(mode);
-    if(next.asset.placementEnvelope?.support==='wall'){
-      status.textContent='Pick a wall face to mount this item.';
-      const p=new URLSearchParams(getParams());p.delete('view');const destination=room().id;await navigate(p);
-      const hit=await stage.pickSurface();if(room()?.id!==destination)throw Error('The destination room changed.');await place(next,poseOnSurface(state,hit,destination,next.asset.id,next.angle));return;
+
+  async function save() {
+    gestures.cancel();
+    gestures.refresh();
+    operationId??=crypto.randomUUID();
+    remember();
+    if(!reviewed) {
+      status.textContent='Checking layout…';
+      reviewed=await service.review({revisionId,branch,alternative:alternative.value.trim(),operationId,
+        edits:copy(changes),imports:copy(draft.imports)});
+      remember();
     }
-    const p=new URLSearchParams(getParams());p.set('view','plan');await navigate(p);
-    pending=next;host.dataset.reviewPlacing='true';status.textContent='Point at the destination. Scroll to turn 15°. Click to place, or press Escape.';
+    if(disposed)return;
+    status.textContent='Saving layout…';
+    const result=await service.save(reviewed);
+    try {sessionStorage.removeItem(key);sessionStorage.removeItem(oldKey);}catch {}
+    base={design:draft.design,catalog:draft.catalog};
+    draft=furnitureSnapshot(base,[]);
+    history={undo:[],redo:[]};changes=[];
+    revision=crypto.randomUUID();
+    operationId=reviewed=undefined;
+    status.textContent='Layout saved.';
+    service.openSaved(result);
   }
-  function at(event){
-    const svg=event.target.closest('svg[data-level-id]');if(!pending||!svg||svg.dataset.levelId!==room()?.levelId)return;
-    const ctm=svg.getScreenCTM();if(!ctm)return;
-    const p=new DOMPoint(event.clientX,event.clientY).matrixTransform(ctm.inverse());
-    const [xMm,yMm]=levelToRoom(room(),[p.x,-p.y]);
-    return {svg,pose:{roomId:room().id,xMm,yMm,zMm:pending.item?.zMm??-(pending.asset.placementEnvelope?.minMm[2]??0),yawDeg:pending.angle}};
-  }
-  function draw(event){
-    const target=at(event);if(!target)return;
-    const poly=footprint(state,room(),{...target.pose,assetRevision:pending.asset.id});if(!poly)return;
-    if(!ghost){ghost=document.createElementNS('http://www.w3.org/2000/svg','polygon');ghost.setAttribute('fill','#23917666');ghost.setAttribute('stroke','#075f48');ghost.setAttribute('stroke-width','10');ghost.style.pointerEvents='none';target.svg.append(ghost);}
-    ghost.setAttribute('points',poly.map(([x,y])=>x+','+(-y)).join(' '));
-  }
-  function wheel(e){if(!at(e))return;e.preventDefault();e.stopImmediatePropagation();pending.angle=(pending.angle+(e.deltaY>=0?15:-15)+360)%360;draw(e);}
-  function click(e){const target=at(e);if(!target){
-    if(!panel.hidden && !pending && e.target.dataset?.instanceId && state.design.instances.some(i=>i.id===e.target.dataset.instanceId)){
-      e.stopImmediatePropagation();items.value=e.target.dataset.instanceId;
+  function act(action,value) {
+    if(action==='close'||(action==='toggle'&&!panel.hidden)) {
+      if(!busy||pickingWall)close();
+      return;
     }
-    return;
-  }e.stopImmediatePropagation();const next=pending;cancel();void run(()=>place(next,target.pose));}
-  function escape(e){if(e.key==='Escape'&&pending){e.stopImmediatePropagation();cancel();status.textContent='Placement cancelled.';void considerIncoming();}}
-  async function change(edit){
-    edits.push(edit);steps.push('edit');invalidate();
-    try{await redraw();}catch(error){edits.pop();steps.pop();invalidate();await redraw();throw error;}
-    if(edit.type==='place_furniture')items.value=edit.instance.id;
-    onDraft?.();status.textContent='Unsaved layout.';
+    if(busy)return;
+    if(action==='toggle')return run(open);
+    if(action==='select'){gestures.cancel();ui.select(value);gestures.refresh();return;}
+    if(action==='keep'){dismissed=incoming?.edits;incoming=null;decisions.hidden=true;status.textContent='Kept your local draft.';return;}
+    if(action==='accept') {
+      const remote=incoming;
+      incoming=null;
+      decisions.hidden=true;
+      return run(()=>applyIncoming(remote));
+    }
+    if(action==='room'&&value) {
+      const p=new URLSearchParams(getParams());
+      p.set('scope','room/'+value);p.set('view','plan');
+      return run(()=>navigate(p));
+    }
+    if(action==='save')return run(save);
+    if(action==='undo'||action==='redo')return run(()=>travel(action));
+    if(action==='remove')return run(()=>change([{type:'remove_furniture',id:items.value}]));
+    if(['place','move','duplicate'].includes(action))return run(()=>begin(action,value));
   }
-  async function place(next,pose){
-    if(next.mode==='move')await change({type:'move_furniture',id:next.item.id,pose});
-    else await change({type:'place_furniture',instance:{...pose,id:crypto.randomUUID(),assetRevision:next.asset.id}});
+  function shortcuts(e) {
+    if(panel.hidden||busy||gestures.pending||e.defaultPrevented||!(e.ctrlKey||e.metaKey)||e.altKey||
+      e.key.toLowerCase()!=='z'||e.target.closest?.('input,textarea,select,[contenteditable],dialog[open]'))return;
+    e.preventDefault();
+    act(e.shiftKey?'redo':'undo');
   }
-  const toggle=button('Furniture',()=>run(open));tools.append(toggle);
-  const review=button('Review layout',()=>run(async()=>{
-    if(!edits.length&&!imports.length)throw Error('Place, move or import an item first.');
-    op??=crypto.randomUUID();const id=op;remember();
-    const result=await service.review({revisionId,branch,alternative:alternative.value.trim(),operationId:id,edits:copy(edits),imports:copy(imports)});
-    if(op!==id)throw Error('The layout changed during review. Review it again before saving.');
-    reviewed=result;
-    remember();save.disabled=false;status.textContent=reviewed.summary;
-  }));
-  const save=button('Save reviewed layout',()=>run(async()=>{
-    const result=await service.save(reviewed);sessionStorage.removeItem(key);service.openSaved(result);
-  }));save.disabled=true;
-  alternative.placeholder='Use current branch';alternative.oninput=invalidate;
-  const importer=createReviewImport({onImport:async item=>{
-    if(importing || busy || applyingRemote)throw Error('Finish the current edit before importing a product.');importing=true;
-    try{if(!state.catalog.assets.some(a=>a.id===item.asset.id)){imports.push(item);steps.push('import');service.attach?.(item);invalidate();await redraw();catalog.value=item.asset.id;}
-      onDraft?.();status.textContent='Product added to this draft. Review the layout to save it.';}
-    finally{importing=false;void considerIncoming();}
-  }});
-  panel.append(button('Close furniture',()=>{panel.hidden=true;cancel();stage.cancelPick();}),
-    labelled('Catalog product',catalog),button('Place',()=>run(()=>begin('place'))),importer,
-    labelled('Placed item',items),...['Move','Duplicate'].map(label=>button(label,()=>run(()=>begin(label.toLowerCase())))),
-    button('Remove',()=>run(()=>{if(!currentItem())throw Error('Choose an item.');return change({type:'remove_furniture',id:items.value});})),
-    button('Undo',()=>run(async()=>{const step=steps.pop();if(!step)return;if(step==='edit')edits.pop();else imports.pop();invalidate();await redraw();onDraft?.();})),
-    labelled('Save as alternative',alternative),labelled('Share layout draft with this review',sharing),decisions,review,save,status);
-  const listeners=[['pointermove',draw],['wheel',wheel],['click',click]];
-  for(const [type,fn]of listeners)host.addEventListener(type,fn,{capture:true,passive:false});
-  window.addEventListener('keydown',escape,true);
-  sharing.onchange=()=>{if(!sharing.checked){decisions.hidden=true;followed=undefined;}else void considerIncoming();onDraft?.();};
-  async function applyIncoming(draft){
-    const previous={edits,steps};
-    edits=copy(draft.edits);steps=[...imports.map(()=>'import'),...edits.map(()=>'edit')];
-    try{await redraw();}catch(error){({edits,steps}=previous);await redraw();throw error;}
-    followed=copy(edits);dismissed=undefined;
-    if(incoming===draft)incoming=null;
-    decisions.hidden=true;invalidate();status.textContent='Shared draft received.';
+  window.addEventListener('keydown',shortcuts);
+  alternative.oninput=invalidate;
+  sharing.onchange=()=>{
+    revision=crypto.randomUUID();
+    if(!sharing.checked){decisions.hidden=true;followed=undefined;}
+    else considerIncoming();
+    onDraft?.();
+  };
+  async function applyIncoming(remote) {
+    if(!remote)return;
+    if(remote.edits.length)validateReviewFurnitureEdits({...state,...base},remote.edits);
+    const replace=draft.imports.length>0 || !isPrefix(draft.edits,remote.edits);
+    const edits=copy(replace?remote.edits:remote.edits.slice(draft.edits.length));
+    const undo=[...history.undo,{source:'shared',before:items.value,replace,edits}];
+    await project({undo,redo:[]},null,'Shared draft received.');
+    followed=copy(remote.edits);
+    dismissed=undefined;
+    decisions.hidden=true;
   }
-  async function considerIncoming(){
-    if(disposed || busy || importing || pending || applyingRemote || !sharing.checked || !base || !incoming)return;
+  function considerIncoming() {
+    if(disposed||busy||gestures.pending||!sharing.checked||!draft||!incoming)return;
     const next=incoming;
     if(same(next.edits,dismissed)){incoming=null;return;}
-    if(same(next.edits,edits)){followed=copy(edits);incoming=null;decisions.hidden=true;return;}
-    if(imports.length || !(isPrefix(edits,next.edits) || same(edits,followed))){
-      decisions.hidden=false;return;
+    if(same(next.edits,draft.edits)){followed=copy(draft.edits);incoming=null;decisions.hidden=true;return;}
+    if(draft.imports.length || !(isPrefix(draft.edits,next.edits)||same(draft.edits,followed))) {
+      decisions.hidden=false;
+      return;
     }
-    applyingRemote=true;
-    try{await applyIncoming(next);}catch(error){if(incoming===next)incoming=null;status.textContent=error.message;}
-    finally{applyingRemote=false;if(incoming && incoming!==next)void considerIncoming();}
+    incoming=null;
+    return run(()=>applyIncoming(next));
   }
-  return {refresh,sharedDraft:()=>sharing.checked&&base&&imports.length===0?{revision:revisionId,edits:copy(edits)}:null,
-    async receiveDraft(draft){
-      if(draft?.revision!==revisionId||!Array.isArray(draft.edits)||draft.edits.length>100)return;
-      if(draft.edits.some(e=>!['move_furniture','place_furniture','remove_furniture'].includes(e?.type)))return;
-      incoming=copy(draft);await considerIncoming();
+  return {
+    refresh,
+    sharedDraft:()=>sharing.checked&&draft&&!draft.imports.length
+      ? {revision:revisionId,edits:copy(draft.edits.length>100?changes:draft.edits)}:null,
+    receiveDraft(remote) {
+      if(remote?.revision!==revisionId||!Array.isArray(remote.edits)||remote.edits.length>100)return;
+      if(remote.edits.some(e=>!['move_furniture','place_furniture','remove_furniture'].includes(e?.type)))return;
+      incoming=copy(remote);
+      return considerIncoming();
     },
-    dispose(){disposed=true;cancel();toggle.remove();panel.remove();window.removeEventListener('keydown',escape,true);for(const [t,fn]of listeners)host.removeEventListener(t,fn,true);}
+    dispose() {
+      disposed=true;
+      connection?.abort();
+      gestures.dispose();stage.cancelPick();
+      window.removeEventListener('keydown',shortcuts);
+      ui.toggle.remove();panel.remove();loadError.remove();
+    },
   };
 }

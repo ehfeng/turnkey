@@ -53,7 +53,7 @@ export function publicProjection(state) {
     return c;
   })};
   const design = {...pick(state.design,'schemaVersion geometryRevision'),instances:state.design.instances.map(row=>{
-    const r={...pick(row,'id roomId xMm yMm zMm yawDeg'),assetRevision:ids.get(row.assetRevision)};
+    const r={...pick(row,'id roomId xMm yMm zMm yawDeg supportInstanceId'),assetRevision:ids.get(row.assetRevision)};
     if(row.walkSeat===true || isSeatLabel(row.id,row.name,row.assetRevision,names.get(row.assetRevision))) r.walkSeat=true;
     if(row.wallMount) r.wallMount=pick(row.wallMount,'side wallId');
     return r;

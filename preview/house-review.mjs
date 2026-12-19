@@ -26,7 +26,7 @@ export async function mountHouseReview({host, tools, state, assetBase, revisionI
   await navigation.ready;
   evidence = await mountReviewEvidence({host,stage,state,params:activeParams,revisionId,projectId,manifestUrl:evidenceUrl,
     navigate:p=>navigation.navigate(p), onChange:updateLocation});
-  if (furnitureService) furniture = mountReviewFurniture({host,tools,stage,state,revisionId,branch,service:furnitureService,
+  if (furnitureService) furniture = mountReviewFurniture({host,tools,stage,state,revisionId,branch,projectId,lengthUnit,service:furnitureService,
     getParams:()=>activeParams,navigate:p=>navigation.navigate(p),onDraft:()=>session?.publish()});
   if (reviewSessions) session = mountSharedReview({host,tools,stage,navigation,revisionId,projectId,branch,
     roomsApi:typeof reviewSessions === 'string' ? reviewSessions : undefined,

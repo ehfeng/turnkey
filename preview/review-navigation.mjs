@@ -1,4 +1,4 @@
-import {clearSpan,faceLength,fixturesOnFace,footprint,reviewLengths,levelWallData,roomFaces,wallPoint} from './review-geometry.mjs';
+import {clearSpan,faceLength,fixturesOnFace,footprint,footprintDimensions,reviewLengths,levelWallData,roomFaces,wallPoint} from './review-geometry.mjs';
 
 const ns='http://www.w3.org/2000/svg';
 const element=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
@@ -165,6 +165,7 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
     closeStill?.();closeStill=undefined;
     bar.replaceChildren();dock.replaceChildren();sheets.replaceChildren();sheets.hidden=mode==='3d';
     host.dataset.reviewScope=scope;host.dataset.reviewView=mode;
+    host.toggleAttribute('data-review-walk-pick',walkPick);
     if(scope!=='house'){const [id,name]=parentLocation();bar.append(button('Up to '+name,()=>go(id,modes.get(id)??(face?'3d':mode))));}
     bar.append(select('Floor',[['','Whole house'],...levels.map(l=>[l.id,l.name])],level?.id??'',v=>go(v?'level/'+v:'house',mode)));
     if(level)bar.append(select('Room',[['',level.name],...rooms.filter(r=>r.levelId===level.id).map(r=>[r.id,r.name])],room?.id??'',v=>go(v?'room/'+v:'level/'+level.id,mode)));
@@ -188,6 +189,7 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
       if(mode==='3d'){stage.fit(room?.id);stage.setReviewLevel?.(room?null:level?.id??null);}
       else{for(const key of [...savedViews.keys()])if(key.startsWith(scope+'|'))savedViews.delete(key);render();}
     }));
+    if(mode==='plan')host.dispatchEvent(new CustomEvent('turnkey:plan-render'));
   }
   function drawPlans() {
     const row=element('div');row.className='tk-review-plans';sheets.append(row);
@@ -216,7 +218,8 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
           const obj=svg('polygon',{points:coords(shape),fill:'#c7ad83',stroke:'#775e3f','stroke-width':9},sheet);
           obj.dataset.room=r.id;obj.dataset.instanceId=item.id;
           const asset=state.catalog.assets.find(a=>a.id===item.assetRevision);
-          svg('title',{},obj).textContent=(item.name??asset.name??item.id)+' · '+dimension(asset.widthMm)+' × '+dimension(asset.depthMm);
+          const {widthMm,depthMm}=footprintDimensions(asset);
+          svg('title',{},obj).textContent=(item.name??asset.name??item.id)+' · '+dimension(widthMm)+' × '+dimension(depthMm);
         }
       }
       for(const part of parts){
@@ -377,6 +380,6 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
   return {navigate,readSheetView,applySheetView,sheetRaycast,projectSheetWorld,getParams:()=>new URLSearchParams(query),ready,dispose(){
     closeStill?.();disposed=true;host.removeEventListener('pointerdown',pointerDown,true);host.removeEventListener('pointerup',pointerUp,true);
     document.removeEventListener('keydown',keyDown,true);host.removeEventListener('turnkey:pick-level',floorPick);host.removeEventListener('turnkey:walk-exit',walkExit);
-    host.removeAttribute('data-review-measuring');delete host.dataset.reviewScope;delete host.dataset.reviewView;for(const e of [style,bar,sheets,dock,message])e.remove();
+    host.removeAttribute('data-review-walk-pick');host.removeAttribute('data-review-measuring');delete host.dataset.reviewScope;delete host.dataset.reviewView;for(const e of [style,bar,sheets,dock,message])e.remove();
   }};
 }
