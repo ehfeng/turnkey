@@ -44,7 +44,7 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest,sourceOptions={}) {
     const bytes=await repository.read(sourceCommit,'design/vessel.mjs');
     if(bytes.toString().includes('broken')) return {status:'failed',diagnostics:['vessel syntax error']};
     const outputId=createHash('sha256').update(bytes).update(JSON.stringify(state)).digest('hex');
-    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...buildExtras(workingCopyId,draftPreview,view,{cacheOwner,cleanBuild})};
+    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...await buildExtras(workingCopyId,draftPreview,view,{cacheOwner,cleanBuild})};
   }});
   const service=createProjectService({store,authorize:(req)=>({actor:req.headers.get('x-user')}),sourceAuthoring:source});
   const call=async(name,input,user='owner')=>{
@@ -258,6 +258,41 @@ test('local reviews compare builds only within one compiler session',async t=>{
   await assert.rejects(current.review({...input,cleanBuild:true},ctx),/builds differ/);
   await assert.rejects(current.review(input,ctx),/builds differ/);
   assert.equal((await restart().review(input,ctx)).outputId,next.outputId);
+});
+
+test('a divergent clean preview invalidates a previously reviewed scene and blocks publication',async t=>{
+  const {call,base,store}=await fixture(t,(_id,_draft,_view,{cleanBuild})=>({
+    strictValidated:true,...(cleanBuild?{outputId:'d'.repeat(64)}:{})
+  }),undefined,{shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion};
+  await call('preview_working_copy',input);
+  const saved=await call('review_working_copy',input);
+  await assert.rejects(call('preview_working_copy',{...input,view:{cleanBuild:true,roomId:'observatory'}}),/source_rebuild_mismatch/);
+  await assert.rejects(call('review_working_copy',input),/source_rebuild_mismatch/);
+  await assert.rejects(call('commit_working_copy',{workingCopyId,expectedDraftVersion:draftVersion,expectedHeadRevisionId:base,
+    reportId:saved.reportId,intent:'Publish the earlier view',summaries:[],operationId:'blocked'}),/source_rebuild_mismatch/);
+  assert.equal(store.listBranches()[0].headRevisionId,base);
+});
+
+test('a clean preview finishing first detects a divergent strict build already in progress',async t=>{
+  const started=Promise.withResolvers(),resume=Promise.withResolvers();
+  const {call,base}=await fixture(t,async(_id,draftPreview)=>{
+    if(draftPreview) return {strictValidated:true,outputId:'d'.repeat(64)};
+    started.resolve();
+    await resume.promise;
+    return {strictValidated:true};
+  },undefined,{shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion};
+  const review=call('review_working_copy',input);
+  await started.promise;
+  try {
+    const preview=await call('preview_working_copy',{...input,view:{cleanBuild:true}});
+    assert.equal(preview.status,'ready');
+  } finally {resume.resolve();}
+  await assert.rejects(review,/source_rebuild_mismatch/);
+  await assert.rejects(call('review_working_copy',input),/source_rebuild_mismatch/);
 });
 
 test('a divergent first clean review blocks the attested preview even without a prior report',async t=>{

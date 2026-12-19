@@ -232,6 +232,9 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   const buildViewKey=(draftPreview,view,cleanBuild=false)=>canonical({draftPreview,view,
     ...buildRuntime,...(cleanBuild?{cleanRequest:makeId()}:{})});
   const strictView=buildViewKey(false,{});
+  // A clean build can finish before the corresponding interactive preview.
+  // Keep its output for comparison and backup, never for reuse.
+  const cleanEvidence=canonical({...buildRuntime,cleanValidated:true});
   function cachedBuild(row,draftVersion,view) {
     const prior=first('SELECT result FROM source_builds WHERE project=? AND draft=? AND version=? AND view=?',row.id,draftVersion,view);
     return prior && JSON.parse(prior.result);
@@ -243,15 +246,12 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       projectId,row.id,draftVersion,makeId(),canonical(mismatch));
     rejectMismatch();
   }
-  function retainValidatedScene(row,draftVersion,commit,raw,share) {
+  function retainValidatedScene(row,draftVersion,raw,share) {
     if(!runtimeDigest) {
       localOutputs.add(raw.outputId);
       if(localOutputs.size>128) localOutputs.delete(localOutputs.values().next().value);
     }
     if(!share) return;
-    // Stills and interactive room links must all show the same scene.
-    const prior=cachedBuild(row,draftVersion,strictView);
-    if(prior && prior.outputId!==raw.outputId) markMismatch(row,draftVersion,commit);
     // Keep the unscoped scene only. Review still computes the diff, checks
     // the model and issues its own report for this version.
     const {still,...scene}=raw;
@@ -304,10 +304,17 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       if(raw.status==='ready' && (draftPreview || (!raw.draftPreview && !raw.diagnostics?.length))) {
         // Only the compiler can attest to passing every strict check. A
         // diagnostic-free response from an older provider is insufficient.
-        if(strictValidated===true && !raw.draftPreview && !raw.diagnostics?.length && raw.runtimeDigest===runtimeDigest) {
-          retainValidatedScene(row,input.draftVersion,v.commit,raw,share);
+        const attested=strictValidated===true && !raw.draftPreview && !raw.diagnostics?.length && raw.runtimeDigest===runtimeDigest;
+        const compare=shareUnrenderedPreviews && (!draftPreview || attested);
+        if(compare && first(`SELECT 1 FROM source_builds WHERE project=? AND draft=? AND version=?
+            AND view IN (?,?) AND json_extract(result,'$.outputId') IS NOT ? LIMIT 1`,
+            row.id,input.draftVersion,strictView,cleanEvidence,raw.outputId)) {
+          markMismatch(row,input.draftVersion,v.commit);
         }
-        sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,view,canonical(result));
+        if(attested) retainValidatedScene(row,input.draftVersion,raw,share);
+        const evidenceOnly=compare && cleanBuild;
+        sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,
+          evidenceOnly?cleanEvidence:view,canonical(evidenceOnly?{status:'ready',outputId:raw.outputId}:result));
       }
       return result;
     })();
