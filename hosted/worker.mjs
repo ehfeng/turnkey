@@ -8,7 +8,7 @@ import {routeReviewRoom} from './worker-rooms.mjs';
 import {routeWorkspace} from './worker-workspace.mjs';
 import {serveProjectMaterial} from './project-materials.mjs';
 import {reviewPage} from './browser-page.mjs';
-import {geometryPath} from './browser-geometry.mjs';
+import {RENDER_VERSION} from './browser-geometry.mjs';
 import {routeLayoutRequest} from './worker-layout.mjs';
 import {digest, digestPattern, modelFailure, missing, modelFile, privateHeaders, reviewFile} from './worker-storage.mjs';
 
@@ -155,15 +155,19 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
   }
   // The URL identifies immutable projected bytes. The current output grants
   // access on a miss or revalidation, without splitting the cache by revision.
-  const publishedGeometry = publicBase+geometryPath;
-  const privateGeometry = prefix+'review-model/'+geometryPath;
-  if (path.startsWith(publishedGeometry) || path.startsWith(privateGeometry)) {
+  const publishedGeometry = publicBase+'geometry/';
+  const privateGeometry = prefix+'review-model/geometry/';
+  if (path.startsWith(publishedGeometry+'v') || path.startsWith(privateGeometry+'v')) {
     if (!isRead) return readonly();
     const published = path.startsWith(publishedGeometry);
     const route = published ? publishedGeometry : privateGeometry;
-    const pair = /^([a-f0-9]{64})\/([a-f0-9]{64})$/.exec(path.slice(route.length));
+    const parts = path.slice(route.length).split('/');
+    const [version, hash, expectedFile] = parts;
+    // Open v5 tabs still expect ordinary Three.js arrays.
+    if (parts.length !== 3 || (version !== 'v'+RENDER_VERSION && version !== 'v5') ||
+        !digestPattern.test(hash) || !digestPattern.test(expectedFile)) return missing();
     const output = request.headers.get('X-Turnkey-Output');
-    if (!pair || !digestPattern.test(output)) return missing();
+    if (!digestPattern.test(output)) return missing();
     if (published) {
       if (!await coordinator.publicBrowserOutput(output)) return missing();
     } else {
@@ -173,7 +177,7 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
       const selected = await coordinator.browserSelection({branch:'main',revision},false);
       if (selected?.revisionId!==revision || selected.outputId!==output) return missing();
     }
-    return modelFile(request,storage,output,'blobs/'+pair[1],published,pair[2]);
+    return modelFile(request,storage,output,'blobs/'+hash,published,{expectedFile,version});
   }
   if(path.startsWith(publicBase)) {
     const match=/^([a-f0-9]{64})\/(scene\.json|blobs\/[a-f0-9]{64})$/.exec(path.slice(publicBase.length));

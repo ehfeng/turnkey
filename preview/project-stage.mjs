@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createHouseModelScene, viewAssetRevisions } from '../lib/house-model.mjs';
 import { planToScene } from '../lib/frame.mjs';
+import { unpackGeometryBuffers } from '../shared/geometry-buffers.mjs';
+import { createTextureLoader } from './texture-loader.mjs';
+import { prepareRender } from './prepare-render.mjs';
 import { createWallTransparency } from './wall-transparency.mjs';
 import { modelInteriorWalls } from './wall-classification.mjs';
 import { createFloorFocus } from './floor-focus.mjs';
@@ -85,7 +88,7 @@ export function createProjectStage(container, options = {}) {
   const controls = new OrbitControls(camera, renderer.domElement);
   const canvas = renderer.domElement;
   const cached = new Map();
-  const loader = new THREE.ObjectLoader();
+  const loader = createTextureLoader(THREE, renderer.capabilities.maxTextureSize);
   function assetHash(id) {
     return /^(?:sha256:)?([a-f0-9]{64})$/.exec(id)?.[1];
   }
@@ -109,7 +112,9 @@ export function createProjectStage(container, options = {}) {
         document.images?.some((image) => typeof image.url === 'string' && !image.url.startsWith('data:'))
       )
         return;
-      const source = await loader.parseAsync(document);
+      if (disposed) return;
+      const source = await loader.parseAsync(unpackGeometryBuffers(document));
+      if (disposed) return;
       if (options.reviewFixtures) source.userData.reviewFixtureAsset = hash;
       cached.set(hash, source);
       misses.delete(hash);
@@ -128,7 +133,7 @@ export function createProjectStage(container, options = {}) {
   let reviewReference, referenceCutaway;
   let createCutaway, floorFocus, floorFrameTime, restoreEntities, endPick;
   let walkFloorId;
-  let disposed = false, readyToRender = false;
+  let disposed = false, readyToRender = false, prepareFirstDraw = false;
   function exitWalk({wholeHouse=false,notify=true}={}) {
     if (!walkView?.stage) return;
     floorFocus?.focus(wholeHouse ? null : walkFloorId,{immediate:true});
@@ -312,6 +317,10 @@ export function createProjectStage(container, options = {}) {
       } else if (time != null) floorFrameTime = time;
     }
     referenceCutaway?.update({camera,target:controls.target});
+    if (prepareFirstDraw) {
+      prepareFirstDraw = false;
+      prepareRender(renderer, scene, camera);
+    }
     renderer.render(scene, camera);
     for (const listener of frames) listener();
   };
@@ -578,6 +587,9 @@ export function createProjectStage(container, options = {}) {
       await assets;
       if (disposed || (isCurrent && !isCurrent())) return model.root.userData;
       updateScene();
+      // The shell and subsequent camera changes should never pay for a
+      // second compilation pass. Prepare once with the final cutaway applied.
+      prepareFirstDraw = !displayedState && cached.size > 0;
       readyToRender = true;
       // Respect navigation during loading. An untouched camera still fits the
       // exact retained geometry, which may extend past the measured shell.
@@ -631,6 +643,7 @@ export function createProjectStage(container, options = {}) {
       restoreMaterials?.();
       environment.dispose();
       model.dispose();
+      loader.dispose();
       renderer.dispose();
     },
   };

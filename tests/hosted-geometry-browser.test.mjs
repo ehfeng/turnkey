@@ -3,14 +3,14 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {BoxGeometry, Mesh, MeshBasicMaterial} from 'three';
+import {BoxGeometry, BufferGeometry, Mesh, MeshBasicMaterial} from 'three';
 import {build} from 'vite';
 import {createHostedWorker} from '../hosted/worker.mjs';
 import {digest} from '../hosted/worker-storage.mjs';
 
 const project = 'orchard';
 const preview = '/api/public/'+project+'/preview/';
-const geometry = preview+'geometry/v5/';
+const geometry = preview+'geometry/v6/';
 
 async function fixture() {
   const root = fileURLToPath(new URL('../', import.meta.url));
@@ -36,7 +36,11 @@ async function fixture() {
     return hash;
   }
   const cube = color => file(new Mesh(new BoxGeometry(1,1,1), new MeshBasicMaterial({color})).toJSON());
-  const fixed = await cube(0x00ff00), red = await cube(0xff0000), blue = await cube(0x0000ff);
+  // Explicit vertex buffers exercise the compact projection alongside
+  // unchanged parametric BoxGeometry assets.
+  const mesh = new BufferGeometry().copy(new BoxGeometry(1.02,1.02,1.02,6,6,6));
+  const fixed = await file(new Mesh(mesh, new MeshBasicMaterial({color:0x00ff00})).toJSON());
+  const red = await cube(0xff0000), blue = await cube(0x0000ff);
   // A retained asset's logical ID can differ from the actual file in the output manifest.
   const retained = await digest(Buffer.from('retained display'));
   const outputs = new Map();
@@ -123,7 +127,7 @@ test('latest main reuses public geometry across outputs and refreshes changed fi
   await check('second');
   const first = outputs.get('first'), second = outputs.get('second');
   assert.deepEqual(requests.map(([url])=>url).filter(url=>url.includes('/scene.json')),
-    [preview+first+'/scene.json?render=5',preview+second+'/scene.json?render=5']);
+    [preview+first+'/scene.json?render=6',preview+second+'/scene.json?render=6']);
   await page.reload();
   await check('second');
   await page.goBack();
