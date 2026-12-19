@@ -77,12 +77,14 @@ test('single-floor overviews hide the roof until the walkthrough reaches eye hei
       const { camera, model } = window.__preview;
       return Math.abs(camera.position.y - y) < 0.001 && model.getObjectByName('observatory-roof').visible;
     }, point[1] + 1.6);
-    const start = await page.evaluate(() => window.__preview.camera.position.toArray());
-    await page.keyboard.press('ArrowUp');
-    await page.waitForFunction(([x, y, z]) => {
-      const { position } = window.__preview.camera;
-      return Math.hypot(position.x - x, position.z - z) > 0.02 && Math.abs(position.y - y) < 0.001;
-    }, start, { timeout: 5000 });
+    for (const key of ['ArrowUp', 'd']) {
+      const start = await page.evaluate(() => window.__preview.camera.position.toArray());
+      await page.keyboard.press(key);
+      await page.waitForFunction(([x, y, z]) => {
+        const { position } = window.__preview.camera;
+        return Math.hypot(position.x - x, position.z - z) > 0.02 && Math.abs(position.y - y) < 0.001;
+      }, start, { timeout: 5000 });
+    }
     await exit.click();
     await page.waitForFunction(() => !window.__preview.model.getObjectByName('observatory-roof').visible);
   }

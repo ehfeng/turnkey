@@ -7,7 +7,14 @@ const LOOK_SPEED = 0.005; // radians per CSS pixel
 const TRAVEL_MS = 1000;
 const WALK_SPEED = 1.2; // metres per second
 const TURN_SPEED = Math.PI / 2; // radians per second
-const ARROW_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+const WALK_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
+
+function walkKey({ key, code }) {
+  if (key.startsWith('Arrow')) return key;
+  // Use the conventional key positions across keyboard layouts.
+  if (code && code !== 'Unidentified') return code;
+  return key.length === 1 ? 'Key' + key.toUpperCase() : key;
+}
 
 // A critically damped spring accelerates from rest and settles without overshoot.
 // Taper its clock at the end so velocity reaches zero at the exact arrival time.
@@ -112,15 +119,16 @@ export function createWalkControls(canvas, {
 
   function moveWithKeys(keys, seconds) {
     const yaw = Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'));
-    const stride = Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown'));
-    if (!seconds || (!yaw && !stride)) return;
+    const forward = Number(keys.has('ArrowUp') || keys.has('KeyW')) - Number(keys.has('ArrowDown') || keys.has('KeyS'));
+    const strafe = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
+    if (!seconds || (!yaw && !forward && !strafe)) return;
     const camera = getCamera();
     const focusDistance = camera.position.distanceTo(target);
     if (yaw) rotate(camera, yaw * TURN_SPEED * seconds);
-    if (stride) {
-      camera.getWorldDirection(direction);
-      direction.y = 0;
-      proposed.copy(camera.position).addScaledVector(direction.normalize(), stride * WALK_SPEED * seconds);
+    if (forward || strafe) {
+      const { x, z } = camera.getWorldDirection(direction);
+      direction.set(x * forward - z * strafe, 0, z * forward + x * strafe).normalize();
+      proposed.copy(camera.position).addScaledVector(direction, WALK_SPEED * seconds);
       const position = walkPosition?.(camera.position, proposed);
       if (position) camera.position.copy(position);
       else if (!yaw) return;
@@ -205,9 +213,10 @@ export function createWalkControls(canvas, {
   function keydown(event) {
     if (active && event.key === 'Escape' && canSteer() && !event.defaultPrevented) onExit();
   }
-  async function onArrowKeyDown(event) {
-    const { key } = event;
-    if (!entered || event.target !== canvas || event.defaultPrevented || !ARROW_KEYS.has(key)) return;
+  async function onWalkKeyDown(event) {
+    if (!entered || event.target !== canvas || event.defaultPrevented || event.isComposing) return;
+    const key = walkKey(event);
+    if (!WALK_KEYS.has(key)) return;
     // Bypass orbit and its per-key collaboration handler while in the walkthrough.
     event.stopPropagation();
     if (modified(event)) return;
@@ -230,8 +239,8 @@ export function createWalkControls(canvas, {
       if (keyboard === press) stopKeyboard();
     }
   }
-  function onArrowKeyUp(event) {
-    if (keyboard?.keys.delete(event.key) && !keyboard.keys.size && keyboard.resolve) stopKeyboard();
+  function onWalkKeyUp(event) {
+    if (keyboard?.keys.delete(walkKey(event)) && !keyboard.keys.size && keyboard.resolve) stopKeyboard();
   }
   function visibilityChanged() {
     if (doc.hidden) {
@@ -250,7 +259,7 @@ export function createWalkControls(canvas, {
     [doc, 'pointerdown', down, true], [canvas, 'pointerdown', capture],
     [doc, 'pointermove', move, true], [doc, 'pointerup', up, true], [doc, 'pointercancel', cancel, true],
     [canvas, 'lostpointercapture', cancel], [win, 'blur', blur], [doc, 'keydown', keydown],
-    [doc, 'keydown', onArrowKeyDown, true], [doc, 'keyup', onArrowKeyUp, true], [canvas, 'blur', stopKeyboard],
+    [doc, 'keydown', onWalkKeyDown, true], [doc, 'keyup', onWalkKeyUp, true], [canvas, 'blur', stopKeyboard],
     [doc, 'visibilitychange', visibilityChanged],
   ];
   for (const [node, name, handler, capture] of listeners) node.addEventListener(name, handler, capture);
