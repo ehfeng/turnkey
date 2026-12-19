@@ -55,6 +55,18 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
       const result=await request(url+'/build',{repositoryId,remote,token:'test',commit,state,cacheOwner,cleanBuild});
       assert.equal(result.strictValidated,true,JSON.stringify(result.diagnostics));
       assert.equal(result.profile.incremental.eligible,1);
+      const {geometry,incremental}=result.profile;
+      assert.equal(geometry.preparedHits,incremental.reused);
+      assert.equal(geometry.output.blobs,2);
+      assert.ok(geometry.output.sceneBytes>0);
+      assert.equal(geometry.house.bytes,geometry.output.bytes);
+      assert.deepEqual(geometry.rooms.gallery,geometry.house);
+      assert.equal(geometry.originalParseBytes,bytes.length*(2-incremental.reused));
+      if(incremental.reused) {
+        assert.ok(geometry.preparedBytes>0);
+        assert.equal(geometry.assemblyParseBytes,0);
+        assert.ok(geometry.analysisHits>0);
+      } else assert.equal(geometry.analysisHits,0);
       return [result.outputId,result.profile.incremental.reused];
     } finally {await request(url,null,'DELETE');}
   }

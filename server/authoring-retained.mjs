@@ -78,7 +78,8 @@ function wallSourceKey(part,read,imports,cache,commit) {
 
 // A migration maps a captured native part to one editable source entry and
 // pins the starting Git tree. Existing parts stay in their measured frames.
-export async function retainedPartJobs({state,preview,readAsset,changedPathsSince,read,imports={},describePart}) {
+export async function retainedPartJobs({state,preview,readAsset,changedPathsSince,read,imports={},describePart,
+  parseDocument=JSON.parse,deferDocuments=false}) {
   const binding=state.importProvenance?.sourceBindings;
   if (!binding && !state.importProvenance?.meshInventory) return null;
   if (binding?.version!==1 || !sourceOid(binding.baselineCommit) || !Array.isArray(binding.parts) ||
@@ -122,7 +123,16 @@ export async function retainedPartJobs({state,preview,readAsset,changedPathsSinc
       const wall=scope.representedWalls?.[part.id];
       return surface || wall ? [{roomId,surface,wall}] : [];
     }) : [];
-    const add=(job,assetDigest)=>{
+    const add=(job,assetDigest,verifiedBytes)=>{
+      // Keep the original hash check unconditional. A prepared cache hit
+      // needs the identity of the document but never its decoded input.
+      if(deferDocuments) {
+        Object.defineProperty(job.retained,'document',{enumerable:true,configurable:true,get(){
+          const value=parseDocument(verifiedBytes);
+          Object.defineProperty(this,'document',{value,enumerable:true,writable:true,configurable:true});
+          return value;
+        }});
+      } else job.retained.document=parseDocument(verifiedBytes);
       jobs.push(job);
       if(!describePart) return;
       const placements=part.kind==='asset' ? (preview.design?.instances??[]).filter(instance=>
@@ -148,14 +158,14 @@ export async function retainedPartJobs({state,preview,readAsset,changedPathsSinc
           sharedMeshes,wallSources},
         assetDependencies:{captured:hash,presentation:authored}});
     };
-    add({path,method:'editRetainedPart',furniture,retained:{kind:part.kind,id:part.id,paths,document:JSON.parse(bytes),pendingPlacements,poseChanged}},authored);
+    add({path,method:'editRetainedPart',furniture,retained:{kind:part.kind,id:part.id,paths,document:undefined,pendingPlacements,poseChanged}},authored,bytes);
     if(part.kind==='mesh') for(const [roomId,scope] of Object.entries(binding.roomScopes??{})) {
       const scoped=scope.walls?.[part.id]??scope.floors?.[part.id]??scope.parts?.[part.id];
       if(scoped?.baselineSha256!==hash) continue;
       const scopedBytes=await readAsset(scoped.sha256);
       if(!scopedBytes || createHash('sha256').update(scopedBytes).digest('hex')!==scoped.sha256) throw Error('Missing standalone room geometry for '+roomId+' / '+part.id);
       add({path,roomId,method:'editRetainedPart',furniture,retained:{kind:'mesh',id:part.id,
-        scopeRoomId:roomId,baselineSha256:scoped.sha256,paths,document:JSON.parse(scopedBytes)}},scoped.sha256);
+        scopeRoomId:roomId,baselineSha256:scoped.sha256,paths}},scoped.sha256,scopedBytes);
     }
   }
   const workspaceRoot=binding.workspaceRoot && sourcePath(binding.workspaceRoot)+'/';

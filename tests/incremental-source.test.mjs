@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {BoxGeometry,Mesh} from 'three';
 import {compileSourceScene,digest} from '../server/authoring-scene.mjs';
 import {sourcePreviewOutput} from '../server/authoring-output.mjs';
+import {createPartCache,openPartCache} from '../server/source-part-cache.mjs';
 
 const shared='parts/shared.mjs',local='parts/bench.mjs',level='parts/cabinets.mjs';
 const baselineCommit='1'.repeat(40);
@@ -26,7 +30,7 @@ function fixture() {
     assets.set(hash,data);
     return hash;
   }
-  const cabinet=box(2),roomCabinet=box(1),bench=box(.7);
+  const cabinet=box(2),roomCabinet=box(1.25),bench=box(.7);
   const state={
     source:{commit:'2'.repeat(40)},
     model:{schemaVersion:1,levels:[{id:'shop',name:'Workshop',elevationMm:0}],
@@ -50,11 +54,85 @@ function fixture() {
       readAsset:hash=>assets.get(hash),incrementalPolicy:[digest('enabled')],runtimeDigest,partCache,
       onProfile:event=>events.push(event),...options});
     const built=events.filter(event=>event.type==='builder'&&event.status==='completed');
-    return {result,profile:events.find(event=>event.type==='incremental'),
+    return {result,profile:events.find(event=>event.type==='incremental'),geometry:events.find(event=>event.type==='geometry')?.summary,
       indices:built.map(event=>event.index),executed:built.map(event=>event.partId)};
   }
   return {state,files,assets,compile,writes};
 }
+
+async function preparedFixture(t) {
+  const data=fixture(),cache=createPartCache();
+  const scope=JSON.stringify(['shop',runtimeDigest,'editor']);
+  const directory=await mkdtemp(join(tmpdir(),'turnkey-prepared-'));
+  t.after(async()=>{await cache.close();await rm(directory,{recursive:true,force:true});});
+  async function build(options={}) {
+    const snapshot=cache.snapshot(scope,directory),partCache=openPartCache(structuredClone(snapshot));
+    const built=await data.compile({...options,partCache});
+    if(built.result.strictValidated) await cache.promote(scope,snapshot,partCache.updates());
+    return built;
+  }
+  return {...data,build};
+}
+
+test('promoted geometry skips decoding and normalization while preserving original and rebuilt assets',async t=>{
+  const {build,compile,state,files,assets}=await preparedFixture(t);
+  files.set(level,`export const turnkeyIncremental='retained-document-v1';
+    export function editRetainedPart({document}) {return document;}`);
+  const cold=await build(),warm=await build();
+  assert.ok(cold.geometry.originalParseBytes>0);
+  assert.equal(warm.geometry.preparedHits,3);
+  assert.deepEqual(warm.executed,[]);
+  const bench=warm.result.state.model.meshes[0].assetRevision;
+  assert.equal(warm.geometry.preparedBytes,warm.result.blobs.get(bench).length);
+  const whole=state.model.meshes[1].assetRevision,scoped=warm.result.state.roomContext[0].assetRevision;
+  const view=hash=>({blobs:2,bytes:warm.result.blobs.get(bench).length+assets.get(hash).length});
+  assert.equal(warm.geometry.output.blobs,3);
+  assert.deepEqual(warm.geometry.house,view(whole));
+  assert.deepEqual(warm.geometry.rooms.kiln,view(scoped));
+  assert.equal(warm.geometry.originalParseBytes,0);
+  assert.equal(warm.geometry.assemblyParseBytes,0);
+  assert.equal(warm.geometry.normalizeMs,0);
+  assert.ok(warm.geometry.analysisHits>0);
+  assert.equal(warm.geometry.analysisMisses,0);
+  assert.deepEqual(warm.result,cold.result);
+  assert.deepEqual(warm.result,(await compile({incrementalPolicy:undefined,partCache:undefined})).result);
+  assets.set(state.model.meshes[0].assetRevision,Buffer.from('damaged'));
+  await assert.rejects(build(),/Missing original geometry for bench/);
+});
+
+test('cached empty room projections distinguish omitted selectors from invalid null selectors',async t=>{
+  const {build,compile,state}=await preparedFixture(t);
+  const scope=state.importProvenance.sourceBindings.roomScopes.kiln;
+  delete scope.parts;
+  assert.equal((await build()).result.state.roomContext,undefined);
+  assert.equal((await build()).geometry.analysisMisses,0);
+  scope.selectors=null;
+  await assert.rejects(compile({partCache:undefined}),TypeError);
+  await assert.rejects(build(),TypeError);
+});
+
+test('placement analysis tracks the room frame, mesh pose and pending obstacles even with identical geometry',async t=>{
+  const {build,state,files,assets}=await preparedFixture(t);
+  files.set(local,builder('oak',true));
+  const bench=state.model.meshes[0];
+  const obstacle=JSON.parse(assets.get(bench.assetRevision));
+  obstacle.object.userData={itemId:'crate'};
+  const bytes=Buffer.from(JSON.stringify(obstacle));
+  assets.set(digest(bytes),bytes);
+  state.model.meshes.push({...structuredClone(bench),id:'storage',assetRevision:digest(bytes)});
+  await build();
+  // The bench stays inside the level-space polygon. A stale room-local pose would move it outside.
+  state.model.rooms[0].originMm=[6000,0];
+  assert.equal((await build()).result.strictValidated,true);
+  bench.positionMm[2]=900;
+  await assert.rejects(build(),error=>error.details?.kind==='floor_contact');
+  bench.positionMm[2]=200;
+  state.importProvenance.sourceBindings.pendingPlacements=[{meshId:'storage',itemId:'crate',roomId:'kiln'}];
+  const draft=await build({draftPreview:true});
+  assert.equal(draft.geometry.preparedHits,3);
+  assert.equal(draft.result.state.draftPlacementDiagnostics[0].kind,'solid_overlap');
+  await assert.rejects(build(),error=>error.details?.kind==='solid_overlap');
+});
 
 test('ordinary builders share one ordered VM, while isolated documents survive unrelated edits',async()=>{
   const {compile,state,files,writes}=fixture();

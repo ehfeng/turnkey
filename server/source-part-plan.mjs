@@ -165,7 +165,8 @@ export function planRetainedUnit(options) {
   if(!declared && !(policy instanceof Set ? policy.has(sourceDigest) : Array.isArray(policy) && policy.includes(sourceDigest))) return null;
   // The caller verified assetDigest against the bytes used for document.
   // Preserve JSON key order because builders can observe enumeration order.
-  const {document,...identity}=retained;
+  // Destructuring document would materialize a deferred input even on a hit.
+  const identity=Object.fromEntries(Object.keys(retained).filter(key=>key!=='document').map(key=>[key,retained[key]]));
   const key=hashData([version,runtimeDigest,sourceDigest,assetDigest,{...job,retained:identity},modelDependencies,assetDependencies]);
   return {key,allowedPaths,moduleSizes,sourceDigest};
 }
