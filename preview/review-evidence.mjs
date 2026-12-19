@@ -1,18 +1,27 @@
 import * as THREE from 'three';
 import {createReviewVersions} from './review-versions.mjs';
 import {historicalReviewLocation} from './review-location.mjs';
-import {mountReviewPanorama} from './review-panorama.mjs';
+import {reviewEvidenceStyles} from './review-evidence-styles.mjs';
+import {button, createReviewGallery, element as el, field, setOptions} from './review-gallery.mjs';
 
-const el=(tag,text)=>{const node=document.createElement(tag);if(text)node.textContent=text;return node;};
 const ns='http://www.w3.org/2000/svg';
 const filePattern=/^[a-f0-9]{64}\.(?:jpg|jpeg|avif|webp|png|svg|json\.gz)$/;
 const modeFrom=q=>q.get('compare') || ({existing:'before',demolition:'removals'}[q.get('condition')]) || q.get('option') || '';
-const picker=(label,rows,selected,change)=>{
-  const input=el('select');input.setAttribute('aria-label',label);
-  for(const [value,title] of rows)input.append(new Option(title,value));
-  input.value=selected;input.onchange=()=>change(input.value);return input;
-};
-function button(text,click){const b=el('button',text);b.type='button';b.onclick=click;return b;}
+
+function positionPanel(host, panel) {
+  const nav = host.querySelector(':scope > .tk-review-nav');
+  if (!nav) return () => {};
+  const layout = () => {
+    const end = host.clientWidth - nav.offsetLeft - nav.offsetWidth;
+    const canAlign = host.clientWidth >= 640 && end >= 176 && nav.offsetHeight < 48;
+    panel.style.setProperty('--evidence-top', canAlign ? '.65rem' : `calc(${nav.offsetTop + nav.offsetHeight}px + .45rem)`);
+  };
+  const observer = new ResizeObserver(layout);
+  observer.observe(nav);
+  observer.observe(host);
+  layout();
+  return () => observer.disconnect();
+}
 function release(root) {
   const owned=new Set();
   root?.traverse(node=>{
@@ -60,36 +69,42 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
   }
   const base=new URL(manifestUrl,location.href);
   if(base.origin!==location.origin)throw Error('Review evidence must be hosted by the project.');
-  const panel=el('details');panel.className='tk-review-evidence';
-  const toggle=el('summary','Visual review');panel.append(toggle);
-  const body=el('div'),notice=el('output');notice.setAttribute('aria-live','polite');panel.append(body,notice);
-  const style=el('style');style.textContent=`
-    .tk-review-evidence{position:absolute;z-index:5;right:.65rem;top:3.6rem;box-sizing:border-box;background:white;color:#19372e;border:1px solid #aabbb2;border-radius:.4rem;padding:.45rem .65rem;font:14px system-ui;max-width:min(24rem,calc(100% - 1.3rem));max-height:calc(100% - 7rem);overflow:auto}
-    .tk-review-evidence summary{cursor:pointer}.tk-review-evidence[open]{width:min(23rem,calc(100% - 1.3rem))}.tk-review-evidence [hidden]{display:none}
-    .tk-review-evidence select{max-width:100%}.tk-review-evidence button,.tk-review-evidence select{font:inherit;padding:.3rem .4rem}
-    .tk-review-evidence .tk-evidence-actions{display:flex;flex-wrap:wrap;gap:.3rem;margin:.5rem 0}
-    .tk-review-evidence figure{margin:.5rem 0}.tk-review-evidence img,.tk-review-evidence canvas{display:block;width:100%;height:auto;max-height:36vh;object-fit:contain}
-    .tk-review-versions{width:min(85rem,95vw);max-height:90vh;overflow:auto;border:1px solid #98aca3;border-radius:.5rem;color:#19372e;font:14px system-ui}
-    .tk-review-versions header{display:flex;justify-content:space-between;align-items:center}.tk-review-versions h2{font-size:1.2rem}.tk-review-versions #comparison-cards{display:flex;flex-wrap:wrap;gap:.6rem}
-    .tk-review-versions .comparison-card{flex:1 1 18rem;min-width:0}.tk-review-versions .comparison-view{position:relative;height:clamp(12rem,45vh,32rem)}.tk-review-versions .comparison-view :is(iframe,canvas){width:100%;height:100%;border:0}
-    .tk-review-evidence canvas{aspect-ratio:16/10;touch-action:none}.tk-review-evidence small{display:block;margin:.35rem 0}.tk-review-evidence ol{padding-left:1.2rem}.tk-review-evidence li{margin:.45rem 0}.tk-review-evidence-expanded[open]{width:min(65rem,calc(100% - 1.3rem));}.tk-review-evidence-expanded img{max-height:58vh}
-    [data-review-reference-sheet] > :not(.tk-reference-image){visibility:hidden}.tk-reference-image{pointer-events:none}
-    [data-review-reference] .tk-review-tools button[aria-pressed],[data-review-reference] .tk-review-form{display:none}
-    @media(max-width:640px){.tk-review-evidence{top:5.5rem;max-height:calc(100% - 9rem)}}
-  `;
+  const panel = el('details');
+  panel.className = 'tk-review-evidence';
+  const toggle = el('summary', 'Visual review');
+  const body = el('div');
+  body.className = 'tk-review-evidence-panel';
+  const loading = el('output', 'Loading visual review…');
+  loading.className = 'tk-evidence-section';
+  body.append(loading);
+  panel.append(toggle, body);
+  panel.open = params.has('history') || params.has('previews') || Boolean(modeFrom(params));
+  panel.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && panel.open) {
+      event.preventDefault();
+      panel.open = false;
+      toggle.focus();
+    }
+  });
+  const style = el('style');
+  style.textContent = reviewEvidenceStyles;
   host.append(style,panel);
+  const stopPositioning = positionPanel(host, panel);
+  function removePanel() { stopPositioning(); panel.remove(); style.remove(); }
   let manifest;
   try {
     const res=await fetch(base);if(!res.ok)throw Error();
     manifest=await res.json();
     if(manifest.schemaVersion!==1 || !Array.isArray(manifest.images) || !Array.isArray(manifest.models) || typeof manifest.sourceRevision!=='string' || !manifest.sourceRevision.trim())throw Error();
-  } catch {body.textContent='The review collection is unavailable.';return {refresh(){},dispose(){style.remove();panel.remove();}};}
+  } catch {
+    loading.textContent = 'The review collection is unavailable.';
+    return {refresh() {}, dispose: removePanel};
+  }
   const fileUrl=name=>{if(!filePattern.test(name))throw Error('Invalid review asset.');return new URL(name,base).href;};
   const stamp=manifest.sourceRevision.slice(0,7);
   const versions=projectId?createReviewVersions({host,projectId,state,stage,revisionId}):null;
-  let query,scope,comparison,modelKey='',reference,stopPanorama,shownImage='',galleryScope='room',disposed=false,sequence=0;
-  let capturedImage;
-  let browserHistory=[],historyLoaded=false,historyPending=false,historyFailure=false;
+  let query, scope, comparison, modelKey = '', reference, disposed = false, sequence = 0;
+  let browserHistory = [], historyState = '', historyScope, optionsKey = '';
   function change(updates) {
     const next=new URLSearchParams(query);
     for(const [key,value] of Object.entries(updates)){if(value)next.set(key,value);else next.delete(key);}
@@ -104,26 +119,33 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
     stage.setReviewReference?.(null);release(reference);reference=undefined;
     host.removeAttribute('data-review-reference');cleanSheets();
   }
-  function modelWarning() {return 'Historical reference · '+stamp+' · viewing '+revisionId.slice(0,8);}
   function applyPlans(models) {
+    let applied = false;
     for(const sheet of host.querySelectorAll('.tk-review-sheet svg[data-level-id]')) {
       const m=models.find(row=>scope==='house'?row.scope==='level/'+sheet.dataset.levelId:row.scope===scope);
-      if(!m?.plan || m.bounds?.length!==4)continue;
+      if(!m?.plan || !filePattern.test(m.plan) || m.bounds?.length!==4)continue;
       const image=document.createElementNS(ns,'image');image.classList.add('tk-reference-image');
       for(const [i,k] of ['x','y','width','height'].entries())image.setAttribute(k,String(m.bounds[i]));
       image.setAttribute('preserveAspectRatio','none');image.setAttribute('href',fileUrl(m.plan));
       sheet.querySelector('.tk-reference-image')?.remove();sheet.append(image);sheet.setAttribute('data-review-reference-sheet','');
+      applied = true;
     }
+    return applied;
   }
   async function updateReference(models) {
     const key=[scope,comparison,query.get('view')].join('|');
     if(key===modelKey){if(models.length&&query.get('view')==='plan')applyPlans(models);return;}
-    modelKey=key;const request=++sequence;clearReference();notice.textContent='';
+    modelKey=key;const request=++sequence;clearReference();referenceStatus.textContent='';
     if(!comparison)return;
-    if(!models.length){notice.textContent='No recorded comparison for this view.';return;}
+    if(!models.length){referenceStatus.textContent='No recorded comparison for this view.';return;}
+    if(query.get('view')==='plan'){
+      if (applyPlans(models)) host.dataset.reviewReference = comparison;
+      else referenceStatus.textContent = 'No recorded plan for this view.';
+      return;
+    }
     host.dataset.reviewReference=comparison;
-    if(query.get('view')==='plan'){applyPlans(models);return;}
-    let group=new THREE.Group();
+    referenceStatus.textContent = 'Loading historical reference…';
+    const group=new THREE.Group();
     try {
       for(const m of models){
         const response=await fetch(fileUrl(m.file));if(!response.ok)throw Error();
@@ -134,84 +156,182 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
         group.add(object);if(disposed||request!==sequence){release(group);return;}
       }
       reference=group;stage.setReviewReference(reference);
-    } catch {release(group);if(request===sequence&&!disposed){host.removeAttribute('data-review-reference');notice.textContent='Reference model unavailable. Showing the current design.';}}
+      referenceStatus.textContent = '';
+    } catch {release(group);if(request===sequence&&!disposed){host.removeAttribute('data-review-reference');referenceStatus.textContent='Reference model unavailable. Showing the current design.';}}
   }
-  function paintImages(parent) {
-    let rows=galleryScope==='all'?manifest.images:manifest.images.filter(m=>reviewScopeMatch(scope,m.scope,state.model.rooms));
-    if(comparison==='before')rows=rows.filter(x=>x.kind==='original');
-    rows=[...new Map(rows.map(x=>[x.file,x])).values()];
-    parent.append(picker('Preview collection',[['room','Current view'],['all','All house previews']],galleryScope,v=>{
-      galleryScope=v;shownImage='';change({previews:v==='all'?'all':'on'});
-    }));
-    if (!comparison && !scope.startsWith('wall/') && query.get('view')!=='plan' && stage.capture) {
-      parent.append(button('Capture current view',()=>{
-        const capture=stage.capture();capturedImage=capture.dataUrl;
-        shownImage='capture';draw();
-      }));
+  const comparisonSection = el('div');
+  comparisonSection.className = 'tk-evidence-comparison';
+  const compareStatus = el('output');
+  const sideBySide = button('Compare side by side', async () => {
+    if (sideBySide.hasAttribute('aria-disabled')) return;
+    sideBySide.setAttribute('aria-disabled', 'true');
+    compareStatus.textContent = 'Loading project versions…';
+    try {
+      await versions.open(scope, sideBySide);
+      compareStatus.textContent = '';
+    } catch (error) {
+      compareStatus.textContent = error.message;
+    } finally {
+      sideBySide.removeAttribute('aria-disabled');
     }
-    if(shownImage==='capture'&&capturedImage){
-      const image=el('img');image.src=capturedImage;image.alt='Current design at revision '+revisionId;
-      parent.append(image,el('small','Current design · '+revisionId.slice(0,8)),button('Back to photos',()=>{shownImage='';draw();}));
-      return;
+  }, 'tk-evidence-primary');
+  sideBySide.setAttribute('aria-haspopup', 'dialog');
+  const compare = field('Compare design');
+  compare.input.onchange = () => {
+    const value = compare.input.value;
+    const renovationMode = ['before', 'removals'].includes(value);
+    change({compare: renovationMode ? value : null, option: value && !renovationMode ? value : null, condition: null});
+  };
+  const referenceStatus = el('output');
+  const referenceInfo = el('div');
+  referenceInfo.className = 'tk-evidence-feedback tk-evidence-reference';
+  const provenance = el('small', `Historical reference · ${stamp} · viewing ${revisionId.slice(0, 8)}`);
+  const exit = button('Exit comparison', () => {
+    change({compare: null, condition: null, option: null});
+    if (!comparisonSection.hidden && !compare.wrapper.hidden) compare.input.focus();
+    else (compareTab.hidden ? toggle : compareTab).focus();
+  });
+  referenceInfo.append(provenance, referenceStatus, exit);
+  comparisonSection.append(compare.wrapper, sideBySide, compareStatus);
+
+  const sections = el('div');
+  sections.className = 'tk-evidence-sections';
+  sections.setAttribute('role', 'group');
+  sections.setAttribute('aria-label', 'Review sections');
+  const compareTab = button('Compare', () => {
+    if (query.has('previews') || query.has('history')) change({previews: null, history: null});
+  });
+  const photos = button('Photos & previews', () => change({previews: query.get('previews') || 'on', history: null}));
+  const changes = button('Changes', () => change({history: 'on', previews: null}));
+  changes.setAttribute('aria-label', 'Changes in this view');
+  sections.append(compareTab, photos, changes);
+  const gallery = createReviewGallery({host, stage, revisionId, stamp, fileUrl,
+    onCollectionChange: value => change({previews: value === 'all' ? 'all' : 'on'})});
+
+  const history = el('section');
+  history.className = 'tk-evidence-section';
+  history.setAttribute('aria-label', 'Changes in this view');
+  const historyStatus = el('output');
+  const historyFeedback = el('div');
+  historyFeedback.className = 'tk-evidence-feedback';
+  const retry = button('Retry loading changes', requestHistory);
+  historyFeedback.append(historyStatus, retry);
+  const historyList = el('ol');
+  historyList.className = 'tk-evidence-history';
+  const historyEmpty = el('p', 'No public room changes recorded in this collection.');
+  historyEmpty.className = 'tk-evidence-empty';
+  history.append(el('small', 'Viewing revision '+revisionId.slice(0, 8)), historyFeedback, historyList, historyEmpty);
+  body.replaceChildren(sections, referenceInfo, comparisonSection, gallery.section, history);
+
+  async function requestHistory() {
+    if (historyState === 'loading') return;
+    historyState = 'loading';
+    renderHistory();
+    try {
+      const rows = await loadHistory(revisionId);
+      if (Array.isArray(rows)) browserHistory = rows;
+      historyState = 'loaded';
+      historyScope = undefined;
+    } catch {
+      historyState = 'failed';
     }
-    const pano=(manifest.panoramas||[]).find(p=>reviewScopeMatch(scope,p.scope,state.model.rooms));
-    if(pano&&comparison!=='before')parent.append(button(pano.title,()=>{shownImage='panorama';draw();}));
-    if(shownImage==='panorama'&&pano){
-      parent.append(button('Back to photos',()=>{shownImage='';draw();}));
-      parent.append(el('small','Archived finish studies · '+stamp));
-      stopPanorama=mountReviewPanorama(parent,pano.views,fileUrl);return;
-    }
-    if(!rows.length){parent.append(el('p','No public images for this view.'));return;}
-    const row=rows.find(x=>x.file===shownImage) || rows[0];shownImage=row.file;
-    parent.append(picker('Jump to preview',rows.map(x=>[x.file,x.title]),row.file,value=>{shownImage=value;draw();}));
-    const fig=el('figure'),image=el('img');image.src=fileUrl(row.file);image.alt=row.title;
-    fig.append(image,el('figcaption',row.caption),el('small',(row.kind==='original'?'Original photo':'Archived design study')+' · '+stamp));
-    parent.append(fig,button('Enlarge',()=>panel.classList.toggle('tk-review-evidence-expanded')));
+    if (!disposed && query.has('history')) renderHistory();
   }
-  function paintHistory(parent) {
-    if(loadHistory&&!historyLoaded&&!historyPending&&!historyFailure){
-      historyPending=true;
-      Promise.resolve().then(()=>loadHistory(revisionId)).then(rows=>{if(Array.isArray(rows))browserHistory=rows;historyLoaded=true;},()=>{historyFailure=true;})
-        .finally(()=>{historyPending=false;if(!disposed&&query.has('history'))draw();});
+
+  function renderHistory() {
+    if (historyScope !== scope) {
+      historyScope = scope;
+      const records = [...browserHistory, ...(manifest.history ?? [])]
+        .filter(row => row.revision && (scope === 'house' || row.scopes?.some(item => reviewScopeMatch(scope, item, state.model.rooms))));
+      const activeLink = historyList.contains(document.activeElement) ? document.activeElement.href : undefined;
+      const entries = [...new Map(records.map(row => [row.revision, row])).values()].map(row => {
+        const item = el('li');
+        const link = el('a', row.title);
+        link.href = historicalReviewLocation(location.href, row.revision, scope).href;
+        const date = row.date?.slice(0, 10);
+        const shortId = row.revision.replace(/^git:/, '').slice(0, 8);
+        const meta = el('small', date ? '' : shortId);
+        if (date) {
+          const time = el('time', date);
+          time.dateTime = date;
+          meta.append(time, ' · '+shortId);
+        }
+        item.append(link, meta);
+        return item;
+      });
+      historyList.replaceChildren(...entries);
+      if (activeLink) [...historyList.querySelectorAll('a')].find(link => link.href === activeLink)?.focus();
     }
-    const records=[...browserHistory,...manifest.history||[]].filter(e=>scope==='house'||e.scopes?.some(s=>reviewScopeMatch(scope,s,state.model.rooms)));
-    const list=el('ol');
-    for(const row of [...new Map(records.map(e=>[e.revision,e])).values()]){
-      const li=el('li'),link=el('a',row.title);link.href=historicalReviewLocation(location.href,row.revision,scope).href;
-      li.append(link,el('small',(row.date||'').slice(0,10)+' · '+row.revision.replace(/^git:/,'').slice(0,8)));list.append(li);
-    }
-    parent.append(el('small','Viewing revision '+revisionId.slice(0,8)),list);
-    if(!list.children.length)parent.append(el('p','No public room changes recorded in this collection.'));
+    const pending = historyState === 'loading';
+    const failed = historyState === 'failed';
+    historyStatus.textContent = pending ? 'Loading changes…' : failed ? 'Couldn’t load project changes.' : '';
+    if (retry === document.activeElement && historyState === 'loaded') changes.focus();
+    retry.hidden = !(failed || pending && !retry.hidden);
+    if (pending) retry.setAttribute('aria-disabled', 'true');
+    else retry.removeAttribute('aria-disabled');
+    historyFeedback.hidden = !pending && !failed;
+    historyList.hidden = !historyList.children.length;
+    historyEmpty.hidden = !historyList.hidden || pending || failed;
   }
-  function draw() {
-    stopPanorama?.();stopPanorama=undefined;body.replaceChildren();
-    const photos=query.has('previews'),timeline=query.has('history');
-    const actions=el('div');actions.className='tk-evidence-actions';
-    const b1=button('Photos & previews',()=>change({previews:photos?null:'on',history:null}));
-    const b2=button('Changes in this view',()=>change({history:timeline?null:'on',previews:null}));
-    if(versions && !['plan','wall'].includes(query.get('view')) && (scope==='house' || scope.startsWith('room/')))actions.append(button('Compare side by side',async e=>{
-      const control=e.currentTarget;control.disabled=true;notice.textContent='';
-      try{await versions.open(scope);}catch(error){if(!disposed)notice.textContent=error.message;}finally{control.disabled=false;}
-    }));
-    b1.setAttribute('aria-pressed',String(photos));b2.setAttribute('aria-pressed',String(timeline));actions.append(b1,b2);body.append(actions);
-    const available=scope==='house'?manifest.models.filter(m=>m.scope.startsWith('level/')):manifest.models.filter(m=>m.scope===scope);
-    const modes=[...new Map(available.map(m=>[m.id,m.title])).entries()];
-    if(modes.length||comparison) {
-      body.append(picker('Compare design',[['','This version'],...modes.map(([id,title])=>[id,'Historical · '+title])],comparison,value=>{
-        change({compare:['before','removals'].includes(value)?value:null,option:value&&!['before','removals'].includes(value)?value:null,condition:null});
-      }));
-      if(comparison)body.append(el('small',modelWarning()),button('Exit comparison',()=>change({compare:null,condition:null,option:null})));
-    }
-    if(photos)paintImages(body);
-    if(timeline)paintHistory(body);
+
+  function refreshGallery() {
+    const visible = photos.getAttribute('aria-pressed') === 'true' && panel.open;
+    const collection = query.get('previews') === 'all' ? 'all' : 'room';
+    const matches = row => reviewScopeMatch(scope, row.scope, state.model.rooms);
+    const rows = visible ? manifest.images.filter(row => (collection === 'all' || matches(row)) && (comparison !== 'before' || row.kind === 'original')) : [];
+    const panorama = comparison !== 'before' && manifest.panoramas?.find(matches);
+    gallery.refresh({visible, scope, view: query.get('view'), comparison, collection,
+      rows: [...new Map(rows.map(row => [row.file, row])).values()], panorama});
   }
+  panel.addEventListener('toggle', refreshGallery);
+
   function refresh(next) {
-    const prev=scope;query=new URLSearchParams(next);scope=query.get('scope')||'house';comparison=modeFrom(query);
-    if(prev!==scope)shownImage='';
-    galleryScope=query.get('previews')==='all'?'all':'room';
-    if(query.has('history')||query.has('previews')||comparison)panel.open=true;
-    draw();void updateReference(reviewReferenceModels(manifest.models,scope,comparison));
+    const lastScope = scope;
+    const lastView = query?.get('view');
+    const lastSelection = [query?.get('previews'), query?.get('history'), comparison];
+    query = new URLSearchParams(next);
+    scope = query.get('scope') || 'house';
+    comparison = modeFrom(query);
+    if ([query.get('previews'), query.get('history'), comparison].some((value, i) => value && value !== lastSelection[i])) panel.open = true;
+
+    sideBySide.hidden = !versions || ['plan', 'wall'].includes(query.get('view')) || !(scope === 'house' || scope.startsWith('room/'));
+    if (lastScope !== scope || lastView !== query.get('view')) compareStatus.textContent = '';
+    const available = scope === 'house' ? manifest.models.filter(row => row.scope.startsWith('level/')) : manifest.models.filter(row => row.scope === scope);
+    const modes = new Map(available.map(row => [row.id, row.title]));
+    if (comparison && !modes.has(comparison)) modes.set(comparison, 'Unavailable in this view');
+    const choices = [['', 'This version'], ...modes];
+    const nextOptions = JSON.stringify(choices);
+    if (nextOptions !== optionsKey) {
+      setOptions(compare.input, choices, comparison);
+      optionsKey = nextOptions;
+    } else compare.input.value = comparison;
+    compare.wrapper.hidden = !modes.size;
+    referenceInfo.hidden = !comparison;
+    const hasComparison = !sideBySide.hidden || !compare.wrapper.hidden;
+    const showHistory = query.has('history');
+    const showPhotos = query.has('previews') || !showHistory && !hasComparison;
+    comparisonSection.hidden = showPhotos || showHistory;
+    compareTab.hidden = !hasComparison;
+    compareTab.setAttribute('aria-pressed', String(!comparisonSection.hidden));
+    photos.setAttribute('aria-pressed', String(showPhotos));
+    changes.setAttribute('aria-pressed', String(showHistory));
+    refreshGallery();
+    history.hidden = !showHistory;
+    if (!history.hidden) {
+      if (loadHistory && !historyState) void requestHistory();
+      else renderHistory();
+    }
+    void updateReference(reviewReferenceModels(manifest.models, scope, comparison));
   }
+  retry.hidden = true;
   refresh(params);
-  return {refresh,dispose(){disposed=true;sequence++;stopPanorama?.();versions?.dispose();clearReference();panel.remove();style.remove();}};
+  return {refresh, dispose() {
+    disposed = true;
+    sequence++;
+    panel.removeEventListener('toggle', refreshGallery);
+    gallery.dispose();
+    versions?.dispose();
+    clearReference();
+    removePanel();
+  }};
 }
