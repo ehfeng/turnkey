@@ -27,6 +27,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 }
 .house-project, #review-tools { display: flex; align-items: center; }
 .house-project { flex: 0 1 auto; min-width: 0; gap: 1rem; }
+.house-header:where(:has(#review-tools)) .house-project { min-height: var(--control-height); }
 .house-project h1 { margin: 0; font: 650 1.25rem/1.2 system-ui, sans-serif; letter-spacing: -.025em; }
 #project-versions { position: relative; padding-inline-start: 1rem; }
 #project-versions::before {
@@ -46,7 +47,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 }
 .house-header a { text-decoration: none; }
 .house-header a:hover { text-decoration: underline; text-underline-offset: .2em; }
-#review-tools { flex-wrap: wrap; justify-content: flex-end; gap: .375rem; min-height: var(--control-height); }
+#review-tools { justify-content: flex-end; gap: .375rem; min-height: var(--control-height); }
 #review-tools:not(:has(> :not([hidden]))) { display: none; }
 #review-tools > :is(a,button), #review-tools > details > summary {
   padding: .35rem .75rem; color: #274639; background: #fff;
@@ -66,30 +67,51 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 .house-header :focus-visible { outline: 2px solid #246649; outline-offset: 2px; }
 
 /* The native disclosure keeps its summary in the toolbar while its content overlays the model. */
-#review-tools .house-menu-panel {
+#review-tools > details > div {
   position: absolute; inset: calc(100% + .4rem) 0 auto auto;
   width: min(20rem, calc(100vw - 2 * var(--house-gutter)));
   max-height: min(28rem, 60dvh); overflow: auto; overscroll-behavior: contain;
   padding: .65rem; border: 1px solid #bdc9c0; border-radius: .55rem;
   background: #fff; box-shadow: 0 6px 22px #20372b26;
 }
-#review-tools .house-menu-panel, #review-tools .review-fixtures .house-menu-panel > div { display: grid; gap: .4rem; }
+#review-tools > details > div, #review-tools .review-fixtures .house-menu-panel > div { display: grid; gap: .4rem; }
 #review-tools details :is(input,button) { width: 100%; min-width: 0; min-height: 2.25rem; font: inherit; }
 #review-tools details input { padding: .4rem .6rem; border: 1px solid #a4b5a8; border-radius: .35rem; }
 #review-tools details button { text-align: start; }
 #review-tools output { overflow-wrap: anywhere; }
+#review-tools > output { max-height: var(--control-height); overflow: auto; max-width: 12rem; }
 #review-tools output:empty { display: none; }
 
 @media (max-width: 54rem) {
   .house-header { flex-direction: column; align-items: stretch; gap: .15rem; padding-block: .25rem .45rem; --control-height: 2.75rem; }
-  .house-project { gap: .65rem; }
+  .house-header[data-tools-row] .house-project { min-height: 0; }
+  /* Reserve one row from first paint through late metadata and controls.
+     A plan-only fallback has no 3D tools to wait for. */
+  .house-header[data-tools-row]:not(:has(+ .review-fallback)) #review-tools:not(:has(> :not([hidden]))) {
+    display: flex; visibility: hidden;
+  }
+  .house-header:not([data-tools-row]):has(#review-tools) { flex-direction: row; align-items: center; gap: .4rem; }
+  .house-project { flex-grow: 1; gap: .65rem; }
   .house-project > :first-child { margin-inline-end: auto; }
   #project-versions { padding: 0 .15rem; }
   #project-versions::before { display: none; }
-  #review-tools { justify-content: flex-start; }
+  /* Keep the scrolling strip unpositioned. Its menus are positioned against
+     the header and can extend over the canvas without being clipped. */
+  #review-tools { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+  #review-tools > * { flex: none; }
   #review-tools > details { position: static; }
   #review-tools > :is(a,button), #review-tools > details > summary { padding-inline: .6rem; }
-  #review-tools .house-menu-panel { inset: calc(100% + .25rem) auto auto var(--house-gutter); }
+  #review-tools > details > div { inset: calc(100% + .25rem) auto auto var(--house-gutter); }
+}
+@media (max-width: 30rem) {
+  /* One optional menu can share a single line with the project switcher. */
+  .house-header:not([data-tools-row]):has(#review-tools > :not([hidden])) :is(#project-versions,#current-main,#latest-main) {
+    max-width: 4.8em; white-space: normal; text-align: center; padding: 0;
+  }
+  .house-header:not([data-tools-row]) #review-tools { max-width: 6.8em; }
+  .house-header:not([data-tools-row]) #review-tools > details > summary {
+    white-space: normal; text-align: center; width: 6.8em; padding: 0 .2rem;
+  }
 }
 @media (max-width: 23.5rem) {
   .house-project { gap: .4rem; font-size: .8125rem; }

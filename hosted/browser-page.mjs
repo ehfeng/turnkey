@@ -71,7 +71,10 @@ export function reviewPage(request, {
       : `<a id="latest-main" href="${escape(localPath(latestMainUrl(base, scope), base))}">Latest main</a>`;
   }
   const heading = projectTitle({title,projectId,homes,canCreate});
-  const content = `<header class="house-header"><div class="house-project">${heading}${versionsLink}${mainControl}</div>
+  // These controls mount after the first 3D draw. Optional fixture controls
+  // alone fit next to the title, even if no fixtures turn out to be available.
+  const toolsRow = attrs['rooms-api'] || attrs['layout-api'] || (!member && !homes && attrs['sign-in']);
+  const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}><div class="house-project">${heading}${versionsLink}${mainControl}</div>
 <div id="review-tools" role="group" aria-label="House review controls"></div></header>
 <main id="review-stage" aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
   const fetchPreloads = [directory+'scene.json?render='+RENDER_VERSION, attrs['review-data']].filter(Boolean);

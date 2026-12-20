@@ -13,7 +13,7 @@ const preview = '/api/public/'+project+'/preview/';
 const geometry = preview+'geometry/v6/';
 const browserTest = {skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000};
 
-async function fixture(t) {
+async function fixture(t,{outlying=false}={}) {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const bundle = await build({root, configFile:false, envFile:false, publicDir:false, logLevel:'silent',
     build:{write:false, lib:{entry:root+'hosted/browser.mjs', formats:['es'], fileName:()=>'house-review.js'}}});
@@ -46,13 +46,14 @@ async function fixture(t) {
   const retained = await digest(Buffer.from('retained display'));
   const outputs = new Map();
   for (const [revision, color] of [['first',red],['second',blue]]) {
+    const displayX = outlying ? (revision==='first' ? 7000 : 9500) : 3800;
     const model = {schemaVersion:1, levels:[{id:'loft',name:'Loft',elevationMm:0}],
       rooms:[{id:'studio',name:'Studio',levelId:'loft',finishId:'plum',polygonMm:[[0,0],[5000,0],[5000,3000],[0,3000]]}],
       finishes:[{id:'plum',color:'#ff00ff'},{id:'lemon',color:'#ffff00'}],
       walls:[{id:'back',roomIds:['studio'],startMm:[0,3000],endMm:[5000,3000],heightMm:2400,thicknessMm:100,finishId:'lemon'}],
       openings:[], meshes:[
         {id:'fixed',levelId:'loft',positionMm:[1200,1500,500],assetRevision:fixed},
-        {id:'display',levelId:'loft',positionMm:[3800,1500,500],assetRevision:retained},
+        {id:'display',levelId:'loft',positionMm:[displayX,1500,500],assetRevision:retained},
       ]};
     const scene = await file({model, design:{schemaVersion:1,geometryRevision:revision,instances:[]}});
     const files = {'scene.json':scene, ['blobs/'+fixed]:fixed, ['blobs/'+retained]:color};
@@ -158,4 +159,56 @@ test('a missing retained asset leaves the other details visible and replaces the
   await waitForFrame(page,'missing');
   await page.getByRole('status').filter({hasText:'Some geometry is unavailable'}).waitFor({state:'visible'});
   await page.locator('.tk-review-loading').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>localStorage.getItem('turnkey:framing:v1')),null);
+});
+
+test('a repeated output opens at its detailed framing and a new extent can refit', browserTest, async t=>{
+  const {page,latest,hold,advance} = await fixture(t,{outlying:true});
+  await page.addInitScript(()=>{
+    window.viewFrames = [];
+    window.__THREE_DEVTOOLS__ = new EventTarget();
+    window.__THREE_DEVTOOLS__.addEventListener('observe',({detail:renderer})=>{
+      if (!renderer.isWebGLRenderer) return;
+      const render = renderer.render;
+      renderer.render = function(scene,camera) {
+        const result = render.call(this,scene,camera);
+        const triangles = this.info.render.triangles;
+        if (!this.getRenderTarget() && triangles) {
+          const {x,y,width,height} = this.domElement.getBoundingClientRect();
+          window.viewFrames.push({triangles,view:{rect:[x,y,width,height],position:camera.position.toArray(),
+            rotation:camera.quaternion.toArray(),projection:camera.projectionMatrix.toArray()}});
+        }
+        return result;
+      };
+    });
+  });
+  async function frames(revision) {
+    await waitForFrame(page,revision);
+    await page.locator('.tk-review-loading').waitFor({state:'hidden'});
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('turnkey:framing:v1') ?? '[]')
+      .some(row=>row.view===document.body.dataset.output+'house' && row.fadedWalls));
+    const frames = await page.evaluate(()=>window.viewFrames);
+    assert.ok(frames[0].triangles < frames.at(-1).triangles,'both measured and detailed frames were drawn');
+    return frames.map(frame=>frame.view);
+  }
+  await openShell(page,latest);
+  hold.resolve();
+  const first = await frames('first');
+  const learned = first.at(-1);
+  assert.deepEqual(first[0], first[1], 'details first appear in place before the initial refit');
+  const distances = first.map(view=>view.position[0]);
+  assert.ok(distances.filter(x=>x > distances[0] && x < distances.at(-1)).length >= 3,
+    'the camera approaches the new fit over several frames even after a slow first draw');
+
+  await page.reload();
+  for (const view of await frames('first')) assert.deepEqual(view,learned);
+
+  await page.emulateMedia({reducedMotion:'reduce'});
+  advance();
+  await page.goto(latest);
+  const changed = await frames('second');
+  assert.deepEqual(changed[0],first[0],'a new output starts from its own measured bounds');
+  assert.notDeepEqual(changed.at(-1).position,changed[0].position);
+  assert.notDeepEqual(changed.at(-1).position,learned.position);
+  assert.deepEqual(changed[1],changed.at(-1),'reduced motion skips interpolation');
 });

@@ -70,11 +70,12 @@ async function serveFixture(t,renderUrl) {
   const hits = [];
   const server = createServer(async (req,res) => {
     const url = new URL(req.url, 'http://'+req.headers.host);
-    if (url.pathname === '/' || url.pathname === '/arboretum') {
+    if (['/','/arboretum','/member','/public'].includes(url.pathname)) {
       const main = url.searchParams.get('branch') === 'main';
       const response = reviewPage(new Request(url),url.pathname === '/' ? {...options,workspaceUrl:'/design.html?custom=1'} : {
         ...options, renderUrl, mainRevisionId:mainHead, ...(main ? {revisionId:mainHead, branch:'main'} : {}),
-        member:true, layoutApi:'', roomsApi:'', homes:[{id:options.projectId,name:options.title}],
+        member:url.pathname!=='/public', homes:url.pathname==='/public'?null:[{id:options.projectId,name:options.title}],
+        ...(url.pathname==='/arboretum' ? {layoutApi:'', roomsApi:''} : {}),
       });
       res.writeHead(200,Object.fromEntries(response.headers));res.end(await response.text());
       return;
@@ -259,7 +260,64 @@ test('without WebGL the hosted review measures SVG plans and shows only current,
   await page.goto(origin+'/arboretum?room=fernery');
   await image.waitFor();
   assert.deepEqual(requests.at(-1)[1],{scope:'room/fernery',angle:0,zoom:1,width:640});
+  await page.goto(origin+'/member?view=plan');
+  await plan.waitFor();
+  assert.equal(await page.locator('#review-tools').isVisible(),false);
+  assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
   assert.deepEqual(errors,[]);
+});
+
+function lampFixture() {
+  const hash = 'b'.repeat(64);
+  const lamp = new Group().add(new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial({color:0xff0000})),new PointLight());
+  const mesh = {id:'grow-light',roomId:room.id,positionMm:[2000,1500,1400],assetRevision:hash,editableParameters:[]};
+  const scene = {model:{...model,walls:[{...model.walls[0],thicknessMm:100}],meshes:[mesh]},
+    design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]}};
+  const fixtures = {[hash]:[{id:'light',kind:'light',label:'grow light',targets:[[0]],lights:[[1]]}]};
+  return {hash,lamp,scene,fixtures};
+}
+
+test('late hosted review controls leave the 3D canvas in place and menus usable on a phone', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
+}, async t => {
+  const {server} = await serveFixture(t);
+  const origin = 'http://127.0.0.1:'+server.address().port;
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  const {hash,lamp,scene,fixtures} = lampFixture();
+  await page.route('**/scene.json*',route=>route.fulfill({json:scene}));
+  await page.route('**/blobs/'+hash+'*',route=>route.fulfill({json:lamp.toJSON()}));
+  let lights;
+  t.after(()=>lights?.resolve());
+  await page.route('**/fixtures.json',async route=>{
+    await lights.promise;
+    return route.fulfill({json:fixtures});
+  });
+  const canvas = page.locator('#review-stage > canvas');
+  for (const width of [1280,390,320]) for (const path of ['/public','/member','/arboretum']) {
+    lights = Promise.withResolvers();
+    await page.setViewportSize({width,height:740});
+    await page.goto(origin+path+'?branch=main',{waitUntil:'domcontentloaded'});
+    await page.locator('#review-status').waitFor({state:'hidden'});
+    await canvas.waitFor();
+    const before = await canvas.boundingBox();
+    assert.equal(await page.locator('#review-tools').isVisible(),false);
+    lights.resolve();
+    const menu = page.getByText('Doors and lights',{exact:true});
+    await menu.waitFor();
+    if (path==='/public') await page.getByRole('link',{name:'Sign in to arrange furniture'}).waitFor();
+    if (path==='/member') await page.getByRole('button',{name:'Furniture',exact:true}).waitFor();
+    assert.deepEqual(await canvas.boundingBox(),before,path+' at '+width);
+    await menu.click();
+    await page.getByRole('button',{name:'Turn on grow light'}).click();
+    await page.getByRole('button',{name:'Turn off grow light'}).waitFor();
+    assert.deepEqual(await canvas.boundingBox(),before,path+' menu at '+width);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }
 });
 
 test('hosted 3D renders retained meshes and accepts navigation before review data and lights arrive', {
@@ -275,12 +333,7 @@ test('hosted 3D renders retained meshes and accepts navigation before review dat
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror',error=>errors.push(error.message));
-  const hash = 'b'.repeat(64);
-  const lamp = new Group().add(new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial({color:0xff0000})),new PointLight());
-  const mesh = {id:'grow-light',roomId:room.id,positionMm:[2000,1500,1400],assetRevision:hash,editableParameters:[]};
-  const scene = {model:{...model,walls:[{...model.walls[0],thicknessMm:100}],meshes:[mesh]},
-    design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]}};
-  const fixtures = {[hash]:[{id:'light',kind:'light',label:'grow light',targets:[[0]],lights:[[1]]}]};
+  const {hash,lamp,scene,fixtures} = lampFixture();
   const review = Promise.withResolvers(), lights = Promise.withResolvers();
   t.after(()=>{review.resolve();lights.resolve();});
   let failure;
