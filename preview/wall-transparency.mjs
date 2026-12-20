@@ -8,7 +8,7 @@ const VIEW_MARGIN = 0.08;
 
 /** Camera policy belongs here; builders supply only wall IDs, room bounds/floors and ceilings. */
 export function createWallTransparency(model, {
-  roomRegion, sampleObjects, wallFor, interiorWallFor, willShow,
+  roomRegion, sampleObjects, wallFor, interiorWallFor, willShow, shell,
   editMaterial = (object, edit) => { object.material = edit(object.material); },
 } = {}) {
   model.updateWorldMatrix(true, true);
@@ -22,6 +22,7 @@ export function createWallTransparency(model, {
   const lastView = new THREE.Matrix4(), lastProjection = new THREE.Matrix4();
   const lastTarget = new THREE.Vector3(Infinity, Infinity, Infinity);
   const obstructing = new Set();
+  let initialFades = shell?.fadedWallIds && new Set(shell.fadedWallIds);
   let lastPlan;
   let activeRoom;
 
@@ -38,7 +39,7 @@ export function createWallTransparency(model, {
     const map = owner.walls;
     const key = object.userData.ceiling ? object : wallId;
     if (!map.has(key)) {
-      const barrier = { owner, interior: interiorWallFor?.(wallId), objects: [], meshes: [], occluders: [], faces: [], spans: [], factor: 1, ceiling: !!object.userData.ceiling };
+      const barrier = { owner, wallId, interior: interiorWallFor?.(wallId), objects: [], meshes: [], occluders: [], faces: [], spans: [], factor: 1, ceiling: !!object.userData.ceiling };
       map.set(key, barrier); barriers.push(barrier);
     }
     return map.get(key);
@@ -115,7 +116,10 @@ export function createWallTransparency(model, {
     // extend into adjoining rooms, which must not influence this cutaway.
     if ((sampleObjects && !sampleObjects.has(object)) || (roomRegion && object !== model)) return;
     const region = roomRegion ?? object.userData.roomRegion;
-    if (!region && !object.userData.roomSurface) return;
+    // Before authored surfaces arrive, sample the measured room polygon
+    // using the same sightlines as a traced floor.
+    const measuredFloor = shell && object.isMesh && object.userData.kind === 'room';
+    if (!region && !object.userData.roomSurface && !measuredFloor) return;
     const box = region
       ? new THREE.Box3(new THREE.Vector3(...region.min), new THREE.Vector3(...region.max)).applyMatrix4(object.matrixWorld)
       : new THREE.Box3().setFromObject(object);
@@ -215,6 +219,13 @@ export function createWallTransparency(model, {
 
   return {
     get activeRoom() { return activeRoom?.object; },
+    fadedWallIds() {
+      const ids = new Set();
+      for (const barrier of barriers) {
+        if (!barrier.ceiling && barrier.factor <= FADED_OPACITY) ids.add(barrier.wallId);
+      }
+      return [...ids];
+    },
     isCutAway(object) { return (meshBarrier.get(object)?.factor ?? 1) <= FADED_OPACITY; },
     reveal(amount) {
       for (const barrier of barriers) {
@@ -255,9 +266,20 @@ export function createWallTransparency(model, {
         // Keep the current room across small movements around a shared corner.
         if (best && activeRoom && score(activeRoom, camera, target) <= bestScore * 1.12 + 0.15) best = activeRoom;
         activeRoom = best;
+        // Reuse only known structural walls at the opening pose. The normal
+        // view cache retains this result until the camera or visible floors change.
+        let candidates = barriers;
+        if (initialFades) {
+          candidates = [];
+          for (const barrier of barriers) {
+            if (barrier.ceiling || !shell.wallIds.has(barrier.wallId)) candidates.push(barrier);
+            else if (barrier.owner.visible && !barrier.interior && initialFades.has(barrier.wallId)) obstructing.add(barrier);
+          }
+        }
         // Clear sightlines into every room on screen. A single nearest room can leave the room
         // the user is actually inspecting behind an opaque wall, especially in a floor overview.
         for (const room of rooms) {
+          if (!candidates.length) break;
           if (!room.visible || !frustum.intersectsBox(room.box)) continue;
           for (const sample of room.samples) {
             nearest.copy(sample).project(camera);
@@ -266,7 +288,7 @@ export function createWallTransparency(model, {
             direction.copy(sample).sub(cameraPosition);
             raycaster.far = Math.max(0, direction.length() - 0.025);
             raycaster.set(cameraPosition, direction.normalize());
-            for (const barrier of barriers) {
+            for (const barrier of candidates) {
               if (barrier.interior || !barrier.owner.visible || obstructing.has(barrier) || !raycaster.ray.intersectsBox(barrier.box)) continue;
               // Cross the wall's plane as well as its geometry; furniture projecting into the interior is not a wall.
               if (!barrier.faces.some((plane) => plane.distanceToPoint(cameraPosition) * plane.distanceToPoint(sample) < 0)) continue;
@@ -275,6 +297,7 @@ export function createWallTransparency(model, {
           }
         }
       } else if (plan) activeRoom = undefined;
+      initialFades = undefined;
       const blend = delta > 0 ? 1 - Math.exp(-Math.min(delta, 0.1) / RESPONSE_SECONDS) : 1;
       let needsFrame = false;
       for (const barrier of barriers) {

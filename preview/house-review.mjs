@@ -8,7 +8,7 @@ export {reviewLocation} from './review-location.mjs';
 
 /** Mount the review tools on a host-selected, immutable model and its blob directory. */
 export async function mountHouseReview({host, tools, state, assetBase, revisionId, branch, projectId,
-  lengthUnit, evidenceUrl, furnitureService, reviewSessions, assetUrl, fetchAsset, reviewReady,
+  lengthUnit, evidenceUrl, furnitureService, reviewSessions, assetUrl, fetchAsset, framingCache, reviewReady,
   onFirstView, onLocation, params = new URLSearchParams(location.search)}) {
   if (!revisionId) throw Error('Choose an exact house revision.');
   const initial = new URLSearchParams(params);
@@ -17,7 +17,7 @@ export async function mountHouseReview({host, tools, state, assetBase, revisionI
   // A 3D view can show the model and accept navigation before either arrives.
   const sheet = initial.get('scope')?.startsWith('wall/') || initial.get('view') === 'plan';
   if (sheet && reviewReady) await reviewReady;
-  const stage = createProjectStage(host, {reviewTools:tools,assetBase,assetUrl,fetchAsset,authored:true,floorNavigation:true,reviewFixtures:true});
+  const stage = createProjectStage(host, {reviewTools:tools,assetBase,assetUrl,fetchAsset,framingCache,authored:true,floorNavigation:true,reviewFixtures:true});
   let navigation, evidence, furniture, session, locationReplay = false;
   let activeParams = initial;
   const updateLocation = next => {

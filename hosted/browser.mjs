@@ -1,5 +1,6 @@
 import {mountHouseReview, reviewLocation} from '../preview/house-review.mjs';
 import {mountFallbackReview} from './browser-fallback.mjs';
+import {createFramingCache} from './browser-framing.mjs';
 import {geometryFetcher, RENDER_VERSION} from './browser-geometry.mjs';
 import {projectReview, savedLayoutLocation} from './browser-review.mjs';
 import {prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
@@ -170,6 +171,7 @@ async function start() {
     assetBase, assetUrl:hash => localAssets.get(hash) ?? (published.has(hash) || !service
       ? assetBase+hash+'?render='+RENDER_VERSION : '/api/projects/'+encodeURIComponent(projectId)+'/blobs/'+hash),
     fetchAsset:geometryFetcher(output, projectId, state),
+    framingCache:createFramingCache(output, state),
     reviewReady, furnitureService:service, reviewSessions:settings.roomsApi || false,
     onFirstView:showView, onLocation:setLocation,
   };

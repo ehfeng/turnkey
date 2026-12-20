@@ -163,3 +163,43 @@ test('returning to 3D restores the shell orbit when details finished while Plan 
   assert.deepEqual(result.final,result.moved);
   await page.locator('.tk-review-loading').waitFor({state:'hidden'});
 });
+
+test('a pointer press interrupts the initial fit and an early orbit only saves default bounds', browserTest, async t=>{
+  const page = await reviewPage(t);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.goto('http://review.test/');
+  const result = await page.evaluate(async ({scene,geometry})=>{
+    const {createProjectStage} = await import('/stage.js');
+    const host = document.querySelector('main');
+    const saved = [];
+    scene.model.meshes[0].positionMm = [16000,0,0];
+    const start = ()=>createProjectStage(host,{authored:true,assetBase:'./blobs/',
+      framingCache:{get:()=>null,set:(room,level,aspect,frame)=>saved.push(frame)},
+      fetchAsset:async()=>new Response(geometry)});
+    const stage = start();
+    await stage.update(scene,null,{fitView:true});
+    const before = stage.readPose();
+    const canvas = host.querySelector('canvas');
+    // Stop before OrbitControls tries to capture this synthetic pointer.
+    canvas.addEventListener('pointerdown',e=>e.stopImmediatePropagation(),{capture:true,once:true});
+    canvas.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+    for (let i=0;i<5;i++) await new Promise(requestAnimationFrame);
+    const pressed = stage.readPose();
+    stage.fit(null);
+    const fitted = stage.readPose();
+    stage.dispose();
+    const next = start();
+    let orbit;
+    await next.update(scene,null,{fitView:true,onShell(){next.orbit(40);orbit=next.readPose();}});
+    const final = next.readPose();
+    next.dispose();
+    return {before,pressed,fitted,orbit,final,saved};
+  },fixture(true));
+  assert.notDeepEqual(result.before,result.fitted,'the retained asset requires a different fit');
+  assert.deepEqual(result.pressed,result.before);
+  assert.deepEqual(result.final,result.orbit);
+  assert.equal(result.saved.length,2);
+  assert.deepEqual(result.saved[1],result.saved[0]);
+  assert.ok(result.saved[1].center.every((x,i)=>Math.abs(x-result.fitted.target[i])<1e-10));
+  assert.ok(!('fadedWalls' in result.saved[1]));
+});
