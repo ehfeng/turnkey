@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import {SourceCompute} from '../server/source-container.mjs';
 
 const runtimeDigest='a'.repeat(64);
@@ -7,7 +8,8 @@ const ready=()=>Response.json({runtimeDigest});
 const job=()=>new Request('http://private-compute/jobs/loom',{method:'POST',body:'start'});
 
 function fixture(t,health,serverOutput=new Promise(()=>{})) {
-  const state={elapsed:0,probes:0,starts:0,ports:0,commands:[],forwarded:[],waits:[]};
+  const state={elapsed:0,probes:0,starts:0,ports:0,commands:[],forwarded:[],waits:[],alarms:[],timeouts:[]};
+  t.mock.method(Date,'now',()=>10_000+state.elapsed);
   t.mock.method(globalThis,'setTimeout',(callback,delay)=>{
     state.elapsed+=delay;
     state.waits.push(delay);
@@ -17,9 +19,10 @@ function fixture(t,health,serverOutput=new Promise(()=>{})) {
   // GET /health is served by Turnkey's source-compute-node.mjs.
   const container={
     running:false,
-    start({labels}){this.running=true;this.labels=labels;state.starts++;},
+    start({labels,instance}){this.running=true;this.labels=labels;state.instance=instance;state.starts++;},
     async inspect(){return {labels:this.labels};},
-    async setInactivityTimeout(){},
+    async destroy(){this.running=false;},
+    async setInactivityTimeout(ms){state.timeouts.push(ms);},
     getTcpPort(port) {
       assert.equal(port,8080);
       const handle=++state.ports;
@@ -38,7 +41,11 @@ function fixture(t,health,serverOutput=new Promise(()=>{})) {
       return {output:async()=>command==='sh'?{exitCode:0}:serverOutput};
     },
   };
-  const actor=new SourceCompute({container,storage:{async setAlarm(){}}},{
+  const storage={
+    async setAlarm(time){state.next=time;state.alarms.push(time-Date.now());},
+    async getAlarm(){return state.next??null;}
+  };
+  const actor=new SourceCompute({container,storage},{
     SOURCE_RUNTIME_SHA256:runtimeDigest,SOURCE_REPOSITORY_ID:'loom',
     SOURCE_REPOSITORY_REMOTE:'https://example.invalid/loom.git',
     SOURCE_RUNTIME:{get:async()=>new Response('archive')},
@@ -93,14 +100,197 @@ test('a refused connection is replaced before forwarding the job',async t=>{
   assert.equal(state.starts,1);
 });
 
-test('a busy, running compiler has no cold probe deadline',async t=>{
+test('a busy, running compiler gets a longer but bounded first probe',async t=>{
+  const timeout=AbortSignal.timeout.bind(AbortSignal);
+  const deadlines=[];
+  t.mock.method(AbortSignal,'timeout',ms=>{deadlines.push(ms);return timeout(ms);});
   const {actor,state,container}=fixture(t,(_,handle,signal)=>{
-    assert.equal(signal,undefined);
+    assert.ok(signal instanceof AbortSignal);
     return ready();
   });
-  container.start({labels:{runtime:runtimeDigest}});
+  const repository=createHash('sha256').update(JSON.stringify(['loom','https://example.invalid/loom.git'])).digest('hex');
+  container.start({labels:{runtime:runtimeDigest,repository}});
   assert.equal(await (await actor.fetch(job())).text(),'done');
   assert.equal(state.probes,1);
   assert.equal(state.forwarded.length,1);
   assert.deepEqual(state.commands,[]);
+  assert.deepEqual(deadlines,[10_000]);
+});
+
+
+const warm=()=>new Request('http://private-compute/prewarm',{method:'POST'});
+// https://developers.cloudflare.com/containers/api/durable-object-container/#setinactivitytimeout
+// https://developers.cloudflare.com/durable-objects/api/alarms/
+test('speculation has one short lease and real traffic promotes it only once',async t=>{
+  const {actor,state}=fixture(t,ready);
+  assert.equal((await actor.fetch(new Request(warm().url))).status,405);
+  assert.equal(state.starts,0);
+  const responses=await Promise.all([actor.fetch(warm()),actor.fetch(warm()),actor.fetch(warm())]);
+  for(const response of responses) assert.deepEqual(await response.json(),{ok:true,runtimeDigest});
+  assert.equal(state.instance,'standard-1');
+  assert.equal(state.starts,1);
+  assert.deepEqual(state.alarms,[120000]);
+  assert.deepEqual(state.timeouts,[120000]);
+  assert.deepEqual(state.forwarded,[]);
+  await Promise.all([actor.fetch(job()),actor.fetch(job())]);
+  await actor.fetch(warm());
+  assert.deepEqual(state.alarms,[120000,1200000,1200000]);
+  assert.deepEqual(state.timeouts,[120000,1200000]);
+  assert.equal(state.forwarded.length,2);
+  assert.equal(state.starts,1);
+  assert.equal(state.probes,1);
+});
+
+test('a real request arriving during prewarm joins startup and keeps the long lease',async t=>{
+  const {actor,state}=fixture(t,({probes})=>probes===1?new Response(null,{status:503}):ready());
+  const [prewarm,result]=await Promise.all([actor.fetch(warm()),actor.fetch(job())]);
+  assert.equal(prewarm.status,200);
+  assert.equal(await result.text(),'done');
+  assert.equal(state.starts,1);
+  assert.equal(state.forwarded.length,1);
+  assert.equal(state.alarms.at(-1),1200000);
+  assert.equal(state.timeouts.at(-1),1200000);
+  const revived=new SourceCompute(actor.ctx,actor.env);
+  await revived.fetch(warm());
+  assert.deepEqual(state.alarms,[120000,1200000]);
+  assert.equal(state.timeouts.at(-1),1200000);
+  assert.equal(state.starts,1);
+});
+
+test('idle expiration drops the prewarmed session and an unexpected shutdown cannot reuse its port',async t=>{
+  const {actor,state,container}=fixture(t,ready);
+  await actor.fetch(warm());
+  await actor.alarm(); // A queued, stale alarm while a newer one is pending.
+  assert.equal(container.running,true);
+  state.next=null;
+  await actor.alarm();
+  assert.equal(container.running,false);
+  await actor.fetch(warm());
+  await container.destroy();
+  await actor.fetch(job());
+  assert.equal(state.starts,3);
+  assert.equal(state.forwarded.length,1);
+  assert.equal(state.forwardedPort,3);
+  assert.deepEqual(state.timeouts,[120000,120000,1200000]);
+});
+
+test('prewarm cannot bypass configuration validation or keep a failed startup cached',async t=>{
+  const {actor,state}=fixture(t,ready);
+  actor.env.SOURCE_INCREMENTAL_RETAINED=['invalid'];
+  await assert.rejects(actor.fetch(warm()),/Invalid retained builder policy/);
+  assert.equal(state.starts,0);
+  actor.env.SOURCE_INCREMENTAL_RETAINED=[];
+  const load=actor.env.SOURCE_RUNTIME.get;
+  actor.env.SOURCE_RUNTIME.get=async()=>null;
+  await assert.rejects(actor.fetch(warm()),/runtime archive is missing/);
+  actor.env.SOURCE_RUNTIME.get=load;
+  await actor.fetch(job());
+  assert.equal(state.starts,2);
+  assert.equal(state.forwarded.length,1);
+  assert.deepEqual(state.alarms,[1200000]);
+});
+
+test('a hibernated speculative instance keeps only its remaining lease until real work',async t=>{
+  const {actor,state}=fixture(t,ready);
+  await actor.fetch(warm());
+  state.elapsed+=30000;
+  const revived=new SourceCompute(actor.ctx,actor.env);
+  await revived.fetch(warm());
+  assert.deepEqual(state.timeouts,[120000,90000]);
+  assert.deepEqual(state.alarms,[120000]);
+  await revived.fetch(job());
+  assert.equal(state.starts,1);
+  assert.deepEqual(state.timeouts,[120000,90000,1200000]);
+  assert.deepEqual(state.alarms,[120000,1200000]);
+  state.elapsed+=150000;
+  await new SourceCompute(actor.ctx,actor.env).fetch(warm());
+  assert.deepEqual(state.alarms,[120000,1200000]);
+  assert.equal(state.timeouts.at(-1),1050000);
+});
+
+test('an in-flight request survives the alarm and a late failure cannot discard the next session',async t=>{
+  const {actor,state,container}=fixture(t,ready);
+  const started=Promise.withResolvers(),resume=Promise.withResolvers();
+  const getPort=container.getTcpPort.bind(container);
+  container.getTcpPort=port=>{
+    const {fetch}=getPort(port);
+    return {async fetch(request,options) {
+      const response=await fetch(request,options);
+      if(request instanceof Request) {
+        if(state.forwarded.length===1) {
+          started.resolve();
+          await resume.promise;
+          throw Error('late failure');
+        }
+        if(state.forwarded.length===2) throw Error('early failure');
+      }
+      return response;
+    }};
+  };
+  const first=actor.fetch(job());
+  await started.promise;
+  state.next=null;
+  await actor.alarm();
+  assert.equal(container.running,true);
+  assert.equal(state.alarms.at(-1),1200000);
+  await assert.rejects(actor.fetch(job()),/early failure/);
+  await actor.fetch(job());
+  resume.resolve();
+  await assert.rejects(first,/late failure/);
+  await actor.fetch(job());
+  assert.equal(state.forwarded.length,4);
+  assert.equal(state.ports,2);
+  assert.equal(state.starts,1);
+});
+
+test('a change to either repository binding replaces a running server before prewarm',async t=>{
+  const {actor,container,state}=fixture(t,ready);
+  await actor.fetch(job());
+  assert.match(container.labels.repository,/^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(container.labels),/loom|example/);
+  const env={...actor.env};
+  for(const [binding,value] of [
+    ['SOURCE_REPOSITORY_ID','needle'],
+    ['SOURCE_REPOSITORY_REMOTE','https://example.invalid/needle.git']
+  ]) {
+    const prior=container.labels.repository;
+    env[binding]=value;
+    const revived=new SourceCompute(actor.ctx,env);
+    await revived.fetch(warm());
+    assert.notEqual(container.labels.repository,prior);
+    assert.equal(state.alarms.at(-1),120000);
+    assert.equal(state.timeouts.at(-1),120000);
+    await revived.fetch(job());
+    await new SourceCompute(actor.ctx,env).fetch(job());
+  }
+  assert.equal(state.starts,3);
+  assert.equal(state.forwarded.length,5);
+});
+
+test('revival retries two failed tunnels before replacing an otherwise healthy server',async t=>{
+  const {actor,state}=fixture(t,({probes},handle,signal)=>{
+    if(probes===2) {
+      assert.ok(signal instanceof AbortSignal);
+      throw Error('Refused');
+    }
+    if(probes===3||probes===4) assert.ok(signal instanceof AbortSignal);
+    return probes===3?new Response(null,{status:503}):ready();
+  });
+  await actor.fetch(warm());
+  await new SourceCompute(actor.ctx,actor.env).fetch(job());
+  assert.equal(state.starts,1);
+  assert.deepEqual(state.waits,[250,250]);
+  assert.equal(state.forwarded.length,1);
+  assert.equal(state.forwardedPort,4);
+});
+
+test('a persistently wrong runtime on revival gets one clean replacement before forwarding',async t=>{
+  const {actor,state}=fixture(t,({probes})=>
+    probes>1&&probes<5?Response.json({runtimeDigest:'b'.repeat(64)}):ready());
+  await actor.fetch(warm());
+  await new SourceCompute(actor.ctx,actor.env).fetch(job());
+  assert.equal(state.starts,2);
+  assert.deepEqual(state.waits,[250,250]);
+  assert.equal(state.forwarded.length,1);
+  assert.equal(state.forwardedPort,5);
 });

@@ -1,20 +1,26 @@
+import {SourceOSSeed,installPackages,packageEnv,snapshotRevision,snapshotRoute,sourceSnapshotId,startContainer} from './source-container-os.mjs';
+
+export {sourceSnapshotId};
+const idle=20*60_000;
+const speculativeIdle=2*60_000;
+
 // This Durable Object is reachable only through a private namespace binding.
 // The authenticated archive contains Turnkey and its locked dependencies, never project code.
 const setup = `set -eu
 umask 022
+# Only the archive reader consumes stdin. A fresh disk installs the OS
+# packages once, in parallel with transferring and unpacking the runtime.
+(
+${installPackages}
+) </dev/null &
+packages=$!
 mkdir -p /opt/turnkey
 cat > /tmp/turnkey-runtime.tgz
 echo "$TURNKEY_RUNTIME_SHA256  /tmp/turnkey-runtime.tgz" | sha256sum -c -
 tar -xzf /tmp/turnkey-runtime.tgz -C /opt/turnkey
 cd /opt/turnkey
 chmod -R a+rX .
-set --
-if ! command -v git >/dev/null; then set -- git ca-certificates; fi
-if [ "$TURNKEY_INSTALL_CHROMIUM" = 1 ] && [ ! -x /usr/bin/chromium ]; then set -- "$@" chromium; fi
-if [ "$#" -gt 0 ]; then
-  apt-get -qq update
-  apt-get -qq install -y "$@"
-fi
+wait "$packages"
 
 # Legacy archives and incompatible native bindings take the locked install path.
 if [ ! -f .runtime-platform ] || ! node --input-type=module -e '
@@ -28,17 +34,26 @@ const launch = `import {createSourceComputeServer} from './server/source-compute
 createSourceComputeServer({remotes:JSON.parse(process.env.TURNKEY_REMOTES),runtimeDigest:process.env.TURNKEY_RUNTIME_SHA256,
   incrementalPolicy:JSON.parse(process.env.TURNKEY_INCREMENTAL_RETAINED ?? '[]')}).listen(8080,'0.0.0.0');`;
 
-async function runtimeLabel(digest,policy) {
-  if(!policy.length) return digest;
-  // A policy change must also restart an already running compiler.
-  const bytes=new TextEncoder().encode(JSON.stringify([digest,policy]));
+async function hashLabel(values) {
+  const bytes=new TextEncoder().encode(JSON.stringify(values));
   const hash=await crypto.subtle.digest('SHA-256',bytes);
   return Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
 }
 
 export class SourceCompute {
-  constructor(ctx,env) {this.ctx=ctx;this.env=env;}
-  async start() {
+  #session=null;
+  #seed=null;
+  #pending=0;
+  #lease=speculativeIdle;
+  #closing=null;
+  constructor(ctx,env) {
+    this.ctx=ctx;
+    this.env=env;
+    const seed=sourceSnapshotId(env);
+    if(seed&&ctx.id?.equals(seed)) this.#seed=new SourceOSSeed(ctx,env);
+  }
+  async start() {return (await this.#open(false)).port;}
+  async #ready(prewarm) {
     const {container}=this.ctx;
     const digest=this.env.SOURCE_RUNTIME_SHA256;
     const remote=this.env.SOURCE_REPOSITORY_REMOTE, id=this.env.SOURCE_REPOSITORY_ID;
@@ -48,7 +63,10 @@ export class SourceCompute {
     const policy=typeof configured==='string' ? JSON.parse(configured) : configured??[];
     if(!Array.isArray(policy) || policy.length>128 ||
        policy.some(key=>typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))) throw new TypeError('Invalid retained builder policy.');
-    const runtime=await runtimeLabel(digest,policy);
+    // The running server holds an exact Git allowlist. A deployment can
+    // change that allowlist or the retained policy without changing bytes.
+    const runtime=policy.length?await hashLabel([digest,policy]):digest;
+    const repository=await hashLabel([id,remote]);
     const readyPort=async signal=>{
       try {
         // A refused connection can leave a failed tunnel on the old handle.
@@ -62,18 +80,31 @@ export class SourceCompute {
         return (await result.json()).runtimeDigest===digest ? port : null;
       } catch {return null;}
     };
-    if(container.running && (await container.inspect())?.labels?.runtime!==runtime) await container.destroy();
+    const labels={runtime,repository};
+    if(this.env.SOURCE_COMPUTE_CPU==='1') labels.cpu='1';
+    const revision=snapshotRevision(this.env);
+    if(revision) labels.os=revision;
+    if(this.env.SOURCE_BROWSER_RUNTIME==='chromium') labels.browser='chromium';
     if(container.running) {
-      const port=await readyPort();
-      if(port) return port;
+      const running=(await container.inspect())?.labels;
+      if(['runtime','repository','cpu','os','browser'].every(key=>running?.[key]===labels[key])) {
+        // A transient tunnel failure must not discard a healthy compiler
+        // and its jobs. Retry only the read-only probe, never a client call.
+        // Give an occupied compiler more time on the initial probe.
+        let port=await readyPort(AbortSignal.timeout(10_000));
+        for(let i=0;!port&&container.running&&i<2;i++) {
+          await new Promise(resolve=>setTimeout(resolve,250));
+          port=await readyPort(AbortSignal.timeout(1000));
+        }
+        if(port) return {port,reused:true};
+      }
+      if(container.running) await container.destroy();
     }
-    if(!container.running) {
-      container.start({image:'cloudflare/debian-trixie',entrypoint:['sleep','infinity'],instance:'standard-1',labels:{runtime},enableInternet:true});
-      await container.setInactivityTimeout(20*60_000);
-    }
+    await startContainer(container,this.env,labels);
+    await container.setInactivityTimeout(prewarm?speculativeIdle:idle);
     const archive=await this.env.SOURCE_RUNTIME.get('runtime/'+digest+'.tgz');
     if(!archive) throw new Error('The configured Turnkey runtime archive is missing.');
-    const installation=await container.exec(['sh','-c',setup],{stdin:archive.body,env:{TURNKEY_RUNTIME_SHA256:digest,TURNKEY_INSTALL_CHROMIUM:this.env.SOURCE_BROWSER_RUNTIME==='chromium'?'1':'0'},stdout:'ignore',stderr:'pipe'});
+    const installation=await container.exec(['sh','-c',setup],{stdin:archive.body,env:{TURNKEY_RUNTIME_SHA256:digest,...packageEnv(this.env)},stdout:'ignore',stderr:'pipe'});
     const result=await installation.output();
     if(result.exitCode!==0) throw new Error('Turnkey runtime setup failed ('+result.exitCode+'): '+new TextDecoder().decode(result.stderr).slice(-1200));
     const server=await container.exec(['node','--input-type=module','-e',launch],{
@@ -90,21 +121,61 @@ export class SourceCompute {
     for(let i=0;i<probes;i++) {
       if(stopped) throw new Error('Source compute stopped during startup: '+stopped);
       const port=await readyPort(AbortSignal.timeout(1000));
-      if(port) return port;
+      if(port) return {port,reused:false};
       if(i+1<probes) await new Promise(resolve=>setTimeout(resolve,i<8?250:1000));
     }
     throw new Error('Source compute did not pass its readiness check.');
   }
-  async fetch(request) {
-    if(!this.starting) this.starting=this.start().catch(error=>{this.starting=null;throw error;});
-    const port=await this.starting;
+  async #open(prewarm) {
+    if(this.#seed) throw new Error('OS seed cannot serve compiler requests.');
+    const {container,storage}=this.ctx;
     try {
-      await this.ctx.storage.setAlarm(Date.now()+20*60_000);
-      return await port.fetch(request);
-    } catch(error) {this.starting=null;throw error;}
+      const {port,reused}=await this.#ready(prewarm);
+      // Only preserve an existing alarm when reusing the same compiler.
+      const previous=prewarm&&reused?await storage.getAlarm():null;
+      const remaining=previous?Math.max(1000,Math.min(previous-Date.now(),idle)):speculativeIdle;
+      if(reused) await container.setInactivityTimeout(prewarm?remaining:idle);
+      if(prewarm&&!previous) await storage.setAlarm(Date.now()+speculativeIdle);
+      return {port,speculative:prewarm&&remaining<idle};
+    } catch(error) {
+      if(container.running) await container.destroy();
+      throw error;
+    }
+  }
+  async fetch(request) {
+    if(this.#seed) return this.#seed.fetch(request);
+    const path=new URL(request.url).pathname;
+    if(path.startsWith(snapshotRoute)) return new Response(null,{status:404});
+    const prewarm=path==='/prewarm';
+    if(prewarm&&request.method!=='POST') return new Response(null,{status:405});
+    if(this.#closing) await this.#closing;
+    if(!this.#pending&&!this.ctx.container.running) this.#session=null;
+    if(!prewarm||!this.#session) this.#lease=prewarm?speculativeIdle:idle;
+    this.#pending++;
+    const opening=this.#session??=this.#open(prewarm);
+    try {
+      const session=await opening;
+      if(prewarm) return Response.json({ok:true,runtimeDigest:this.env.SOURCE_RUNTIME_SHA256});
+      if(session.speculative) {
+        await (session.promoting??=this.ctx.container.setInactivityTimeout(idle));
+        session.speculative=false;
+      }
+      await this.ctx.storage.setAlarm(Date.now()+idle);
+      return await session.port.fetch(request);
+    } catch(error) {
+      if(this.#session===opening) this.#session=null;
+      throw error;
+    } finally {this.#pending--;}
   }
   async alarm() {
-    this.starting=null;
-    if(this.ctx.container.running) await this.ctx.container.destroy();
+    // While an alarm is running, getAlarm() returns null unless a newer
+    // lease has already been scheduled. Never close a newly renewed session.
+    if(await this.ctx.storage.getAlarm()) return;
+    if(this.#pending) return this.ctx.storage.setAlarm(Date.now()+this.#lease);
+    this.#session=null;
+    if(this.ctx.container.running) {
+      this.#closing=this.ctx.container.destroy();
+      try {await this.#closing;} finally {this.#closing=null;}
+    }
   }
 }

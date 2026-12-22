@@ -72,6 +72,28 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest,sourceOptions={}) {
   return {call,http,base,store,repository,accept,sql,transaction};
 }
 
+test('only a newly committed open hints private compute, without delaying or breaking MCP work',async t=>{
+  const tasks=[],pending=Promise.withResolvers();
+  let hints=0;
+  const {call,base}=await fixture(t,undefined,undefined,{waitUntil:task=>tasks.push(task),
+    prewarm:()=>{hints++;return pending.promise;}});
+  const open={branch:'main',fromRevisionId:base,operationId:'open'};
+  await call('get_model_documentation',{topic:'source_authoring'});
+  await assert.rejects(call('open_working_copy',{...open,branch:'other'}));
+  assert.equal(tasks.length,0);
+  const draft=await call('open_working_copy',open);
+  assert.equal(tasks.length,1);
+  assert.equal(hints,1);
+  assert.deepEqual(await call('open_working_copy',open),draft);
+  await call('open_working_copy',{...open,operationId:'other'});
+  pending.reject(Error('Compute temporarily unavailable'));
+  await Promise.all(tasks);
+  const {workingCopyId,draftVersion}=draft;
+  const preview=await call('preview_working_copy',{workingCopyId,draftVersion});
+  assert.equal(preview.status,'ready');
+  assert.equal(hints,1);
+});
+
 const pinRequest = (revisionId,operationId,title) => ({branch:'main',roomId:'observatory',baseRevisionId:revisionId,operationId,
   items:[{title,role:'inspiration',sourceUrl:`https://fixture.example/${operationId}`}]});
 

@@ -2,6 +2,7 @@
   "name": "turnkey-source-project",
   "main": "project-worker.mjs",
   "compatibility_date": "2026-11-30",
+  "vars": {"SOURCE_PREWARM":true},
   "workers_dev": false,
   "preview_urls": false,
   "durable_objects": {"bindings":[

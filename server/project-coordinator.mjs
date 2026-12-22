@@ -121,7 +121,8 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       const ctx=this.ctx;
       const previews=home && createNativePreviews({store,sql,retained,bucket:env.SOURCE_OUTPUTS});
       const sourceConfig=createSourceAuthoring?.({env,projectId,sql,transaction,store,retained});
-      const sourceAuthoring=sourceConfig && createSourceWorkingCopies({store,projectId,sql,transaction,...sourceConfig});
+      const sourceAuthoring=sourceConfig && createSourceWorkingCopies({store,projectId,sql,transaction,...sourceConfig,
+        waitUntil:ctx.waitUntil?.bind(ctx)});
       const workflows=createWorkflows?.({env,store,sql,transaction,projectId});
       const roomLink=({revisionId,roomId})=>'/design.html?'+new URLSearchParams({projectId,revision:revisionId,room:roomId});
       const boardTools={resolveAsset,roomLink,initialViewer,imageFileOrigins};

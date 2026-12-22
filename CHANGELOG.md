@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.32.0
+
+Hosted source compilers can restore a clean Debian snapshot with Git, certificates and optional Chromium. Each start still checks the pinned Turnkey archive. The hosted template can start a compiler in the background when an editor opens a working copy. Unused starts expire after two minutes. The first real request switches to the usual twenty-minute idle timeout.
+
+The compiler can fetch the pinned commit during asset uploads, and prepare a fresh sandboxed browser during a build that requests a still or a cold scene transfer. These changes are internal to the coordinator and compiler. Existing MCP tools, arguments, authorizations and project formats are unchanged. See the [hosted source upgrade instructions](templates/hosted-source/README.md#compiler-startup).
+
 ## 0.31.4
 
 The hosted viewer and setup pages put **Sign out** in the **Account** menu at the top right. This change applies to the browser UI.
