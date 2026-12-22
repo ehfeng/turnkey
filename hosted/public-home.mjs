@@ -16,33 +16,20 @@ const options = drawing(`<path fill="var(--wash)" d="M7 12h51v37H7z"/><path d="M
   <circle cx="83" cy="51" r="11" fill="var(--terracotta)"/><path stroke="var(--parchment)" d="m78 51 3.5 3.5 6-7"/>`);
 
 function demo() {
-  return `<figure id="demo" aria-label="Interactive living room demo">
+  return `<figure id="demo" aria-label="Interactive apartment demo">
   <figcaption>
-    <span>Living room <small>5.4 × 4.2 m</small></span>
-    <div class="switch" role="group" aria-label="View" hidden>
-      <button type="button" data-view="3d" aria-pressed="true">3D</button>
-      <button type="button" data-view="plan" aria-pressed="false">Plan</button>
-    </div>
-  </figcaption>
-  <div class="scene">
-    <img width="1200" height="900" src="/app/living-room.jpg" fetchpriority="high"
-      alt="Sample 3D living room with a sofa below framed art and a chair beside the window">
-    <canvas tabindex="0" aria-label="3D living room. Drag or use arrow keys to rotate." hidden></canvas>
-  </div>
-  <div class="demo-tools" hidden>
-    <div class="switch" role="group" aria-label="Furniture layout">
+    <span>Sample apartment</span>
+    <div class="switch" role="group" aria-label="Furniture layout" hidden>
       <button type="button" data-layout="0" aria-pressed="true">Layout A</button>
       <button type="button" data-layout="1" aria-pressed="false">Layout B</button>
     </div>
-    <span class="drag-hint">Drag to rotate</span>
-    <button type="button" class="reset" aria-label="Reset view" title="Reset view">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M4 10a8 8 0 1 1 1.6 7M4 4v6h6"/>
-      </svg>
-    </button>
+  </figcaption>
+  <div class="scene">
+    <img width="1500" height="1200" src="/app/living-room.jpg" fetchpriority="high"
+      alt="One-bedroom apartment with an open kitchen and the sofa facing the TV">
+    <div class="sample-viewer" aria-label="Apartment viewer" role="region" tabindex="-1" inert></div>
   </div>
-  <span class="sr-only" role="status">Sofa below the art, chair by the window.</span>
+  <span class="sr-only" role="status">Sofa facing the TV.</span>
 </figure>`;
 }
 

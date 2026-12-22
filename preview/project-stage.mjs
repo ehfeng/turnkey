@@ -195,7 +195,7 @@ export function createProjectStage(container, options = {}) {
   });
   const navigation = options.floorNavigation ? document.createElement('button') : null;
   const walkView = options.floorNavigation ? createWalkView({
-    canvas, scene, camera, controls,
+    canvas, scene, camera, controls, escapeTarget: options.escapeTarget,
     canSteer: () => !disposed && !endPick && !fixtures?.claimed && !container.hasAttribute('data-review-measuring'),
     // Replacing the measured shell resets the walkable surfaces and camera.
     canEnter: () => Boolean(displayedState && floorFocus?.focusedId && !floorFocus.transitioning && walkView.available && !endPick && !reviewReference),
@@ -711,8 +711,10 @@ export function createProjectStage(container, options = {}) {
       return model.root.userData;
     },
     fit,
-    orbit(degrees) {
-      if (controls.enabled) controls.rotateLeft(-THREE.MathUtils.degToRad(degrees));
+    orbit(degrees, elevation = 0) {
+      if (!controls.enabled) return;
+      if (degrees) controls.rotateLeft(-THREE.MathUtils.degToRad(degrees));
+      if (elevation) controls.rotateUp(THREE.MathUtils.degToRad(elevation));
     },
     capture() {
       // The stage preserves its drawing buffer. Read the last displayed pixels,

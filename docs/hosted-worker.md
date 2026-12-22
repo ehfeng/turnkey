@@ -4,7 +4,9 @@ A clean app checkout builds the Cloudflare Worker, browser and versions workspac
 
 ## Public homepage and MCP guide
 
-With `homeDirectory` configured and `redirectHome` enabled, signed-out visitors to the identity origin see the homepage and a sample room at `/`. Returning members still open their selected home. The public setup guide at `/docs/mcp` explains how to connect an assistant to the authenticated account endpoint at `/mcp`. See [Connect a chat client](project-api.md#connect-a-chat-client) for the OAuth flow.
+With `homeDirectory` configured and `redirectHome` enabled, signed-out visitors to the identity origin see the homepage at `/`. Returning members still open their selected home. The public setup guide at `/docs/mcp` explains how to connect an assistant to the authenticated account endpoint at `/mcp`. See [Connect a chat client](project-api.md#connect-a-chat-client) for the OAuth flow.
+
+The homepage uses the project viewer to show two layouts of a synthetic apartment. The Worker build validates both layouts and bundles their model and catalog in `/app/sample-apartment.json`. The example has no project ID or MCP access. If WebGL is unavailable, visitors can switch between stills captured from the same opening view.
 
 After deployment, check `/robots.txt`, `/sitemap.xml` and `/llms.txt` on the canonical HTTPS origin. The sitemap should list only `/` and `/docs/mcp`. Verify the guide and discovery files are identical with and without a session, and keep private home names, links and IDs out of public examples. Submit the sitemap in Google Search Console and Bing Webmaster Tools.
 
