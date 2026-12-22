@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.0
+
+Visitors to the [hosted homepage](docs/hosted-worker.md#public-homepage-and-mcp-guide) can try two furniture layouts in a sample room before signing in. The demo runs in the browser and never opens a real project. Returning members still go straight to their selected home.
+
+The public MCP guide explains how to connect ChatGPT or Claude and check account access with `list_homes`. The sitemap and agent links cover public pages only. Existing MCP tools, project links and permissions are unchanged.
+
 ## 0.22.0
 
 Owners can publish an editable plan snapshot and accept [design requests](docs/project-api.md#design-requests). A visitor signs in to create a private fork and chooses which changes to submit. Both sides can compare the plan or schematic 3D view before, after, side by side, overlaid, or with only changes visible. The owner reviews the result against the latest main revision and has exclusive permission to update main.

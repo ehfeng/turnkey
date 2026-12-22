@@ -2,6 +2,12 @@
 
 A clean app checkout builds the Cloudflare Worker, browser and versions workspace. The Worker can serve a fixed project or route multiple homes through one account directory. House geometry, review files and photos are loaded for the selected project revision. Application deployments and project revisions are independent.
 
+## Public homepage and MCP guide
+
+With `homeDirectory` configured and `redirectHome` enabled, signed-out visitors to the identity origin see the homepage and a sample room at `/`. Returning members still open their selected home. The public setup guide at `/docs/mcp` explains how to connect an assistant to the authenticated account endpoint at `/mcp`. See [Connect a chat client](project-api.md#connect-a-chat-client) for the OAuth flow.
+
+After deployment, check `/robots.txt`, `/sitemap.xml` and `/llms.txt` on the canonical HTTPS origin. The sitemap should list only `/` and `/docs/mcp`. Verify the guide and discovery files are identical with and without a session, and keep private home names, links and IDs out of public examples. Submit the sitemap in Google Search Console and Bing Webmaster Tools.
+
 ## Enable design requests
 
 1. Upgrade the project coordinator first. Configure its private `DESIGN_REQUEST_OWNERS` JSON binding with one verified account subject per protected project, for example `{"courtyard":"example-owner-subject"}`. Use the same stable subject for browser and MCP authentication. Check membership in the account directory. Main becomes owner-only immediately, including direct writes, merges, restores and furniture saves. Projects omitted from this binding keep their existing permissions.

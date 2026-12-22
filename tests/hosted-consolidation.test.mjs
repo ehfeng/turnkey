@@ -148,6 +148,15 @@ test('the Worker build embeds app assets while retaining existing archive storag
   const landing=await candidate.default.fetch(new Request('https://orchard.example/'),withAccounts);
   assert.equal(landing.status,200);
   assert.match(await landing.text(),/data-onboarding="sign-in"/);
+  for (const [name,type] of Object.entries({
+    'public.js':'text/javascript', 'public.css':'text/css', 'public-guide.css':'text/css',
+    'turnkey.svg':'image/svg+xml', 'living-room.jpg':'image/jpeg', 'living-room-b.jpg':'image/jpeg',
+  })) {
+    const file = await candidate.default.fetch(new Request('https://orchard.example/app/'+name),withAccounts);
+    assert.equal(file.status,200,name);
+    assert.equal(file.headers.get('Content-Type'),type,name);
+    assert.ok((await file.arrayBuffer()).byteLength > 0,name);
+  }
 
   const sharedConfig=await buildWorker({...combined,browserRun:true,newProjectCoordinator:undefined},join(root,'shared-coordinator'));
   const shared=await import(pathToFileURL(resolve(dirname(sharedConfig),retained.main)).href);
