@@ -46,8 +46,8 @@ jobs:
             /^# fail 0$/ { noFailures = 1 }
             /^# skipped 0$/ { noSkips = 1 }
             END {
-              if (passed < 26 || !noFailures || !noSkips) {
-                print "Expected at least 26 browser tests to pass with no failures or skips." > "/dev/stderr"
+              if (passed < 27 || !noFailures || !noSkips) {
+                print "Expected at least 27 browser tests to pass with no failures or skips." > "/dev/stderr"
                 exit 1
               }
             }

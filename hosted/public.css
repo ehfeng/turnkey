@@ -259,7 +259,6 @@ figcaption .tk-show-hints {
 }
 @media (max-width: 22rem) {
   .wrap { width: calc(100% - 1.6rem); }
-  .wrap .wordmark img { height: 2.25rem; }
   figcaption { font-size: 1rem; gap: .45rem; }
   .key-plans button { display: grid; grid-template-columns: minmax(0,1fr); }
   .key-plans svg { width: 55%; }

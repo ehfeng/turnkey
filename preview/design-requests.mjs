@@ -400,14 +400,15 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
 
   function header(title, detail, controls=[]) {
     const links=[];
-    if (host.dataset.brandLogo) {
+    if (!signedIn && host.dataset.brandLogo) {
       links.push(element('a',null,{href:'/',class:'dr-brand'},[
-        element('img',null,{src:host.dataset.brandLogo,alt:'turnkey.place'}),
+        element('img',null,{src:host.dataset.brandLogo,alt:'turnkey'}),
       ]));
     }
     const viewer=homeLink();
     if (viewer) links.push(viewer);
     if (fork || request) links.push(button('Design requests',showHome,{className:'dr-crumb'}));
+    if (signedIn && !links.length) controls=[element('a','Home',{href:'/'}),...controls];
     const crumb=links.length?element('nav',null,{'aria-label':'Design request navigation',class:'dr-crumbs'},links):null;
     const block=element('div',null,{class:'dr-page-title'},[heading(title,1)]);
     if (detail) block.append(element('p',detail));

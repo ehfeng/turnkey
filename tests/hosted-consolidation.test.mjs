@@ -122,7 +122,8 @@ test('the Worker build embeds app assets while retaining existing archive storag
   assert.match(workspace.headers.get('Content-Type'),/text\/html/);
   const html = await workspace.text();
   assert.match(html,/<!doctype html>/i);
-  assert.match(html, /<img src="data:image\/svg\+xml;base64,[^"]+" alt="turnkey.place"/);
+  assert.doesNotMatch(html, /class="tk-brand"|alt="turnkey(?:\.place)?"/);
+  assert.match(html, /rel="icon" href="data:image\/x-icon;base64,/);
   assert.doesNotMatch(html,/\/@turnkey\/|\/app\/brand\//);
   const stylesheet = html.match(/href="(\/app\/workspace\/bundle\/[^"]+\.css)"/)?.[1];
   assert.ok(stylesheet, 'the workspace links to its bundled stylesheet');

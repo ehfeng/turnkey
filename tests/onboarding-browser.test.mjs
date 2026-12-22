@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
-import {onboardingPage, reviewPage} from '../hosted/browser-page.mjs';
-import {brandFonts, checkBrandHeader, checkTypography} from './fixtures/brand.mjs';
+import {designRequestsPage, onboardingPage, reviewPage} from '../hosted/browser-page.mjs';
+import {brandFonts, checkBrandHeader, checkUnbrandedHeader, checkTypography} from './fixtures/brand.mjs';
 
 const homes = [{id:'canal', name:'Canal House', slug:'canal'}, {id:'hill', name:'Hill House', slug:'hill'}];
 const project = {
@@ -31,12 +31,30 @@ test('the browser only receives actions and setup instructions for the selected 
   const otherMember = reviewPage(request,{...project, output:'/model/', homes:[homes[1]]});
   const publicView = await otherMember.text();
   assert.match(publicView,/Hill House/);
-  assert.doesNotMatch(publicView,/Project versions|aria-current/);
+  assert.doesNotMatch(publicView,/Project versions|aria-current|home-brand/);
   const ready = reviewPage(request,{...project, output:'/model/', member:true, signOutUrl:'/auth/sign-out'});
   assert.equal(ready.headers.get('X-Turnkey-Model'),'ready');
   const readyHtml = await ready.text();
   assert.match(readyHtml,/aria-current="page">Canal House/);
   assert.match(readyHtml,/<details class="account-menu"><summary><span>Account<\/span><\/summary>/);
+});
+
+test('branding follows the signed-in session, including visits to shared projects',async()=>{
+  const request = new Request('https://turnkey.example/');
+  for (const state of ['create','no-homes','empty','building','failed','unavailable','missing']) {
+    const html = await onboardingPage(request,{...project,state,signOutUrl:'/auth/sign-out'}).text();
+    assert.doesNotMatch(html,/home-brand|\/brand\/(?:mark|lockup)\.svg/,state);
+    assert.match(html,/href="\/">Home<\/a>/);
+  }
+  for (const options of [{member:true},{homes:[]},{homes:[homes[1]]},{signOutUrl:'/auth/sign-out'}]) {
+    const html = await reviewPage(request,{projectId:'canal',revisionId:'first',output:'/model/',...options}).text();
+    assert.doesNotMatch(html,/home-brand|\/brand\/(?:mark|lockup)\.svg/);
+    assert.match(html,/href="\/"/);
+  }
+  for (const signedIn of [true,false]) {
+    const html = await designRequestsPage(request,{projectId:'canal',signedIn}).text();
+    assert.equal(html.includes('data-brand-logo'),!signedIn);
+  }
 });
 
 test('mobile creation, retry, prompt selection and keyboard access to project and account menus', {
@@ -93,7 +111,8 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
     await route.fulfill({status:response.status, headers:Object.fromEntries(response.headers), body:await response.text()});
   });
   await page.goto(origin+'/new');
-  await checkBrandHeader(page);
+  await checkUnbrandedHeader(page);
+  assert.equal(await page.locator('.house-section').isVisible(),true);
   await checkTypography(page,{'h1':'Barlow Semi Condensed', '.home-primary':'Barlow'});
   for (const colorScheme of ['light','dark','light']) {
     await page.emulateMedia({colorScheme});
@@ -119,7 +138,7 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
   await page.getByText(/Couldn’t reach Turnkey/).waitFor();
   await submit.click();
   await page.waitForURL(origin+'/canal');
-  await checkBrandHeader(page, true);
+  await checkUnbrandedHeader(page);
   assert.deepEqual(posts[1],posts[2]);
   assert.notEqual(posts[0].requestId,posts[1].requestId);
   await page.getByText('How to connect your agent').click();
@@ -181,6 +200,7 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
   assert.deepEqual(posts.at(-1),{id:'canal',revisionId:'first'});
 
   await page.goto(origin+'/private?revision=one#room=shared&token=secret');
+  await checkBrandHeader(page);
   const google = page.getByRole('link',{name:'Continue with Google'});
   await google.focus();
   await page.keyboard.press('Tab');
@@ -211,6 +231,7 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
   await signOut.press('Enter');
   await page.waitForURL(origin+'/');
   await google.waitFor();
+  await checkBrandHeader(page);
   assert.equal(await page.locator('.account-menu').count(),0);
   assert.equal(signOutAttempts,2);
 });

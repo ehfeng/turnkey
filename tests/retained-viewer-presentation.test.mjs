@@ -8,7 +8,7 @@ import {routeWorkspace} from '../hosted/worker-workspace.mjs';
 import {startLocalProject} from '../server/local-project.mjs';
 import {retainLocalViewer} from '../server/local-project-viewer.mjs';
 import {createProjectStore} from '../server/project-store.mjs';
-import {checkTypography} from './fixtures/brand.mjs';
+import {checkTypography,checkUnbrandedHeader} from './fixtures/brand.mjs';
 
 const projectId='glassworks', root='/api/projects/'+projectId;
 const html=`<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -20,6 +20,12 @@ const script='document.body.dataset.renderer="saved";';
 const css='body,button,h1{font-family:serif}body{background:rgb(237, 231, 210)}';
 const link='<link rel="stylesheet" href="/app/preview-typography.css" referrerpolicy="no-referrer">';
 const presented=html.replace('</head>',link+'</head>');
+const logo=`<picture class="tk-brand">
+  <source media="(max-width: 820px)" srcset="data:image/svg+xml;base64,PHN2Zy8+">
+  <img src="data:image/svg+xml;base64,PHN2Zy8+" alt="turnkey.place">
+</picture>`;
+const branded=html.replace('<strong>Glassworks</strong><h1>Old studio</h1>',
+  logo+'\n<div class="project-title"><h1 id="title">Project design</h1></div>');
 
 test('only the authorized Versions presentation changes, preserving the retained page and assets',async()=>{
   const path=root+'/viewers/'+'f'.repeat(64)+'/design.html';
@@ -47,6 +53,16 @@ test('only the authorized Versions presentation changes, preserving the retained
   assert.equal(await (await legacy(saved)).text(),presented);
   const page=await get(optIn);
   assert.equal(await page.text(),presented);
+  for(const mark of ['Turnkey',logo]){
+    const body=html.replace('<strong>Glassworks</strong><h1>Old studio</h1>',
+      '<strong>\n'+mark+'\n</strong>\n<h1 id="title">Project design</h1>');
+    assert.equal(await (await get(optIn,{body})).text(),body.replace('</head>',link+'</head>').replace('<strong>\n'+mark+'\n</strong>\n',''));
+  }
+  const other=branded.replace('alt="turnkey.place"','alt="Glassworks"');
+  assert.equal(await (await get(optIn,{body:other})).text(),other.replace('</head>',link+'</head>'));
+  assert.equal(await (await get(selector,{body:branded})).text(),branded);
+  assert.equal(await (await get(optIn,{body:branded,headers:{'Content-Disposition':'attachment'}})).text(),branded);
+  assert.doesNotMatch(await (await get(optIn,{body:branded})).text(),/tk-brand/);
   for(const name of ['ETag','Content-Length','Last-Modified'])assert.equal(page.headers.get(name),null);
   assert.equal(page.headers.get('Cache-Control'),'private, no-store');
   assert.equal(page.headers.get('Vary'),'Cookie');
@@ -82,9 +98,10 @@ test('local historical navigation loads the saved renderer with new type and kee
     // same inventory and blob paths used when a project is restored.
     const webRoot=join(directory,'prior');
     await mkdir(join(webRoot,'bundle'),{recursive:true});
-    await writeFile(join(webRoot,'design.html'),html);
+    const legacyCss=css+'.project-title{padding-inline-start:1.2rem;border-inline-start:1px solid}';
+    await writeFile(join(webRoot,'design.html'),branded);
     await writeFile(join(webRoot,'bundle/editor.js'),script);
-    await writeFile(join(webRoot,'bundle/editor.css'),css);
+    await writeFile(join(webRoot,'bundle/editor.css'),legacyCss);
     const db=new DatabaseSync(join(directory,'project.sqlite'));
     t.after(()=>db.close());
     const dbOptions={projectId,sql:{exec:(query,...args)=>db.prepare(query).all(...args)},transaction:fn=>fn()};
@@ -112,10 +129,12 @@ test('local historical navigation loads the saved renderer with new type and kee
       assert.equal(url.searchParams.get(parameter),id);
       assert.equal(url.searchParams.get('turnkeyTypography'),'1');
       await checkTypography(page,{'h1':'Barlow Semi Condensed',button:'Barlow',code:'IBM Plex Mono'});
-      assert.equal(await page.locator('header strong').textContent(),'Glassworks');
+      await checkUnbrandedHeader(page);
+      assert.equal(await page.locator('header h1').textContent(),'Project design');
+      assert.equal((await page.locator('header h1').boundingBox()).x,(await page.locator('header').boundingBox()).x);
       assert.equal(await page.evaluate(()=>getComputedStyle(document.body).backgroundColor),'rgb(237, 231, 210)');
     }
-    for(const [file,content] of [['design.html',html],['bundle/editor.js',script],['bundle/editor.css',css]]){
+    for(const [file,content] of [['design.html',branded],['bundle/editor.js',script],['bundle/editor.css',legacyCss]]){
       const raw=await fetch(app.url+path+file);
       assert.match(raw.headers.get('Cache-Control'),/immutable/);
       assert.equal(await raw.text(),content);

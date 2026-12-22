@@ -124,9 +124,8 @@ test('the browser forks a different house, reviews a subset and merges through o
     return page;
   }
   const owner=await open('owner',{width:1360,height:900});
-  const logo=owner.getByRole('img',{name:'turnkey.place'});
-  await logo.evaluate(node=>node.decode());
-  assert.ok((await logo.boundingBox()).height>=24);
+  await owner.getByRole('link',{name:'House viewer'}).waitFor();
+  assert.equal(await owner.locator('.dr-head img').count(),0);
   assert.equal(await owner.locator('html').evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(243, 237, 225)');
   await owner.getByRole('button',{name:'Publish design',exact:true}).click();
   await owner.getByRole('heading',{name:'Publish a forkable snapshot'}).waitFor();
@@ -136,11 +135,17 @@ test('the browser forks a different house, reviews a subset and merges through o
 
   const anonymous=await open(null,{width:390,height:844});
   await anonymous.getByRole('link',{name:'Sign in to fork'}).waitFor();
+  const logo=anonymous.getByRole('img',{name:'turnkey',exact:true});
+  await logo.evaluate(node=>node.decode());
+  assert.ok((await logo.boundingBox()).height>=24);
+  assert.equal(await anonymous.getByRole('link',{name:'turnkey',exact:true}).getAttribute('href'),'/');
   assert.equal(await anonymous.getByRole('link',{name:'House viewer'}).count(),0);
   assert.deepEqual(calls.filter(row=>!row.actor).map(row=>row.name),['get_public_design']);
 
   const visitor=await open('visitor',{width:390,height:844});
   await visitor.getByLabel('Level',{exact:true}).selectOption('loft');
+  assert.equal(await visitor.locator('.dr-crumbs').count(),0);
+  assert.equal(await visitor.getByRole('link',{name:'Home',exact:true}).getAttribute('href'),'/');
   await visitor.getByRole('button',{name:'Fork the design'}).click();
   await visitor.getByRole('heading',{name:'Your design fork'}).waitFor();
   assert.equal(await visitor.getByLabel('Level',{exact:true}).inputValue(),'loft');

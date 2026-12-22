@@ -198,7 +198,7 @@ test('the public demo and MCP guide work without accessing a project', {
   await button('Layout B').click();
   assert.equal(await page.locator('#demo img').getAttribute('src'), '/app/living-room-b.jpg');
   assert.equal(await canvas.isVisible(), false);
-  await checkBrandHeader(page, true);
+  await checkBrandHeader(page);
 
   // A stacked drawing can be taller than the screen. The focused layout
   // should remain visible even when the demo is using its backup stills.
@@ -210,7 +210,7 @@ test('the public demo and MCP guide work without accessing a project', {
   }), 'The demo reveals the focused option on short screens');
   await page.setViewportSize({width:320,height:660});
   await page.locator('header').getByText('MCP guide').click();
-  await checkBrandHeader(page, true);
+  await checkBrandHeader(page);
   await checkTypography(page,{'h1':'Barlow Semi Condensed','.guide-intro':'Barlow','.guide-server code':'IBM Plex Mono'});
   await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:{
     writeText:async text => { window.copied = text; },

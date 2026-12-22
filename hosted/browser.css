@@ -22,7 +22,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   position: relative;
   z-index: 10;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: .5rem 1.25rem;
   padding: .75rem var(--house-gutter);
@@ -31,6 +31,8 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   --control-height: 2.5rem;
   font: 500 .875rem/1.25 var(--sans);
 }
+.house-header:where(:has(.house-project)):has(> .home-brand) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.house-header:where(:has(.house-project)):has(> .account-menu) { grid-template-columns: minmax(0, 1fr) auto auto; }
 .home-brand, .house-project, #review-tools { display: flex; align-items: center; }
 .home-brand { justify-self: start; font: 700 1.25rem/1.2 var(--sans); letter-spacing: -.02em; min-height: var(--control-height); }
 .home-brand img { display: block; height: 2rem; width: auto; }
@@ -54,9 +56,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 .house-record { overflow: hidden; text-overflow: ellipsis; margin-top: .2rem; }
 #house-counts { text-transform: uppercase; }
 #house-counts:not(:empty)::after { content: " ·"; color: var(--terracotta); }
-.house-section { grid-column: -2; text-transform: uppercase; }
-.house-header:has(> .account-menu) { grid-template-columns: auto minmax(0,1fr) auto auto; }
-.house-header:has(> .account-menu) .house-section { grid-column: -3; }
+.house-section { text-transform: uppercase; }
 .account-menu { position: relative; grid-column: -2; grid-row: 1; justify-self: end; --menu-width: 12rem; }
 #project-versions { font-weight: 600; }
 #current-main {
@@ -101,8 +101,10 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   padding: .75rem; border: 1px solid var(--espresso);
   background: var(--paper); box-shadow: 3px 3px 0 #231f1b24;
 }
+.account-menu > summary { display: flex; }
 .account-menu > div { z-index: 1; }
 .account-menu button { width: 100%; min-height: var(--control-height); text-align: start; }
+.account-menu a { display: flex; align-items: center; min-height: var(--control-height); padding-inline: .6rem; }
 .account-menu .home-error { margin: .5rem 0 0; }
 #review-tools > details > div, #review-tools .review-fixtures .house-menu-panel > div { display: grid; gap: .4rem; }
 #review-tools details :is(input,button) { width: 100%; min-width: 0; min-height: 2.25rem; font: inherit; }
@@ -129,21 +131,21 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   .house-project { gap: .75rem; }
   #review-tools > :is(a,button), #review-tools > details > summary, .account-menu > summary { padding-inline: .55rem; }
 }
-@media (max-width: 64rem) {
-  .house-header:has(> .account-menu) { grid-template-columns: auto minmax(0,1fr) auto; }
+@media (max-width: 58rem) {
+  .house-header:has(> .account-menu) { grid-template-columns: minmax(0,1fr) auto; }
   .house-header:has(> .account-menu) #review-tools { grid-column: 1 / -1; grid-row: 2; }
-  .house-header:has(> .account-menu) .house-section { display: none; }
+  .house-project + .house-section { display: none; }
   .house-header[data-tools-row]:has(> .account-menu):not(:has(+ .review-fallback)) #review-tools:not(:has(> :not([hidden]))) {
     display: flex; visibility: hidden;
   }
 }
 @media (max-width: 54rem) {
   .house-header:has(.house-project) { gap: .15rem .5rem; padding-block: .25rem .45rem; }
-  .house-header:has(.house-project):not(:has(> .account-menu)) { grid-template-columns: auto minmax(0,1fr); }
+  .house-header[data-tools-row]:has(> .home-brand) { grid-template-columns: auto minmax(0,1fr); }
+  .house-header[data-tools-row]:not(:has(> .account-menu, > .home-brand)) { grid-template-columns: minmax(0,1fr); }
   .house-header:has(.house-project, > .account-menu) { --control-height: 2.75rem; }
   .home-brand picture img { height: 2.125rem; }
   .house-record { display: none; }
-  .house-header:has(.house-project) .house-section { display: none; }
   .house-header[data-tools-row] #review-tools { grid-column: 1 / -1; }
   .house-header[data-tools-row] .house-project { min-height: 0; }
   /* Reserve one row from first paint through late metadata and controls.
@@ -151,7 +153,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   .house-header[data-tools-row]:not(:has(+ .review-fallback)) #review-tools:not(:has(> :not([hidden]))) {
     display: flex; visibility: hidden;
   }
-  .house-header:not([data-tools-row], :has(> .account-menu)):has(#review-tools) { grid-template-columns: auto minmax(0,1fr) auto; gap: .4rem; }
+  .house-header:not([data-tools-row], :has(> .account-menu)):has(#review-tools) { gap: .4rem; }
   .house-project { gap: .65rem; }
   .house-project > :first-child { margin-inline-end: auto; }
   #project-versions { padding: 0 .15rem; }
@@ -198,15 +200,6 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   .account-menu > summary::before { top: .59rem; width: .47rem; height: .47rem; border-radius: 50%; }
   .account-menu > summary::after { top: 1.18rem; width: .95rem; height: .55rem; border-radius: .6rem .6rem .12rem .12rem; }
   .account-menu > summary::after, .account-menu[open] > summary::after { margin: 0; transform: none; }
-}
-@media (max-width: 22rem) {
-  /* Give the project switcher the mark's space when the last menu arrives.
-     Keep the same header height so the scene doesn't jump. */
-  .house-header:not([data-tools-row], :has(> .account-menu)):has(#review-tools > :not([hidden])):has(#latest-main, #current-main) {
-    grid-template-columns: minmax(0,1fr) auto;
-    .home-brand { display: none; }
-    .house-project { gap: .3rem; }
-  }
 }
 @media (max-width: 24rem) {
   .house-project { gap: .4rem; font-size: .8125rem; }
@@ -366,6 +359,7 @@ body[data-onboarding] {
   background-image: var(--draft-grid); background-size: var(--draft-cell) var(--draft-cell);
   background-position: center top; padding-bottom: max(2rem, 7dvh);
 }
+body[data-onboarding=consent]:not(:has(> .house-header)) { grid-template-rows: 1fr; }
 .home-content {
   position: relative; display: flex; flex-direction: column; height: auto;
   width: min(32rem, 100% - 2rem); margin: auto; padding: clamp(1.25rem, 4vw, 2.5rem);

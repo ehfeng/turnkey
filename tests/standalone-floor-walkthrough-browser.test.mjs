@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { build, preview } from 'vite';
 import { createProjectConfig } from '../lib/project-config.mjs';
-import { checkBrandHeader } from './fixtures/brand.mjs';
+import { checkUnbrandedHeader } from './fixtures/brand.mjs';
 
 test('standalone floor views preserve roof visibility and learn only successful keyboard shortcuts', {
   skip: !process.env.PLAYWRIGHT_MODULE,
@@ -79,7 +79,7 @@ test('standalone floor views preserve roof visibility and learn only successful 
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/?cutaway=off');
   await page.locator('canvas').waitFor();
   await page.locator('#notice').waitFor({ state: 'hidden' });
-  await checkBrandHeader(page);
+  await checkUnbrandedHeader(page);
   const hint = id => page.locator(`[data-tk-shortcut="${id}"]`);
   const canvas = page.locator('#scene canvas');
   const display = page.locator('#display > summary');
@@ -260,7 +260,7 @@ test('standalone floor views preserve roof visibility and learn only successful 
   const touch = await browser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 375, height: 780 } });
   await touch.goto(new URL('/', page.url()).href);
   await touch.locator('#navigation').waitFor();
-  await checkBrandHeader(touch, true);
+  await checkUnbrandedHeader(touch);
   assert.match(await touch.locator('#navigation').innerText(), /Drag to orbit/);
   assert.equal(await touch.locator('.tk-key-hint:visible').count(), 0);
   await touch.keyboard.press('Tab');
