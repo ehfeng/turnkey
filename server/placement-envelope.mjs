@@ -70,12 +70,18 @@ function measureCuboid(mesh) {
   return mmBounds(bounds);
 }
 
+// The geometry-only loader intentionally strips clips. Check the original
+// document as well as bindings on descendants before treating gaps as static.
+function hasAnimation(node) {
+  return Boolean(node.animations?.length || node.children?.some(hasAnimation));
+}
+
 // Cache geometry facts only. The declared envelope may change without a
 // change in the presentation bytes, so verification must run on each build.
 export function measurePlacementEnvelope(document, subdivided) {
   const object = loadPlacementGeometry(document);
   const bounds = mmBounds(new Box3().setFromObject(object, true));
-  if (!subdivided) return {bounds};
+  if (!subdivided || hasAnimation(document) || hasAnimation(document.object)) return {bounds};
   if (document.materials?.some(material => material.displacementMap || /ShaderMaterial$/.test(material.type))) return {bounds};
   const solids = [];
   object.traverse(node => {

@@ -114,6 +114,32 @@ test('retained source builds verify the asset shown in the preview', async () =>
   await assert.rejects(compileRetained(), error => error.details?.kind === 'unverified_placement_solids');
 });
 
+test('animation clips or nested animation references cannot certify static gaps', async () => {
+  const {state, compile} = fixture(frame);
+  const built = await compile();
+  state.catalog = built.state.catalog;
+  const asset = state.catalog.assets[0];
+  const document = JSON.parse(built.blobs.get(asset.sha256));
+  state.importProvenance = {sourceBindings:{version:1,baselineCommit:'a'.repeat(40),parts:[]}};
+  const compileRetained = () => compileSourceScene({
+    state, read:()=>null, changedPathsSince:()=>[], readAsset:hash=>built.blobs.get(hash),
+  });
+  const clip = {name:'Slide leg',uuid:'motion',duration:1,tracks:[
+    {name:'.position[x]',type:'number',times:[0,1],values:[-0.45,0]},
+  ]};
+  for (const attach of [
+    doc=>{doc.animations=[clip];},
+    doc=>{doc.object.children[0].animations=[clip.uuid];},
+  ]) {
+    const animated=structuredClone(document);
+    attach(animated);
+    const bytes=Buffer.from(JSON.stringify(animated));
+    asset.sha256=digest(bytes);
+    built.blobs.set(asset.sha256,bytes);
+    await assert.rejects(compileRetained(), error=>error.details?.kind==='unverified_placement_solids');
+  }
+});
+
 test('a mesh with a missing face and duplicated triangles cannot certify a solid', async () => {
   const malformed = frame.replace('mesh.position.set(x, y, 0);', `
     const { index } = mesh.geometry;
