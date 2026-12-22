@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.24.4
+
+To find the merge base, Turnkey now traverses the shared history of two branches at most once per branch. The existing `prepare_merge` MCP tool finds the same common ancestor with fewer database reads. Its inputs and conflict reporting are unchanged.
+
 ## 0.24.3
 
 On hosts serving a single project, opening a private viewer link now returns you to the same branch, revision and wall after sign-in. This viewer-only fix leaves MCP tools and permissions unchanged.

@@ -446,10 +446,12 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     return seen;
   }
   function commonBase(a,b) {
-    const aa=ancestors(a),bb=ancestors(b),common=[...aa.keys()].filter(id=>bb.has(id));
-    const older=new Set();
-    for(const id of common) for(const parent of aa.get(id).parentRevisionIds) for(const ancestor of ancestors(parent).keys()) older.add(ancestor);
-    const bases=common.filter(id=>!older.has(id));
+    const target=ancestors(a),source=ancestors(b);
+    const common=[...target.values()].filter(revision=>source.has(revision.id));
+    // Every parent of a common revision is also common. A common revision is
+    // a merge base only if it has no child in this shared history.
+    const parents=new Set(common.flatMap(revision=>revision.parentRevisionIds));
+    const bases=common.filter(revision=>!parents.has(revision.id)).map(revision=>revision.id);
     if(bases.length!==1) throw projectError(409,'ambiguous_merge_base','A merge needs one unambiguous common ancestor.',{baseRevisionIds:bases});
     return bases[0];
   }
