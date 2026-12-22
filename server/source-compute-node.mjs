@@ -2,20 +2,19 @@
 // Project JavaScript runs only in the bounded QuickJS worker. Render outputs and
 // registered input blobs are separately transferred between compute and storage.
 import { createServer } from 'node:http';
-import { createReadStream,createWriteStream } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import { mkdir,mkdtemp,rm,stat,writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join,dirname } from 'node:path';
-import { createHash } from 'node:crypto';
-import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createArtifactsGitWorker,fetchArtifactsSource } from './source-git-node.mjs';
 import { compileSourceInWorker,sourceBuildFailure } from './authoring-local.mjs';
 import { sourcePreviewOutput } from './authoring-output.mjs';
+import { createSceneRenderer } from './source-render.mjs';
 import { createPartCache } from './source-part-cache.mjs';
+import { createInputAssetCache,writeInputAsset } from './source-asset-cache.mjs';
 
 const hash=/^[0-9a-f]{64}$/;
-const maxAssetBytes=128*1024*1024;
 async function json(req) {
   let size=0;
   const chunks=[];
@@ -31,6 +30,8 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
   if(!Array.isArray(incrementalPolicy) || incrementalPolicy.length>128 ||
      incrementalPolicy.some(key=>typeof key!=='string'||!hash.test(key))) throw new TypeError('Invalid retained builder policy.');
   const parts=createPartCache();
+  const scenes=createSceneRenderer();
+  const assets=createInputAssetCache();
   const jobs=new Map();
   const remoteAllowed=(id,url)=>Object.hasOwn(remotes,id)&&remotes[id]===url;
   const git=createArtifactsGitWorker({allowedRemote:remoteAllowed});
@@ -53,24 +54,52 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
         // Attachments arrive separately by digest. Resolve only this request's job.
         if(input.operation==='edit'&&input.args?.edits?.some(e=>e?.op==='attach')) {
           const job=jobs.get(input.attachmentJob);
-          if(!job || job.repositoryId!==input.repositoryId) return send(400,{error:'Unverified attachment job.'});
+          if(!job || job.assetScope || job.renderOutputId || job.repositoryId!==input.repositoryId) return send(400,{error:'Unverified attachment job.'});
           const {readFile}=await import('node:fs/promises');
           const writer=createArtifactsGitWorker({allowedRemote:remoteAllowed,resolveAttachment:async(id,sha)=>hash.test(sha)?readFile(join(job.directory,'blobs',sha)):null});
           return send(200,await writer(input));
         }
         return send(200,await git(input));
       }
+      if(path==='/render' && req.method==='POST') {
+        const input=await json(req),job=jobs.get(input.jobId);
+        if(typeof input.repositoryId!=='string' || !Object.hasOwn(remotes,input.repositoryId) ||
+            !hash.test(runtimeDigest) || input.runtimeDigest!==runtimeDigest ||
+            (input.jobId!==undefined && (!job || job.expires<Date.now() || job.building || job.assetScope ||
+              job.renderOutputId!==input.outputId || job.cacheOwner!==input.cacheOwner ||
+              job.repositoryId!==input.repositoryId))) return send(409,{error:'Invalid render binding.'});
+        const result=await scenes.render(input,job);
+        return send(200,{...result,outputId:input.outputId,runtimeDigest});
+      }
       const match=/^\/jobs\/([0-9a-f-]{36})(?:\/(.*))?$/.exec(path);
       if(!match) return send(404,{error:'Unknown compute operation.'});
       const [,id,action]=match;
       if(!action&&req.method==='POST') {
-        const {repositoryId}=await json(req);
-        if(!Object.hasOwn(remotes,repositoryId)) return send(403,{error:'Unknown source repository.'});
+        const {repositoryId,cacheOwner,retainedAssets,renderOutputId}=await json(req);
+        if(typeof repositoryId!=='string' || !Object.hasOwn(remotes,repositoryId)) return send(403,{error:'Unknown source repository.'});
+        if(renderOutputId!==undefined && (typeof renderOutputId!=='string' || !hash.test(renderOutputId) ||
+            typeof cacheOwner!=='string' || !hash.test(cacheOwner) || retainedAssets!==undefined))
+          return send(400,{error:'Invalid render job.'});
+        if(retainedAssets!==undefined && (typeof cacheOwner!=='string' || !hash.test(cacheOwner) ||
+            !Array.isArray(retainedAssets) || retainedAssets.some(sha=>typeof sha!=='string'||!hash.test(sha)) ||
+            new Set(retainedAssets).size!==retainedAssets.length)) return send(400,{error:'Invalid retained input inventory.'});
         if(jobs.has(id)) return send(409,{error:'Job already exists.'});
         const directory=await mkdtemp(join(tmpdir(),'turnkey-build-'));
-        await mkdir(join(directory,'blobs'),{mode:0o700});
-        jobs.set(id,{directory,repositoryId,expires:Date.now()+ttlMs});
-        return send(201,{id});
+        const job={directory,repositoryId,renderOutputId,cacheOwner};
+        try {
+          const blobs=join(directory,'blobs');
+          await mkdir(blobs,{mode:0o700});
+          if(retainedAssets && hash.test(runtimeDigest)) {
+            job.assetScope=JSON.stringify([repositoryId,runtimeDigest,cacheOwner]);
+            job.missing=await assets.restore(job.assetScope,retainedAssets,blobs);
+          }
+          if(jobs.has(id)) return send(409,{error:'Job already exists.'});
+          job.expires=Date.now()+ttlMs;
+          jobs.set(id,job);
+          return send(201,{id,...(job.missing?{missingAssets:[...job.missing]}:{})});
+        } finally {
+          if(jobs.get(id)!==job) await rm(directory,{recursive:true,force:true});
+        }
       }
       if(!action&&req.method==='DELETE'){await clear(id);return send(200,{id});}
       const job=jobs.get(id);
@@ -80,22 +109,22 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
       if(action?.startsWith('assets/')&&req.method==='PUT') {
         const sha=action.slice(7);
         if(!hash.test(sha)) return send(400,{error:'Invalid digest.'});
-        const path=join(directory,'blobs',sha),digest=createHash('sha256');
-        let size=0;
-        const verify=new Transform({transform(chunk,enc,cb) {
-          size+=chunk.length;
-          if(size>maxAssetBytes) return cb(new Error('Build input asset exceeds the size limit.'));
-          digest.update(chunk);cb(null,chunk);
-        }});
+        if(job.missing && !job.missing.has(sha)) return send(409,{error:'Unexpected input asset.'});
+        const path=join(directory,'blobs',sha);
         try {
-          await pipeline(req,verify,createWriteStream(path,{flags:'wx',mode:0o600}));
-          if(digest.digest('hex')!==sha) throw Error('Input digest mismatch.');
+          const size=await writeInputAsset(req,path,sha);
+          if(job.assetScope) {
+            await assets.remember(job.assetScope,sha,path,size);
+            job.missing.delete(sha);
+          }
         } catch(error) {await clear(id);throw error;}
         return send(200,{sha});
       }
       if(action==='build'&&req.method==='POST') {
         const {repositoryId,remote,token,commit,state,view={},draftPreview=false,cacheOwner,cleanBuild,draftRoomId,draftDetail}=await json(req);
-        if(job.repositoryId!==repositoryId || !remoteAllowed(repositoryId,remote) || job.building) return send(409,{error:'Invalid job binding.'});
+        if(job.renderOutputId || job.repositoryId!==repositoryId || !remoteAllowed(repositoryId,remote) || job.building) return send(409,{error:'Invalid job binding.'});
+        if(job.assetScope && (job.cacheOwner!==cacheOwner || cleanBuild || job.missing.size))
+          return send(409,{error:'Invalid retained input binding.'});
         job.building=true;
         try {
           const repositoryPath=join(directory,'source.git'),blobRoot=join(directory,'blobs');
@@ -114,6 +143,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
             const file=join(directory,'output',path);
             await mkdir(dirname(file),{recursive:true});await writeFile(file,bytes,{mode:0o600});
           }
+          if(!cleanBuild && draftPreview) scenes.remember({repositoryId,cacheOwner,outputId:output.outputId},files);
           job.ready=true;
           const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(files,view.roomId,view.orbitDeg) : null;
           if(partCache && compiled.strictValidated && !output.diagnostics?.length) await parts.promote(scope,partCache,compiled.partCacheUpdates);
@@ -138,6 +168,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
     clearInterval(timer);
     for(const id of jobs.keys()) void clear(id).catch(()=>{});
     void parts.close();
+    void assets.close();
   });
   return server;
 }

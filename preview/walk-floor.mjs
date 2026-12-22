@@ -1,5 +1,6 @@
 import { isWalkSeat } from '../shared/walk-seat.mjs';
 import { Box3, DoubleSide, Matrix3, Matrix4, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three';
+import { indexSteps, nearStep } from './walk-bounds.mjs';
 
 export const WALK_EYE_HEIGHT = 1.6; // metres above the picked finish or tread
 const SEATED_EYE_HEIGHT = 0.75; // metres above the cushion or mattress
@@ -114,15 +115,16 @@ export function createFloorPicker(model) {
   const matrix = new Matrix4(), normalMatrix = new Matrix3(), normal = new Vector3(), floorOrigin = new Vector3();
   const treadReach = MAX_TREAD_CHANGE + SURFACE_EPSILON;
   const treadRay = new Raycaster(undefined, new Vector3(0, -1, 0), 0, 2 * treadReach);
-  const pathRay = new Raycaster();
+  const pathRay = new Raycaster(), stepBounds = new Box3();
   const clearAt = createClearanceTest();
   let hasFloors = false;
   model.traverse(object => { if (object.isMesh && floorSupport(object)) hasFloors = true; });
 
-  function collectMeshes(object, result) {
+  function collectMeshes(object, result, step) {
     if (!object.visible || object.userData.reviewLabel) return;
-    if (object.isMesh && (Array.isArray(object.material) ? object.material.some(shown) : shown(object.material))) result.push(object);
-    for (const child of object.children) collectMeshes(child, result);
+    if (object.isMesh && (!step || nearStep(object, step)) &&
+        (Array.isArray(object.material) ? object.material.some(shown) : shown(object.material))) result.push(object);
+    for (const child of object.children) collectMeshes(child, result, step);
   }
 
   function topNormal({ object, instanceId, face }) {
@@ -160,14 +162,24 @@ export function createFloorPicker(model) {
     return envelope && clearAt(envelope.point, meshes, envelope.eyeHeight) ? envelope : null;
   }
 
-  function pickDestination(raycaster, { allowSeats = false } = {}) {
-    if (!hasFloors || raycaster.ray.direction.y >= 0) return null;
+  function liveMeshes(start, end) {
     // The floor focus, cutaway and furniture editor can change visibility, transforms
     // and geometry while the same model is open. Use the current scene each time.
     model.updateWorldMatrix(true, true);
-    meshes.length = hits.length = 0;
-    collectMeshes(model, meshes);
-    raycaster.intersectObjects(meshes, false, hits);
+    if (start) stepBounds.makeEmpty().expandByPoint(start).expandByPoint(end).expandByScalar(SURFACE_EPSILON);
+    meshes.length = 0;
+    collectMeshes(model, meshes, start ? stepBounds : undefined);
+    return meshes;
+  }
+
+  function pickDestination(raycaster, { allowSeats = false } = {}) {
+    if (!hasFloors || raycaster.ray.direction.y >= 0) return null;
+    return destination(raycaster, liveMeshes(), allowSeats);
+  }
+
+  function destination(raycaster, candidates, allowSeats = false) {
+    hits.length = 0;
+    raycaster.intersectObjects(candidates, false, hits);
     const hit = hits.find(pickable);
     if (!hit) return null;
     const { object, point } = hit;
@@ -186,19 +198,30 @@ export function createFloorPicker(model) {
       floorOrigin.set(0, support.userData.walkFloorY, 0).applyMatrix4(support.matrixWorld);
       if (Math.abs(point.y - floorOrigin.y) > FLOOR_FINISH_TOLERANCE) return null;
     }
-    return clearAt(point, meshes, WALK_EYE_HEIGHT) ? { point, eyeHeight: WALK_EYE_HEIGHT } : null;
+    return clearAt(point, candidates, WALK_EYE_HEIGHT) ? { point, eyeHeight: WALK_EYE_HEIGHT } : null;
   }
 
-  function pathBlocked() {
+  function pathBlocked(candidates) {
     hits.length = 0;
-    pathRay.intersectObjects(meshes, false, hits);
+    pathRay.intersectObjects(candidates, false, hits);
     return hits.some(hit => shown(hitMaterial(hit)));
   }
 
-  function walkPosition(from, proposed) {
+  // All substeps run synchronously. Keep the index local to the caller's
+  // movement loop so no subsequent input can reuse an old scene snapshot.
+  function prepareWalk(start, direction, stride, count) {
+    const end = start.clone().addScaledVector(direction, stride * count);
+    const cells = indexSteps(liveMeshes(start, end), start, direction, stride, count, SURFACE_EPSILON);
+    let i = 0;
+    return (from, proposed) => walkPosition(from, proposed, cells[i++]);
+  }
+
+  function walkPosition(from, proposed, candidates) {
+    if (!hasFloors) return null;
+    candidates ??= liveMeshes(from, proposed);
     const feetY = from.y - WALK_EYE_HEIGHT;
     treadRay.ray.origin.set(proposed.x, feetY + treadReach, proposed.z);
-    const point = pickDestination(treadRay)?.point;
+    const point = destination(treadRay, candidates)?.point;
     if (!point) return null;
 
     // A thin partition can fit between two clear standing points. Check the
@@ -210,15 +233,15 @@ export function createFloorPicker(model) {
     pathRay.far = direction.length();
     if (pathRay.far) {
       direction.divideScalar(pathRay.far);
-      if (pathBlocked()) return null;
+      if (pathBlocked(candidates)) return null;
       origin.set(point.x, pathY, point.z);
       direction.negate();
-      if (pathBlocked()) return null;
+      if (pathBlocked(candidates)) return null;
     }
 
     point.y += WALK_EYE_HEIGHT;
     return point;
   }
 
-  return { hasFloors, pickDestination, pick: ray => pickDestination(ray)?.point ?? null, walkPosition };
+  return { hasFloors, pickDestination, pick: ray => pickDestination(ray)?.point ?? null, walkPosition, prepareWalk };
 }

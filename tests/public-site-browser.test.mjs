@@ -115,6 +115,10 @@ test('the public demo and MCP guide work without accessing a project', {
     await button('Exit walkthrough').waitFor();
   }
   await walkFromPlan();
+  await canvas.focus();
+  const beforeStep = await pixels();
+  await canvas.press('w');
+  assert.ok(beforeStep !== await pixels(), 'Walking moves the camera in the furnished demo');
   await outside.press('Escape');
   assert.ok(await button('Exit walkthrough').isVisible(), 'Escape on a page link leaves the walkthrough alone');
   await button('Exit walkthrough').click();

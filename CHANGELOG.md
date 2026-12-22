@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.27.0
+
+Camera changes in `preview_working_copy` can reuse a compiled scene. The existing `view.includeStill`, `view.roomId` and `view.orbitDeg` arguments continue to work. A failed image can be retried without discarding the scene. Validation and publication still require strict compiler evidence.
+
+Hosted builds reuse verified input files per project editor. The [runtime packer](templates/hosted-source/README.md#runtime-and-preview-reuse) bundles locked production dependencies by default. Upgrade the coordinator and compiler together and pin the same archive digest. Existing hosts can still use the combined build path.
+
+Viewer-only improvements narrow the geometry tested during keyboard walking and wall cutaways. No changes to controls, builder APIs or saved projects are required.
+
 ## 0.26.2
 
 Source builds now pass the same option to a room builder and its furniture schedule. A supported `turnkey.source.json` room option wins. If it is missing or unavailable, the builder’s selectable `DEFAULT_OPTION` applies, followed by the base schedule. Builders without declared options or schedule choices still receive explicit source options.

@@ -15,7 +15,7 @@ function eventTarget() {
   };
 }
 
-function fixture({ runAction, reduced = true, destinationZoom, canEnter, walkPosition = (_from, proposed) => proposed } = {}) {
+function fixture({ runAction, reduced = true, destinationZoom, canEnter, prepareWalk, walkPosition = (_from, proposed) => proposed } = {}) {
   const win = eventTarget();
   const doc = Object.assign(eventTarget(), { defaultView: win });
   const captures = new Set();
@@ -32,7 +32,7 @@ function fixture({ runAction, reduced = true, destinationZoom, canEnter, walkPos
   const controls = createWalkControls(canvas, { getCamera: () => camera, target,
     canSteer: () => state.steer, canEnter,
     pickDestination: () => state.floor && { point: state.floor, eyeHeight: state.eyeHeight ?? 1.6 },
-    walkPosition,
+    walkPosition, prepareWalk,
     onChange() {}, runAction,
     reducedMotion: () => state.reduced, destinationZoom,
     onExit: () => controls.stop(),
@@ -392,5 +392,27 @@ test('WASD doubles arrow movement and checks for obstacles along each step', () 
   closeTo(camera.position, beforeObstacle.addScaledVector(arrowStep, 1.5));
   assert.equal(probes.length, 5);
   assert.ok(probes.every(distance => distance <= 0.06 + 1e-8));
+  key('keyup', 'w');
+});
+
+test('each multi-step movement gets a fresh set of probes and stops at the first blocked step', () => {
+  const batches = [];
+  const { camera, controls, advance, key } = fixture({
+    prepareWalk(start, direction, stride, count) {
+      const batch = { start:start.clone(), direction:direction.clone(), stride, count, probes:0 };
+      batches.push(batch);
+      return (_from, proposed) => ++batch.probes === 2 ? null : proposed;
+    },
+  });
+  controls.start({ entered:true });
+  key('keydown', 'w');
+  advance(50);
+  assert.equal(batches.length, 2);
+  const first = batches[0], last = batches[1];
+  for (const batch of batches) assert.equal(batch.probes, batch.count);
+  closeTo(last.start, first.start.addScaledVector(first.direction, first.stride));
+  closeTo(camera.position, last.start.addScaledVector(last.direction, last.stride));
+  advance(16);
+  assert.equal(batches.length, 2, 'a single step needs no index');
   key('keyup', 'w');
 });

@@ -40,7 +40,8 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
     rooms:[{id:'gallery',name:'Gallery',levelId:'loft',polygonMm:[[0,0],[4000,0],[4000,3300],[0,3300]]},
       {id:'annex',name:'Annex',levelId:'loft',polygonMm:[[4000,0],[6000,0],[6000,3300],[4000,3300]]}],
     walls:[],openings:[],meshes},design:{instances:[]},importProvenance:{sourceBindings:{version:1,baselineCommit,parts}}};
-  const server=createSourceComputeServer({remotes:{[repositoryId]:remote},runtimeDigest:digest('runtime'),incrementalPolicy:[digest('enabled')]});
+  const runtimeDigest=digest('runtime');
+  const server=createSourceComputeServer({remotes:{[repositoryId]:remote},runtimeDigest,incrementalPolicy:[digest('enabled')]});
   t.after(()=>server.close());
   // Drive Node's request handler in process, with no listening socket.
   const request=(url,data,method='POST')=>new Promise((resolve,reject)=>{
@@ -48,11 +49,15 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
     server.emit('request',Object.assign(stream,{url,method}),{writeHead(code){this.code=code;},
       end(body){if(this.code>=400) reject(Error(body));else resolve(JSON.parse(body));}});
   });
+  const seeded=new Set();
   async function build(cacheOwner,options) {
     const url='/jobs/'+randomUUID();
-    await request(url,{repositoryId});
+    const reuse=cacheOwner && !options.cleanBuild;
+    const start=await request(url,{repositoryId,...(reuse?{cacheOwner,retainedAssets:[assetRevision]}:{})});
     try {
-      await request(url+'/assets/'+assetRevision,bytes,'PUT');
+      assert.deepEqual(start.missingAssets,reuse ? (seeded.has(cacheOwner)?[]:[assetRevision]) : undefined);
+      if(!reuse || start.missingAssets.length) await request(url+'/assets/'+assetRevision,bytes,'PUT');
+      if(reuse) seeded.add(cacheOwner);
       const result=await request(url+'/build',{repositoryId,remote,token:'test',commit,state,cacheOwner,...options});
       assert.equal(result.status,'ready',JSON.stringify(result.diagnostics));
       return result;
@@ -81,6 +86,11 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
     return [result.outputId,incremental.reused];
   }
   const a=digest('editor'),b=digest('other');
+  const render=(cacheOwner,outputId)=>request('/render',{repositoryId,runtimeDigest,cacheOwner,outputId});
+  // A hit proceeds to capture with no job or Git token. Stop at the browser
+  // boundary so this integration test needs no installed Chromium.
+  const {chromium}=await import('playwright-core');
+  const launch=t.mock.method(chromium,'launch',async()=>{throw Error('Fixture reached capture');});
   const scope={draftRoomId:'gallery',view:{roomId:'gallery'}};
   const draft=await build(a,{...scope,draftPreview:true});
   assert.equal(draft.draftRoomId,'gallery');
@@ -89,6 +99,8 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
   assert.deepEqual(Object.keys(draft.roomFingerprints),['gallery']);
   assert.deepEqual(Object.keys(draft.profile.geometry.rooms),['gallery']);
   assert.equal(Object.keys(draft.manifest.files).filter(path=>path.startsWith('blobs/')).length,1);
+  assert.equal((await render(b,draft.outputId)).status,'missing');
+  await assert.rejects(render(a,draft.outputId),/Fixture reached capture/);
   const [output,reused]=await run(a);
   assert.notEqual(draft.outputId,output);
   assert.equal(reused,0,'A partial draft must not populate the strict cache');
@@ -96,7 +108,9 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
   assert.deepEqual(await run(a,true,{...scope,draftPreview:true}),[output,0]);
   assert.deepEqual(await run(a),[output,1]);
   assert.deepEqual(await run(a,true),[output,0]);
-  assert.deepEqual(await run(b,true),[output,0]);
+  assert.deepEqual(await run(b,true,{draftPreview:true}),[output,0]);
+  assert.deepEqual(await render(b,output),{status:'missing',runtimeDigest,outputId:output});
+  assert.equal(launch.mock.callCount(),1);
   assert.deepEqual(await run(b),[output,0]);
   assert.deepEqual(await run(b),[output,1]);
   assert.deepEqual(await run(),[output,0]);
