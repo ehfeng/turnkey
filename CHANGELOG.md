@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.0
+
+The public homepage, MCP guide, viewer, Versions, design requests and account pages use the turnkey.place door mark and drafting palette. Browser icons follow the system light or dark setting. Compact headers keep the project name beside the door mark.
+
+This is a viewer-only release. Project models, permissions, MCP tools and schemas are unchanged. Account consent pages and newly generated standalone previews pick up the new templates when their respective services upgrade. Saved previews retain their original appearance.
+
 ## 0.23.0
 
 Visitors to the [hosted homepage](docs/hosted-worker.md#public-homepage-and-mcp-guide) can try two furniture layouts in a sample room before signing in. The demo runs in the browser and never opens a real project. Returning members still go straight to their selected home.

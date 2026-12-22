@@ -52,7 +52,7 @@ export function createWallPanel({ getWallRoom, canvas, viewport, getCamera, open
     const defs = svgElement('defs', {});
     const size = Math.max(length / 34, wall.heightMm / 20);
     const pattern = svgElement('pattern', { id: 'wall-opening-hatch', patternUnits: 'userSpaceOnUse', width: size, height: size });
-    pattern.append(svgElement('path', { d: `M0 ${size} L${size} 0`, stroke: '#89998d', 'stroke-width': size / 10 }));
+    pattern.append(svgElement('path', { d: `M0 ${size} L${size} 0`, stroke: 'var(--slate)', 'stroke-width': size / 10 }));
     defs.append(pattern);
     const face = svgElement('rect', { x: 0, y: 0, width: length, height: wall.heightMm, class: 'elevation-face' });
     const holes = wall.openings.map(o => svgElement('rect', { x: o.fromMm, y: wall.heightMm - o.topMm,

@@ -21,6 +21,7 @@ import { modelEditTypes } from '../shared/project-model.mjs';
 import { createProjectAssetService } from './project-assets.mjs';
 import { retainedBlobResponse, validatePublishedProject } from './project-coordinator-assets.mjs';
 import { retainLocalViewer } from './local-project-viewer.mjs';
+import { viewerBrand } from './viewer-brand.mjs';
 import { isLocalDesignEditor } from './local-editor-access.mjs';
 import { createBranchSubscriptions, branchSubscriptionRoute } from './branch-subscriptions.mjs';
 
@@ -68,6 +69,7 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
       logLevel: 'error',
       publicDir: false,
       base: './',
+      plugins: [viewerBrand],
       resolve: { alias: { '/@turnkey': join(appRoot, 'preview') }, dedupe: ['three'] },
       build: { outDir: webRoot, assetsDir: 'bundle', rollupOptions: { input: join(appRoot, 'design.html') } },
     });

@@ -20,10 +20,14 @@ async function fixture(t,{outlying=false}={}) {
   const app = new Map((Array.isArray(bundle) ? bundle : [bundle]).flatMap(result=>result.output)
     .map(file=>['/app/'+file.fileName, file.code]));
   app.set('/app/house.css', await readFile(root+'hosted/browser.css'));
+  app.set('/app/brand.css', await readFile(root+'preview/brand.css'));
+  for (const icon of ['icon-light','icon-dark','lockup']) {
+    app.set('/app/brand/'+icon+'.svg', await readFile(root+'preview/brand/'+icon+'.svg'));
+  }
   const worker = createHostedWorker(null, {fetch(request) {
     const path = new URL(request.url).pathname;
     return new Response(app.get(path), {status:app.has(path)?200:404,
-      headers:{'Content-Type':path.endsWith('.css')?'text/css':'text/javascript'}});
+      headers:{'Content-Type':path.endsWith('.svg')?'image/svg+xml':path.endsWith('.css')?'text/css':'text/javascript'}});
   }});
 
   const objects = new Map(), prefix = 'turnkey-source/'+project+'/';

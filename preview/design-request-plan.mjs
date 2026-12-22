@@ -1,11 +1,12 @@
 import {roomToLevel} from '../shared/project-model.mjs';
 import {footprintDimensions} from './review-geometry.mjs';
 
-const ink = '#302f2d';
+const ink = '#231F1B';
+const slate = '#5C554C';
 const paper = '#fcfaf5';
 const added = '#087657';
 const removed = '#b34236';
-const accent = '#2d6755';
+const accent = '#B34420';
 const tau = Math.PI * 2;
 const radians = Math.PI / 180;
 const finitePoint = point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite);
@@ -156,7 +157,7 @@ function grid(ctx, frame, width, height) {
   const startX = Math.floor(left/step)*step, startY=Math.floor(bottom/step)*step;
   const stroke = (from,to)=>{trace(ctx,frame.project,[from,to]);ctx.stroke();};
   ctx.lineWidth=1;
-  ctx.strokeStyle='#eae6dc';
+  ctx.strokeStyle='#D6CCBC';
   for (let x=startX; x<right; x+=step) stroke([x,bottom],[x,top]);
   for (let y=startY; y<top; y+=step) stroke([left,y],[right,y]);
 }
@@ -166,7 +167,7 @@ function scaleBar(ctx, frame, width, height) {
   const unit=candidates.find(length=>length*frame.scale>=38) ?? 10000;
   const length=unit*frame.scale;
   const left=width-19-length, y=height-17;
-  ctx.strokeStyle='#72786f';
+  ctx.strokeStyle=slate;
   ctx.lineWidth=1;
   ctx.beginPath();
   ctx.moveTo(left,y-4);
@@ -174,9 +175,9 @@ function scaleBar(ctx, frame, width, height) {
   ctx.lineTo(left+length,y);
   ctx.lineTo(left+length,y-4);
   ctx.stroke();
-  ctx.fillStyle='#59655c';
+  ctx.fillStyle=slate;
   ctx.textAlign='center';
-  ctx.font='11px system-ui';
+  ctx.font='11px ui-monospace, monospace';
   ctx.fillText(unit/1000+' m',left+length/2,y-6);
 }
 
@@ -199,7 +200,7 @@ export function arrow(ctx, from, to) {
 }
 
 export function paintTag(ctx, point, label, tone, selected, width, height) {
-  ctx.font='700 11px system-ui';
+  ctx.font='500 11px ui-monospace, monospace';
   const size = Math.max(21,ctx.measureText(label).width+12);
   const x = Math.max(size/2+4,Math.min(width-size/2-4,point[0]));
   const y = Math.max(15,Math.min(height-35,point[1]-17));
@@ -253,7 +254,7 @@ export function drawRequestPlan(canvas, {
   }
   const tags=[];
   for (const {change,anchor} of marks) {
-    const tone=mode==='before'||change.kind==='removed'?removed:accent;
+    const tone=mode==='before'||change.kind==='removed'?removed:added;
     const index=changeNumbers?.get(change.id)??changes.indexOf(change)+1;
     const point=frame.project(anchor.center);
     const spare=[point,[point[0]+20,point[1]-10],[point[0]-20,point[1]-10],[point[0],point[1]+24]];
@@ -263,7 +264,7 @@ export function drawRequestPlan(canvas, {
   if (mode!=='changes') roomLabels(ctx, main, frame, tags, width, height);
   scaleBar(ctx,frame,width,height);
   if (!main.length && !marks.length) {
-    ctx.fillStyle='#516157';
+    ctx.fillStyle=slate;
     ctx.font='13px system-ui';
     ctx.textAlign='center';
     ctx.fillText('No measured geometry on this level',width/2,height/2);
@@ -281,7 +282,7 @@ export function drawRequestPlan(canvas, {
 
 function roomLabels(ctx, shapes, frame, tags, width, height) {
   ctx.font='600 11px system-ui';
-  ctx.fillStyle='#516157';
+  ctx.fillStyle=slate;
   ctx.textAlign='center';
   ctx.textBaseline='middle';
   const taken=tags.map(({point:[x,y]})=>[x-13,y-11,x+13,y+11]);

@@ -1,7 +1,9 @@
 const types = {
   css:'text/css',
   html:'text/html; charset=utf-8',
+  ico:'image/x-icon',
   jpg:'image/jpeg',
+  png:'image/png',
   js:'text/javascript',
   svg:'image/svg+xml',
 };

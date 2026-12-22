@@ -135,7 +135,7 @@ async function start() {
     projectReview(state, descriptor);
     if (!settings.directory && typeof descriptor.title === 'string' && descriptor.title.trim()) {
       document.querySelector('.house-project h1').textContent = descriptor.title;
-      document.title = descriptor.title+' · Turnkey';
+      document.title = descriptor.title+' · turnkey.place';
     }
     return descriptor;
   });

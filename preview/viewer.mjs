@@ -18,6 +18,7 @@ import { createWallTransparency } from './wall-transparency.mjs';
 import { createRenderScheduler } from './render-scheduler.mjs';
 import { disposeRendererResources } from '../lib/renderer-resources.mjs';
 
+const previewTitle = document.title;
 const viewport = document.querySelector('#scene');
 const fullscreenTarget = document.querySelector('#viewport');
 const fullscreenButton = document.querySelector('#fullscreen');
@@ -238,7 +239,7 @@ function initializeRenderer() {
   if (renderer) return;
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setClearColor(0xedf0e9);
+  renderer.setClearColor(getComputedStyle(viewport).getPropertyValue('--parchment').trim());
   // Renderer convention (see AGENTS.md): sRGB output, no tone mapping, physically based light units, no shadows.
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
@@ -616,7 +617,7 @@ async function showScope() {
   conditionLegend.hidden = true;
   scopeSelect.value = id;
   document.querySelector('#current-scope').textContent = scope?.label ?? 'Unknown scope';
-  document.title = scope ? `${scope.label} · Renovation preview` : 'Renovation preview';
+  document.title = scope ? `${scope.label} · ${previewTitle}` : previewTitle;
   if (!scope) {
     showNotice('Scope not found', `Choose an available scope to continue. The requested scope was “${id}”.`);
     return;
@@ -801,7 +802,7 @@ function applyFloorSelection(id, immediate = false) {
   editor.attach(condition === 'design' && !isExistingConditionOption(option) ? scope : '', group, renderer.domElement);
   const label = selected ? floorName(selected) : 'Whole house';
   document.querySelector('#current-scope').textContent = label;
-  document.title = label + ' · Renovation preview';
+  document.title = label + ' · ' + previewTitle;
   gallery.clear(scope);
   void gallery.load(() => catalog.previewsFor(scope, { option, condition }));
   if (!floorFocus.transitioning) applyWallCutaway();

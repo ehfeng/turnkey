@@ -28,7 +28,7 @@ export function mountRoom(canvas) {
   const context=canvas.getContext('webgl2',{antialias:true});
   if(!context)throw Error('The interactive room needs WebGL 2.');
   const renderer=new T.WebGLRenderer({canvas,context});
-  renderer.setClearColor(0xf3f0e8);
+  renderer.setClearColor(getComputedStyle(canvas).getPropertyValue('--parchment').trim());
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.autoUpdate=false;
   const scene=new T.Scene();

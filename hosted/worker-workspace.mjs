@@ -1,3 +1,5 @@
+import {browserIcons} from '../shared/browser-brand.mjs';
+
 const privateHeaders = {'Cache-Control':'private, no-store',Vary:'Cookie','Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff'};
 const missing = () => new Response(null,{status:404,headers:privateHeaders});
 const readOnly = () => new Response(null,{status:405,headers:{...privateHeaders,Allow:'GET, HEAD'}});
@@ -40,9 +42,9 @@ async function sourcePreview(request,coordinator,subject) {
   if(request.method==='HEAD' || request.headers.get('Sec-Fetch-Dest')!=='document')
     return new Response(null,{status:302,headers:{...headers,Location:preview.href}});
   const src=preview.href.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
-  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Project preview · Turnkey</title><style>html,body,iframe{margin:0;width:100%;height:100%;display:block;border:0}</style><iframe title="Project preview" sandbox="allow-scripts" referrerpolicy="no-referrer" src="${src}"></iframe></html>`,{headers:{
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Project preview · turnkey.place</title>${browserIcons()}<style>html,body,iframe{margin:0;width:100%;height:100%;display:block;border:0}</style><iframe title="Project preview" sandbox="allow-scripts" referrerpolicy="no-referrer" src="${src}"></iframe></html>`,{headers:{
     ...headers,'Content-Type':'text/html; charset=utf-8',
-    'Content-Security-Policy':`default-src 'none'; style-src 'unsafe-inline'; frame-src ${preview.origin}; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`,
+    'Content-Security-Policy':`default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-src ${preview.origin}; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`,
   }});
 }
 function login(target) {

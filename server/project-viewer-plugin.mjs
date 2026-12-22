@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {build} from 'vite';
 import {viewerFile,viewerManifest} from './project-viewer-build.mjs';
+import {viewerBrand} from './viewer-brand.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const prefix='project-editor/';
@@ -11,6 +12,7 @@ const mime={html:'text/html; charset=utf-8',js:'application/javascript',css:'tex
 
 async function compile() {
   const result=await build({root,configFile:false,base:'./',publicDir:false,logLevel:'error',
+    plugins:[viewerBrand],
     resolve:{alias:{'/@turnkey':join(root,'preview')},dedupe:['three']},
     build:{write:false,assetsDir:'bundle',rollupOptions:{input:join(root,'design.html')}}});
   const files=new Map(), inventory=[];

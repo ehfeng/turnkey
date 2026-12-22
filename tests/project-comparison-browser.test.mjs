@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { startLocalProject } from '../server/local-project.mjs';
+import { checkBrandHeader } from './fixtures/brand.mjs';
 
 test('compare three pinned room options, inspect fork history, accept one and delete another', {skip:!process.env.PLAYWRIGHT_MODULE}, async t => {
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
@@ -48,6 +49,7 @@ test('compare three pinned room options, inspect fork history, accept one and de
   const latestMain = page.getByRole('link',{name:'Latest main'});
   const mainStatus = page.locator('header [role="status"]');
   await page.goto(app.url+'/design.html?projectId=courtyard&branch=main&room=reading');
+  await checkBrandHeader(page);
   await page.getByRole('button',{name:'Compare options'}).click();
   assert.equal(await latestMain.count(),0);
   const cards=page.locator('.comparison-card');
@@ -63,7 +65,7 @@ test('compare three pinned room options, inspect fork history, accept one and de
   assert.ok((await page.locator('.comparison-card a').allTextContents()).every(s=>s.startsWith('Open revision ')));
   await page.setViewportSize({width:390,height:844});
   await page.waitForFunction(()=>document.querySelectorAll('.comparison-card')[1].offsetTop > document.querySelector('.comparison-card').offsetTop);
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await checkBrandHeader(page, true);
   await page.setViewportSize({width:1280,height:850});
   await cards.filter({has:page.getByRole('link',{name:'Open revision '+tips.ash.slice(0,12)})}).getByRole('button',{name:'Accept into main'}).click();
   await page.getByRole('button',{name:'Merge into this branch'}).click();

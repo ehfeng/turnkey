@@ -1,6 +1,7 @@
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {build} from 'vite';
+import {viewerBrand} from '../server/viewer-brand.mjs';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
 
@@ -8,7 +9,7 @@ const root = fileURLToPath(new URL('../',import.meta.url));
 export async function buildWorkspace(assetsDirectory) {
   await build({
     root, configFile:false, envFile:false, publicDir:false, base:'/app/workspace/',
-    plugins:[{name:'hosted-read-only', transformIndexHtml() {
+    plugins:[viewerBrand, {name:'hosted-read-only', transformIndexHtml() {
       return [{tag:'meta',attrs:{name:'turnkey-workspace-mode',content:'read-only'},injectTo:'head'}];
     }}],
     resolve:{alias:{'/@turnkey':resolve(root,'preview')}},

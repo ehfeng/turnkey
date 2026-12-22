@@ -112,7 +112,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
       succeeded=true;
       feedback(message);
     } catch (error) {
-      feedback(error?.message || 'Turnkey could not complete this action.',true);
+      feedback(error?.message || 'We couldn’t complete this action. Try again.',true);
     } finally {
       pending=false;
       root.removeAttribute('aria-busy');
@@ -193,7 +193,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
     return run(async()=>{
       publication=await action('publish_design',{expectedHeadRevisionId:publication.headRevisionId});
       confirmPublish=false;
-    },'The revision is available to fork.');
+    },'Design published. Anyone can sign in to make a copy.');
   }
 
   function unpublish() {
@@ -289,6 +289,11 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
 
   function header(title, detail, controls=[]) {
     const links=[];
+    if (host.dataset.brandLogo) {
+      links.push(element('a',null,{href:'/',class:'dr-brand'},[
+        element('img',null,{src:host.dataset.brandLogo,alt:'turnkey.place'}),
+      ]));
+    }
     const viewer=homeLink();
     if (viewer) links.push(viewer);
     if (fork || request) links.push(button('Design requests',showHome,{className:'dr-crumb'}));
@@ -338,8 +343,8 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
   }
 
   function overview() {
-    const descriptionText=publication?.publicationId?'Explore a published snapshot, try changes in your own fork, and send an idea for review.'
-      :'There’s no forkable snapshot available for this home.';
+    const descriptionText=publication?.publicationId?'Make a copy of the published design, try your changes and send them to the owner for review.'
+      :'There’s no published design for this home.';
     const children=[
       header('Design requests',descriptionText,publicationControls()),
       ...(confirmPublish&&owner?[publishPanel()]:[]),
@@ -533,7 +538,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
       element('p',changeSummary(data),{class:'dr-subtle'}),
     ]);
     if (!data.changes.length) {
-      section.append(element('p',selectable?'Edit an object on the plan to start a design request.':'This comparison has no design changes.',{class:'dr-empty'}));
+      section.append(element('p',selectable?'Edit an object on the plan to start a design request.':'No layout changes in this comparison.',{class:'dr-empty'}));
       return section;
     }
     if (selectable) {
@@ -634,7 +639,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
     if (options.length) chooser.append(field('Object',select('edit-target',options,target,value=>setEdit({group:active,target:value}))));
     card.append(chooser);
     if (!options.length) {
-      card.append(element('p','There are no editable objects of this type on this level.',{class:'dr-subtle'}));
+      card.append(element('p','There’s nothing of this type to edit on this floor.',{class:'dr-subtle'}));
       return card;
     }
     const row=rows.find(item=>item.id===target);

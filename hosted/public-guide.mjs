@@ -2,7 +2,7 @@
 export function guideContent(origin) {
   const endpoint = new URL(origin).origin.replaceAll('&', '&amp;') + '/mcp';
   return `<article class="guide">
-  <p class="guide-label">Turnkey MCP guide</p>
+  <p class="guide-label">MCP guide</p>
   <h1>Connect your AI assistant</h1>
   <p class="guide-intro">Ask ChatGPT or Claude to check a floor plan, try a furniture layout or compare two versions of your home in 3D. Turnkey uses the Model Context Protocol (MCP) to connect your assistant to your designs.</p>
   <div class="guide-layout">

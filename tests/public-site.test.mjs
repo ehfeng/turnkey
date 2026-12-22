@@ -14,7 +14,7 @@ test('signed-out landing pages explain Turnkey before JavaScript or login', asyn
     assert.match(response.headers.get('Vary'), /Cookie/i);
     assert.doesNotMatch(response.headers.get('X-Robots-Tag') ?? '', /noindex/i);
     const html = await response.text();
-    assert.match(html, /<title>[^<]*Turnkey[^<]*<\/title>/);
+    assert.match(html, /<title>3D Home Design[^<]* · turnkey\.place<\/title>/);
     assert.match(html, /<meta [^>]*name="description"[^>]*>/);
     assert.ok(html.includes('rel="canonical" href="'+origin+'/"'));
     assert.ok(html.includes('property="og:url" content="'+origin+'/"'));
@@ -22,7 +22,9 @@ test('signed-out landing pages explain Turnkey before JavaScript or login', asyn
     assert.ok(schema, 'Expected JSON-LD in the initial response');
     const data = JSON.parse(schema[1]);
     assert.equal(data['@context'], 'https://schema.org');
-    assert.match(schema[1], /Turnkey/);
+    assert.equal(data.name, 'turnkey.place');
+    assert.equal(data.alternateName, 'Turnkey');
+    assert.match(html, /property="og:site_name" content="turnkey.place"/);
     assert.match(html, /id="google-login"/);
     assert.match(html, /href="\/auth\/google\?returnTo=%2F"/);
     assert.match(html, /Continue with Google/);
@@ -33,6 +35,19 @@ test('signed-out landing pages explain Turnkey before JavaScript or login', asyn
   const creation = await request('/new');
   assert.equal(creation.headers.get('X-Robots-Tag'), 'noindex');
   assert.match(await creation.text(), /href="\/auth\/google\?returnTo=%2F"/);
+});
+
+test('the public home and guide share the same logo and theme-aware tab icons', async t => {
+  const {request} = homeApp(t);
+  for (const path of ['/', '/docs/mcp']) {
+    const html = await (await request(path)).text();
+    assert.ok(html.includes('href="/app/brand.css"'));
+    assert.ok(html.includes('src="/app/brand/lockup.svg"'));
+    assert.ok(html.includes('alt="turnkey.place"'));
+    for (const scheme of ['light', 'dark']) {
+      assert.ok(html.includes(`href="/app/brand/icon-${scheme}.svg" media="(prefers-color-scheme: ${scheme})"`));
+    }
+  }
 });
 
 test('the public guide and discovery files never enumerate homes or replace a docs slug', async t => {
