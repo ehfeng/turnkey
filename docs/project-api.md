@@ -90,6 +90,12 @@ The optional `turnkey/project-oauth` implementation serves OAuth discovery, clie
 
 On a shared host, `/mcp` uses `createAccountOAuth` in the home directory. Sign in with Google and approve read or read/write access to your current and future homes. Use `list_homes` with no arguments. It returns each accessible home's name, slug, URL and `projectId`. Match the intended home by name or URL, ask if ambiguous, and supply its exact ID for each project tool. Browser preferences never select the target of an MCP call.
 
+Reconnect older account connections to approve home management. Existing authorizations retain their previous design permissions, even after token refresh. A home operation that returns `reauthorization_required` needs fresh account consent.
+
+When the user requests a separate project and the account catalog lists `create_home`, call it with write access, even if the account has no homes. For example, send `{"name":"Maple House","slug":"maple-house","requestId":"home-7c9f0d"}`. Choose a unique URL segment of up to 63 lowercase letters and digits with single hyphens between words. A reserved or taken slug returns an alternative in `error.details.suggestion`. Generate a fresh request ID of up to 128 letters, digits, underscores or hyphens for each new request. Retry an interrupted call with the same ID and fields.
+
+The result has the same fields as a single `list_homes` entry. The caller owns the new private home. Existing projects and the website’s selected home stay unchanged. Refresh `tools/list`, then read `get_model_documentation` with the new `projectId` and topic `setup`. Use `initialize_project` for the first model revision once the plan and measurements are ready.
+
 Membership is resolved for every request. Removing a member from one home leaves the others usable. Accounts without homes can still call `list_homes`. Refresh tool discovery after adding your first home or gaining access to a different set of tools. Existing project-only connections remain limited to one home. To upgrade an old `/mcp` connection, reconnect and accept the account consent screen.
 
 On a single-project host with the default settings, `createProjectOAuth` advertises `/mcp`. Both `/mcp` and `/api/mcp` use the existing project's registrations and grants. Serve the discovery paths returned by `matches` so each URL advertises its own protected resource. An explicit `resourcePath` limits the issuer to that URL.
@@ -97,6 +103,24 @@ On a single-project host with the default settings, `createProjectOAuth` adverti
 For an enabled host, add `https://<project-domain>/mcp` as a custom connector, choose automatic OAuth registration, and sign in with the project's invited account. Turnkey displays the connector name and requested access before approval. A workspace administrator may need to enable the connector. The implementation supports the stable issuer-identified ChatGPT callback and the Claude connector callback. [OpenAI connector authentication](https://developers.openai.com/plugins/build/auth) and [Claude custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
 The server binds each authorization code to its registered client, resource, redirect and S256 PKCE challenge. Access tokens expire in one hour. Refresh tokens rotate, expire after 30 days, and are subject to a 90-day grant lifetime. Reusing a consumed refresh credential revokes that grant. Each MCP request checks current project membership and the required read or write scope.
+
+### Manage a home as its owner
+
+The account connector checks `turnkey:write` and current directory ownership for each operation below. Editors can still edit the model. A branch permission, design publication or project-only grant cannot confer home ownership.
+
+Call `list_homes` with `{"includeArchived":true}` for role and status. This includes active homes for all members and archived or deleting homes only for their owners. Owner entries also report whether the directory manages the home. Without arguments the original active-home response is unchanged. Use `tools/list` for schemas even when all homes are archived. With an active home, `get_model_documentation` also lists `accountTools` and accepts `tool/<name>` without a revision.
+
+| Tool | Arguments | Effect |
+| --- | --- | --- |
+| `update_home` | `projectId`, plus `name`, `slug` or both | Keeps the ID and history. A slug change disables the old link and reserves the prior slug for that home until deletion. |
+| `archive_home` | `projectId` | Suspends new member and public access, including project tools. Retains the home, files, history and access settings. |
+| `restore_home` | `projectId` | Reopens the archived home with its previous membership and publication settings. |
+| `prepare_delete_home` | `projectId` | Checks eligibility for a managed home and returns the target, warning, `approvalUrl`, `confirmationToken` and `expiresAt`. |
+| `delete_home` | `projectId`, `confirmationToken` | Permanently deletes the confirmed home and its managed files and revisions for everyone. |
+
+**Always ask the owner before permanent deletion.** Show the returned home name, URL, warning and `approvalUrl`. Keep the token private. The owner signs in to Turnkey, enters the exact phrase displayed there (for example, `DELETE /maple-house`) and approves or cancels. A chat reply or link visit cannot authorize deletion. Approval alone does not delete anything. After approval, call `delete_home` within ten minutes of preparation. The server rechecks the token, approval, owner, home and expiry. A new preparation by that owner or a change to the home name, URL or archive status invalidates the old confirmation.
+
+An active or archived home can be deleted. An unsupported storage backend returns `unsupported_home` during preparation. A failed purge leaves the home inaccessible with status `deleting`. Retry the confirmed operation while the token is valid or prepare it again and request fresh confirmation. If a successful response was lost, check `list_homes` with `includeArchived` before retrying. See [home management](hosted-worker.md#home-management) for storage limits.
 
 ### Disconnect an MCP client
 

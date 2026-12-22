@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.36.0
+
+Home owners can use the account MCP to rename a home, change its URL, archive it or restore it. Call `list_homes` with `includeArchived: true` to see roles and recover archived homes. An archive suspends access while keeping revisions and files.
+
+For a Turnkey-managed home, `prepare_delete_home` issues a ten-minute confirmation. The owner must sign in to Turnkey and enter the exact phrase on the approval page before the assistant can call `delete_home`. Deletion is permanent. Externally registered projects do not support this operation.
+
+Upgrade the self-service coordinator, home directory and hosted app in that order, then refresh MCP discovery. Reconnect the account to approve home creation and management. Earlier grants keep their original permissions. See the [deployment notes](docs/hosted-worker.md#home-management) for storage, recovery and compatibility limits.
+
+## 0.35.0
+
+The account MCP now offers `create_home` on hosts that allow home creation. With write access you can create a separate private home, including your first one. Existing designs and the website’s home selection stay unchanged. Refresh the tool list after creation and use the returned project ID to set up the model.
+
+Upgrade the home directory first and then the hosted app. Project-only connections remain limited to their original home.
+
 ## 0.34.0
 
 Hosted draft previews can reopen a matching scene and still across working copies for the same editor. The coordinator verifies retained files and registered inputs. The compiler reuses eligible geometry on edits, runs validation again, and loads a smaller Three.js math module for compatible isolated builders. Draft-only results cannot authorize publication. Small input transfers are batched when both services support it.

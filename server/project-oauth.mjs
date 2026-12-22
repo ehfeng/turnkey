@@ -10,6 +10,10 @@ const hostedClients = new Map([
 ]);
 const methods = ['none','client_secret_post','client_secret_basic'];
 const scopes = ['turnkey:read','turnkey:write'];
+// Grant IDs persist across refreshes. The separator cannot occur in an old
+// base64url ID, so existing grants keep their original design-only writes.
+const homeConsentVersion = 'homes-v1';
+const homeGrantPrefix = homeConsentVersion+'.';
 const properties = { 'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff' };
 const rand = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
 const encoder = new TextEncoder();
@@ -40,6 +44,14 @@ function requestedScopes(value) {
 }
 function assertType(request,type) {
   if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!==type) invalid('invalid_request','Unexpected request media type.',415);
+}
+
+// Called in the directory's final deletion transaction. Account grants and
+// all other projects have separate realms and remain usable.
+export function forgetProjectOAuth(sql, projectId, resource) {
+  const realm = JSON.stringify([projectId,resource]);
+  for (const table of ['turnkey_oauth_tokens','turnkey_oauth_grants','turnkey_oauth_keys'])
+    sql.exec('DELETE FROM '+table+' WHERE realm=?',realm);
 }
 
 export function createProjectOAuth(config) {
@@ -174,12 +186,14 @@ function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='
         if(post || (issuerPath && editor)) invalid('access_denied',account?'Sign in to your Turnkey account.':'Sign in as an invited project editor.',403);
         return redirect(signInUrl(url.pathname+url.search));
       }
+      const write=scope.split(' ').includes('turnkey:write');
       if(!post) {
         // Render only recognized fields. Neither the client name nor the
         // requested permissions are accepted as human-readable caller input.
         const data={client_id:c.id,redirect_uri:c.redirect,response_type:'code',resource:target,scope,code_challenge:challenge,code_challenge_method:'S256',...(state?{state}:{})};
+        if(account && write) data.consent_version=homeConsentVersion;
         const hidden=Object.entries(data).map(([k,v])=>'<input type="hidden" name="'+k+'" value="'+escape(v)+'">').join('');
-        const rights=scope.split(' ').includes('turnkey:write')?'view designs, edit working copies and save revisions':'view designs and their history';
+        const rights=write?'view designs, edit working copies and save revisions':'view designs and their history';
         const page = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Connect ${c.name} · turnkey.place</title>
@@ -188,6 +202,7 @@ ${issuerPath ? browserBrand : ''}
 ${issuerPath ? '<body data-onboarding="consent"><main class="home-content">' : '<main>'}
 <h1>Connect ${c.name}</h1>
 <p>Allow ${c.name} to ${account?'list your homes and ':''}${rights} in ${escape(consentName)}?</p>
+${account && write ? '<p>This also lets the assistant create new homes where enabled and rename, archive or restore homes you own. Permanent deletion of a managed home requires your explicit confirmation.</p>' : ''}
 <p>This connection can stay active for up to 90 days.</p>
 <form method="post" action="${endpoints}/authorize">${hidden}
 <button class="home-primary" name="decision" value="allow">Allow access</button>
@@ -198,7 +213,9 @@ ${issuerPath ? '<body data-onboarding="consent"><main class="home-content">' : '
           'Content-Security-Policy':"default-src 'none'; style-src 'self'; " + (issuerPath ? "font-src 'self'; img-src 'self'; " : "") + "frame-ancestors 'none'; base-uri 'none'"}});
       }
       if(single(fields,'decision')!=='allow') return callback({error:'access_denied'});
-      const grant=rand(),code=rand(),digest=await sha(code);
+      // A form opened before the expanded consent was shown can still post.
+      const homeConsent=account && write && single(fields,'consent_version')===homeConsentVersion;
+      const grant=(homeConsent ? homeGrantPrefix : '')+rand(),code=rand(),digest=await sha(code);
       transaction(()=>{
         clean();
         run('INSERT INTO turnkey_oauth_grants VALUES(?,?,?,?,?,?)',realm,grant,c.id,editor.subject,scope,now()+90*86400000);
@@ -273,7 +290,8 @@ ${issuerPath ? '<body data-onboarding="consent"><main class="home-content">' : '
     if(row?.kind!=='access' || row.spent) return null;
     if(!await isMember(row.subject)) {transaction(()=>revoke(row.grant_id));return null;}
     // The trusted Google subject is also the browser editor's durable identity.
-    return {sub:row.subject,aud:[...targets.keys()],projects:[projectId],scope:row.scope};
+    return {sub:row.subject,aud:[...targets.keys()],projects:[projectId],scope:row.scope,
+      canManageHomes:account && row.grant_id.startsWith(homeGrantPrefix)};
   }
   const authorize=async(request,context)=>{
     const {origin:host,pathname}=new URL(request.url);

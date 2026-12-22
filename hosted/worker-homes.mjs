@@ -134,7 +134,12 @@ function scopedConnectorRoute(path, id) {
 // This document is for discovery only. Keep the actual MCP audiences intact.
 // https://www.rfc-editor.org/rfc/rfc9728.html#section-3.3
 async function issuerMetadata(request, directory, origin, path, projectId) {
-  if (projectId && !await directory.projectById(projectId)) return missing();
+  if (projectId) {
+    // An archived project's issuer still supports logout. Let the directory
+    // decide whether this issuer exists without fetching the home itself.
+    const metadata = new Request(origin+'/.well-known/oauth-authorization-server'+path, {method:'HEAD'});
+    if (!(await directory.fetch(metadata)).ok) return missing();
+  }
   if (!canRead(request)) return new Response(null, {status:405, headers:{Allow:'GET, HEAD'}});
   const issuer = origin + path;
   const body = JSON.stringify({resource:issuer, authorization_servers:[issuer]});

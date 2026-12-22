@@ -134,6 +134,8 @@ test('the public demo, guide and discovery files are session-independent and pre
   assert.ok(guide.includes('rel="canonical" href="'+origin+'/docs/mcp"'));
   assert.ok(guide.includes(origin+'/mcp'));
   assert.match(guide, /list_homes/);
+  assert.match(guide, /create_home/);
+  assert.match(guide, /prepare_delete_home.*wait for the owner.*delete_home/);
   for (const path of [demo, '/docs/mcp']) {
     const trailing = await request(path+'/');
     assert.equal(trailing.status, 308);

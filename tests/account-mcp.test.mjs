@@ -10,14 +10,16 @@ const north = {id:'pine-01', name:'Cottage', slug:'north'};
 const south = {id:'dune-02', name:'Cottage', slug:'south'};
 const other = {id:'bay-99', name:'Villa', slug:'bay'};
 
-function fixture() {
+function fixture({manageHome, offline = new Set()} = {}) {
   const homes = {owner:[north,south], guest:[other], reader:[north], empty:[]};
   const calls = [], lookups = [], edits = [];
   const account = createAccountMcpService({
+    manageHome,
     authenticate(request) {
       const token = request.headers.get('Authorization')?.slice(7);
       if (!Object.hasOwn(homes, token)) return null;
-      return {actor:{id:token}, canWrite:token==='owner', homes:homes[token]};
+      return {actor:{id:token}, canWrite:token==='owner', homes:homes[token],
+        supportsHomeManagement:Boolean(manageHome), canManageHomes:token==='owner' && Boolean(manageHome)};
     },
     toolGroup:id => id===north.id ? 'original' : 'native',
     async projectService(projectId, grant) {
@@ -35,6 +37,7 @@ function fixture() {
       return {
         listTools:async () => {
           calls.push(projectId);
+          if (offline.has(projectId)) throw Error('Unavailable home '+projectId);
           return [...project.listTools(), {name:'custom', inputSchema:{type:'object',properties:{}},
             annotations:{readOnlyHint:projectId===north.id}}];
         },
@@ -82,6 +85,52 @@ test('account discovery uses one catalog per backend and keeps home IDs out of c
   assert.equal(absent.error.code,'unknown_topic');
   const empty = await rpc('empty','tools/list');
   assert.deepEqual((await empty.json()).result.tools.map(tool=>tool.name), ['list_homes']);
+});
+
+test('account tools remain available through partial and complete project catalog outages', async t => {
+  const offline = new Set([north.id]);
+  const warn = t.mock.method(console,'warn',()=>{});
+  const manageHome = t.mock.fn(async () => ({project:north}));
+  const {rpc,call} = fixture({manageHome,offline});
+  async function discover() {
+    const response = await rpc('owner','tools/list');
+    assert.equal(response.status,200);
+    const {tools,_meta} = (await response.json()).result;
+    assert.equal(_meta['turnkey.place/catalog'].toolCount,tools.length);
+    return tools.map(tool=>tool.name);
+  }
+  const partial = await discover();
+  assert.ok(partial.includes('archive_home') && partial.includes('render_room'));
+  assert.ok(!partial.includes('get_room_context'));
+  offline.add(south.id);
+  const onlyAccount = await discover();
+  assert.ok(onlyAccount.includes('list_homes') && onlyAccount.includes('restore_home'));
+  assert.ok(!onlyAccount.includes('render_room'));
+  const args = {projectId:north.id};
+  assert.equal((await content(call('owner','archive_home',args))).projectId,north.id);
+  assert.deepEqual(manageHome.mock.calls[0].arguments,['owner','archive_home',args]);
+  offline.clear();
+  const recovered = await discover();
+  assert.ok(recovered.includes('render_room') && recovered.includes('get_room_context'));
+  assert.deepEqual(warn.mock.calls.map(call=>call.arguments),[
+    [{event:'project_catalog_unavailable',groups:1}],
+    [{event:'project_catalog_unavailable',groups:2}],
+  ]);
+});
+
+test('update_home advertises a flat object and requires at least one changed field', async () => {
+  const manageHome = async (subject,action,fields) => ({project:{...north,...fields}});
+  const {rpc,call} = fixture({manageHome});
+  const {tools} = (await (await rpc('owner','tools/list')).json()).result;
+  const {inputSchema} = tools.find(tool=>tool.name==='update_home');
+  assert.deepEqual(inputSchema.required,['projectId']);
+  assert.equal(inputSchema.minProperties,2);
+  assert.equal(inputSchema.additionalProperties,false);
+  for (const keyword of ['anyOf','oneOf','allOf']) assert.ok(!Object.hasOwn(inputSchema,keyword));
+  const update = fields => content(call('owner','update_home',{projectId:north.id,...fields}));
+  assert.equal((await update({})).error.code,'invalid_arguments');
+  assert.equal((await update({name:'Villa'})).name,'Villa');
+  assert.equal((await update({slug:'villa'})).slug,'villa');
 });
 
 test('list_homes isolates accounts and returns only home names, URLs and identifiers', async () => {

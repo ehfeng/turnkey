@@ -55,6 +55,9 @@ export async function routeReviewRoom(request,rooms,project,member,{api='/api/',
     access='members';
   }
   const room = rooms.newUniqueId();
-  if (directory) await directory.bindReview(room.toString(), projectId, selector, access);
+  // The owner can archive the home while the selection is being checked.
+  // Older directories return no value after a successful binding.
+  if (directory && await directory.bindReview(room.toString(), projectId, selector, access) === false)
+    return message('Published revision unavailable',404);
   return rooms.get(room).fetch('https://room/create',{method:'POST',body:JSON.stringify({revision:input.revision,view:input.view,access})});
 }

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Module} from 'node:module';
 import {DatabaseSync} from 'node:sqlite';
+import {homeApp} from './fixtures/home-app.mjs';
 
 // Supply only the Worker base class. Exercise the packaged entry point,
 // coordinator and membership checks with a local SQLite Durable Object.
@@ -15,7 +16,7 @@ const hooks=Module.registerHooks ? Module.registerHooks({resolve})
 const {default:worker, ProjectCoordinator}=await import('../templates/hosted-source/project-worker.mjs');
 hooks?.deregister();
 
-test('the source Worker serves /mcp for its fixed project through the same membership checks',async t=>{
+function sourceApp(t) {
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   const id={name:'loft',equals(other){return other.name===this.name;}};
@@ -38,6 +39,11 @@ test('the source Worker serves /mcp for its fixed project through the same membe
     body:JSON.stringify({jsonrpc:'2.0',id:8,method:'ping'}),
   }),env);
   const member={Authorization:'Bearer member'};
+  return {env,grants,challenge,ping,member};
+}
+
+test('the source Worker serves /mcp for its fixed project through the same membership checks',async t=>{
+  const {env,grants,challenge,ping,member}=sourceApp(t);
   for(const [headers,status] of [[{},401],[{Authorization:'Bearer outsider'},403]]) {
     const denied=await ping('/mcp',headers);
     assert.equal(denied.status,status);
@@ -53,4 +59,26 @@ test('the source Worker serves /mcp for its fixed project through the same membe
     assert.equal(await (await ping(path)).text(),'site '+path);
   env.HOME_DIRECTORY={};
   assert.equal(await (await ping('/mcp')).text(),'site /mcp');
+});
+
+test('the direct source API closes while the home is archived even if its identity service still grants access',async t=>{
+  const {env,grants,ping,member}=sourceApp(t);
+  const {directory,env:{HOME_DIRECTORY,HOME_OBJECT}}=homeApp(t);
+  Object.assign(env,{HOME_DIRECTORY,HOME_OBJECT});
+  const projectId=env.SOURCE_PROJECT_ID;
+  directory.registerHome({id:projectId,name:'Loft',slug:'loft',members:[{subject:'member',role:'owner'}]});
+  const branches=(method='GET')=>worker.fetch(new Request('https://loft.example/api/projects/loft/branches',{
+    method,headers:{...member,'Content-Type':'application/json'},body:method==='POST'?'{}':undefined,
+  }),env);
+  assert.equal((await branches()).status,200);
+  assert.equal(grants.length,1);
+  await directory.changeHome('member','archive_home',{projectId});
+  assert.equal(directory.projectById(projectId),null);
+  assert.equal((await branches()).status,404);
+  assert.equal((await branches('POST')).status,404);
+  assert.equal((await ping('/api/projects/loft/mcp',member)).status,404);
+  assert.equal(grants.length,1);
+  await directory.changeHome('member','restore_home',{projectId});
+  assert.equal((await branches()).status,200);
+  assert.equal(grants.length,2);
 });

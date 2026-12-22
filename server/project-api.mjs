@@ -42,7 +42,9 @@ export function createBearerProjectAuthorizer({ verifyToken, projectId, resource
     const requiredScope = context.action === 'write' ? 'turnkey:write' : 'turnkey:read';
     if (!scopes.has(requiredScope)) fail(403, 'insufficient_scope', 'Token lacks ' + requiredScope + '.', { requiredScope });
     const actor = { id: claims.sub, ...(typeof claims.iss === 'string' ? { issuer: claims.iss } : {}) };
-    return includeWriteAccess ? { actor, canWrite: scopes.has('turnkey:write') } : { actor };
+    if (!includeWriteAccess) return { actor };
+    const canWrite = scopes.has('turnkey:write');
+    return { actor, canWrite, ...(canWrite && claims.canManageHomes === true && {canManageHomes:true}) };
   };
 }
 

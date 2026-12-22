@@ -43,7 +43,7 @@ async function fixture(t) {
     onlyA:await login('onlyA'), fresh:await login('fresh')};
   function register({id, name, slug, level, room, members, published}) {
     directory.registerHome({id, name, slug, publicBranches:published ? ['main'] : [],
-      members:members.map(subject => ({subject, role:'editor'}))});
+      members:[{subject:'owner',role:'owner'}, ...members.map(subject => ({subject, role:'editor'}))]});
     const source = 'turnkey-source/'+id+'/';
     const scene = put(source+'files/', {
       model:{levels:[{id:level}], rooms:[{id:room, name:'Study', levelId:level}]}, design:{instances:[]},
@@ -360,4 +360,56 @@ test('a retained original-only room service accepts original invitations and sta
   assert.equal((await post('/api/projects/b/rooms', 'both', invite)).status, 404);
   assert.equal((await get('/api/projects/b/rooms/ws?room='+room, 'both', {headers})).status, 404);
   assert.deepEqual(sockets, [{room, path:'/api/rooms/ws'}]);
+});
+
+test('archiving the original home closes public, member and legacy routes until restored', async t => {
+  const {a, directory, env, get, post, sockets} = await fixture(t);
+  env.ORIGINAL_CONNECTOR = 'legacy';
+  env.DESIGN_REQUEST_PROJECTS = ['a'];
+  const legacy = t.mock.fn(() => new Response('legacy'));
+  env.SESSION_DIRECTORY = {idFromName:id => id, get:() => ({fetch:legacy})};
+  env.COMPATIBILITY = {fetch:legacy};
+  const original = {projectId:'a'};
+  const preview = '/api/public/a/preview/'+a.output+'/scene.json';
+  const {room} = await (await post('/api/rooms','both',{revision:'shared',protocolVersion:1})).json();
+  const join = () => get('/api/rooms/ws?room='+room,'both',{headers:{Origin:origin,Upgrade:'websocket'}});
+  assert.equal((await get('/api/mcp')).status,200);
+  assert.equal((await get(preview)).status,200);
+
+  const archived = await directory.changeHome('owner','archive_home',original);
+  assert.equal(archived.project?.id,'a');
+  for (const path of ['/mill','/?projectId=a','/?revision=shared','/design.html?projectId=a',
+    '/api/projects/a/history','/api/projects/a/review/shared/review.json','/design-requests?projectId=a',
+    '/api/mcp','/design-archive/first/index.html',preview]) {
+    for (const account of ['both',undefined]) assert.equal((await get(path,account)).status,404,path);
+  }
+  assert.equal((await post('/api/mcp','both',{method:'tools/list'})).status,404);
+  assert.equal((await join()).status,404);
+  assert.equal(sockets.length,0);
+  assert.equal(legacy.mock.callCount(),1);
+  assert.equal((await get('/','both')).headers.get('Location'),'/design-pier');
+  assert.equal((await get('/design-pier','both')).status,200);
+  assert.equal((await post('/api/homes/select','both',{id:'a'})).status,404);
+  env.REDIRECT_HOME = false;
+  assert.equal((await get('/','both')).status,404);
+
+  const restored = await directory.changeHome('owner','restore_home',original);
+  assert.equal(restored.project?.id,'a');
+  assert.equal((await get('/api/mcp')).status,200);
+  assert.equal((await get(preview)).status,200);
+  assert.equal((await join()).status,200);
+});
+
+test('archiving a home during review setup prevents a late room registration', async t => {
+  const {a, directory, env, post} = await fixture(t);
+  const selection = a.browserSelection.bind(a);
+  a.browserSelection = async (...args) => {
+    const selected = selection(...args);
+    await directory.changeHome('owner','archive_home',{projectId:'a'});
+    return selected;
+  };
+  const room = t.mock.method(env.REVIEW_ROOMS,'get');
+  assert.equal((await post('/api/rooms','both',{revision:'shared',protocolVersion:1})).status,404);
+  assert.equal(room.mock.callCount(),0);
+  assert.ok(!directory.review('invite-1'));
 });

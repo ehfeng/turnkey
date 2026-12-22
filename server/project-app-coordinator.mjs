@@ -8,6 +8,33 @@ import {projectError,validateToolArguments} from './project-api.mjs';
 
 const missing=()=>new Response(null,{status:404});
 const hashPattern=/^[a-f0-9]{64}$/;
+
+// https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#bucket-method-definitions
+async function listedKeys(bucket,prefix,limit=1000) {
+  const {objects,truncated}=await bucket.list({prefix,limit});
+  if (!Array.isArray(objects) || typeof truncated!=='boolean' || (!objects.length && truncated) ||
+      objects.some(item=>typeof item?.key!=='string' || !item.key.startsWith(prefix)))
+    throw Error('Invalid home object listing.');
+  return objects.map(item=>item.key);
+}
+
+async function hasObject(bucket,key) {
+  return (await listedKeys(bucket,key,1))[0]===key;
+}
+
+// Deletes are strongly consistent. Re-list from the start after each batch
+// to verify removal and to resume safely after a partial cleanup.
+async function purgePrefix(bucket,prefix) {
+  let previous;
+  for (;;) {
+    const keys=await listedKeys(bucket,prefix);
+    if (!keys.length) return;
+    if (previous===keys[0]) throw Error('Home object cleanup incomplete.');
+    previous=keys[0];
+    await bucket.delete(keys);
+  }
+}
+
 function allowedRead(path) {
   return ['session','branches','branch-tree','history','diff','checkpoints','boards','board-snapshot'].includes(path) ||
     /^(?:revisions\/[^/?#]+(?:\/neighbors)?|branches\/[^/?#]+\/(?:snapshot|changes)|checkpoints\/[^/?#]+|rooms\/[^/?#]+\/(?:context|preview)|blobs\/[a-f0-9]{64}|viewers\/[a-f0-9]{64}\/[a-zA-Z0-9._/-]+|assets\/[a-zA-Z0-9_-]+)$/.test(path);
@@ -42,6 +69,8 @@ export function createProjectAppCoordinator(DurableObject, options) {
     #sql;
     #env;
     #home;
+    #pending=new Set();
+    #purge;
     constructor(ctx,env) {
       super(ctx,env);
       this.#project=new Project(ctx,env);
@@ -69,19 +98,147 @@ export function createProjectAppCoordinator(DurableObject, options) {
       }
       return {id};
     }
-    #id() {return this.#home?.id ?? this.#env.SOURCE_PROJECT_ID;}
+    // Only native registrations backed by this exact named object are
+    // eligible. A source deployment may also own separate repositories.
+    #canPurge(projectId) {
+      const {ctx}=this.#project;
+      const {PROJECTS,PROJECT_ID,SOURCE_PROJECT_ID,PROJECT_ASSETS,SOURCE_OUTPUTS}=this.#env;
+      if (typeof projectId!=='string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(projectId) ||
+          projectId!==this.#home?.id || projectId===PROJECT_ID || projectId===SOURCE_PROJECT_ID ||
+          !PROJECTS.idFromName(projectId).equals(ctx.id) || options.bucket || options.namespace ||
+          typeof ctx.storage.deleteAlarm!=='function' || typeof ctx.storage.transactionSync!=='function' ||
+          ![PROJECT_ASSETS,SOURCE_OUTPUTS].every(bucket=>typeof bucket?.list==='function' &&
+            typeof bucket.put==='function' && typeof bucket.delete==='function'))
+        return false;
+      // A shared backend can have a source factory for another project.
+      const runtime=this.#runtime();
+      return !runtime?.sourceAuthoring && !runtime?.workflows && this.#nativeTables()!==null;
+    }
+    #buckets(id) {
+      const marker='turnkey-purge/'+id+'/';
+      return [
+        {bucket:this.#env.PROJECT_ASSETS,marker:marker+'assets',roots:['uploads','projects','turnkey-projects']},
+        {bucket:this.#env.SOURCE_OUTPUTS,marker:marker+'outputs',roots:['turnkey-source']},
+      ];
+    }
+    async #storageMatches(id) {
+      if (this.#home.deleted || this.#home.stage==='cleared') return true;
+      if (this.#home.stage==='purging') {
+        for (const {bucket,marker} of this.#buckets(id)) if (!await hasObject(bucket,marker)) return false;
+        return true;
+      }
+      // Check a registered object from each kind of storage before trusting an
+      // empty listing. New and uninitialized homes can have no objects yet.
+      const {PROJECT_ASSETS:assets,SOURCE_OUTPUTS:outputs}=this.#env;
+      const first=query=>[...this.#sql.exec(query,id)][0];
+      const upload=first("SELECT physical_key FROM project_uploads WHERE project=? AND status='ready' LIMIT 1");
+      const blob=first('SELECT sha256 FROM project_retained_blobs WHERE project=? LIMIT 1');
+      const preview=first('SELECT output FROM project_native_previews WHERE project=? LIMIT 1');
+      return (!upload || await hasObject(assets,upload.physical_key)) &&
+        (!blob || await hasObject(assets,'projects/'+id+'/blobs/'+blob.sha256)) &&
+        (!preview || await hasObject(outputs,'turnkey-source/'+id+'/manifests/'+preview.output));
+    }
+    async homeDeletionSupported(projectId) {
+      return this.#canPurge(projectId) && this.#storageMatches(projectId);
+    }
+    #nativeTables() {
+      const tables=[...this.#sql.exec(`SELECT name FROM sqlite_master WHERE type='table' AND name!='project_registration'
+        AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' AND name NOT GLOB '__cf_*'`)];
+      // Refuse an unknown backend, including a former source project.
+      for (const {name} of tables) {
+        if (!/^(?:(?:project|design)_[a-z_]+|mcp_event_webhooks)$/.test(name)) return null;
+        if ([...this.#sql.exec('SELECT 1 FROM "'+name+'" WHERE project IS NOT ? LIMIT 1',this.#home.id)].length)
+          return null;
+      }
+      return tables;
+    }
+    #track(task) {
+      this.#pending.add(task);
+      return task.finally(()=>this.#pending.delete(task));
+    }
+    // A Browser Run capture may finish after the owner deleted the home.
+    // Admit its cache write through the same gate as all other output writes.
+    async cacheHomeRender(projectId, path, bytes) {
+      const prefix='turnkey-source/'+projectId+'/renders/v1/';
+      if (this.#id()!==projectId || !this.#home || !path.startsWith(prefix) ||
+          !/^[a-f0-9]{64}\/\d{1,3}-[\d.]+\.jpg$/.test(path.slice(prefix.length))) return false;
+      await this.#track(this.#env.SOURCE_OUTPUTS.put(path,bytes,{httpMetadata:{contentType:'image/jpeg'}}));
+      return true;
+    }
+    async purgeHome(projectId) {
+      if (!this.#canPurge(projectId)) throw Error('Home deletion unavailable.');
+      if (!this.#home.deleted) {
+        this.#purge??=this.#purgeStorage(projectId).finally(()=>{this.#purge=undefined;});
+        await this.#purge;
+      }
+      return {projectId,deleted:true};
+    }
+    #recordPurge(id,stage) {
+      const home={id,deleting:true,stage};
+      this.#sql.exec('UPDATE project_registration SET document=? WHERE singleton=1',JSON.stringify(home));
+      this.#home=home;
+    }
+    async #purgeStorage(projectId) {
+      // Close admission before yielding, even across restarts. Earlier writes
+      // can start background renders, so drain requests first, then builds.
+      if (!this.#home.stage) this.#recordPurge(projectId,'checking');
+      await Promise.allSettled(this.#pending);
+      await this.#project.runtime?.previews?.settle();
+      await this.#project.arm;
+      const {storage}=this.#project.ctx;
+      if (!await this.#storageMatches(projectId)) throw Error('Home storage unavailable.');
+      const buckets=this.#buckets(projectId);
+      // Registered objects may be gone on retry. Keep a marker in each verified
+      // bucket until all data prefixes have been drained, including on restart.
+      if (this.#home.stage==='checking') {
+        for (const {bucket,marker} of buckets) {
+          await bucket.put(marker,'');
+          if (!await hasObject(bucket,marker)) throw Error('Home storage unavailable.');
+        }
+        this.#recordPurge(projectId,'purging');
+      }
+      await storage.deleteAlarm();
+      if (this.#home.stage==='purging') {
+        for (const {bucket,roots} of buckets)
+          for (const root of roots) await purgePrefix(bucket,root+'/'+projectId+'/');
+        this.#recordPurge(projectId,'cleared');
+      }
+      if (this.#home.stage!=='cleared') throw Error('Unknown home purge stage.');
+      for (const {bucket,marker} of buckets) {
+        await bucket.delete(marker);
+        if (await hasObject(bucket,marker)) throw Error('Home object cleanup incomplete.');
+      }
+      // Native projects keep all persistent coordinator data in SQLite.
+      // Drop the tables and record the ID-only receipt in one transaction
+      // so a lost reply never leaves a gap in which a retry could reprovision.
+      // https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#transactionsync
+      const receipt={id:projectId,deleted:true};
+      storage.transactionSync(()=>{
+        const tables=this.#nativeTables();
+        if (!tables) throw Error('Unknown home storage.');
+        for (const {name} of tables) this.#sql.exec('DROP TABLE "'+name+'"');
+        this.#sql.exec('UPDATE project_registration SET document=? WHERE singleton=1',JSON.stringify(receipt));
+      });
+      this.#project.runtime=undefined;
+      this.#home=receipt;
+    }
+    #id() {
+      if (this.#home?.deleting || this.#home?.deleted) return;
+      return this.#home?.id ?? this.#env.SOURCE_PROJECT_ID;
+    }
     #published() {return this.#home?.publicBranches ?? publicBranches(this.#env.PUBLIC_BRANCHES);}
     #runtime() {
       const id=this.#id();
       return id ? this.#project.open(id,this.#home) : null;
     }
-    fetch(request) {return this.#runtime()?this.#project.fetch(request):missing();}
-    alarm() {if (this.#runtime()) return this.#project.alarm();}
+    fetch(request) {return this.#runtime()?this.#track(this.#project.fetch(request)):missing();}
+    alarm() {if (this.#runtime()) return this.#track(this.#project.alarm());}
     firstModelStatus(revisionId) {
       return this.#runtime()?.previews?.status(revisionId) ?? {state:'unavailable'};
     }
     retryFirstModel(revisionId) {
-      return this.#runtime()?.previews?.retry(revisionId) ?? {state:'unavailable'};
+      const previews=this.#runtime()?.previews;
+      return previews?this.#track(previews.retry(revisionId)):{state:'unavailable'};
     }
     browserSelection({branch,revision,checkpoint},publicOnly=true) {
       const projectId=this.#id(), runtime=this.#runtime();
@@ -126,7 +283,7 @@ export function createProjectAppCoordinator(DurableObject, options) {
       if (!this.#runtime()) return missing();
       const request=new Request(url,{redirect:'manual'});
       grants.set(request,{projectId:this.#id(),actor:{id:actorId},canWrite:false});
-      return this.#project.fetch(request);
+      return this.#track(this.#project.fetch(request));
     }
     // Private RPC from the app after account authorization. Only the exact
     // project MCP handler receives this request-bound grant, never other HTTP routes.
@@ -152,19 +309,19 @@ export function createProjectAppCoordinator(DurableObject, options) {
     retainProjectInventory(input) {
       const runtime=this.#runtime();
       if (!runtime) throw Error('Project unavailable.');
-      return retainProjectInventory(runtime.retained,input);
+      return this.#track(retainProjectInventory(runtime.retained,input));
     }
     productionLayout(subject,action,input) {
       const runtime=this.#runtime();
-      return runtime?productionLayout(runtime,subject,action,input):{status:404,value:{error:'Project unavailable.'}};
+      return runtime?this.#track(productionLayout(runtime,subject,action,input)):{status:404,value:{error:'Project unavailable.'}};
     }
     // Private binding for the account connector and browser. A fork grants
     // access to its own public copy only, never a normal project API grant.
     productionDesignRequest(name,input,identity) {
-      return productionDesignRequest(this.#runtime(),this.#env,name,input,identity);
+      return this.#track(productionDesignRequest(this.#runtime(),this.#env,name,input,identity));
     }
     productionDesignEvent(input) {
-      return productionDesignEvent(this.#runtime(),input);
+      return this.#track(productionDesignEvent(this.#runtime(),input));
     }
   };
 }

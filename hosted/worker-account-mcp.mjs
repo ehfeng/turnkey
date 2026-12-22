@@ -15,6 +15,10 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
       if (!grant.actor) throw Object.assign(new Error(grant.message), grant);
       return grant;
     },
+    createHome:env.ALLOW_CREATION === true
+      ? (subject, input) => directory.changeHome(subject, 'createFromMcp', input)
+      : undefined,
+    manageHome:(subject, action, input) => directory.changeHome(subject, action, input),
     // The original home may have source authoring tools. All other homes run
     // the same self-service coordinator, so only one catalog is needed for them.
     toolGroup:id => id === env.PROJECT_ID ? 'original' : 'homes',

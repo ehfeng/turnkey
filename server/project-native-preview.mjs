@@ -99,5 +99,5 @@ export function createNativePreviews({store,sql,bucket,retained}) {
     if (revisionId && status(revisionId).state!=='unavailable') await build(revisionId,{repair:true});
     return status(revisionId);
   }
-  return {build,output,status,retry};
+  return {build,output,status,retry,settle:()=>Promise.all(active.values())};
 }

@@ -129,3 +129,12 @@ test('Browser Run script draws distinct views using the bundled project stage wi
   assert.deepEqual(sessions,[undefined,'page']);
   assert.deepEqual(urls,[]);
 });
+
+test('a managed home cannot repopulate the render cache after the coordinator closes',async()=>{
+  const {env,coordinator,objects}=await fixture(async()=>reply(),'late render');
+  env.HOME_DIRECTORY={};
+  env.PROJECT_ID='original';
+  coordinator.cacheHomeRender=async id=>{ assert.equal(id,project); return false; };
+  assert.equal((await renderView(env,project,coordinator,revision,{})).status,404);
+  assert.ok(![...objects.keys()].some(key=>key.startsWith(prefix+'renders/')));
+});

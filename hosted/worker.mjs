@@ -104,6 +104,12 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
   if (env.IDENTITY_ORIGIN && (identityPaths.has(path) || editorCallbacks.has(path))) {
     if (url.origin!==env.IDENTITY_ORIGIN || !env.SESSION_DIRECTORY) return missing();
     if (editorCallbacks.has(path) && request.method!=='POST') return new Response(null,{status:405,headers:{Allow:'POST'}});
+    // The legacy project connector bypasses resolveHome. Its own issuer can
+    // still have a valid grant after the original home is archived.
+    if (path === '/api/mcp' && env.HOME_DIRECTORY) {
+      const homes = env.HOME_DIRECTORY.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
+      if (!await homes.projectById(env.PROJECT_ID)) return missing();
+    }
     // Consent, OAuth scopes, callback challenges and session revocation all stay
     // in the existing identity authority. Forward the original credentials.
     const directory = legacyDirectory(env);

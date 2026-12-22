@@ -2,19 +2,11 @@ import {mcpVersion} from './mcp-catalog.mjs';
 import {editVariants, mcpTools} from './mcp-surface.mjs';
 import {mapMcpDocumentation} from './project-mcp.mjs';
 import {DesignError} from '../shared/design.mjs';
-import {homePath} from '../shared/project-links.mjs';
+import {accountHomeTools,isHomeTool,projectId} from './account-home-tools.mjs';
 import {validateToolArguments} from './project-api.mjs';
 import {withProjectOAuthTools} from './project-oauth.mjs';
 import {designRequestTools, designRequestTool, designToolResult} from './design-request-tools.mjs';
 import {getProjectDocumentation,projectTools} from './project-docs.mjs';
-
-const listHomes = {
-  name:'list_homes', title:'List homes',
-  description:'List the homes this account can access. Use the selected home’s projectId for project tools.',
-  inputSchema:{type:'object', properties:{}, additionalProperties:false},
-  annotations:{readOnlyHint:true, destructiveHint:false, idempotentHint:true, openWorldHint:false},
-};
-const projectId = {type:'string', minLength:1, description:'Exact projectId returned by list_homes for the intended home.'};
 
 function accountTool(tool) {
   const design = designRequestTool(tool.name);
@@ -45,7 +37,7 @@ function combinedBatchInput(first, next) {
 
 // The transport passes a fresh grant down the call stack. No selected home,
 // token or membership information is stored on the service between requests.
-export function createAccountMcpService({authenticate:authorize, projectService, publicDesign, publicDesignEnabled=()=>true, toolGroup=id=>id}) {
+export function createAccountMcpService({authenticate:authorize, projectService, createHome, manageHome, publicDesign, publicDesignEnabled=()=>true, toolGroup=id=>id}) {
   async function authenticate(request, action='read') {
     const origin = request.headers.get('Origin');
     if (origin !== null && origin !== new URL(request.url).origin)
@@ -56,6 +48,8 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     return grant;
   }
 
+  const homes = accountHomeTools({createHome,manageHome,authenticate});
+
   async function listTools(request, grant) {
     // Hosts with identical coordinators can discover one representative per
     // group. Access checks for an actual tool call always use the selected ID.
@@ -64,38 +58,36 @@ export function createAccountMcpService({authenticate:authorize, projectService,
       const group = toolGroup(id);
       if (!representatives.has(group)) representatives.set(group, id);
     }
-    const catalogs = await Promise.all([...representatives.values()].map(async id => {
+    // Isolate discovery failures so owners can still manage a home while
+    // its coordinator is unavailable. Never log IDs or upstream errors.
+    const catalogs = await Promise.allSettled([...representatives.values()].map(async id => {
       const service = await projectService(id, grant, request);
-      return service.listTools();
+      // Only the app advertises account and public design tools.
+      return mcpTools(await service.listTools())
+        .filter(tool => !isHomeTool(tool.name) && !designRequestTool(tool.name))
+        .map(accountTool);
     }));
-    const tools = new Map([[listHomes.name, listHomes]]);
+    const unavailable = catalogs.filter(catalog => catalog.status === 'rejected').length;
+    if (unavailable) console.warn({event:'project_catalog_unavailable', groups:unavailable});
+    const tools = new Map(homes.available(grant).map(tool => [tool.name, tool]));
     if (publicDesign) {
       const docs=projectTools.find(tool=>tool.name==='get_model_documentation');
       tools.set(docs.name,accountTool(docs));
       for (const {mutates,...tool} of designRequestTools) tools.set(tool.name,tool);
     }
-    for (const tool of catalogs.flatMap(catalog => mcpTools(catalog))) {
-      // Public tools are advertised by this app, never by a representative
-      // home whose feature binding can differ from a sibling's.
-      if (tool.name === listHomes.name || designRequestTool(tool.name)) continue;
+    for (const tool of catalogs.flatMap(catalog => catalog.status === 'fulfilled' ? catalog.value : [])) {
       const existing = tools.get(tool.name);
       // If two backends disagree, advertise the write-capable variant.
       const preferNew = !existing || (existing.annotations?.readOnlyHint && !tool.annotations?.readOnlyHint);
       if (existing && tool.name === 'apply_project_edits') {
-        const next = accountTool(tool);
-        tools.set(tool.name, {...(preferNew ? next : existing), inputSchema:combinedBatchInput(existing,next)});
-      } else if (preferNew) tools.set(tool.name, accountTool(tool));
+        tools.set(tool.name, {...(preferNew ? tool : existing), inputSchema:combinedBatchInput(existing,tool)});
+      } else if (preferNew) tools.set(tool.name, tool);
     }
     return withProjectOAuthTools({listTools:() => [...tools.values()]}).listTools();
   }
 
   async function execute(name, args, request, grant, id) {
-    if (name === listHomes.name) {
-      validateToolArguments(args, listHomes.inputSchema);
-      return {homes:grant.homes.map(home => ({
-        projectId:home.id, name:home.name, slug:home.slug, url:new URL(homePath(home), request.url).href,
-      }))};
-    }
+    if (isHomeTool(name)) return homes.execute(name, args, request, grant);
     if (!Object.hasOwn(args,'projectId') || typeof args.projectId !== 'string' || !args.projectId.trim())
       throw new DesignError(400,'invalid_arguments','Supply the projectId from list_homes.', {path:'/projectId'});
     const member=grant.homes.some(home => home.id === args.projectId);
@@ -128,6 +120,14 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     }
     if (!member)
       throw new DesignError(404,'project_not_found','Home unavailable. Check list_homes.');
+    if (isHomeTool(schemaTopic)) {
+      validateToolArguments(args,projectTools.find(tool=>tool.name===name).inputSchema);
+      if (args.revisionId !== undefined)
+        throw new DesignError(400,'invalid_arguments','Omit revisionId for account tool documentation.');
+      const schema = getProjectDocumentation({projectId:args.projectId,topic:args.topic,tools:homes.available(grant)});
+      if (!schema) throw new DesignError(404,'unknown_topic','Check tools/list for available account tools.');
+      return {appVersion:mcpVersion,...schema};
+    }
     // The coordinator enforces write access from grant.canWrite using its
     // current tool implementation, independent of client-visible annotations.
     const service = await projectService(args.projectId, grant, request);
@@ -137,6 +137,8 @@ export function createAccountMcpService({authenticate:authorize, projectService,
       // Use the selected coordinator's capabilities. Apply account routing and
       // schemas only after it has authenticated the exact home and revision.
       doc.appVersion = mcpVersion;
+      if (doc.topic === 'setup' || !args.topic)
+        doc.accountTools = homes.available(grant).map(({name,description}) => ({name,description}));
       if (doc.inputSchema) doc.inputSchema = accountTool(doc).inputSchema;
       if (Array.isArray(doc.tools)) doc.tools = doc.tools
         .filter(t=>designEnabled || !designRequestTool(t.name))
@@ -154,6 +156,9 @@ export function createAccountMcpService({authenticate:authorize, projectService,
 
   return {authenticate, listTools, execute, catalogScope:'account',
     instructions:(publicDesign?'For a shared design URL, take its projectId and read get_model_documentation with topic design_requests, even without membership. For your own homes, ':'')+
-      'Start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. Pass its projectId to get_model_documentation and every project tool. Available tools may differ by home. Use list_branches with includeAccess to check permissions. For an empty project read the setup topic. Otherwise pass revisionId to get_model_documentation to check editPath. Check the expected heads before committing or merging.',
+      'Start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. '+
+      (createHome ? 'For an explicitly requested new project use create_home when listed, then refresh tools and read setup with the returned projectId. ' : '')+
+      (manageHome ? 'For owner operations use list_homes with includeArchived when available. For permanent deletion call prepare_delete_home and give the owner the approvalUrl. Wait for them to approve in Turnkey before calling delete_home. ' : '')+
+      'Pass the selected projectId to get_model_documentation and every project tool. Available tools may differ by home. Use list_branches with includeAccess to check permissions. For an empty project read the setup topic. Otherwise pass revisionId to get_model_documentation to check editPath. Check the expected heads before committing or merging.',
   };
 }
