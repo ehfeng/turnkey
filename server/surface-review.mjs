@@ -14,7 +14,17 @@ function surfaceObject({ object, geometries, shapes, materials = [] }) {
   return new THREE.ObjectLoader().parse({
     object: strip(object), geometries, shapes,
     materials: materials.map(source => {
-      const material = { type: 'MeshBasicMaterial', uuid: source.uuid };
+      // Retain enough information to distinguish plain paint. A marker for a
+      // textured or custom material is sufficient, regardless of its contents.
+      const plain = ['MeshBasicMaterial', 'MeshStandardMaterial', 'MeshLambertMaterial', 'MeshPhongMaterial'].includes(source.type);
+      const material = { type: plain ? source.type : 'MeshBasicMaterial', uuid: source.uuid };
+      if (!plain || source.vertexColors || Object.keys(source).some(key => key === 'map' || key.endsWith('Map'))) {
+        material.userData = { surfaceMapped: true };
+      }
+      for (const key of ['metalness', 'roughness', 'emissive', 'emissiveIntensity', 'specular', 'shininess']) {
+        if (Number.isFinite(source[key])) material[key] = source[key];
+      }
+      if (source.flatShading === true) material.flatShading = true;
       for (const key of ['color', 'side', 'visible', 'transparent', 'opacity', 'alphaTest', 'alphaHash',
         'wireframe', 'depthTest', 'depthWrite', 'colorWrite', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits']) {
         if (source[key] !== undefined) material[key] = source[key];

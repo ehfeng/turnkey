@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { Mesh, PlaneGeometry } from 'three';
+import { Group, Mesh, MeshStandardMaterial, PlaneGeometry } from 'three';
 import { validateProject } from 'turnkey/validate';
 import { compileSourceScene, digest } from '../server/authoring-scene.mjs';
 import { sourcePreviewOutput } from '../server/authoring-output.mjs';
@@ -104,4 +104,26 @@ test('a surface check without time left skips decoding and can be retried', () =
   assert.equal(reads, 0);
   assert.deepEqual(reviewSurfaces(preview, id => id, read), []);
   assert.equal(reads, 1);
+});
+
+test('hosted review prioritizes a small mapped finish without loading textures or authored material metadata', () => {
+  const hash = 'b'.repeat(64);
+  const preview = { model: { schemaVersion: 1, levels: [{ id: 'gallery', name: 'Gallery', elevationMm: 0 }],
+    rooms: [], walls: [], openings: [], meshes: [{ id: 'display', levelId: 'gallery',
+      assetRevision: hash, editableParameters: [] }] }, design: { instances: [] } };
+  const group = new Group();
+  for (let i = 0; i < 3; i++) {
+    const geometry = new PlaneGeometry(3 - i, 1);
+    const base = new Mesh(geometry, new MeshStandardMaterial());
+    const finish = new Mesh(geometry, new MeshStandardMaterial({roughness: i === 1 ? 0.5 : 1}));
+    base.position.z = finish.position.z = i;
+    base.material.userData.surfaceMapped = true;
+    group.add(base, finish);
+  }
+  group.updateMatrixWorld(true);
+  const doc = group.toJSON();
+  doc.materials.at(-1).map = 'decoration';
+  Object.defineProperty(doc, 'images', {get() { throw Error('Unexpected image lookup'); }});
+  const issues = reviewSurfaces(preview, id => id, () => doc);
+  assert.deepEqual(issues.map(w => w.areaM2), [2, 1, 3]);
 });

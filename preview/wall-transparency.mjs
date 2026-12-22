@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { depthInView } from './camera-depth.mjs';
 import { hasFloorOnBothSides, insideFootprint } from './wall-classification.mjs';
 
 const FADED_OPACITY = 0.025;
@@ -236,7 +237,8 @@ export function createWallTransparency(model, {
     update({ camera, target, delta = 0, plan = camera.isOrthographicCamera }) {
       camera.updateMatrixWorld();
       camera.getWorldPosition(cameraPosition);
-      frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+        camera.coordinateSystem, camera.reversedDepth);
       let visibilityChanged = false;
       for (const [group, owner] of byOwner) {
         const shown = visible(group);
@@ -284,7 +286,7 @@ export function createWallTransparency(model, {
           for (const sample of room.samples) {
             nearest.copy(sample).project(camera);
             // Keep a small margin so a wall clears before a cropped room moves fully into view.
-            if (Math.abs(nearest.x) > 1 + VIEW_MARGIN || Math.abs(nearest.y) > 1 + VIEW_MARGIN || Math.abs(nearest.z) > 1) continue;
+            if (Math.abs(nearest.x) > 1 + VIEW_MARGIN || Math.abs(nearest.y) > 1 + VIEW_MARGIN || !depthInView(camera, nearest.z)) continue;
             direction.copy(sample).sub(cameraPosition);
             raycaster.far = Math.max(0, direction.length() - 0.025);
             raycaster.set(cameraPosition, direction.normalize());

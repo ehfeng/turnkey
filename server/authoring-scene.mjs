@@ -89,6 +89,23 @@ function sameDocument(a,b) {
   return true;
 }
 
+// Removing material depth bias must leave the entire captured presentation
+// intact, including resource sharing, geometry, transforms and room metadata.
+// Do not strip similarly named fields on nodes or in authored user data.
+function withoutDepthBias(document) {
+  if(!Array.isArray(document?.materials) || !document.materials.length) return;
+  const materials=[];
+  for(const material of document.materials) {
+    if(!material || typeof material!=='object' || Array.isArray(material)) return;
+    const {polygonOffset,polygonOffsetFactor,polygonOffsetUnits,...rest}=material;
+    if(polygonOffset!==undefined && typeof polygonOffset!=='boolean' ||
+       polygonOffsetFactor!==undefined && !Number.isFinite(polygonOffsetFactor) ||
+       polygonOffsetUnits!==undefined && !Number.isFinite(polygonOffsetUnits)) return;
+    materials.push(rest);
+  }
+  return {...document,materials};
+}
+
 function measureEnvelope(document) {
   // Parse just geometry and transforms. The measurement process never resolves a URL.
   const geometryOnly = {...document,object:structuredClone(document.object)};
@@ -293,7 +310,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   onStage('Assemble geometry');
   geometry.preparedHits=prepared.size;
   const blobs = new Map();
-  const rebuiltScopes=new Map();
+  const rebuiltScopes=new Map(), rebuiltMeshes=new Map();
   const roomAssets = new Map(rooms.map(room => [room.id,[]]));
   const roomScopes=state.importProvenance?.sourceBindings?.roomScopes??manifest.roomScopes??{};
   for(const room of rooms) {
@@ -346,7 +363,11 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     const hash = retain(bytes,result.digest);
     if (job.retained) {
       const {kind,id}=job.retained;
-      if (kind==='mesh') model.meshes.find(row=>row.id===id).assetRevision=hash;
+      if (kind==='mesh') {
+        const mesh=model.meshes.find(row=>row.id===id);
+        if(!job.retained.poseChanged) rebuiltMeshes.set(id,{baseline:sha(mesh.assetRevision),retained:job.retained});
+        mesh.assetRevision=hash;
+      }
       else preview.catalog.assets.find(row=>row.id===id).sha256=hash;
     } else if (job.roomId) {
       const room = model.rooms.find(row => row.id === job.roomId);
@@ -385,6 +406,20 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     const value=compute();
     if(value!==undefined) computed.set(key,value);
     return value;
+  }
+  function stillRepresentsWall({meshId,sha256}) {
+    const hash=meshHashes.get(meshId);
+    if(!hash) return false;
+    if(hash===sha256) return true;
+    const rebuilt=rebuiltMeshes.get(meshId);
+    if(!rebuilt || rebuilt.baseline!==sha256 || (presentationAssets[hash]??hash)!==hash) return false;
+    // Retained jobs have verified the captured presentation bytes, even on
+    // prepared cache hits. Only decode them when the proof is not cached.
+    return analyze(['wall-depth-bias-v1',presentationAssets[sha256]??sha256,hash],()=>{
+      const before=withoutDepthBias(rebuilt.retained.document);
+      const after=withoutDepthBias(parse(blobs.get(hash),'assembly'));
+      return Boolean(before && after && stableDocument(before).equals(encode(after)));
+    });
   }
   const frames=digest(encode(model.rooms.map(({id,levelId,originMm,yawDeg})=>({id,levelId,originMm,yawDeg}))));
   function measure(hash,entry,document,pending=[]) {
@@ -445,8 +480,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
             continue;
           }
           const represented=scope?.representedWalls?.[entry.id];
-          if(entry.replaces?.group==='walls' && represented?.baselineSha256===hash &&
-              meshHashes.get(represented.meshId)===represented.sha256) {
+          if(entry.replaces?.group==='walls' && represented?.baselineSha256===hash && stillRepresentsWall(represented)) {
             (preview.roomContext??=[]).push({roomId:room.id,meshId:entry.id,representedBy:represented.meshId});
             continue;
           }
@@ -505,7 +539,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   let renderWarnings;
   if (!draftRoom) {
     onStage('Check for overlapping surfaces');
-    const inputs=['surfaces-v1',model,design.instances,preview.catalog.assets.map(({id,sha256})=>[id,sha256]),preview.presentationAssets];
+    const inputs=['surfaces-v2',model,design.instances,preview.catalog.assets.map(({id,sha256})=>[id,sha256]),preview.presentationAssets];
     renderWarnings=analyze(inputs,()=>timed('surfaceCheckMs',()=>{
       let remaining=64*1024*1024;
       return reviewSurfaces(preview,presentationHash,hash=>{

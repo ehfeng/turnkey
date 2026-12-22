@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.4
+
+The 3D viewer keeps thin finishes visible on long indoor sightlines. It uses reversed depth when available and checks for nearby geometry before adjusting the clipping distance on other devices. Surface review prioritizes overlaps with different finishes, so a long list of matching joints is less likely to hide a visible conflict.
+
+In hosted projects, a depth-only material change preserves the walls already represented by the standalone room. Update the viewer and the source runtime together.
+
 ## 0.23.3
 
 The public homepage and MCP guide ask proxies to leave their HTML untouched so injected analytics scripts do not conflict with the site's script policy. Multi-home deployments can serve [search verification files](docs/hosted-worker.md#public-homepage-and-mcp-guide) at their identity origin.
