@@ -20,13 +20,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: Check surface finishes and the public demo in Chromium
+      - name: Check surface finishes, public demo and design requests in Chromium
         env:
           PLAYWRIGHT_MODULE: playwright-core
         run: |
           node_modules/.bin/playwright-core install --only-shell chromium
           node --test tests/surface-finish-browser.test.mjs
           node --test tests/public-site-browser.test.mjs
+          node --test tests/design-requests-browser.test.mjs
       - name: Pack the tagged version
         if: startsWith(github.ref, 'refs/tags/v')
         env:
