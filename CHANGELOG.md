@@ -1,8 +1,18 @@
 # Changelog
 
-## 0.23.1
+## 0.23.3
 
 The public homepage and MCP guide ask proxies to leave their HTML untouched so injected analytics scripts do not conflict with the site's script policy. Multi-home deployments can serve [search verification files](docs/hosted-worker.md#public-homepage-and-mcp-guide) at their identity origin.
+
+## 0.23.2
+
+Private 3D views [reuse cached models](docs/hosted-worker.md#browser-caching) after the server authorizes the page for the selected revision. A warm reload can skip the separate scene and mesh requests. Signing out still clears the HTTP cache in supporting browsers. This viewer-only update includes compatible archived views. Saved designs, MCP tools, project coordinators and the preview compiler are unchanged.
+
+## 0.23.1
+
+The source compute Worker now allows 33 seconds between its first and last readiness probes. It still checks the runtime digest before forwarding requests. Full-house stills capture the rendered canvas without waiting for additional animation frames.
+
+For hosted projects, deploy the compute Worker and pin the updated runtime on both the coordinator and the compiler. Existing MCP calls, including `preview_working_copy` with `view.includeStill`, and project formats are unchanged.
 
 ## 0.23.0
 

@@ -15,7 +15,7 @@ Two optional settings serve verification files on the HTTPS identity origin. Set
 
 ### MCP Registry
 
-The hosted [registry manifest](../server.json) describes the account endpoint. Check the guide, icon, OAuth challenge and endpoint before publishing. Registry versions are immutable. Review the name, version and metadata on `main`, then run **Publish to MCP Registry** manually on that branch in the upstream repository. The [publisher](https://modelcontextprotocol.io/registry/github-actions) authenticates with GitHub OIDC. Check the [registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.ehfeng%2Fturnkey/versions/latest) after the run. A viewer release alone does not require a new listing.
+The hosted [registry manifest](https://github.com/ehfeng/turnkey/blob/main/server.json) describes the account endpoint. Check the guide, icon, OAuth challenge and endpoint before publishing. Registry versions are immutable. Review the name, version and metadata on `main`, then run **Publish to MCP Registry** manually on that branch in the upstream repository. The [publisher](https://modelcontextprotocol.io/registry/github-actions) authenticates with GitHub OIDC. Check the [registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.ehfeng%2Fturnkey/versions/latest) after the run. A viewer release alone does not require a new listing.
 
 ## Enable design requests
 
@@ -27,7 +27,7 @@ Check the [account MCP workflow](project-api.md#design-requests) with an account
 
 ## Browser caching
 
-Each visit resolves the requested branch, checkpoint or revision on the server. The HTML stays uncached and starts fetching the selected scene and review information while the viewer loads. In 3D, measured floors and walls can appear before detailed models and lighting controls. Plan and wall links wait for the project's measurement units and wall labels.
+Each visit resolves the requested branch, checkpoint or revision on the server. The HTML stays uncached and preloads published scenes and available review information. In 3D, measured floors and walls can appear before detailed models and lighting controls. Plan and wall links wait for the project's measurement units and wall labels.
 
 The browser can reuse published geometry for 90 days, subject to eviction. The URL includes the project, projection version, logical asset ID and digest of the retained file. On a miss the viewer sends the selected output in the `X-Turnkey-Output` header. The Worker verifies publication and checks the asset against that output's projected scene and file manifest. A new revision that moves a chair can reuse the chair's geometry. Replacing its geometry requests a new file. A previously public file may remain in that browser's cache after publication changes.
 
@@ -35,7 +35,9 @@ The viewer keeps the default center, radius and faded wall IDs for up to 32 rece
 
 A new output or unavailable storage starts with the measured walls and floors. When the detailed geometry needs a different fit, the viewer shows the details immediately and eases the camera into place over 200 ms. Reduced motion skips the animation. Orbiting or zooming during loading takes precedence over automatic framing.
 
-The browser can store private `scene.json` and geometry files under separate URLs that vary by cookie. On each reload the Worker checks membership, the selected revision and output, and each requested asset before accepting a matching ETag. A 304 response lets the viewer reuse the file without downloading it again. The browser still builds the 3D scene on each page load. Older direct geometry URLs can use the same policy when the manifest identifies the retained file. Unverified archive fallbacks, unpublished drafts, source files and evidence stay out of this cache.
+On each private reload the Worker checks membership and resolves the selected revision and output before returning the page. The viewer uses a cache key scoped to the current sessions, member, project, revision, output and projection version. With that key in `X-Turnkey-View`, it can read previously verified scene and geometry responses from the browser's HTTP cache using `force-cache`. A matching archived review page uses the same policy for its original scene and direct blob requests. Unrecognized archives keep their existing behavior.
+
+Viewer responses vary by cookie and request headers and have zero freshness lifetime. Ordinary reads revalidate. The key grants no access at the server. Every network request still needs authorization for the exact revision and output, and the Worker verifies the model against the retained manifest. A matching ETag can return 304. Unverified archive fallbacks, unpublished drafts, source files and evidence stay out of this cache. The browser still builds the 3D scene on each load.
 
 Successful account and editor sign-outs send [`Clear-Site-Data: "cache"`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Clear-Site-Data#cache). On HTTPS, supporting browsers clear the origin's HTTP cache, including public models, scripts and styles. This leaves local drafts and the other session's cookies alone. An already open tab can still display what it loaded. The server requires fresh authorization even if a browser ignores the header.
 
