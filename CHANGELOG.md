@@ -1,10 +1,20 @@
 # Changelog
 
-## 0.28.0
+## 0.29.0
 
 The homepage pairs the furnished apartment with two floor plans that highlight the seating changes. The project viewer and design workspace now use drawing sheets, a light grid and project details in a title block. Plan and inside elevation views show overall dimensions in the project's display units. These annotations describe the outside bounds of the drawing, including wall thickness on plans.
 
 This is a viewer-only release. MCP tools, arguments, permissions and project formats are unchanged. The viewer serves the new interface, and projects built with this package get the updated preview styles. Previously saved preview files are unchanged.
+
+## 0.28.0
+
+MCP now presents one typed editing tool per workflow. Use `apply_project_edits` for native models and `edit_working_model` for private source drafts. Each schema describes the available edit types. Previously listed individual edit calls remain compatible. For PNG plans use `upload_project_image` where available. The `setup` topic includes a complete example for an empty home.
+
+To add a room and a piece of furniture, send `add_room`, `add_catalog_asset` and `place_furniture` in one batch. Native 3D previews show a measured item as a box. A new footprint creates no walls or board regions automatically. Source builds still need matching geometry.
+
+MCP no longer accepts `commit_changes`, `set_working_inputs`, `get_project_session`, `get_branch_snapshot`, `get_branch_changes`, `list_project_events` or `get_event_deliveries`. The authorized HTTP operations remain available for internal clients. Use `list_branches` with `includeAccess: true` for branch permissions, `list_project_history` for history and `get_operation_receipt` to recover a lost response. Complete state or component replacement has no MCP equivalent.
+
+Upgrade both coordinators, the account gateway and the viewer. Refresh the client’s tool list or reconnect after the upgrade.
 
 ## 0.27.0
 

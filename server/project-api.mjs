@@ -4,7 +4,7 @@ import { sourceWorkingTools } from './source-tools.mjs';
 import { measureGeometryTool } from './measure-geometry.mjs';
 import { findModelObjectsTool } from './model-object-tools.mjs';
 import { projectBoardTools } from './project-board-tools.mjs';
-import { projectTools, roomContextTool, semanticEditTools, workflowTools, workingEditSchema, storeToolMethods, getProjectDocumentation, projectSchema } from './project-docs.mjs';
+import { projectToolsForEditTypes, roomContextTool, semanticEditTools, workflowTools, workingEditSchema, storeToolMethods, getProjectDocumentation, projectSchema } from './project-docs.mjs';
 
 const fail = (status, code, message, details = {}) => { throw new DesignError(status, code, message, details); };
 export function privateCacheHeaders(etag) {
@@ -104,7 +104,9 @@ export function validateToolArguments(value, schema, path = '') {
     value.forEach((item, i) => validateToolArguments(item, schema.items ?? {}, path + '/' + i));
   } else if (schema.type === 'string') {
     if (typeof value !== 'string' || (schema.minLength && value.trim().length < schema.minLength) || (schema.maxLength && value.length > schema.maxLength)) invalid('Invalid string length or type.');
-    if ((schema.format === 'source-text' ? /[\u0000]/ : /[\u0000-\u001f\u007f]/).test(value)) invalid('Control characters are not supported.');
+    const forbidden = schema.format === 'source-text' ? /\u0000/ :
+      schema.format === 'multiline' ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/;
+    if (forbidden.test(value)) invalid('Control characters are not supported.');
   } else if (schema.type === 'integer' || schema.type === 'number') {
     if (!Number.isFinite(value) || (schema.type === 'integer' && !Number.isInteger(value)) || value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity)) invalid('Invalid numeric value.');
   } else if (schema.type === 'boolean' && typeof value !== 'boolean') invalid('Expected a boolean.');
@@ -132,7 +134,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
   const editTypes = store.supportedEditTypes ?? [];
   const nativeModel = editTypes.includes('add_window');
-  const enabled = projectTools.filter(tool => !storeToolMethods[tool.name] || typeof store[storeToolMethods[tool.name]] === 'function');
+  const enabled = projectToolsForEditTypes(editTypes).filter(tool => !storeToolMethods[tool.name] || typeof store[storeToolMethods[tool.name]] === 'function');
   if (workflows && workflows.projectId !== store.projectId) throw new TypeError('Workflow store belongs to a different project.');
   const optional = semanticEditTools(store);
   if (typeof store.getRevision === 'function') optional.push(findModelObjectsTool(store, geometryAssets), measureGeometryTool(store, geometryAssets));
@@ -177,6 +179,13 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     if (action === 'write' && (identity.actor === undefined || identity.actor === null)) fail(403, 'actor_required', 'An authenticated actor is required for changes.');
     return { ...identity, request, projectId: store.projectId };
   }
+  async function editIdentity(request) {
+    try {
+      return await authenticate(request,'write','apply_project_edits');
+    } catch (error) {
+      if (error.status !== 401 && error.status !== 403) throw error;
+    }
+  }
   async function execute(name, argumentsOrReader, request) {
     const descriptor = descriptors.find(tool => tool.name === name);
     // Authenticate even unknown tools so project discovery is never public.
@@ -192,16 +201,22 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     const args = typeof argumentsOrReader === 'function' ? await argumentsOrReader() : argumentsOrReader;
     validateToolArguments(args, descriptor.inputSchema);
     if (args.projectId !== store.projectId) fail(404, 'project_not_found', 'Project was not found.');
+    // Check the installed variant before applying any edits. Stores without
+    // a declared type list and custom adapters handle their own validation.
+    if (name === 'apply_project_edits' || (name === 'edit_working_model' && !adapterNames.has(name))) {
+      const variants = descriptor.inputSchema.properties.edits.items.oneOf;
+      if (variants) args.edits.forEach((edit, index) => {
+        const path = '/edits/' + index;
+        const variant = variants.find(op => op.properties.type.const === edit.type);
+        if (!variant) fail(400, 'unsupported_edit', 'Unknown project edit type.', {type:edit.type, path:path+'/type'});
+        validateToolArguments(edit, variant, path);
+      });
+    }
     const { projectId: _project, ...input } = args;
     if (descriptor.mutates) input.actor = context.actor;
     switch (name) {
       case 'get_project_session': {
-        let writeIdentity;
-        try {
-          writeIdentity = await authenticate(request,'write','apply_project_edits');
-        } catch (error) {
-          if (error.status !== 401 && error.status !== 403) throw error;
-        }
+        const writeIdentity = await editIdentity(request);
         const actor = writeIdentity?.actor ?? context.actor;
         return {projectId:store.projectId,editorId:editorIdentity(actor),canEdit:Boolean(writeIdentity)};
       }
@@ -225,7 +240,19 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       }
       case 'get_project_revision': return documented(store.getRevision(input.revisionId, { includeState: true }), 'ProjectRevision');
       case 'list_project_history': return store.history(input);
-      case 'list_branches': return { schemaVersion: 1, projectId: store.projectId, branches: store.listBranches({includeCompleteness:true,...(input.includeComparison?{includeComparison:true}:{})}), defaultBranch:store.defaultBranch?.() ?? 'main' };
+      case 'list_branches': {
+        const writer = input.includeAccess && await editIdentity(request);
+        const defaultBranch = store.defaultBranch?.() ?? 'main';
+        const branches = store.listBranches({includeCompleteness:true,...(input.includeComparison?{includeComparison:true}:{})});
+        const result = {schemaVersion:1,projectId:store.projectId,branches,defaultBranch};
+        if (input.includeAccess) {
+          // An advisory check only. Each mutation still authorizes the current actor and head.
+          const canEdit = branch => Boolean(writer) && (store.allowsBranchWrite?.(branch,writer.actor) ?? true);
+          result.canEditDefault = canEdit(defaultBranch);
+          result.branches = branches.map(row => ({...row,canEdit:canEdit(row.name)}));
+        }
+        return result;
+      }
       case 'get_branch_tree': return store.branchTree(input);
       case 'get_revision_neighbors': return store.revisionNeighbors(input);
       case 'delete_branch': return store.deleteBranch(input);
@@ -336,7 +363,9 @@ export async function handleProjectRequest(request, service) {
     else if (key === 'GET session') tool = 'get_project_session';
     else if (key === 'GET branches') {
       tool = 'list_branches';
-      if (query.includeComparison === 'true' || query.includeComparison === 'false') query.includeComparison = query.includeComparison === 'true';
+      for (const field of ['includeComparison','includeAccess']) {
+        if (query[field] === 'true' || query[field] === 'false') query[field] = query[field] === 'true';
+      }
     }
     else if (key === 'GET branch-tree') tool = 'get_branch_tree';
     else if (key === 'POST branches/delete') tool = 'delete_branch';

@@ -68,7 +68,8 @@ test('provisioning is bound to the named object and ignores the original public 
   assert.equal((await f.app.fetch(request('/api/projects/original/session'))).status,404);
   assert.deepEqual(f.app.firstModelStatus(),{state:'empty'});
   const listed=await f.mcp('tools/list',{});
-  for (const name of ['upload_floor_plan','upload_project_image','initialize_project']) {
+  assert.ok(!listed.result.tools.some(t=>t.name==='upload_floor_plan'));
+  for (const name of ['upload_project_image','initialize_project']) {
     const tool=listed.result.tools.find(entry=>entry.name===name);
     assert.deepEqual(tool.securitySchemes[0].scopes,['turnkey:read','turnkey:write']);
   }
