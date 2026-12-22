@@ -108,6 +108,7 @@ export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
     chunkSizeWarningLimit:1800,
   }});
   await copyFile(resolve(root,'hosted/browser.css'),resolve(app,'house.css'));
+  await copyFile(resolve(root,'hosted/private-view.js'),resolve(app,'private-view.js'));
   for (const file of ['public.css','public-guide.css','turnkey.svg','living-room.jpg','living-room-b.jpg']) {
     await copyFile(resolve(root,'hosted',file),resolve(app,file));
   }

@@ -1,5 +1,5 @@
 import {latestMainUrl, versionsUrl} from './browser-links.mjs';
-import {RENDER_VERSION} from './browser-geometry.mjs';
+import {privateViewKey, RENDER_VERSION} from './browser-geometry.mjs';
 
 const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
 const escape = value => String(value).replace(/[&<>"']/g, character => entities[character]);
@@ -84,7 +84,8 @@ export function reviewPage(request, {
   const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}><div class="house-project">${heading}${versionsLink}${requestsLink}${mainControl}</div>
 <div id="review-tools" role="group" aria-label="House review controls"></div></header>
 <main id="review-stage" aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
-  const fetchPreloads = [directory+'scene.json?render='+RENDER_VERSION, attrs['review-data']].filter(Boolean);
+  // A link preload cannot send the private viewer's cache partition header.
+  const fetchPreloads = [!privateViewKey(directory) && directory+'scene.json?render='+RENDER_VERSION, attrs['review-data']].filter(Boolean);
   return page(request, {title, attrs, content, script:scriptUrl, style:styleUrl, fetchPreloads, state:homes ? 'ready' : undefined});
 }
 

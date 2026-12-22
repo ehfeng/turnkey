@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.1
+
+Private 3D views [reuse cached models](docs/hosted-worker.md#browser-caching) after the server authorizes the page for the selected revision. A warm reload can skip the separate scene and mesh requests. Signing out still clears the HTTP cache in supporting browsers. This viewer-only update includes compatible archived views. Saved designs, MCP tools, project coordinators and the preview compiler are unchanged.
+
 ## 0.23.0
 
 Visitors to the [hosted homepage](docs/hosted-worker.md#public-homepage-and-mcp-guide) can try two furniture layouts in a sample room before signing in. The demo runs in the browser and never opens a real project. Returning members still go straight to their selected home.

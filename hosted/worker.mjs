@@ -9,6 +9,7 @@ import {routeWorkspace} from './worker-workspace.mjs';
 import {serveProjectMaterial} from './project-materials.mjs';
 import {reviewPage} from './browser-page.mjs';
 import {RENDER_VERSION} from './browser-geometry.mjs';
+import {privateArchivePage, privateViewSegment} from './worker-private-view.mjs';
 import {routeLayoutRequest} from './worker-layout.mjs';
 import {digest, digestPattern, modelFailure, missing, modelFile, privateHeaders, reviewFile} from './worker-storage.mjs';
 
@@ -179,6 +180,22 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
   // access on a miss or revalidation, without splitting the cache by revision.
   const publishedGeometry = publicBase+'geometry/';
   const privateGeometry = prefix+'review-model/geometry/';
+  // The document's cache key is never a credential. Every request that
+  // reaches the Worker must independently pass the same access checks.
+  async function privateModel(revision, output, path, options, segment) {
+    const viewer = await member();
+    if (!viewer) return new Response(null,{status:403,headers:privateHeaders});
+    if (!revision) return missing();
+    const selected = await coordinator.browserSelection({branch:'main',revision},false);
+    if (selected?.revisionId!==revision || selected.outputId!==output) return missing();
+    const view = request.headers.get('X-Turnkey-View');
+    if (view && !segment && !options.expectedFile) return missing();
+    if (segment || view) {
+      const expected = await privateViewSegment(request, id, revision, output, viewer);
+      if (!expected || (segment && segment!==expected) || (view && view!==expected)) return missing();
+    }
+    return modelFile(request, storage, output, path, false, {...options, privateView:Boolean(view)});
+  }
   if (path.startsWith(publishedGeometry+'v') || path.startsWith(privateGeometry+'v')) {
     if (!isRead) return readonly();
     const published = path.startsWith(publishedGeometry);
@@ -190,16 +207,12 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
         !digestPattern.test(hash) || !digestPattern.test(expectedFile)) return missing();
     const output = request.headers.get('X-Turnkey-Output');
     if (!digestPattern.test(output)) return missing();
-    if (published) {
-      if (!await coordinator.publicBrowserOutput(output)) return missing();
-    } else {
-      if (!await member()) return new Response(null,{status:403,headers:privateHeaders});
+    if (!published) {
       const revision = decodeSegment(request.headers.get('X-Turnkey-Revision') || '');
-      if (!revision) return missing();
-      const selected = await coordinator.browserSelection({branch:'main',revision},false);
-      if (selected?.revisionId!==revision || selected.outputId!==output) return missing();
+      return privateModel(revision, output, 'blobs/'+hash, {expectedFile,version});
     }
-    return modelFile(request,storage,output,'blobs/'+hash,published,{expectedFile,version});
+    if (!await coordinator.publicBrowserOutput(output)) return missing();
+    return modelFile(request,storage,output,'blobs/'+hash,true,{expectedFile,version});
   }
   if(path.startsWith(publicBase)) {
     const match=/^([a-f0-9]{64})\/(scene\.json|blobs\/[a-f0-9]{64})$/.exec(path.slice(publicBase.length));
@@ -211,14 +224,9 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
   }
   if (path.startsWith(api+'review-model/')) {
     if (!isRead) return readonly();
-    const m=/^review-model\/([^/]+)\/([a-f0-9]{64})\/(scene\.json|blobs\/[a-f0-9]{64})$/.exec(path.slice(api.length));
+    const m=/^review-model\/([^/]+)\/([a-f0-9]{64})\/(?:(cache-v\d+-[a-f0-9]{64})\/)?(scene\.json|blobs\/[a-f0-9]{64})$/.exec(path.slice(api.length));
     if (!m) return missing();
-    if (!await member()) return new Response(null,{status:403,headers:privateHeaders});
-    const revision=decodeSegment(m[1]);
-    if (!revision) return missing();
-    const selected=await coordinator.browserSelection({branch:'main',revision},false);
-    if(selected?.revisionId!==revision || selected.outputId!==m[2])return missing();
-    return modelFile(request,storage,m[2],m[3],false);
+    return privateModel(decodeSegment(m[1]), m[2], m[4], {}, m[3]);
   }
   if (path==='/design' || path==='/design.html' || path.startsWith('/read-only/') || path.startsWith('/app/workspace/') ||
       path==='/api/projects' || path.startsWith('/api/projects/')) {
@@ -307,7 +315,12 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
     }
     stage = 'inventory';
     const hash = await inventoryPointer(context.namespace, id, coordinator, selected.revisionId);
-    if (!hash && archive) return archive();
+    if (!hash && archive) {
+      const prior = await archive();
+      if (!viewer || request.method!=='GET') return prior;
+      const segment = await privateViewSegment(request,id,selected.revisionId,selected.outputId,viewer);
+      return privateArchivePage(prior,selected.revisionId,selected.outputId,segment,viewerFiles?.privateViewUrl);
+    }
     stage = 'visibility';
     const visible = await coordinator.publicBrowserOutput(selected.outputId);
     if (!visible && !viewer) return directory ? context.missingPage() : missing();
@@ -322,7 +335,9 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
     const revisionPath = encodeURIComponent(selected.revisionId);
     const prefix = '/api/projects/'+id+'/';
     const scoped = directory ? prefix : '/api/';
-    const output = visible ? '/api/public/'+id+'/preview/'+selected.outputId+'/' : scoped+'review-model/'+revisionPath+'/'+selected.outputId+'/';
+    const segment = !visible && await privateViewSegment(request,id,selected.revisionId,selected.outputId,viewer);
+    const output = visible ? '/api/public/'+id+'/preview/'+selected.outputId+'/' :
+      scoped+'review-model/'+revisionPath+'/'+selected.outputId+'/'+(segment ? segment+'/' : '');
     const link = new URL(url);
     link.searchParams.set('revision', selected.revisionId);
     const returnTo = link.pathname+link.search;
