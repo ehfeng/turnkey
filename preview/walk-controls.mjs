@@ -29,7 +29,7 @@ function travelProgress(t) {
 export function createWalkControls(canvas, {
   getCamera, target, pickDestination, canSteer, onChange, onExit, runAction = action => action(),
   canEnter = () => false, onEnter, reducedMotion, destinationZoom = camera => camera.zoom,
-  walkPosition, invalidate = () => {},
+  walkPosition, invalidate = () => {}, escapeTarget = canvas.ownerDocument,
 }) {
   const doc = canvas.ownerDocument;
   const win = doc.defaultView;
@@ -269,7 +269,7 @@ export function createWalkControls(canvas, {
   const listeners = [
     [doc, 'pointerdown', down, true], [canvas, 'pointerdown', capture],
     [doc, 'pointermove', move, true], [doc, 'pointerup', up, true], [doc, 'pointercancel', cancel, true],
-    [canvas, 'lostpointercapture', cancel], [win, 'blur', blur], [doc, 'keydown', keydown],
+    [canvas, 'lostpointercapture', cancel], [win, 'blur', blur], [escapeTarget, 'keydown', keydown],
     [doc, 'keydown', onWalkKeyDown, true], [doc, 'keyup', onWalkKeyUp, true], [canvas, 'blur', stopKeyboard],
     [doc, 'visibilitychange', visibilityChanged],
   ];

@@ -21,32 +21,24 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 }
 
 async function prepareDemo(demo) {
-  const poster = demo.querySelector('img'), canvas = demo.querySelector('canvas');
-  const views = demo.querySelector('[aria-label="View"]');
+  const poster = demo.querySelector('img');
+  const host = demo.querySelector('.sample-viewer');
   const status = demo.querySelector('[role="status"]');
-  const reset = demo.querySelector('.reset');
-  const layouts = ['Sofa below the art, chair by the window.', 'Sofa by the window, chair below the art.'];
+  const layouts = ['Sofa facing the TV.', 'Sofa under the window.'];
   let room, layout = 0;
 
   function showPoster() {
-    room = null;
-    canvas.hidden = views.hidden = reset.hidden = true;
-    poster.hidden = false;
     poster.src = layout ? '/app/living-room-b.jpg' : '/app/living-room.jpg';
-    poster.alt = 'Sample 3D living room. ' + layouts[layout];
+    poster.alt = 'Sample apartment. ' + layouts[layout];
+    poster.hidden = false;
   }
 
-  function select(group, value) {
-    for (const option of demo.querySelectorAll('[data-' + group + ']')) {
-      option.setAttribute('aria-pressed', String(option.dataset[group] === value));
-    }
-  }
-
-  function view(plan) {
-    select('view', plan ? 'plan' : '3d');
-    canvas.tabIndex = plan ? -1 : 0;
-    canvas.setAttribute('aria-label', plan ? 'Living room floor plan' : '3D living room. Drag or use arrow keys to rotate.');
-    demo.classList.toggle('plan', plan);
+  function fallback() {
+    room?.dispose();
+    room = null;
+    host.inert = true;
+    host.replaceChildren();
+    showPoster();
   }
 
   // Both layouts also work as stills without WebGL or on a slow connection.
@@ -60,37 +52,29 @@ async function prepareDemo(demo) {
   for (const button of demo.querySelectorAll('[data-layout]')) {
     button.addEventListener('click', () => {
       layout = Number(button.dataset.layout);
-      select('layout', button.dataset.layout);
+      for (const option of demo.querySelectorAll('[data-layout]'))
+        option.setAttribute('aria-pressed', String(option === button));
       if (room) room.setLayout(layout);
       else showPoster();
       status.textContent = layouts[layout];
     });
   }
-  reset.hidden = true;
-  demo.querySelector('.demo-tools').hidden = false;
+  demo.querySelector('.switch').hidden = false;
+  if (!window.WebGL2RenderingContext) return;
+
   try {
-    if (!window.WebGL2RenderingContext) return;
-    const {mountRoom} = await import('./public-room.mjs');
-    room = mountRoom(canvas);
-    if (layout) room.setLayout(layout);
+    const [{mountRoom}, response] = await Promise.all([
+      import('./public-room.mjs'), fetch('/app/sample-apartment.json'),
+    ]);
+    if (!response.ok) return;
+    room = await mountRoom(host, await response.json(), layout);
+    await room.setLayout(layout);
+    host.inert = false;
+    poster.hidden = true;
+    host.querySelector('canvas').addEventListener('webglcontextlost', fallback, {once:true});
   } catch {
-    showPoster();
-    return;
+    fallback();
   }
-  poster.hidden = true;
-  canvas.hidden = views.hidden = reset.hidden = false;
-  for (const button of views.querySelectorAll('button')) {
-    button.addEventListener('click', () => {
-      const plan = button.dataset.view === 'plan';
-      room.setPlan(plan);
-      view(plan);
-    });
-  }
-  reset.addEventListener('click', () => {
-    room.reset();
-    view(false);
-  });
-  canvas.addEventListener('webglcontextlost', showPoster);
 }
 
 const demo = document.getElementById('demo');
