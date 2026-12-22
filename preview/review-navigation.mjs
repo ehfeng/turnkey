@@ -25,6 +25,30 @@ function svgPoint(drawing,event) {
   const p=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
   return [p.x,p.y];
 }
+// Dimension the full projected extent, including wall thickness where given.
+// Keep sheet annotations in the same coordinate system as the measured face
+// or footprint. They follow zoom and pan without taking part in hit testing.
+function dimensionSheet(sheet, x, y, width, height, size, dimension) {
+  const layer=svg('g',{'pointer-events':'none',class:'tk-dimensions'},sheet);
+  const stroke={'vector-effect':'non-scaling-stroke',stroke:'currentColor',fill:'none'};
+  function span(startX,startY,angle,length) {
+    const group=svg('g',{transform:`translate(${startX} ${startY}) rotate(${angle})`},layer);
+    const offset=size*.06, end=offset*1.26, tick=size*.008;
+    const label=dimension(length);
+    // A short return or a narrow wall may have no space for a centred label.
+    if(length<size*label.length*.018) return;
+    svg('path',{...stroke,'stroke-width':.8,
+      d:`M0 -${tick}V-${end}M${length} -${tick}V-${end}M-${2*tick} -${offset}h${length+4*tick}`},group);
+    svg('path',{...stroke,'stroke-width':1.7,
+      d:`M-${tick} ${tick-offset}l${tick*2} -${tick*2}M${length-tick} ${tick-offset}l${tick*2} -${tick*2}`},group);
+    svg('text',{x:length/2,y:-offset,dy:'.34em','font-size':size*.029,
+      'text-anchor':'middle','paint-order':'stroke',stroke:'var(--paper, #FCFAF5)',
+      'stroke-width':size*.013,fill:'var(--espresso, #231F1B)'},group).textContent=label;
+  }
+  span(x,y,0,width);
+  span(x,y+height,-90,height);
+}
+
 function zoomPan(drawing,save,restore) {
   if (restore) drawing.setAttribute('viewBox',restore);
   let drag;
@@ -249,9 +273,10 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
       if(!points.length){section.append(element('p','No measured floor outline.'));continue;}
       const xs=points.map(p=>p[0]),ys=points.map(p=>-p[1]);
       const minX=Math.min(...xs),minY=Math.min(...ys),w=Math.max(1,Math.max(...xs)-minX),h=Math.max(1,Math.max(...ys)-minY);
-      const margin=Math.max(w,h)*.045, key=scope+'|plan/'+l.id;
+      const margin=Math.max(w,h)*.10, key=scope+'|plan/'+l.id;
       const sheet=svg('svg',{role:'img','aria-label':'Plan of '+l.name,viewBox:[minX-margin,minY-margin,w+2*margin,h+2*margin].join(' ')},section);
       sheet.dataset.levelId=l.id;
+      dimensionSheet(sheet,minX,minY,w,h,Math.max(w,h),dimension);
       const coords=poly=>poly.map(([x,y])=>[x,-y].join(',')).join(' ');
       zoomPan(sheet,v=>saveSheet(key,v),savedViews.get(key));
       for(const r of members){
@@ -306,8 +331,9 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     }
   }
   function drawWall() {
-    const f=face,width=faceLength(f),height=f.heightMm,margin=Math.max(width,height)*.06;
+    const f=face,width=faceLength(f),height=f.heightMm,margin=Math.max(width,height)*.10;
     const drawing=svg('svg',{role:'img','aria-label':'Inside elevation of '+nameOf(f),viewBox:[-margin,-margin,width+2*margin,height+2*margin].join(' ')},sheets);
+    dimensionSheet(drawing,0,0,width,height,Math.max(width,height),dimension);
     const key=scope+'|wall';zoomPan(drawing,v=>saveSheet(key,v),savedViews.get(key));
     svg('rect',{x:0,y:0,width,height,fill:'var(--parchment, #F3EDE1)',stroke:'var(--espresso, #231F1B)','stroke-width':8},drawing);
     for(const o of f.openings??[]){

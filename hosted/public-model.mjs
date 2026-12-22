@@ -1,5 +1,6 @@
 // Synthetic 5.4 × 4.2 m living room. All surfaces are generated locally.
 import * as T from 'three';
+import {layouts} from './public-layouts.mjs';
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 function texture(w,h,paint) {
@@ -300,22 +301,13 @@ export function buildRoom(scene) {
   cylinder(stool,'#bb7a34',0,.236,0,.399,.296);
   oval(stool,'#d79a4a',0,.375,0,.401,.08,.401);
 
+  const pieces={sofa,rug,table,chair,stool};
   return index=>{
-    const place=(part,x,z,yaw=0)=>{
-      part.position.x=x;part.position.z=z;part.rotation.y=yaw;
-    };
-    if(index===1) {
-      place(sofa,-2.018,.307,halfTurn/2);
-      place(rug,-.44,.025,halfTurn/2);
-      place(table,-.702,.296,halfTurn/2);
-      place(chair,.227,-1.298,-.481);
-      place(stool,.956,.729);
-    } else {
-      place(sofa,-.459,-1.429);
-      place(rug,-.07,.105);
-      place(table,-.196,-.022);
-      place(chair,-1.863,.725,2.084);
-      place(stool,1.345,.633);
+    for (const [key,part] of Object.entries(pieces)) {
+      const [x,z,yaw=0]=layouts[index][key];
+      part.position.x=x;
+      part.position.z=z;
+      part.rotation.y=yaw;
     }
   };
 }

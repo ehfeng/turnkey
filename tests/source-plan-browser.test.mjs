@@ -66,6 +66,7 @@ test('direct plans show fixed source bounds beneath movable pieces with and with
     },{fallback,built,movable,...data});
     const seat=page.locator('[data-instance-id="seat"]'), bounds=page.locator('[data-source-footprint]');
     await seat.waitFor();
+    assert.deepEqual(await page.locator('.tk-dimensions text').allTextContents(),['4000 mm','3000 mm']);
     assert.equal(await bounds.count(),0);
     assert.deepEqual(await page.evaluate(()=>requested),[built]);
     // A 3D request made while Plan is loading must share its in-flight asset.

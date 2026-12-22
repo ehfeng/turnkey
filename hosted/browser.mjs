@@ -131,6 +131,12 @@ async function start() {
     return {};
   });
   const state = await json(new URL('scene.json?render='+RENDER_VERSION, output), privateViewOptions(privateViewKey(output.pathname)));
+  // The title block uses the selected scene, without waiting for extra review data.
+  const counts = document.getElementById('house-counts');
+  if (counts && Array.isArray(state.model.rooms) && Array.isArray(state.model.levels)) {
+    const {rooms,levels} = state.model;
+    counts.textContent = rooms.length+' room'+(rooms.length===1?'':'s')+' / '+levels.length+' level'+(levels.length===1?'':'s');
+  }
   const reviewReady = metadata && metadata.then(descriptor => {
     projectReview(state, descriptor);
     if (!settings.directory && typeof descriptor.title === 'string' && descriptor.title.trim()) {

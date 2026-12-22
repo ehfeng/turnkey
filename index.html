@@ -20,14 +20,14 @@
     <header>
       <!-- turnkey:brand -->
       <h1>Renovation preview</h1>
-      <div class="toolbar">
+      <div class="toolbar" role="group" aria-label="Model and display tools">
         <details id="model-settings" class="menu">
           <summary>Model</summary>
           <div class="model-fields">
-            <label class="toolbar-field" for="scope">Scope
+            <label class="toolbar-field" for="scope"><span class="tool-label">Scope</span>
               <select id="scope" disabled></select>
             </label>
-            <label class="toolbar-field" for="option" id="option-label" hidden>Option
+            <label class="toolbar-field" for="option" id="option-label" hidden><span class="tool-label">Option</span>
               <select id="option" hidden></select>
             </label>
           </div>
@@ -44,7 +44,7 @@
           </div>
         </details>
         <button id="open-drawings" type="button" hidden>Construction drawings</button>
-        <label id="drawing-phase-label" class="toolbar-field" for="drawing-phase" hidden>Construction drawings
+        <label id="drawing-phase-label" class="toolbar-field" for="drawing-phase" hidden><span class="tool-label">Construction drawings</span>
           <select id="drawing-phase" aria-label="Drawing phase"><option value="existing">Existing</option><option value="demolition">Demolition</option><option value="proposed">Proposed</option></select>
         </label>
         <button id="back-to-design" type="button" hidden>Back to design</button>
@@ -132,7 +132,7 @@
             <label class="sr-only" for="view">View</label>
             <select id="view"><option value="perspective">3D</option><option value="plan">Plan</option></select>
             <label id="assembly-label" class="camera-layout" for="assembly" hidden>
-              <span>Layout</span>
+              <span class="tool-label">Layout</span>
               <select id="assembly" hidden><option value="stacked">Stacked</option><option value="compare">Compare floors</option></select>
             </label>
             <button id="exit-walk" type="button" hidden>Exit walkthrough</button>
@@ -221,8 +221,8 @@
     <footer>
       <span id="current-scope">Renovation model</span>
       <a id="accepted-render" hidden target="_blank" rel="noopener">Accepted render</a>
-      <a href="https://github.com/ehfeng/turnkey" target="_blank" rel="noopener noreferrer">Turnkey on GitHub ↗</a>
       <span id="navigation" hidden>Drag to orbit · Middle- or right-drag to pan · Scroll to zoom</span>
+      <a href="https://github.com/ehfeng/turnkey" target="_blank" rel="noopener noreferrer">Turnkey on GitHub ↗</a>
     </footer>
   </body>
 </html>

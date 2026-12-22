@@ -25,11 +25,14 @@ async function prepareDemo(demo) {
   const views = demo.querySelector('[aria-label="View"]');
   const status = demo.querySelector('[role="status"]');
   const reset = demo.querySelector('.reset');
+  const title = demo.querySelector('.drawing-title');
   const layouts = ['Sofa below the art, chair by the window.', 'Sofa by the window, chair below the art.'];
   let room, layout = 0;
 
   function showPoster() {
     room = null;
+    demo.classList.remove('plan');
+    title.textContent = 'Axonometric';
     canvas.hidden = views.hidden = reset.hidden = true;
     poster.hidden = false;
     poster.src = layout ? '/app/living-room-b.jpg' : '/app/living-room.jpg';
@@ -47,6 +50,7 @@ async function prepareDemo(demo) {
     canvas.tabIndex = plan ? -1 : 0;
     canvas.setAttribute('aria-label', plan ? 'Living room floor plan' : '3D living room. Drag or use arrow keys to rotate.');
     demo.classList.toggle('plan', plan);
+    title.textContent = plan ? 'Floor plan' : 'Axonometric';
   }
 
   // Both layouts also work as stills without WebGL or on a slow connection.
@@ -55,7 +59,7 @@ async function prepareDemo(demo) {
     const alternate = demo.querySelector('[data-layout][aria-pressed="false"]');
     alternate.click();
     alternate.focus({preventScroll:true});
-    demo.scrollIntoView({block:'nearest'});
+    demo.querySelector('.drawing').scrollIntoView({block:'nearest'});
   });
   for (const button of demo.querySelectorAll('[data-layout]')) {
     button.addEventListener('click', () => {

@@ -83,9 +83,12 @@ export function reviewPage(request, {
   // alone fit next to the title, even if no fixtures turn out to be available.
   const toolsRow = attrs['rooms-api'] || attrs['layout-api'] || (!member && !homes && attrs['sign-in']);
   const requestsLink = designRequests ? `<a href="/design-requests?projectId=${encodeURIComponent(projectId)}">${member?'Design requests':'Fork design'}</a>` : '';
-  const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}>${projectBrand}<div class="house-project">${heading}${versionsLink}${requestsLink}${mainControl}</div>
+  // Abbreviate UUIDs and digests for display only. Keep readable project IDs intact.
+  const revision = String(revisionId).replace(/^(?:sha256:)?([a-f0-9]{8})[a-f0-9-]{24,}$/i, '$1');
+  const record = `<div class="house-record" title="${escape(branch)} · ${escape(revisionId)}"><span id="house-counts"></span> Rev ${escape(revision)}${branch === 'main' ? '' : ' / '+escape(branch)}</div>`;
+  const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}>${projectBrand}<div class="house-project"><div class="house-title">${heading}${record}</div>${versionsLink}${requestsLink}${mainControl}</div>
 <div id="review-tools" role="group" aria-label="House review controls"></div></header>
-<main id="review-stage" aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
+<main id="review-stage" data-drawing-board aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
   // A link preload cannot send the private viewer's cache partition header.
   const fetchPreloads = [!privateViewKey(directory) && directory+'scene.json?render='+RENDER_VERSION, attrs['review-data']].filter(Boolean);
   return page(request, {title, attrs, content, script:scriptUrl, style:styleUrl, fetchPreloads, state:homes ? 'ready' : undefined});
@@ -158,7 +161,9 @@ export function onboardingPage(request, options) {
   const header = projectId && title
     ? projectBrand + `<div class="house-project">${projectTitle({title,projectId,homes,canCreate})}</div>`
     : homeBrand;
-  const content = `<header class="house-header">${header}</header>
+  const section = ['create','empty'].includes(state) ? 'Project setup' :
+    ['building','failed','unavailable'].includes(state) ? 'Model preview' : 'Account access';
+  const content = `<header class="house-header">${header}<span class="house-section">${section}</span></header>
 <main class="home-content"><h1>${heading}</h1>${controls}<div class="home-error" id="home-error" role="alert"></div></main>`;
   const attrs = {onboarding:state, 'project-id':projectId ?? '', 'project-revision':revisionId ?? ''};
   const status = state === 'missing' ? 404 : state === 'unavailable' ? 503 : 200;

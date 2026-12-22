@@ -1,11 +1,13 @@
 import * as T from 'three';
+import {roomDimensions} from './public-dimensions.mjs';
 import {buildRoom} from './public-model.mjs';
 
 const initial={yaw:.646,pitch:.522};
 const planView={yaw:0,pitch:Math.PI/2};
 
 // Fit the cutaway's actual silhouette with the same margins at any screen ratio.
-function frame(camera,{yaw,pitch},aspect) {
+function frame(camera,{yaw,pitch},width,height) {
+  const aspect=width/height;
   camera.position.setFromSphericalCoords(12,Math.PI/2-pitch,yaw);
   camera.rotation.set(-pitch,yaw,0,'YXZ');
   camera.updateMatrixWorld();
@@ -16,7 +18,11 @@ function frame(camera,{yaw,pitch},aspect) {
   }
   const center=bounds.getCenter(new T.Vector3());
   const size=bounds.getSize(new T.Vector3());
-  const halfHeight=Math.max(size.x/aspect,size.y)*.528;
+  // Reserve a paper margin for the projected dimensions in CSS pixels.
+  const margin=Math.min(49,Math.max(31,width*.08));
+  const scale=Math.max(1,Math.min((width-2*margin)/size.x,(height-1.65*margin)/size.y));
+  const halfHeight=height/(2*scale);
+  center.y-=margin*.18/scale;
   camera.left=center.x-halfHeight*aspect;
   camera.right=center.x+halfHeight*aspect;
   camera.top=center.y+halfHeight;
@@ -25,10 +31,11 @@ function frame(camera,{yaw,pitch},aspect) {
 }
 
 export function mountRoom(canvas) {
-  const context=canvas.getContext('webgl2',{antialias:true});
+  const context=canvas.getContext('webgl2',{antialias:true,alpha:true});
   if(!context)throw Error('The interactive room needs WebGL 2.');
-  const renderer=new T.WebGLRenderer({canvas,context});
-  renderer.setClearColor(getComputedStyle(canvas).getPropertyValue('--parchment').trim());
+  const renderer=new T.WebGLRenderer({canvas,context,alpha:true});
+  renderer.setClearColor(0,0);
+  const dimensions=roomDimensions(canvas.parentElement.querySelector('.dimensions'));
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.autoUpdate=false;
   const scene=new T.Scene();
@@ -47,8 +54,12 @@ export function mountRoom(canvas) {
   const arrange=buildRoom(scene);
   const motion=matchMedia('(prefers-reduced-motion: reduce)');
   let view={...initial},orbit={...initial},plan=false,drag,animation;
+  let layout=0;
   function draw() {
-    frame(camera,view,canvas.width/canvas.height);
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    if(!w||!h)return;
+    frame(camera,view,w,h);
+    dimensions(camera,w,h,plan && view.pitch === planView.pitch,layout);
     renderer.render(scene,camera);
   }
   function resize(force=false) {
@@ -61,6 +72,7 @@ export function mountRoom(canvas) {
     draw();
   }
   function setLayout(index) {
+    layout=index;
     arrange(index);
     renderer.shadowMap.needsUpdate=true;
     draw();
