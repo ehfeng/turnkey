@@ -150,8 +150,15 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
       feedback(message);
     } catch (error) {
       destination=undefined;
-      if (error.code==='stale_design_head') merge=undefined;
-      feedback(error?.message || 'Turnkey could not complete this action.',true);
+      if (request && !fork && ['stale_design_review','stale_design_head','stale_design_version',
+          'design_request_closed','design_request_not_open'].includes(error.code)) {
+        resetView(request);
+        feedback('The request or home changed. Refresh to review the latest version.',true);
+        output.append(' ',button('Refresh request',()=>openRequest(request.requestId)));
+      } else if (request && !fork && error.code==='design_request_conflicts') {
+        feedback('The proposal conflicts with your current home. Ask the author to revise it before merging.',true);
+        output.append(' ',button('Go to discussion',()=>reveal('.dr-discussion')));
+      } else feedback(error?.message || 'Turnkey could not complete this action.',true);
     } finally {
       pending=false;
       page.inert=false;

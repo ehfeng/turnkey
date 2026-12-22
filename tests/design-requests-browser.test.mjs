@@ -243,6 +243,21 @@ test('the browser forks a different house, reviews a subset and merges through o
   await owner.keyboard.press('Enter');
   assert.equal(calls.filter(row=>row.name==='merge_design_request').length,0);
   assert.equal(head().id,initial);
+  // A resubmission invalidates the owner's preview. Recovery must not leave
+  // the previous approval button active or silently accept a newer version.
+  await visitor.getByRole('button',{name:'Revise your fork'}).click();
+  await visitor.getByRole('button',{name:'Preview selected changes'}).click();
+  await visitor.getByLabel('Description',{exact:true}).fill('One last detail about clearance.');
+  await visitor.getByRole('button',{name:'Resubmit request',exact:true}).click();
+  await visitor.getByRole('heading',{name:'Give the chair a view'}).waitFor();
+  await owner.getByRole('button',{name:'Approve and merge'}).click();
+  const refresh=owner.getByRole('button',{name:'Refresh request'});
+  await refresh.waitFor();
+  assert.equal(await owner.getByRole('button',{name:'Approve and merge'}).count(),0);
+  assert.equal(head().id,initial);
+  await refresh.click();
+  await owner.getByText('One last detail about clearance.').waitFor();
+  await owner.getByRole('button',{name:'Prepare merge preview'}).click();
   await owner.getByRole('button',{name:'Approve and merge'}).click();
   await owner.getByText('Merged',{exact:true}).waitFor();
   assert.equal(head().state.design.instances[0].xMm,1700);
