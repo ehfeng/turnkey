@@ -373,6 +373,7 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
       editorKey:viewer ? await digest(encoder.encode(original ? viewer.subject : JSON.stringify([id,viewer.subject]))) : '',
       mainRevisionId:await mainRevision(coordinator, sel, selected, !viewer),
       homes:context.homes, canCreate:context.canCreate, designRequests:context.designRequests, signInUrl, signOutUrl:context.signOutUrl,
+      displayName:context.displayName,
       layoutApi:selected.native ? '' : scoped+'review-layout/',
       roomsApi:rooms ? scoped+'rooms' : ''});
   } catch (error) {

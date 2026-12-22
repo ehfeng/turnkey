@@ -76,6 +76,7 @@ async function serveFixture(t,renderUrl) {
     ['/api/outputs/approved/scene.json',['application/json',JSON.stringify({model,design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]}})]],
   ]);
   let mainHead = 'receipt-v4';
+  let displayName;
   const hits = [];
   const server = createServer(async (req,res) => {
     const url = new URL(req.url, 'http://'+req.headers.host);
@@ -85,7 +86,8 @@ async function serveFixture(t,renderUrl) {
         ...options, renderUrl, mainRevisionId:mainHead, ...(main ? {revisionId:mainHead, branch:'main'} : {}),
         member:url.pathname!=='/public', homes:url.pathname==='/public'?null:[{id:options.projectId,name:options.title}],
         signOutUrl:url.pathname==='/public'?undefined:'/auth/sign-out',
-        ...(url.pathname==='/legacy' ? {homes:undefined,signOutUrl:undefined} : {}),
+        displayName:url.pathname==='/public'?undefined:displayName,
+        ...(url.pathname==='/legacy' ? {homes:undefined,signOutUrl:undefined,displayName:undefined} : {}),
         ...(url.pathname==='/arboretum' ? {layoutApi:'', roomsApi:''} : {}),
       });
       res.writeHead(200,Object.fromEntries(response.headers));res.end(await response.text());
@@ -103,8 +105,95 @@ async function serveFixture(t,renderUrl) {
   });
   await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
   t.after(()=>server.close());
-  return {server,hits,setMain:head=>{mainHead=head;}};
+  return {server,hits,setMain:head=>{mainHead=head;},setDisplayName:name=>{displayName=name;}};
 }
+
+test('the saved Account name fills collaboration and leaves one-off names editable', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
+}, async t => {
+  const {server,setDisplayName} = await serveFixture(t);
+  const origin = 'http://127.0.0.1:'+server.address().port;
+  setDisplayName('');
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage({viewport:{width:960,height:720}});
+  page.setDefaultTimeout(15000);
+  const saves = [], joins = [];
+  let starts = 0;
+  await page.route(origin+'/api/account/profile',async route=>{
+    const request = route.request();
+    assert.equal(request.method(),'POST');
+    const displayName = request.postDataJSON().displayName.trim();
+    saves.push(displayName);
+    setDisplayName(displayName);
+    await route.fulfill({json:{displayName}});
+  });
+  await page.route(origin+'/api/rooms',async route=>{
+    assert.equal(route.request().method(),'POST');
+    starts++;
+    await route.fulfill({json:{room:'garden-review',token:'fixture-invite'}});
+  });
+  await page.routeWebSocket('**/api/rooms/ws?room=garden-review',socket=>{
+    socket.onMessage(data=>{
+      const message = JSON.parse(data);
+      if (message.type!=='join') return;
+      joins.push(message.name);
+      const peer = {peerId:'fixture-peer',role:'host',name:message.name};
+      socket.send(JSON.stringify({type:'joined',...peer,peers:[peer]}));
+    });
+  });
+
+  const account = page.locator('.account-menu > summary');
+  const profileName = page.getByLabel('Display name',{exact:true});
+  const reviewName = page.getByLabel('Your name',{exact:true});
+  const button = name=>page.getByRole('button',{name,exact:true});
+  const collaborate = page.getByText('Collaborate',{exact:true});
+  async function saveName(name) {
+    await account.click();
+    await profileName.fill(name);
+    const save = button('Save name');
+    await save.press('Enter');
+    await page.getByText('Name saved.',{exact:true}).waitFor();
+    assert.equal(await save.evaluate(element=>element===document.activeElement),true);
+    await page.keyboard.press('Escape');
+    assert.equal(await account.evaluate(element=>element===document.activeElement),true);
+  }
+  async function connect(action,name) {
+    await button(action).click();
+    await page.locator('#review-tools output').filter({hasText:name}).waitFor();
+    assert.equal(joins.at(-1),name);
+    await button('Leave review').click();
+  }
+
+  await page.goto(origin+'/member');
+  await collaborate.click();
+  assert.equal(await reviewName.inputValue(),'');
+  await saveName('  Avery Quinn  ');
+  await collaborate.click();
+  assert.equal(await reviewName.inputValue(),'Avery Quinn');
+  await connect('Start review','Avery Quinn');
+
+  await reviewName.fill('Review alias');
+  await saveName('Morgan Vale');
+  await collaborate.click();
+  assert.equal(await reviewName.inputValue(),'Review alias');
+  await connect('Start review','Review alias');
+
+  await page.goto(origin+'/member#room=garden-review&token=fixture-invite');
+  await button('Join review').waitFor();
+  assert.equal(await reviewName.inputValue(),'Morgan Vale');
+  await connect('Join review','Morgan Vale');
+  assert.deepEqual(saves,['Avery Quinn','Morgan Vale']);
+  assert.deepEqual(joins,['Avery Quinn','Review alias','Morgan Vale']);
+  assert.equal(starts,2);
+
+  await page.goto(origin+'/public#room=garden-review&token=fixture-invite');
+  await button('Join review').waitFor();
+  assert.equal(await profileName.count(),0);
+  assert.equal(await reviewName.inputValue(),'');
+});
 
 test('the hosted browser loads a different project with no house checkout and reopens the pinned wall', {
   skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,

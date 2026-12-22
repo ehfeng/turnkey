@@ -3,6 +3,7 @@ import {fetchAccountPage} from './worker-account-page.mjs';
 import {onboardingPage,designRequestsPage} from './browser-page.mjs';
 import {landingPage, publicResource, isLandingVisit} from './public-site.mjs';
 import {connectorPath, homePath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
+import {REVIEW_NAME_MAX_LENGTH} from '../shared/collaboration-protocol.mjs';
 import {accountSessionDigest, legacyEditorSessionDigest} from '../server/account-google.mjs';
 import {missing, privateHeaders} from './worker-storage.mjs';
 import {readJsonRequest} from '../server/project-api.mjs';
@@ -27,6 +28,25 @@ const redirect = location => new Response(null, {status:302, headers:{...private
 const answer = (value, status = 200) => Response.json(value, {status, headers:privateHeaders});
 const canRead = request => ['GET','HEAD'].includes(request.method);
 const unavailable = () => answer({error:'Project unavailable.'}, 404);
+
+async function changeAccountProfile(request, directory, user) {
+  if (request.method !== 'POST') return new Response(null, {status:405, headers:{...privateHeaders, Allow:'POST'}});
+  if (!user?.subject || request.headers.get('Origin') !== new URL(request.url).origin)
+    return answer({error:'Sign in to save your display name.'}, 403);
+  let input;
+  try { input = await readJsonRequest(request, 4096); }
+  catch (error) { return answer({error:'Invalid account profile.'}, error.status || 400); }
+  const value = input?.displayName;
+  const displayName = typeof value === 'string' ? value.trim() : null;
+  if (displayName === null || displayName.length > REVIEW_NAME_MAX_LENGTH || /[\x00-\x1f\x7f-\x9f]/.test(value))
+    return answer({error:`Enter a display name of up to ${REVIEW_NAME_MAX_LENGTH} characters without line breaks or control characters.`}, 400);
+  try {
+    await directory.setAccountDisplayName(user.subject, displayName);
+  } catch {
+    return answer({error:'Could not save your display name. Try again.'}, 503);
+  }
+  return answer({displayName});
+}
 
 export function projectStorage(env, id) {
   const namespace = id === env.PROJECT_ID ? env.PROJECTS : env.HOME_PROJECTS ?? env.PROJECTS;
@@ -91,8 +111,8 @@ async function changeHome(request, env, directory, user) {
 }
 
 export function modelPage(request, context, state, revisionId) {
-  const {project, homes, canCreate, mcpPath, signOutUrl} = context;
-  return onboardingPage(request, {state, revisionId, homes, canCreate, signOutUrl, title:project.name, projectId:project.id,
+  const {project, homes, canCreate, mcpPath, signOutUrl, displayName} = context;
+  return onboardingPage(request, {state, revisionId, homes, canCreate, signOutUrl, displayName, title:project.name, projectId:project.id,
     projectUrl:new URL(homePath(project), request.url).href, mcpUrl:new URL(mcpPath, request.url).href});
 }
 
@@ -141,9 +161,20 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
     if (!current.legacyEditor) return '/auth/sign-out';
     return legacySignOut ? '/api/editor/sign-out' : undefined;
   }
+  async function accountOptions(current) {
+    const signOutUrl = signOutPath(current);
+    if (!signOutUrl || !directory) return {signOutUrl};
+    if (!current.legacyEditor) return {signOutUrl, displayName:current.displayName};
+    try {
+      return {signOutUrl, displayName:await directory.accountDisplayName(current.subject)};
+    } catch {
+      // A site app can be deployed before its independent home directory.
+      return {signOutUrl};
+    }
+  }
   const missingPage = async () => {
     const current = await user();
-    return onboardingPage(request, {state:'missing', signInUrl:current ? undefined : signInUrl, signOutUrl:signOutPath(current)});
+    return onboardingPage(request, {state:'missing', signInUrl:current ? undefined : signInUrl, ...await accountOptions(current)});
   };
   const canCreate = env.ALLOW_CREATION === true;
   let project = {id:originalId, name:env.PROJECT_TITLE || originalId};
@@ -158,6 +189,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       if (resource) return resource;
     }
     if (url.origin !== env.IDENTITY_ORIGIN) return missing();
+    if (pathname === '/api/account/profile') return changeAccountProfile(request, directory, await user());
     if (pathname==='/design-requests' && searchParams.has('projectId') && env.DESIGN_REQUEST_PROJECTS?.length)
       return designRequests(request,env,directory,await user());
     if (legacyConnector && scopedConnectorRoute(pathname, originalId)) return missing();
@@ -181,9 +213,8 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
         if (preferred) return redirect(homePath(preferred));
         if (legacyConnector && current.legacyEditor) return redirect(signInPath('/'));
       }
-      const signOutUrl = signOutPath(current);
-      if (!canCreate) return root ? onboardingPage(request, {state:'no-homes', signInUrl, signOutUrl}) : redirect('/');
-      return onboardingPage(request, {state:'create', canCreate, signOutUrl, homes:await directory.homes(current.subject)});
+      if (!canCreate) return root ? onboardingPage(request, {state:'no-homes', signInUrl, ...await accountOptions(current)}) : redirect('/');
+      return onboardingPage(request, {state:'create', canCreate, ...await accountOptions(current), homes:await directory.homes(current.subject)});
     }
     // Workspace bundles are application code shared by all authenticated homes.
     if (pathname.startsWith('/app/workspace/')) return serveWorkspaceAsset(request, user, assets);
@@ -234,7 +265,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
   if (viewerPage) {
     const current = await user();
     if (directory) context.homes = current ? await directory.homes(current.subject) : null;
-    context.signOutUrl = signOutPath(current);
+    Object.assign(context, await accountOptions(current));
   }
   return context;
 }

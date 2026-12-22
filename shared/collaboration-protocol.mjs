@@ -1,6 +1,7 @@
 // Unversioned clients and persisted rooms use the original wire format (version 1).
 // Bump this only when collaboration messages change incompatibly.
 export const COLLABORATION_PROTOCOL_VERSION = 1;
+export const REVIEW_NAME_MAX_LENGTH = 48;
 
 export function supportsCollaborationProtocol(version = 1) {
   return version === COLLABORATION_PROTOCOL_VERSION;

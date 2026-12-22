@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.33.1
+
+Set a **Display name** in the hosted **Account** menu. Collaborate uses it as the starting name for new and invited reviews, and you can edit it for an individual review. The name is saved to your account. This setting is available in the browser. Upgrade the home directory before the hosted app to enable it.
+
 ## 0.33.0
 
 The viewer shows keyboard hints beside the controls they operate. The first successful use fades that action’s hint away. Hover or focus the control for a reminder, or choose **Show hints** to bring them all back. Touch-first devices start with hints hidden until keyboard use.

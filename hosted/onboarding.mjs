@@ -1,5 +1,5 @@
 import {suggestSlug} from '../shared/project-slug.mjs';
-import {prepareSignOut, prepareSwitcher, rememberInvitation, submitHomeAction} from './browser-homes.mjs';
+import {prepareAccountMenu, prepareSwitcher, rememberInvitation, submitHomeAction} from './browser-homes.mjs';
 
 function prepareCreation(form) {
   const name = form.elements.namedItem('name'), slug = form.elements.namedItem('slug');
@@ -77,7 +77,7 @@ function watchModel(state, error) {
 }
 
 prepareSwitcher();
-prepareSignOut();
+prepareAccountMenu();
 const data = document.body.dataset, error = document.querySelector('#home-error');
 const login = document.querySelector('#google-login');
 if (login) rememberInvitation(login);

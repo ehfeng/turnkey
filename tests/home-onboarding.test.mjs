@@ -44,9 +44,13 @@ test('a fresh account connects one home, changes the browser default, and opens 
   const retry = await post('/api/homes/retry', {id:home.id, revisionId:accepted.revisionId});
   assert.equal((await retry.json()).url, '/glass?revision='+accepted.revisionId);
   await settle();
+  const profile = await post('/api/account/profile', {displayName:'Rowan Reader'});
+  assert.deepEqual(await profile.json(), {displayName:'Rowan Reader'});
   const ready = await visit(accepted.viewerUrl);
   assert.equal(ready.headers.get('X-Turnkey-Model'), 'ready');
-  const output = (await ready.text()).match(/data-output="([^"]+)"/)[1];
+  const viewer = await ready.text();
+  assert.match(viewer, /Rowan Reader/);
+  const output = viewer.match(/data-output="([^"]+)"/)[1];
   const scene = await (await visit(output+'scene.json')).json();
   assert.equal(scene.model.rooms[0].id, 'fernery');
   assert.equal(scene.model.levels[0].id, 'terrace');
@@ -56,6 +60,62 @@ test('a fresh account connects one home, changes the browser default, and opens 
   directory.revoke('new-owner',home.id);
   assert.equal((await visit(output+'scene.json')).status, 403);
   assert.equal((await agent('initialize_project',setup)).status, 401);
+});
+
+test('account display names persist across sessions, are private, and can be cleared', async t => {
+  const {request, directory, login} = homeApp(t);
+  const path = '/api/account/profile';
+  const owner = await login('profile-owner'), other = await login('other-account');
+  const save = (cookie, displayName, from = origin) => request(path, {method:'POST', headers:{
+    Origin:from, Cookie:cookie, 'Content-Type':'application/json',
+  }, body:JSON.stringify({displayName, subject:'other-account'})});
+  const setup = cookie => request('/new', {headers:{Cookie:cookie}});
+  assert.equal((await request(path, {headers:{Cookie:owner}})).status, 405);
+  assert.equal((await save('', 'Anonymous')).status, 403);
+  assert.equal((await save(owner, 'Cross origin', 'https://other.example')).status, 403);
+  for (const invalid of [null, {}, 'a'.repeat(49), '😀'.repeat(25), 'Name\nSecond line', '\tName', 'Name\u007f']) {
+    assert.equal((await save(owner, invalid)).status, 400);
+  }
+  const saved = await save(owner, '  Rowan <Reader>  ');
+  assert.equal(saved.status, 200);
+  assert.match(saved.headers.get('Cache-Control'), /no-store/);
+  assert.deepEqual(await saved.json(), {displayName:'Rowan <Reader>'});
+  assert.equal(directory.accountDisplayName('other-account'), '');
+
+  const anotherSession = await login('profile-owner');
+  assert.match(await (await setup(anotherSession)).text(), /Rowan &lt;Reader&gt;/);
+  assert.doesNotMatch(await (await setup(other)).text(), /Rowan/);
+  assert.doesNotMatch(await (await setup('')).text(), /Rowan/);
+  assert.deepEqual(await (await save(anotherSession, '  ')).json(), {displayName:''});
+  assert.doesNotMatch(await (await setup(owner)).text(), /Rowan/);
+});
+
+test('an older account directory still serves signed-in pages during an app upgrade', async t => {
+  const {request, env, directory, login} = homeApp(t);
+  const account = await login('directory-account');
+  const legacyToken = 'e'.repeat(64);
+  const legacyHash = createHash('sha256').update(legacyToken).digest('hex');
+  env.SESSION_DIRECTORY = {idFromName:id => id, get:() => ({
+    getEditorSession:hash => hash === legacyHash ? {subject:'directory-editor'} : null,
+  })};
+  env.HOME_DIRECTORY.get = () => ({
+    getAccountSession(hash) {
+      const current = directory.getAccountSession(hash);
+      return current && {subject:current.subject};
+    },
+    homes:subject => directory.homes(subject),
+  });
+  for (const cookie of [account, '__Host-turnkey-editor='+legacyToken]) {
+    const setup = await request('/new', {headers:{Cookie:cookie}});
+    assert.equal(setup.status, 200);
+    const html = await setup.text();
+    assert.match(html, /Sign out/);
+    assert.doesNotMatch(html, /Display name/);
+    const save = await request('/api/account/profile', {method:'POST', headers:{
+      Cookie:cookie, Origin:origin, 'Content-Type':'application/json',
+    }, body:JSON.stringify({displayName:'Pending migration'})});
+    assert.equal(save.status, 503);
+  }
 });
 
 test('the two sign-in authorities can sign out independently with both cookies present', async t => {
@@ -87,6 +147,16 @@ test('the two sign-in authorities can sign out independently with both cookies p
   let account = await login('new-owner');
   let both = editorCookie + '; ' + account;
   assert.equal(await landing(both), '/fern');
+  const save = (cookie, displayName) => request('/api/account/profile', {method:'POST', headers:{
+    Origin:origin, Cookie:cookie, 'Content-Type':'application/json',
+  }, body:JSON.stringify({displayName})});
+  assert.deepEqual(await (await save(editorCookie, 'Legacy Reviewer')).json(), {displayName:'Legacy Reviewer'});
+  assert.deepEqual(await (await save(both, 'Account Reviewer')).json(), {displayName:'Account Reviewer'});
+  const setup = cookie => request('/new', {headers:{Cookie:cookie}});
+  assert.match(await (await setup(editorCookie)).text(), /Legacy Reviewer/);
+  const bothSetup = await (await setup(both)).text();
+  assert.match(bothSetup, /Account Reviewer/);
+  assert.doesNotMatch(bothSetup, /Legacy Reviewer/);
   const denied = await request('/auth/sign-out', {method:'POST', headers:{Origin:'https://other.example', Cookie:both}});
   assert.equal(denied.status, 403);
   assert.equal(denied.headers.has('Clear-Site-Data'), false);

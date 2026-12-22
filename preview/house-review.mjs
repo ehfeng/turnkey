@@ -8,7 +8,7 @@ export {reviewLocation} from './review-location.mjs';
 
 /** Mount the review tools on a host-selected, immutable model and its blob directory. */
 export async function mountHouseReview({host, tools, state, assetBase, revisionId, branch, projectId,
-  lengthUnit, evidenceUrl, furnitureService, reviewSessions, assetUrl, fetchAsset, framingCache, reviewReady,
+  lengthUnit, evidenceUrl, furnitureService, reviewSessions, accountName, assetUrl, fetchAsset, framingCache, reviewReady,
   onFirstView, onLocation, params = new URLSearchParams(location.search)}) {
   if (!revisionId) throw Error('Choose an exact house revision.');
   const initial = new URLSearchParams(params);
@@ -47,7 +47,7 @@ export async function mountHouseReview({host, tools, state, assetBase, revisionI
     getParams:()=>activeParams,navigate:p=>navigation.navigate(p),onDraft:()=>session?.publish()});
   if (reviewSessions) session = mountSharedReview({host,tools,stage,navigation,revisionId,projectId,branch,
     roomsApi:typeof reviewSessions === 'string' ? reviewSessions : undefined,
-    getParams:()=>activeParams,navigate:p=>navigation.navigate(p),furniture});
+    getParams:()=>activeParams,navigate:p=>navigation.navigate(p),furniture,accountName});
   async function restore(params) {
     locationReplay=true;
     try { await navigation.navigate(params); } finally { locationReplay=false; }
