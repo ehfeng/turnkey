@@ -44,6 +44,25 @@ export async function submitHomeAction(path, payload, button, error) {
   }
 }
 
+export function prepareSignOut() {
+  const button = document.querySelector('[data-sign-out]');
+  if (!button) return;
+  const error = button.closest('#home-list')?.querySelector('[role=alert]') ?? document.querySelector('#home-error');
+  button.addEventListener('click', async () => {
+    error.replaceChildren();
+    button.disabled = true;
+    try {
+      // Unlike a form POST under no-referrer, fetch sends the same-origin Origin header.
+      const response = await fetch(button.dataset.signOut, {method:'POST', redirect:'manual'});
+      if (!response.ok && response.type !== 'opaqueredirect') throw Error('Sign-out failed.');
+      location.replace('/');
+    } catch {
+      button.disabled = false;
+      error.textContent = 'Couldn’t sign out. Try again.';
+    }
+  });
+}
+
 export function prepareSwitcher() {
   const menu = document.querySelector('.home-switcher');
   if (!menu) return;

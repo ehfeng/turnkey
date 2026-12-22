@@ -27,14 +27,16 @@ test('the browser only receives actions and setup instructions for the selected 
     assert.equal(body.includes('Check status'),state === 'unavailable');
   }
   const publicPage = reviewPage(request,{...project, output:'/model/', homes:null});
-  assert.doesNotMatch(await publicPage.text(),/Project versions|home-switcher|Hill House/);
+  assert.doesNotMatch(await publicPage.text(),/Project versions|home-switcher|Hill House|Sign out/);
   const otherMember = reviewPage(request,{...project, output:'/model/', homes:[homes[1]]});
   const publicView = await otherMember.text();
   assert.match(publicView,/Hill House/);
   assert.doesNotMatch(publicView,/Project versions|aria-current/);
-  const ready = reviewPage(request,{...project, output:'/model/', member:true});
+  const ready = reviewPage(request,{...project, output:'/model/', member:true, signOutUrl:'/auth/sign-out'});
   assert.equal(ready.headers.get('X-Turnkey-Model'),'ready');
-  assert.match(await ready.text(),/aria-current="page">Canal House/);
+  const readyHtml = await ready.text();
+  assert.match(readyHtml,/aria-current="page">Canal House/);
+  assert.match(readyHtml,/Sign out/);
 });
 
 test('mobile creation, retry, prompt selection and keyboard switching', {
@@ -53,13 +55,20 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
     ['/app/browser-homes.mjs','hosted/browser-homes.mjs'], ['/shared/project-slug.mjs','shared/project-slug.mjs'],
   ]);
   const posts = [];
-  let progress = 'building';
+  let progress = 'building', signOutAttempts = 0, signedOut = false;
   await page.route(origin+'/**', async route => {
     const request = route.request(), url = new URL(request.url());
     if (assets.has(url.pathname)) return route.fulfill({
       contentType:url.pathname.endsWith('.woff2') ? 'font/woff2' : url.pathname.endsWith('.svg') ? 'image/svg+xml' : url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript',
       body:await readFile(new URL('../'+assets.get(url.pathname),import.meta.url)),
     });
+    if (url.pathname === '/auth/sign-out') {
+      assert.equal(request.method(),'POST');
+      assert.equal(await request.headerValue('origin'),origin);
+      if (++signOutAttempts === 1) return route.fulfill({status:503});
+      signedOut = true;
+      return route.fulfill({status:303,headers:{Location:'/'}});
+    }
     if (request.method() === 'POST') {
       posts.push(request.postDataJSON());
       if (posts.length === 1) return route.fulfill({status:409, json:{error:'That URL is taken.',suggestion:'canal-garden'}});
@@ -72,10 +81,11 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
       return route.fulfill({contentType:'text/html',body:'Account selected'});
     }
     const states = {'/new':'create', '/failed':'failed', '/preview':progress, '/private':'missing'};
-    const state = states[url.pathname] ?? 'empty';
+    const state = signedOut && url.pathname === '/' ? 'sign-in' : states[url.pathname] ?? 'empty';
     const response = onboardingPage(new Request(url), {
       ...project, state, title:state === 'create' ? undefined : 'An unusually long home name '.repeat(4).trim(),
       signInUrl:'/auth/google?returnTo=%2Fprivate%3Frevision%3Done',
+      signOutUrl:state === 'create' ? '/auth/sign-out' : undefined,
     });
     await route.fulfill({status:response.status, headers:Object.fromEntries(response.headers), body:await response.text()});
   });
@@ -163,4 +173,15 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
   progress = 'failed';
   await check.click();
   await page.getByRole('button',{name:'Retry preview'}).waitFor();
+
+  await page.goto(origin+'/new');
+  const signOut = page.getByRole('button',{name:'Sign out',exact:true});
+  await signOut.click();
+  await page.getByRole('alert').filter({hasText:'Couldn’t sign out. Try again.'}).waitFor();
+  assert.equal(page.url(),origin+'/new');
+  await signOut.press('Enter');
+  await page.waitForURL(origin+'/');
+  await google.waitFor();
+  assert.equal(await signOut.count(),0);
+  assert.equal(signOutAttempts,2);
 });

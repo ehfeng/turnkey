@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.31.1
+
+Use **Sign out** in the hosted viewer’s project menu or in the header on setup pages without a project. This is a browser-only control for the current session.
+
 ## 0.31.0
 
 The homepage, guide, project viewer and design workspace now use Barlow Semi Condensed for headings, Barlow for text and controls, and IBM Plex Mono for dimensions and drawing annotations. The wordmark retains its original lettering. Turnkey serves the [fonts](docs/fonts/README.md) from its own domain. Newly built standalone viewers and source previews carry the fonts in their stylesheets.
