@@ -368,7 +368,8 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
       reviewDataUrl:hash ? prefix+'review/'+revisionPath+'/review.json' : undefined, member:Boolean(viewer),
       editorKey:viewer ? await digest(encoder.encode(original ? viewer.subject : JSON.stringify([id,viewer.subject]))) : '',
       mainRevisionId:await mainRevision(coordinator, sel, selected, !viewer),
-      homes:context.homes, canCreate:context.canCreate, designRequests:context.designRequests, signInUrl, layoutApi:selected.native ? '' : scoped+'review-layout/',
+      homes:context.homes, canCreate:context.canCreate, designRequests:context.designRequests, signInUrl, signOutUrl:context.signOutUrl,
+      layoutApi:selected.native ? '' : scoped+'review-layout/',
       roomsApi:rooms ? scoped+'rooms' : ''});
   } catch (error) {
     if (!directory) throw error;

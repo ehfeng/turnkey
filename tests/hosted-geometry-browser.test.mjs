@@ -144,6 +144,7 @@ test('latest main reuses public geometry across outputs and refreshes changed fi
     assert.doesNotMatch(await page.locator('body').innerText(),/geometry is unavailable/i);
   }
   await openShell(page,latest);
+  assert.equal(await page.getByRole('button',{name:'Sign out',includeHidden:true}).count(),0);
   hold.resolve();
   await check('first');
   advance();
@@ -213,7 +214,7 @@ test('ordinary private API calls still revalidate scene and geometry before reus
 });
 
 test('private reload rechecks the page once, isolates sessions and revisions, and evicts on sign-out', browserTest, async t=>{
-  const {page,latest,privateReads,outputs,fixed,signIn,cookieName,checks,revoke} = await privateFixture(t);
+  const {page,latest,privateReads,outputs,fixed,signIn,cookieName,checks,active,revoke} = await privateFixture(t);
   async function load(revision, reload = false) {
     const response = reload ? await page.reload() : await page.goto(latest+'&revision='+revision);
     assert.equal(response.status(),200);
@@ -231,11 +232,26 @@ test('private reload rechecks the page once, isolates sessions and revisions, an
   assert.equal(checks(),before+1);
   assert.equal(await page.evaluate(()=>localStorage.getItem('turnkey:framing:v1')),null);
 
-  await page.evaluate(()=>fetch('/api/editor/sign-out',{method:'POST',redirect:'manual'}).then(r=>r.type));
+  const switcher = page.locator('[aria-controls=home-list]');
+  const signOut = page.getByRole('button',{name:'Sign out',exact:true});
+  assert.equal(await signOut.isVisible(),false);
+  await switcher.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  assert.equal(await signOut.evaluate(button=>button.matches(':focus-visible')),true);
+  const result = page.waitForResponse(response=>new URL(response.url()).pathname==='/api/editor/sign-out');
+  await page.keyboard.press('Space');
+  const response = await result;
+  assert.equal(response.request().method(),'POST');
+  assert.equal(await response.request().headerValue('origin'),new URL(latest).origin);
+  assert.equal(response.status(),303);
+  assert.equal(await response.headerValue('clear-site-data'),'"cache"');
+  await page.waitForURL(new URL('/',latest).href);
+  assert.equal(active(),false);
   assert.equal((await page.context().cookies()).some(c=>c.name===cookieName),false);
   // Reuse the same fixture cookie so Vary: Cookie cannot hide a failed eviction.
   await signIn();
-  const after = await load('first',true);
+  const after = await load('first');
   assert.deepEqual(after.map(r=>r.path).sort(),first.map(r=>r.path).sort());
   assert.ok(after.every(r=>r.status === 200 && !r.validator && r.view === first[0].view));
 

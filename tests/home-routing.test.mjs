@@ -94,7 +94,9 @@ async function fixture(t) {
 
 test('only explicit switches and creations change the selected home across devices', async t => {
   const {get, post, directory, env} = await fixture(t);
-  assert.match(await (await get('/')).text(), /Continue with Google/);
+  const anonymous = await (await get('/')).text();
+  assert.match(anonymous, /Continue with Google/);
+  assert.doesNotMatch(anonymous, /data-sign-out/);
   assert.match(await (await get('/new')).text(), /href="\/auth\/google\?returnTo=%2F"/);
   assert.match(await (await get('/new', 'both')).text(), /Create your home/);
   assert.match(await (await get('/', 'fresh')).text(), /Create your home/);
@@ -117,10 +119,12 @@ test('only explicit switches and creations change the selected home across devic
   assert.match(direct, /data-project-id="b" data-project-revision="rev-b"/);
   assert.match(direct, /data-layout-api="\/api\/projects\/b\/review-layout\/"/);
   assert.match(direct, /data-rooms-api="\/api\/projects\/b\/rooms"/);
+  assert.match(direct, /data-sign-out="\/auth\/sign-out"/);
   assert.equal(await destination('both'), '/design-pier');
   env.ALLOW_CREATION = false;
-  const noHomes = await get('/', 'fresh');
-  assert.match(await noHomes.text(), /data-onboarding="no-homes"/);
+  const noHomes = await (await get('/', 'fresh')).text();
+  assert.match(noHomes, /data-onboarding="no-homes"/);
+  assert.match(noHomes, /data-sign-out="\/auth\/sign-out"/);
   assert.equal((await post('/api/homes','both',{name:'C',slug:'c',requestId:'new'})).status, 404);
   assert.equal(await destination('both'), '/design-pier');
   env.REDIRECT_HOME = false;

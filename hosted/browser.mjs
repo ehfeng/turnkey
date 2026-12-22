@@ -3,7 +3,7 @@ import {mountFallbackReview} from './browser-fallback.mjs';
 import {createFramingCache} from './browser-framing.mjs';
 import {geometryFetcher, privateViewKey, privateViewOptions, RENDER_VERSION} from './browser-geometry.mjs';
 import {projectReview, savedLayoutLocation} from './browser-review.mjs';
-import {prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
+import {prepareSignOut, prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
 import {watchMain} from '../preview/watch-main.mjs';
 import {latestMainUrl, versionsUrl} from './browser-links.mjs';
 
@@ -123,6 +123,7 @@ function prepareToolbar() {
 
 async function start() {
   prepareSwitcher();
+  prepareSignOut();
   if (settings.directory === 'signed-in') restoreInvitation();
   const revisionId = settings.projectRevision, projectId = settings.projectId;
   const output = projectUrl(settings.output);
@@ -140,7 +141,8 @@ async function start() {
   const reviewReady = metadata && metadata.then(descriptor => {
     projectReview(state, descriptor);
     if (!settings.directory && typeof descriptor.title === 'string' && descriptor.title.trim()) {
-      document.querySelector('.house-project h1').textContent = descriptor.title;
+      const heading = document.querySelector('.house-project h1');
+      (heading.querySelector('span') ?? heading).textContent = descriptor.title;
       document.title = descriptor.title+' · turnkey.place';
     }
     return descriptor;
