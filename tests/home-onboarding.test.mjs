@@ -82,11 +82,18 @@ test('the two sign-in authorities can sign out independently with both cookies p
   const post = (path, cookies) => request(path, {method:'POST', headers:{Origin:origin, Cookie:cookies}});
   const landing = async cookie => (await request('/', {headers:{Cookie:cookie}})).headers.get('Location');
 
-  await post('/api/editor/sign-in', '');
+  const editorLogin = await post('/api/editor/sign-in', '');
+  assert.equal(editorLogin.headers.has('Clear-Site-Data'), false);
   let account = await login('new-owner');
   let both = editorCookie + '; ' + account;
   assert.equal(await landing(both), '/fern');
+  const denied = await request('/auth/sign-out', {method:'POST', headers:{Origin:'https://other.example', Cookie:both}});
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.has('Clear-Site-Data'), false);
   const accountExit = await post('/auth/sign-out', both);
+  assert.equal(accountExit.status, 303);
+  assert.equal(accountExit.headers.get('Location'), '/');
+  assert.equal(accountExit.headers.get('Clear-Site-Data'), '"cache"');
   assert.deepEqual(accountExit.headers.getSetCookie().map(c => c.split(';')[0]), ['__Host-turnkey-account=']);
   assert.equal(await landing(editorCookie), '/original');
   await post('/api/editor/sign-out', editorCookie);
@@ -95,9 +102,41 @@ test('the two sign-in authorities can sign out independently with both cookies p
   await post('/api/editor/sign-in', account);
   both = account + '; ' + editorCookie;
   const editorExit = await post('/api/editor/sign-out', both);
+  assert.equal(editorExit.status, 303);
+  assert.equal(editorExit.headers.get('Clear-Site-Data'), '"cache"');
   assert.deepEqual(editorExit.headers.getSetCookie().map(c => c.split(';')[0]), ['__Host-turnkey-editor=']);
   assert.equal(await landing(account), '/fern');
   assert.equal(await landing(editorCookie), null);
+});
+
+test('compatibility sign-out clears the HTTP cache only on completion and preserves the original response', async t => {
+  const {request, env} = homeApp(t);
+  delete env.IDENTITY_ORIGIN;
+  delete env.HOME_DIRECTORY;
+  let original;
+  env.COMPATIBILITY = {fetch:() => original};
+  const exit = (method = 'POST') => request('/api/editor/sign-out', {method, headers:{Origin:origin}});
+  for (const status of [302, 303, 304, 307, 308, 403, 500]) {
+    const cookie = status < 304 ? 'other=; Max-Age=0' : '__Host-turnkey-editor=; Max-Age=0';
+    original = new Response(null, {status, headers:{Location:'/login', 'Set-Cookie':cookie}});
+    assert.equal((await exit()).headers.has('Clear-Site-Data'), false, String(status));
+  }
+  original = new Response(null, {status:204});
+  assert.equal((await exit('GET')).headers.has('Clear-Site-Data'), false);
+  assert.equal((await exit()).headers.get('Clear-Site-Data'), '"cache"');
+  for (const directive of ['"cache"', '"*"']) {
+    original = new Response(null, {status:204, headers:{'Clear-Site-Data':directive}});
+    assert.equal((await exit()).headers.get('Clear-Site-Data'), directive);
+  }
+  const cookies = ['other=value', '__Host-turnkey-editor=deleted; Secure; Path=/; Max-Age=0'];
+  original = new Response('Signed out', {status:302, headers:{Location:'/', 'Clear-Site-Data':'"clientHints"'}});
+  for (const cookie of cookies) original.headers.append('Set-Cookie', cookie);
+  const result = await exit();
+  assert.equal(result.status, 302);
+  assert.equal(result.headers.get('Location'), '/');
+  assert.equal(result.headers.get('Clear-Site-Data'), '"clientHints", "cache"');
+  assert.deepEqual(result.headers.getSetCookie(), cookies);
+  assert.equal(await result.text(), 'Signed out');
 });
 
 test('verified Google owners open their migrated home on first sign-in while new users can create theirs', async t => {

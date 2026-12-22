@@ -1,4 +1,5 @@
 import {publicProjection, publicGeometry} from './worker-projection.mjs';
+import {RENDER_VERSION} from './browser-geometry.mjs';
 import {packGeometryBuffers} from '../shared/geometry-buffers.mjs';
 
 export const digestPattern = /^[0-9a-f]{64}$/;
@@ -118,6 +119,8 @@ export async function modelFailure(env, outputId) {
   return (await retainedScene(env, outputId)).failure;
 }
 
+const privateModelPolicy = 'private, no-cache, must-revalidate';
+
 export async function modelFile(request, env, outputId, path, isPublic, {expectedFile,version} = {}) {
   const geometry = /^blobs\/([a-f0-9]{64})$/.exec(path);
   if (!geometry && path !== 'scene.json') return missing();
@@ -126,44 +129,64 @@ export async function modelFile(request, env, outputId, path, isPublic, {expecte
   const headers = {...privateHeaders, 'X-Content-Type-Options':'nosniff','Content-Type':'application/json',
     'Referrer-Policy':'no-referrer','Content-Security-Policy':"sandbox; default-src 'none'"};
   if (isPublic) Object.assign(headers,{'Cache-Control':'public, max-age=3600','Access-Control-Allow-Origin':'*','Cross-Origin-Resource-Policy':'cross-origin'});
-  if (!geometry) return new Response(request.method==='HEAD'?null:retained.scene,{headers});
+  // Internal still renders pass only a method and never use the browser cache.
+  const privateBrowser = !isPublic && request.headers;
+  if (!geometry) {
+    if (privateBrowser) {
+      // A viewer upgrade can change the projection of the same retained scene.
+      const tag = retained.sceneTag ??= await digest(encoder.encode(retained.scene));
+      headers['Cache-Control'] = privateModelPolicy;
+      headers.ETag = '"'+tag+'"';
+      if (ifNoneMatch(request,tag)) return new Response(null,{status:304,headers});
+    }
+    return new Response(request.method==='HEAD'?null:retained.scene,{headers});
+  }
   const hash = geometry[1];
   if (!retained.hashes.has(hash)) return missing();
   const sourceHash = retained.files[path];
-  if (expectedFile !== undefined) {
-    if (sourceHash !== expectedFile || !digestPattern.test(sourceHash)) return missing();
+  const versioned = expectedFile !== undefined;
+  if (versioned && (sourceHash !== expectedFile || !digestPattern.test(sourceHash))) return missing();
+  let reuseDirect = false;
+  if (versioned || (privateBrowser && digestPattern.test(sourceHash))) {
     // Only browsers may keep a long-lived copy. Private geometry always
     // revalidates under the current session and exact revision before reuse.
     if (isPublic) {
       delete headers.Vary;
       headers['Cache-Control'] = 'private, max-age=7776000, immutable'; // 90 days
-    } else headers['Cache-Control'] = 'private, no-cache, must-revalidate';
-    const tag = version+'-'+hash+'-'+sourceHash;
+    } else headers['Cache-Control'] = privateModelPolicy;
+    const tag = (versioned ? version : 'direct-v'+RENDER_VERSION)+'-'+hash+'-'+sourceHash;
     headers.ETag = '"'+tag+'"';
-    if (ifNoneMatch(request,tag)) return new Response(null,{status:304,headers});
+    if (ifNoneMatch(request,tag)) {
+      if (versioned) return new Response(null,{status:304,headers});
+      // Direct blob URLs can also resolve to an uncached legacy projection.
+      reuseDirect = true;
+    }
   }
   // Only the versioned browser endpoint packs attributes. Keep retained
   // files, direct blob reads and server-side stills in ordinary Three.js JSON.
-  const compact = expectedFile !== undefined && version !== 'v5';
+  const compact = versioned && version !== 'v5';
   function projectedResponse(document) {
     const body = JSON.stringify(compact ? packGeometryBuffers(document) : document);
     return new Response(body,{headers});
   }
   // Projection v4 preserves serialized hinge controls. Never reuse a v3
   // projection when the retained source is available to regenerate it.
-  const cachedObject = sourceHash === hash && await env.SOURCE_OUTPUTS.get('turnkey-public/render-v4/geometry/'+hash);
+  const bucket = env.SOURCE_OUTPUTS;
+  const read = key => reuseDirect && bucket.head ? bucket.head(key) : bucket.get(key);
+  const cachedObject = sourceHash === hash && await read('turnkey-public/render-v4/geometry/'+hash);
   if (cachedObject) {
+    if (reuseDirect) return new Response(null,{status:304,headers});
     if (request.method==='HEAD') return new Response(null,{headers});
     // Avoid materializing unusually large precomputed files in a Worker.
     // The v6 client also accepts plain attributes streamed from storage.
     if (compact && cachedObject.size <= 24*1024*1024) return projectedResponse(await cachedObject.json());
     return new Response(cachedObject.body,{headers});
   }
-  const item = digestPattern.test(sourceHash) && await env.SOURCE_OUTPUTS.get('turnkey-source/'+env.PROJECT_ID+'/files/'+sourceHash);
+  const item = digestPattern.test(sourceHash) && await read('turnkey-source/'+env.PROJECT_ID+'/files/'+sourceHash);
   if (!item) {
     // Older projections lack newer interaction hints. Keep source-less
     // archives available, preferring their most recent retained projection.
-    if (expectedFile !== undefined) {
+    if (headers.ETag) {
       headers['Cache-Control'] = 'private, no-store';
       delete headers.ETag;
     }
@@ -172,6 +195,7 @@ export async function modelFile(request, env, outputId, path, isPublic, {expecte
       ?? await env.SOURCE_OUTPUTS.get('turnkey-public/render-v2/geometry/'+hash);
     return legacy ? new Response(request.method==='HEAD'?null:legacy.body,{headers}) : missing();
   }
+  if (reuseDirect) return new Response(null,{status:304,headers});
   const bytes = await item.arrayBuffer();
   if (await digest(bytes)!==sourceHash) return missing();
   if (request.method==='HEAD') return new Response(null,{headers});

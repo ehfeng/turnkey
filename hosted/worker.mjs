@@ -17,6 +17,27 @@ const readonly = () => new Response(null,{status:405,headers:{Allow:'GET, HEAD',
 const identityPaths=new Set(['/api/mcp','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/api/mcp',
   '/.well-known/oauth-authorization-server','/oauth/authorize','/oauth/register','/oauth/token','/oauth/revoke']);
 const editorCallbacks=new Set(['/api/editor/sign-in','/api/editor/sign-out']);
+const signOutCookies = new Map([
+  ['/auth/sign-out', '__Host-turnkey-account'],
+  ['/api/editor/sign-out', '__Host-turnkey-editor'],
+]);
+
+function clearCacheOnSignOut(response, sessionCookie) {
+  // A redirect can also be a login challenge. Only accept a completed sign-out.
+  if (!response.ok) {
+    if (![301,302,303].includes(response.status)) return response;
+    const cookies = response.headers.getSetCookie?.() ?? response.headers.getAll('Set-Cookie');
+    if (!cookies.some(value => value.startsWith(sessionCookie+'=;') ||
+        value.startsWith(sessionCookie+'=') && /;\s*max-age=0(?:;|$)/i.test(value))) return response;
+  }
+  // The account and editor sessions are independent. Leave cookies and drafts alone.
+  const directives = response.headers.get('Clear-Site-Data')?.split(',') ?? [];
+  if (directives.some(value => ['"cache"', '"*"'].includes(value.trim()))) return response;
+  const result = new Response(response.body, response);
+  result.headers.append('Clear-Site-Data', '"cache"');
+  return result;
+}
+
 function selection(url, useProjectDefault=false) {
   const q=url.searchParams;
   return {
@@ -331,7 +352,9 @@ export function createHostedWorker(compatibilityFetch, appAssets) {
       if (url.pathname === '/mcp' || url.pathname === '/.well-known/oauth-protected-resource/mcp' || url.pathname.startsWith('/oauth/') ||
           url.pathname === '/.well-known/oauth-authorization-server/oauth/account')
         return routeConnector(request, url, env, req => dispatch(req, env, fetchLegacy, assets));
-      return dispatch(request, env, fetchLegacy, assets, url);
+      const response = dispatch(request, env, fetchLegacy, assets, url);
+      const cookie = request.method === 'POST' && signOutCookies.get(url.pathname);
+      return cookie ? response.then(result => clearCacheOnSignOut(result, cookie)) : response;
     },
   };
 }
