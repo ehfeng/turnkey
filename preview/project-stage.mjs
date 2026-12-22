@@ -711,8 +711,10 @@ export function createProjectStage(container, options = {}) {
       return model.root.userData;
     },
     fit,
-    orbit(degrees) {
-      if (controls.enabled) controls.rotateLeft(-THREE.MathUtils.degToRad(degrees));
+    orbit(degrees, elevation = 0) {
+      if (!controls.enabled) return;
+      if (degrees) controls.rotateLeft(-THREE.MathUtils.degToRad(degrees));
+      if (elevation) controls.rotateUp(THREE.MathUtils.degToRad(elevation));
     },
     capture() {
       // The stage preserves its drawing buffer. Read the last displayed pixels,

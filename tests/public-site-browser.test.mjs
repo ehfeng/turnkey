@@ -3,7 +3,9 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {build} from 'vite';
+import {sampleApartment} from '../hosted/public-model.mjs';
 import {createAppAssets} from '../hosted/worker-app-assets.mjs';
+import {reviewNavigationStyles} from '../preview/review-navigation-styles.mjs';
 import {checkBrandHeader} from './fixtures/brand.mjs';
 import {homeApp, origin} from './fixtures/home-app.mjs';
 
@@ -19,6 +21,8 @@ test('the public demo and MCP guide work without accessing a project', {
     assets['/app/'+name] = {body:bytes.toString('base64'), size:bytes.length, etag:'test'};
   }
   for (const chunk of bundle.output) add(chunk.fileName, Buffer.from(chunk.code));
+  add('sample-apartment.json', Buffer.from(JSON.stringify(sampleApartment())));
+  add('review-navigation.css', Buffer.from(reviewNavigationStyles));
   for (const file of ['public.css','public-guide.css','living-room.jpg','living-room-b.jpg'])
     add(file, await readFile(root+file));
   for (const file of ['brand.css','brand/lockup.svg','brand/mark.svg','brand/icon-light.svg','brand/icon-dark.svg','brand/favicon.ico','brand/apple-touch-icon.png'])
@@ -32,7 +36,7 @@ test('the public demo and MCP guide work without accessing a project', {
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.origin!==origin || !['/','/docs/mcp'].includes(url.pathname) && !url.pathname.startsWith('/app/')) {
+    if (url.origin!==origin || route.request().method()!=='GET' || !['/','/docs/mcp'].includes(url.pathname) && !assets[url.pathname]) {
       errors.push(url.href);
       return route.abort();
     }
@@ -50,26 +54,81 @@ test('the public demo and MCP guide work without accessing a project', {
   await checkBrandHeader(page);
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(243, 237, 225)');
   assert.equal(await page.locator('#google-login').evaluate(node => getComputedStyle(node).backgroundColor),'rgb(179, 68, 32)');
-  const canvas = page.locator('#demo canvas');
-  await canvas.waitFor({state:'visible'});
+  const demo = page.locator('#demo');
+  const button = name => demo.getByRole('button',{name,exact:true});
+  const canvas = demo.locator('.scene canvas');
+  async function checkViewer(minimumFraction) {
+    await demo.locator('.scene img').waitFor({state:'hidden'});
+    await canvas.waitFor({state:'visible'});
+    const {width} = page.viewportSize();
+    const bounds = await canvas.boundingBox();
+    assert.ok(bounds.width >= width * minimumFraction, 'Viewer width at '+width+'px');
+    assert.ok(bounds.width <= (await demo.boundingBox()).width, 'Canvas fits the frame at '+width+'px');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),width);
+    assert.equal(await button('3D').getAttribute('aria-pressed'),'true');
+  }
+  await checkViewer(.5);
+  const scrollsPage = () => canvas.evaluate(node =>
+    node.dispatchEvent(new WheelEvent('wheel',{deltaY:40,bubbles:true,cancelable:true})));
+  assert.equal(await scrollsPage(),true,'The page can scroll past an inactive demo');
+  const floor = demo.getByLabel('Floor',{exact:true});
+  assert.equal(await floor.inputValue(),'');
   const initial = await canvas.screenshot();
   await page.getByText('Try the demo').click();
-  assert.equal(await page.getByRole('button',{name:'Layout B'}).getAttribute('aria-pressed'), 'true');
-  const alternate = await canvas.screenshot();
-  assert.ok(!initial.equals(alternate));
-  await page.getByRole('button',{name:'Plan',exact:true}).click();
-  assert.ok(!alternate.equals(await canvas.screenshot()));
-  await page.getByRole('button',{name:'Reset view'}).click();
-  assert.equal(await page.getByRole('button',{name:'3D'}).getAttribute('aria-pressed'), 'true');
+  assert.equal(await button('Layout B').getAttribute('aria-pressed'),'true');
+  assert.ok(!initial.equals(await canvas.screenshot()));
   await canvas.focus();
-  const reset = await canvas.screenshot();
+  // Read the drawing buffer so a keyboard focus ring cannot count as an orbit.
+  const pixels = () => canvas.evaluate(node => node.toDataURL());
+  const focused = await pixels();
+  await canvas.press('Shift+ArrowLeft');
+  assert.ok(focused === await pixels());
   await canvas.press('ArrowLeft');
-  assert.ok(!reset.equals(await canvas.screenshot()));
+  const rotated = await pixels();
+  assert.ok(focused !== rotated);
+  await canvas.press('ArrowUp');
+  assert.ok(rotated !== await pixels());
+  assert.equal(await scrollsPage(),false,'Zoom is available after focusing the canvas');
+  await button('Plan').press('Enter');
+  const plan = demo.getByRole('img',{name:'Plan of Main floor'});
+  const sofa = plan.locator('[data-instance-id="sofa"]');
+  const alternate = await sofa.getAttribute('points');
+  await button('Layout A').click();
+  assert.notEqual(await sofa.getAttribute('points'),alternate);
+  await button('Measure distance').click();
+  await plan.click({position:{x:75,y:100}});
+  await plan.click({position:{x:170,y:100}});
+  assert.match(await demo.locator('.tk-review-reading').innerText(),/^Distance /);
+  await page.keyboard.press('Escape');
+  assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false');
+  await floor.selectOption('main');
+  await demo.getByLabel('Room',{exact:true}).selectOption('living');
+  await button('Walk through').click();
+  // Choose open floor between the coffee table and console in model coordinates.
+  const spot = await plan.evaluate(svg => {
+    const point = new DOMPoint(8100,-1300).matrixTransform(svg.getScreenCTM());
+    return [point.x,point.y];
+  });
+  await page.mouse.click(...spot);
+  await button('Exit walkthrough').click();
+  await plan.waitFor();
+  await button('3D').click();
+  await demo.locator('[data-review-scope="room/living"][data-review-view="3d"]').waitFor();
+  await button('Fit view').click();
 
+  await page.setViewportSize({width:390,height:844});
+  await checkViewer(.88);
+  await button('Plan').click();
+  const sheet = await plan.boundingBox();
+  const tools = await demo.locator('.tk-review-tools').boundingBox();
+  assert.ok(sheet.y + sheet.height <= tools.y, 'The mobile toolbar clears the plan');
+  await canvas.evaluate(node => node.dispatchEvent(new Event('webglcontextlost')));
+  await button('Layout B').click();
+  assert.equal(await demo.locator('img').evaluate(img => !img.hidden && img.src.endsWith('living-room-b.jpg')),true);
   await page.setViewportSize({width:320,height:660});
   await page.addInitScript(() => Object.defineProperty(window,'WebGL2RenderingContext',{value:undefined}));
   await page.reload();
-  await page.getByRole('button',{name:'Layout B'}).click();
+  await button('Layout B').click();
   assert.equal(await page.locator('#demo img').getAttribute('src'), '/app/living-room-b.jpg');
   assert.equal(await canvas.isVisible(), false);
   await checkBrandHeader(page, true);

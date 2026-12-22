@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.26.1
+
+The homepage opens a furnished one-bedroom apartment in Turnkey’s project viewer. Switch between two furniture layouts, measure clearances in 3D or Plan, and walk through the apartment. Browsers without WebGL show both layouts as stills captured from the same viewer.
+
+This viewer-only example uses a synthetic model with no account or project connection. MCP tools, permissions and project formats are unchanged.
+
 ## 0.26.0
 
 Agents can pass a saved revision to `get_model_documentation` to check how to edit it. Look up any installed schema with `topic: "tool/<name>"`. The tool catalog identifies the serving package and includes a fingerprint. Source projects support reading up to 16 working files in one call.
