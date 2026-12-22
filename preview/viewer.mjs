@@ -483,8 +483,14 @@ async function updateOptions(scopeId, request) {
   if (request !== requestNumber) return;
   const requested = new URL(location.href).searchParams.get('option');
   const fallback = target?.option_id ?? '';
-  const comparison = target?.sole_design ? [] : [new Option(target && design ? 'Previous design (comparison)' : 'Default', '')];
-  optionSelect.replaceChildren(...comparison, ...options.map(({ id, label }) => new Option(label, id)));
+  const choices = options.map(({ id, label }) => new Option(label, id));
+  if (!target?.sole_design) {
+    const previous = target && design;
+    const first = new Option(previous ? 'Previous design (comparison)' : 'Default', '');
+    if (!previous) first.dataset.default = '';
+    choices.unshift(first);
+  }
+  optionSelect.replaceChildren(...choices);
   optionSelect.hidden = optionLabel.hidden = target?.sole_design ? options.length <= 1 : options.length === 0;
   optionSelect.value = target?.sole_design ? fallback : requested === '' ? '' : options.some((o) => o.id === requested) ? requested : fallback;
   acceptedPhoto = design && target?.renderUrl && optionSelect.value === target.option_id ? target : null;
@@ -843,8 +849,11 @@ function changeScope(scopeId) {
 scopeSelect.addEventListener('change', () => { changeScope(scopeSelect.value); });
 optionSelect.addEventListener('change', () => {
   const value = optionSelect.value;
+  const useDefault = optionSelect.selectedOptions[0]?.hasAttribute('data-default');
   collaboration.runAction(async () => {
-    const url = new URL(location.href); url.searchParams.set('option', value);
+    const url = new URL(location.href);
+    if (useDefault) url.searchParams.delete('option');
+    else url.searchParams.set('option', value);
     history.pushState(null, '', url); await showScope();
   });
 });
