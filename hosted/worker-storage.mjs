@@ -121,7 +121,7 @@ export async function modelFailure(env, outputId) {
 
 const privateModelPolicy = 'private, no-cache, must-revalidate';
 
-export async function modelFile(request, env, outputId, path, isPublic, {expectedFile,version} = {}) {
+export async function modelFile(request, env, outputId, path, isPublic, {expectedFile,version,privateView} = {}) {
   const geometry = /^blobs\/([a-f0-9]{64})$/.exec(path);
   if (!geometry && path !== 'scene.json') return missing();
   const retained = await retainedScene(env, outputId);
@@ -131,11 +131,17 @@ export async function modelFile(request, env, outputId, path, isPublic, {expecte
   if (isPublic) Object.assign(headers,{'Cache-Control':'public, max-age=3600','Access-Control-Allow-Origin':'*','Cross-Origin-Resource-Policy':'cross-origin'});
   // Internal still renders pass only a method and never use the browser cache.
   const privateBrowser = !isPublic && request.headers;
+  function cachePrivateModel() {
+    // Always stale for ordinary reads. Only a newly authorized viewer opts
+    // into force-cache for its own exact session, revision and output.
+    headers['Cache-Control'] = privateView ? 'private, max-age=0' : privateModelPolicy;
+    if (privateView) headers.Vary = 'Cookie, X-Turnkey-View, X-Turnkey-Output, X-Turnkey-Revision';
+  }
   if (!geometry) {
     if (privateBrowser) {
       // A viewer upgrade can change the projection of the same retained scene.
       const tag = retained.sceneTag ??= await digest(encoder.encode(retained.scene));
-      headers['Cache-Control'] = privateModelPolicy;
+      cachePrivateModel();
       headers.ETag = '"'+tag+'"';
       if (ifNoneMatch(request,tag)) return new Response(null,{status:304,headers});
     }
@@ -148,12 +154,11 @@ export async function modelFile(request, env, outputId, path, isPublic, {expecte
   if (versioned && (sourceHash !== expectedFile || !digestPattern.test(sourceHash))) return missing();
   let reuseDirect = false;
   if (versioned || (privateBrowser && digestPattern.test(sourceHash))) {
-    // Only browsers may keep a long-lived copy. Private geometry always
-    // revalidates under the current session and exact revision before reuse.
+    // Only published geometry has a long freshness lifetime.
     if (isPublic) {
       delete headers.Vary;
       headers['Cache-Control'] = 'private, max-age=7776000, immutable'; // 90 days
-    } else headers['Cache-Control'] = privateModelPolicy;
+    } else cachePrivateModel();
     const tag = (versioned ? version : 'direct-v'+RENDER_VERSION)+'-'+hash+'-'+sourceHash;
     headers.ETag = '"'+tag+'"';
     if (ifNoneMatch(request,tag)) {
