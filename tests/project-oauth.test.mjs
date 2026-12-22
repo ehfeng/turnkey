@@ -249,6 +249,7 @@ test('account grants have their own issuer and cannot replace project grants, ev
     assert.equal(html.includes('save revisions'),write);
     assert.equal(html.includes('create new homes'),write);
     assert.equal(html.includes('Permanent deletion of a managed home requires your explicit confirmation'),write);
+    assert.equal(html.includes('name="consent_version"'),write);
     const allowed=new URL((await f.consent(params)).headers.get('Location'));
     assert.equal(allowed.searchParams.get('iss'),origin+path);
     const code=allowed.searchParams.get('code');
@@ -270,6 +271,52 @@ test('account grants have their own issuer and cannot replace project grants, ev
     await assert.rejects(f.verify(grant.access_token),e=>e.status===401);
   }
   assert.equal((await project.verify(projectGrant.access_token)).actor.id,'google-42');
+});
+
+test('only fresh account write consent enables home management across token rotations', async t=>{
+  const project=fixture(t);
+  const path='/oauth/account';
+  const account=clientFixture(createAccountOAuth({...project.config,homes:()=>[]}),'/mcp',path);
+  const client=await(await account.register(chatgpt)).json();
+  const write='turnkey:read turnkey:write';
+  const fields=account.fields(client,chatgpt,write);
+  const html=await(await account.call(path+'/authorize?'+fields,{headers:{Cookie:'session=owner'}})).text();
+  const version=html.match(/name="consent_version" value="([^"]+)"/)?.[1];
+  assert.ok(version);
+  async function issue(f,client,params) {
+    const callback=new URL((await f.consent(params)).headers.get('Location'));
+    return (await f.exchange(client,chatgpt,callback.searchParams.get('code'))).json();
+  }
+  // An already open consent page lacks a version. Its grant retains design
+  // write access even after refresh, without acquiring new permissions.
+  for (const current of [false,true]) {
+    const params=new URLSearchParams(fields);
+    if (current) params.set('consent_version',version);
+    const tokens=await issue(account,client,params);
+    const expected={actor:{id:'google-42'},homes:[],canWrite:true,...(current && {canManageHomes:true})};
+    assert.deepEqual(await account.verify(tokens.access_token,'write'),expected);
+    const watch=await account.server.eventGrant('Bearer '+tokens.access_token);
+    assert.ok(account.server.eventGrantActive(watch));
+    const renewed=await(await account.post(path+'/token',new URLSearchParams({
+      client_id:client.client_id, grant_type:'refresh_token',refresh_token:tokens.refresh_token,consent_version:version,
+    }))).json();
+    assert.deepEqual(await account.verify(renewed.access_token),expected);
+    assert.deepEqual(await account.server.eventGrant('Bearer '+renewed.access_token),watch);
+    await account.post(path+'/revoke',new URLSearchParams({client_id:client.client_id,token:renewed.refresh_token}));
+    assert.equal(account.server.eventGrantActive(watch),false);
+  }
+  const readOnly=account.fields(client,chatgpt);
+  readOnly.set('consent_version',version);
+  const readGrant=await issue(account,client,readOnly);
+  assert.deepEqual(await account.verify(readGrant.access_token),{actor:{id:'google-42'},homes:[],canWrite:false});
+
+  const projectClient=await(await project.register(chatgpt)).json();
+  const projectFields=project.fields(projectClient,chatgpt,write);
+  const page=await project.call('/oauth/authorize?'+projectFields,{headers:{Cookie:'session=owner'}});
+  assert.doesNotMatch(await page.text(),/name="consent_version"/);
+  projectFields.set('consent_version',version);
+  const projectGrant=await issue(project,projectClient,projectFields);
+  assert.deepEqual(await project.verify(projectGrant.access_token,'write'),{actor:{id:'google-42'}});
 });
 
 // https://code.claude.com/docs/en/mcp#use-a-fixed-oauth-callback-port

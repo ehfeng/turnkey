@@ -1,7 +1,8 @@
 import {createProjectDirectory} from './project-directory.mjs';
+import {deletionPage} from './home-deletion-page.mjs';
 import {createGoogleAccounts} from './account-google.mjs';
 import {createAccountOAuth, createProjectOAuth, forgetProjectOAuth} from './project-oauth.mjs';
-import {connectorPath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
+import {connectorPath, homeDeletionPath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 
 const notFound = () => new Response(null, {status:404, headers:{'Cache-Control':'no-store'}});
 
@@ -180,11 +181,17 @@ export function createHomeDirectory(DurableObject) {
     fetch(request) {
       const {origin, pathname} = new URL(request.url);
       if (origin !== this.#env.IDENTITY_ORIGIN) return notFound();
+      if (pathname === homeDeletionPath) return deletionPage(request, this.#accounts, this.#directory);
       if (pathname.startsWith('/auth/')) return this.#accounts.handle(request);
       if (this.#accountOAuth().matches(pathname)) return this.#accountOAuth().handle(request);
-      const match = /^\/(?:\.well-known\/oauth-protected-resource\/api\/projects\/([\w-]+)\/mcp|\.well-known\/oauth-authorization-server\/oauth\/projects\/([\w-]+)|oauth\/projects\/([\w-]+)\/\w+)$/.exec(pathname);
+      const match = /^\/(?:\.well-known\/oauth-protected-resource\/api\/projects\/([\w-]+)\/mcp|\.well-known\/oauth-authorization-server\/oauth\/projects\/([\w-]+)|oauth\/projects\/([\w-]+)\/(\w+))$/.exec(pathname);
       if (!match) return notFound();
-      const project = this.projectById(match[1] || match[2] || match[3]);
+      const [, resourceId, issuerId, endpointId, action] = match;
+      const id = resourceId || issuerId || endpointId;
+      // Allow logout during an archive without exposing the MCP resource,
+      // accepting new authorizations or exchanging codes and refresh tokens.
+      const logout = issuerId || (action === 'revoke' && request.method === 'POST');
+      const project = this.projectById(id) ?? (logout ? this.#directory.archivedProjectById(id) : null);
       return project ? this.#oauth(project).handle(request) : notFound();
     }
   };

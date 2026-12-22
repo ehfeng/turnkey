@@ -90,6 +90,8 @@ The optional `turnkey/project-oauth` implementation serves OAuth discovery, clie
 
 On a shared host, `/mcp` uses `createAccountOAuth` in the home directory. Sign in with Google and approve read or read/write access to your current and future homes. Use `list_homes` with no arguments. It returns each accessible home's name, slug, URL and `projectId`. Match the intended home by name or URL, ask if ambiguous, and supply its exact ID for each project tool. Browser preferences never select the target of an MCP call.
 
+Reconnect older account connections to approve home management. Existing authorizations retain their previous design permissions, even after token refresh. A home operation that returns `reauthorization_required` needs fresh account consent.
+
 When the user requests a separate project and the account catalog lists `create_home`, call it with write access, even if the account has no homes. For example, send `{"name":"Maple House","slug":"maple-house","requestId":"home-7c9f0d"}`. Choose a unique URL segment of up to 63 lowercase letters and digits with single hyphens between words. A reserved or taken slug returns an alternative in `error.details.suggestion`. Generate a fresh request ID of up to 128 letters, digits, underscores or hyphens for each new request. Retry an interrupted call with the same ID and fields.
 
 The result has the same fields as a single `list_homes` entry. The caller owns the new private home. Existing projects and the website’s selected home stay unchanged. Refresh `tools/list`, then read `get_model_documentation` with the new `projectId` and topic `setup`. Use `initialize_project` for the first model revision once the plan and measurements are ready.
@@ -113,10 +115,10 @@ Call `list_homes` with `{"includeArchived":true}` for role and status. This incl
 | `update_home` | `projectId`, plus `name`, `slug` or both | Keeps the ID and history. A slug change disables the old link and reserves the prior slug for that home until deletion. |
 | `archive_home` | `projectId` | Suspends new member and public access, including project tools. Retains the home, files, history and access settings. |
 | `restore_home` | `projectId` | Reopens the archived home with its previous membership and publication settings. |
-| `prepare_delete_home` | `projectId` | Checks eligibility for a managed home and returns the target, warning, `confirmationText`, `confirmationToken` and `expiresAt`. |
-| `delete_home` | `projectId`, `confirmationToken`, `confirmationText` | Permanently deletes the confirmed home and its managed files and revisions for everyone. |
+| `prepare_delete_home` | `projectId` | Checks eligibility for a managed home and returns the target, warning, `approvalUrl`, `confirmationToken` and `expiresAt`. |
+| `delete_home` | `projectId`, `confirmationToken` | Permanently deletes the confirmed home and its managed files and revisions for everyone. |
 
-**Always ask the owner before permanent deletion.** Show the returned home name, URL, warning and required phrase. Keep the token private. Wait for the owner to type the exact phrase, such as `DELETE /maple-house`. Never copy the phrase into a deletion call on the owner's behalf. The client collects the owner's reply. The server checks the text, token, owner, home and ten-minute expiry. A new preparation by that owner or a change to the home name, URL or archive status invalidates the old confirmation.
+**Always ask the owner before permanent deletion.** Show the returned home name, URL, warning and `approvalUrl`. Keep the token private. The owner signs in to Turnkey, enters the exact phrase displayed there (for example, `DELETE /maple-house`) and approves or cancels. A chat reply or link visit cannot authorize deletion. Approval alone does not delete anything. After approval, call `delete_home` within ten minutes of preparation. The server rechecks the token, approval, owner, home and expiry. A new preparation by that owner or a change to the home name, URL or archive status invalidates the old confirmation.
 
 An active or archived home can be deleted. An unsupported storage backend returns `unsupported_home` during preparation. A failed purge leaves the home inaccessible with status `deleting`. Retry the confirmed operation while the token is valid or prepare it again and request fresh confirmation. If a successful response was lost, check `list_homes` with `includeArchived` before retrying. See [home management](hosted-worker.md#home-management) for storage limits.
 

@@ -109,6 +109,7 @@ async function checkPackage(archive) {
     'docs/keyboard-shortcuts.md',
     'schemas/project-v1.json', 'hosted/worker.mjs', 'hosted/build-worker.mjs',
     'server/design-request-events.mjs', 'server/design-event-delivery.mjs', 'server/design-event-mcp.mjs',
+    'server/account-home-tools.mjs', 'server/home-deletion-page.mjs', 'hosted/worker-account-mcp.mjs',
     'server/mcp-event-webhooks.mjs', 'server/mcp-event-stream.mjs',
     'server/source-container-os.mjs', 'server/source-checkout.mjs', 'server/authoring-still.mjs',
     'server/source-preview-reuse.mjs', 'server/source-three-math.mjs', 'server/project-object-sizes.mjs',
@@ -154,7 +155,8 @@ async function checkPackage(archive) {
     // Exercise the installed account Worker and coordinators with synthetic
     // homes, real OAuth and SQLite, and an in-process webhook receiver.
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
-    const smokeTests=['design-request-mcp.test.mjs','source-os-workflow.test.mjs','source-container-snapshots.test.mjs'];
+    const smokeTests=['account-connector.test.mjs','account-home-management.test.mjs','home-purge.test.mjs',
+      'archived-home-revocation.test.mjs','design-request-mcp.test.mjs','source-os-workflow.test.mjs','source-container-snapshots.test.mjs'];
     for (const path of [...smokeTests,'fixtures/native-home.mjs','fixtures/home-app.mjs']) {
       await copyFile(join('tests',path),join(installed,'tests',path));
     }

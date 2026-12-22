@@ -12,3 +12,4 @@ export function homePath({id, slug}, revisionId) {
 export const connectorPath = id => '/api/projects/' + encodeURIComponent(id) + '/mcp';
 export const projectIssuerPath = id => '/oauth/projects/' + encodeURIComponent(id);
 export const signInPath = returnTo => '/auth/google?' + new URLSearchParams({returnTo});
+export const homeDeletionPath = '/auth/confirm-home-deletion';

@@ -51,13 +51,17 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     run('CREATE INDEX IF NOT EXISTS home_claim_owner ON home_claims(home, subject)');
     run('CREATE TABLE IF NOT EXISTS home_originals (home TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_retired_slugs (slug TEXT PRIMARY KEY, home TEXT NOT NULL)');
-    run('CREATE TABLE IF NOT EXISTS home_confirmations (home TEXT NOT NULL, subject TEXT NOT NULL, token TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(home,subject))');
+    run('CREATE TABLE IF NOT EXISTS home_deletion_requests (home TEXT NOT NULL, subject TEXT NOT NULL, token TEXT NOT NULL, request TEXT NOT NULL, expires INTEGER NOT NULL, approved INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(home,subject))');
     run('CREATE TABLE IF NOT EXISTS deleted_homes (id TEXT PRIMARY KEY)');
     run('CREATE TABLE IF NOT EXISTS deleted_home_claims (digest TEXT PRIMARY KEY)');
   });
 
   function projectById(id) {
     return project(first('SELECT * FROM homes WHERE id=? AND ready=1', id));
+  }
+  // Only used to revoke previously issued credentials while access is suspended.
+  function archivedProjectById(id) {
+    return project(first('SELECT * FROM homes WHERE id=? AND ready=?', id, archived));
   }
   function projectBySlug(slug) {
     return project(first('SELECT * FROM homes WHERE slug=? AND ready=1', slug));
@@ -87,9 +91,13 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
   }
   function addMember(subject, id, role = 'editor') {
     checkSubject(subject);
-    if (!projectById(id)) fail(404, 'unavailable', 'Project unavailable.');
     checkRole(role);
-    if (role !== 'owner') run('DELETE FROM home_confirmations WHERE home=? AND subject=?', id, subject);
+    // A private operator repair can replace the last revoked owner without
+    // reopening an archive or a partially deleted home. Never revive a claim.
+    if (!projectById(id) && !(role === 'owner' && first(`SELECT 1 FROM homes WHERE id=? AND ready IN (?,?)
+      AND NOT EXISTS (SELECT 1 FROM home_members WHERE home=id AND role='owner')`, id, archived, deleting)))
+      fail(404, 'unavailable', 'Project unavailable.');
+    if (role !== 'owner') run('DELETE FROM home_deletion_requests WHERE home=? AND subject=?', id, subject);
     run('INSERT INTO home_members(subject,home,role) VALUES (?,?,?) ON CONFLICT(subject,home) DO UPDATE SET role=excluded.role', subject, id, role);
   }
   function hasPendingInvitations() {
@@ -111,7 +119,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
 
   function revoke(subject, id) {
     transaction(() => {
-      run('DELETE FROM home_confirmations WHERE home=? AND subject=?', id, subject);
+      run('DELETE FROM home_deletion_requests WHERE home=? AND subject=?', id, subject);
       run('DELETE FROM home_members WHERE subject=? AND home=?', subject, id);
       run('DELETE FROM home_preferences WHERE subject=? AND home=?', subject, id);
     });
@@ -260,7 +268,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
         run('DELETE FROM home_retired_slugs WHERE slug=? AND home=?', slug, id);
       }
       run('UPDATE homes SET name=?, slug=? WHERE id=?', name, slug, id);
-      run('DELETE FROM home_confirmations WHERE home=?', id);
+      run('DELETE FROM home_deletion_requests WHERE home=?', id);
       return project({...row,name,slug});
     });
   }
@@ -270,7 +278,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       const row = owned(subject, id);
       if (row.ready !== ready) {
         run('UPDATE homes SET ready=? WHERE id=?', ready, id);
-        run('DELETE FROM home_confirmations WHERE home=?', id);
+        run('DELETE FROM home_deletion_requests WHERE home=?', id);
       }
       return project(row);
     });
@@ -281,23 +289,41 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
   function prepareHomeDeletion(subject, {projectId}) {
     return transaction(() => {
       const row = owned(subject, projectId, true);
-      const confirmationToken = crypto.randomUUID();
+      const confirmationToken = crypto.randomUUID(), requestId = crypto.randomUUID();
       const expires = now() + 10 * 60 * 1000;
-      run('INSERT OR REPLACE INTO home_confirmations VALUES (?,?,?,?)', projectId, subject, confirmationToken, expires);
-      return {projectId, name:row.name, slug:row.slug, confirmationToken,
-        confirmationText:deletionText(row), expiresAt:new Date(expires).toISOString()};
+      run('INSERT OR REPLACE INTO home_deletion_requests(home,subject,token,request,expires) VALUES (?,?,?,?,?)',
+        projectId, subject, confirmationToken, requestId, expires);
+      return {projectId, name:row.name, slug:row.slug, confirmationToken, requestId, expiresAt:new Date(expires).toISOString()};
     });
   }
 
-  async function deleteHome(subject, {projectId, confirmationToken, confirmationText}) {
+  // Only the signed-in browser route can record a decision. Its URL never
+  // contains the token used by the connector to execute the deletion.
+  function reviewHomeDeletion(subject, {projectId, requestId}, decision, text) {
+    return transaction(() => {
+      const pending = first(`SELECT expires FROM home_deletion_requests
+        WHERE home=? AND subject=? AND request=? AND approved=0 AND expires>?`, projectId, subject, requestId, now());
+      if (!pending) fail(404, 'unavailable', 'This request is unavailable or has expired.');
+      const row = owned(subject, projectId, true);
+      const confirmationText = deletionText(row);
+      if (decision === 'cancel') {
+        run('DELETE FROM home_deletion_requests WHERE home=? AND subject=?', projectId, subject);
+      } else if (decision === 'approve') {
+        if (text !== confirmationText) fail(400, 'incorrect_text', 'The confirmation text did not match.');
+        run('UPDATE home_deletion_requests SET approved=1 WHERE home=? AND subject=?', projectId, subject);
+      } else if (decision !== undefined) fail(400, 'invalid_decision', 'Choose approve or cancel.');
+      return {name:row.name, confirmationText, expiresAt:new Date(pending.expires).toISOString()};
+    });
+  }
+
+  async function deleteHome(subject, {projectId, confirmationToken}) {
     // Persist the access barrier before crossing the coordinator binding.
     // On failure only a confirmed owner can resume the idempotent purge.
     transaction(() => {
-      const row = owned(subject, projectId, true);
-      const confirmation = first('SELECT token, expires FROM home_confirmations WHERE home=? AND subject=?', projectId, subject);
-      if (!confirmation || confirmation.token !== confirmationToken || confirmation.expires <= now() ||
-          confirmationText !== deletionText(row))
-        fail(409, 'confirmation_required', 'Prepare deletion again and confirm the exact text for this home.');
+      owned(subject, projectId, true);
+      if (!first(`SELECT 1 FROM home_deletion_requests
+        WHERE home=? AND subject=? AND token=? AND approved=1 AND expires>?`, projectId, subject, confirmationToken ?? null, now()))
+        fail(409, 'confirmation_required', 'The owner must approve this request in Turnkey before it expires.');
       run('UPDATE homes SET ready=? WHERE id=?', deleting, projectId);
     });
     try {
@@ -310,7 +336,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
         run('INSERT INTO deleted_homes VALUES (?)', projectId);
         for (const digest of digests) run('INSERT INTO deleted_home_claims VALUES (?)', digest);
         for (const table of ['home_members','home_preferences','home_invitations','home_claims',
-          'home_originals','home_retired_slugs','home_confirmations']) run('DELETE FROM '+table+' WHERE home=?', projectId);
+          'home_originals','home_retired_slugs','home_deletion_requests']) run('DELETE FROM '+table+' WHERE home=?', projectId);
         run('DELETE FROM homes WHERE id=?', projectId);
       });
     } catch {
@@ -319,7 +345,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     return {projectId, deleted:true};
   }
 
-  return {projectById, projectBySlug, membership, homes, defaultHome, selectHome,
-    ownerHomes, updateHome, archiveHome, restoreHome, prepareHomeDeletion, deleteHome,
+  return {projectById, archivedProjectById, projectBySlug, membership, homes, defaultHome, selectHome,
+    ownerHomes, updateHome, archiveHome, restoreHome, prepareHomeDeletion, reviewHomeDeletion, deleteHome,
     registerHome, hasPendingInvitations, claimInvitations, addMember, revoke, createHome};
 }

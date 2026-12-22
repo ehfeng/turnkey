@@ -33,7 +33,7 @@ export function guideContent(origin) {
         <h2>Review access</h2>
         <p>When prompted, sign in with the Google account you use for <a href="/">Turnkey</a>. Check the assistant’s name and the access it requests. Approval covers <strong>all your current and future homes</strong> for up to 90 days.</p>
         <p>Read access lets the assistant list homes and inspect designs and history. Write access also lets it edit and save revisions where you have permission and create new homes where enabled. Choose <strong>Allow access</strong> only if you agree to the requested permissions. Otherwise, choose <strong>Cancel</strong>.</p>
-        <p>With write access, an assistant can rename, archive or restore homes you own. To permanently delete a managed home, review the home name and URL and type the exact confirmation phrase. Deletion removes the design and its history for everyone.</p>
+        <p>Reconnect your account to approve home management. Your assistant can then rename, archive or restore homes you own. To permanently delete a managed home, review the home name and URL and confirm on the signed-in Turnkey page. Deletion removes the design and its history for everyone.</p>
       </section>
       <section id="check">
         <h2>Test the connection</h2>
@@ -65,7 +65,7 @@ export function guideContent(origin) {
         <ol>
           <li>Discover tools with <code>tools/list</code>. Call <code>list_homes</code> with no arguments. Match the home by name or URL and ask the user if several match.</li>
           <li>When the user asks for a separate home and <code>create_home</code> is available, supply a name, a URL slug and a fresh <code>requestId</code>. Reuse that ID for identical retries. Refresh the tool list and read the <code>setup</code> topic for the new home.</li>
-          <li>Use <code>list_homes</code> with <code>includeArchived</code> to check ownership and find archived homes. Owners can use <code>update_home</code>, <code>archive_home</code> and <code>restore_home</code>. For permanent deletion, call <code>prepare_delete_home</code>, show the warning and wait for the owner to type the exact phrase before calling <code>delete_home</code>.</li>
+          <li>Use <code>list_homes</code> with <code>includeArchived</code> to check ownership and find archived homes. Owners can use <code>update_home</code>, <code>archive_home</code> and <code>restore_home</code>. For permanent deletion, call <code>prepare_delete_home</code>, show the warning and <code>approvalUrl</code>, and wait for the owner to approve in Turnkey before calling <code>delete_home</code>.</li>
           <li>Pass the returned <code>projectId</code> to <code>get_model_documentation</code> and every project tool. Capabilities vary by home.</li>
           <li>Use <code>list_branches</code> and <code>get_project_revision</code> to read the exact design. For a new option, call <code>create_branch</code> with that revision as <code>fromRevisionId</code>.</li>
           <li>Supply the branch and <code>baseRevisionId</code> for typed edits. Use a fresh <code>operationId</code> for each change and reuse it for identical retries. Review the saved revision before merging.</li>

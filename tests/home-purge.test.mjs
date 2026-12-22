@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import test from 'node:test';
 import {sourceHostFromBindings} from '../server/source-cloudflare.mjs';
 import {homeApp, connectRpc, origin} from './fixtures/home-app.mjs';
@@ -84,14 +85,92 @@ test('native home purge drains renders, clears storage, and keeps siblings and s
   assert.throws(()=>coordinator().provisionProject({id,slug:'maple'}),/already exists/);
 });
 
+test('deletion checks registered files before confirmation and again after a binding change',async t=>{
+  const {id,call,env,directory,restart,storage,settle,request,login}=await fixture(t);
+  const image=await call('upload_project_image',{imageBase64:pngBase64});
+  await call('initialize_project',setupArguments(image.id,{roomId:'sunroom',levelId:'loft'}));
+  await settle();
+  const {PROJECT_ASSETS:assets,SOURCE_OUTPUTS:outputs}=env;
+  const prepare=()=>directory.changeHome('jo','prepare_delete_home',{projectId:id});
+  const pending=await prepare();
+  assert.ok(pending.confirmationToken);
+  const approval=await request('/auth/confirm-home-deletion?'+new URLSearchParams({projectId:id,requestId:pending.requestId}),
+    {method:'POST',headers:{Origin:origin,Cookie:await login('jo')},
+      body:new URLSearchParams({decision:'approve',confirmationText:'DELETE /'+pending.slug})});
+  assert.equal(approval.status,200);
+  for (const [assetBucket,outputBucket] of [[outputs,outputs],[assets,assets],[outputs,assets]]) {
+    env.PROJECT_ASSETS=assetBucket;
+    env.SOURCE_OUTPUTS=outputBucket;
+    restart(id);
+    assert.equal((await prepare()).code,'unsupported_home');
+    assert.ok(directory.projectById(id));
+  }
+  const alarm=t.mock.method(storage(id),'deleteAlarm');
+  const remove=()=>directory.changeHome('jo','delete_home',pending);
+  assert.equal((await remove()).code,'purge_failed');
+  assert.equal(alarm.mock.callCount(),0);
+  assert.ok((await assets.list({prefix:'uploads/'+id+'/'})).objects.length);
+  assert.ok((await outputs.list({prefix:'turnkey-source/'+id+'/'})).objects.length);
+  env.PROJECT_ASSETS=assets;
+  env.SOURCE_OUTPUTS=outputs;
+  restart(id);
+  assert.deepEqual(await remove(),{projectId:id,deleted:true});
+  for (const bucket of [assets,outputs]) assert.deepEqual((await bucket.list({prefix:''})).objects,[]);
+});
+
+test('interrupted purge requires the original buckets even after registered uploads are gone',async t=>{
+  const {id,call,env,coordinator,restart}=await fixture(t);
+  const {PROJECT_ASSETS:assets,SOURCE_OUTPUTS:outputs}=env;
+  await call('upload_project_image',{imageBase64:pngBase64});
+  const key='turnkey-source/'+id+'/files/private';
+  await outputs.put(key,'private');
+  const failure=t.mock.method(outputs,'delete',async ()=>{throw Error('Lost binding');});
+  await assert.rejects(coordinator().purgeHome(id),/Lost binding/);
+  failure.mock.restore();
+  assert.deepEqual((await assets.list({prefix:'uploads/'+id+'/'})).objects,[]);
+  env.PROJECT_ASSETS=outputs;
+  env.SOURCE_OUTPUTS=assets;
+  restart(id);
+  assert.equal(await coordinator().homeDeletionSupported(id),false);
+  await assert.rejects(coordinator().purgeHome(id),/Home storage unavailable/);
+  assert.ok(await outputs.get(key));
+  env.PROJECT_ASSETS=assets;
+  env.SOURCE_OUTPUTS=outputs;
+  restart(id);
+  assert.equal(await coordinator().homeDeletionSupported(id),true);
+  assert.deepEqual(await coordinator().purgeHome(id),{projectId:id,deleted:true});
+  for (const bucket of [assets,outputs]) assert.deepEqual((await bucket.list({prefix:''})).objects,[]);
+});
+
+test('retained inventory verifies the asset binding and marker cleanup must finish before success',async t=>{
+  const {id,env,coordinator,restart}=await fixture(t);
+  const {PROJECT_ASSETS:assets,SOURCE_OUTPUTS:outputs}=env;
+  const bytes=new TextEncoder().encode(JSON.stringify({schemaVersion:1,files:{'review.json':{}}}));
+  const sha256=createHash('sha256').update(bytes).digest('hex');
+  await coordinator().retainProjectInventory({kind:'review',sha256,bytes});
+  env.PROJECT_ASSETS=outputs;
+  restart(id);
+  assert.equal(await coordinator().homeDeletionSupported(id),false);
+  env.PROJECT_ASSETS=assets;
+  restart(id);
+  const stuck=t.mock.method(outputs,'delete',async ()=>{});
+  await assert.rejects(coordinator().purgeHome(id),/cleanup incomplete/);
+  stuck.mock.restore();
+  assert.deepEqual((await assets.list({prefix:''})).objects,[]);
+  restart(id);
+  assert.equal(await coordinator().homeDeletionSupported(id),true);
+  assert.deepEqual(await coordinator().purgeHome(id),{projectId:id,deleted:true});
+  assert.deepEqual((await outputs.list({prefix:''})).objects,[]);
+});
+
 test('purge rejects bad bindings and out-of-scope listings and resumes safely after a failure',async t=>{
   const {id,coordinator,env,restart}=await fixture(t);
   const {PROJECT_ASSETS:assets}=env;
   const target='uploads/'+id+'/object', other='uploads/other/object';
   await assets.put(target,'private');
   await assets.put(other,'private');
-  assert.equal(coordinator().homeDeletionSupported(id),true);
-  assert.equal(coordinator().homeDeletionSupported('other'),false);
+  assert.equal(await coordinator().homeDeletionSupported(id),true);
+  assert.equal(await coordinator().homeDeletionSupported('other'),false);
   await assert.rejects(coordinator().purgeHome('other'),/unavailable/);
   env.SOURCE_PROJECT_ID=id;
   await assert.rejects(coordinator().purgeHome(id),/unavailable/);
@@ -120,7 +199,7 @@ test('native homes on a shared source backend recover atomically after a failed 
   const {id,coordinator,env,storage,restart}=await fixture(t,{createSourceAuthoring:sourceHostFromBindings});
   env.SOURCE_PROJECT_ID='original';
   env.SOURCE_ARTIFACTS={};
-  assert.equal(coordinator().homeDeletionSupported(id),true);
+  assert.equal(await coordinator().homeDeletionSupported(id),true);
   const {sql}=storage(id);
   const exec=sql.exec;
   const fail=t.mock.method(sql,'exec',(query,...args)=>{
@@ -139,11 +218,11 @@ test('native homes on a shared source backend recover atomically after a failed 
 
 test('deletion stops before touching assets if a table belongs to another home',async t=>{
   const {id,coordinator,storage,env}=await fixture(t);
-  assert.equal(coordinator().homeDeletionSupported(id),true);
+  assert.equal(await coordinator().homeDeletionSupported(id),true);
   storage(id).sql.exec('INSERT INTO project_branches VALUES(?,?,?)','other','main','old');
   const key='uploads/'+id+'/private';
   await env.PROJECT_ASSETS.put(key,'private');
-  assert.equal(coordinator().homeDeletionSupported(id),false);
+  assert.equal(await coordinator().homeDeletionSupported(id),false);
   await assert.rejects(coordinator().purgeHome(id),/unavailable/);
   assert.ok(await env.PROJECT_ASSETS.get(key));
 });

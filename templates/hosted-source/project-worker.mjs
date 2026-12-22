@@ -29,7 +29,7 @@ async function authorize(request,{env,projectId,action,tool}) {
 }
 
 export const ProjectCoordinator=createProjectAppCoordinator(DurableObject,{authorize,createSourceAuthoring:sourceHostFromBindings});
-export default {fetch(request,env) {
+export default {async fetch(request,env) {
   const url=new URL(request.url),path=url.pathname;
   const root='/api/projects/'+encodeURIComponent(env.SOURCE_PROJECT_ID);
   // On a shared host the app owns unscoped routes and connector selection.
@@ -37,6 +37,14 @@ export default {fetch(request,env) {
     url.pathname=root+'/mcp';
     return routeProjectRequest(new Request(url,request),env.PROJECTS);
   }
-  if(path===root || path.startsWith(root+'/')) return routeProjectRequest(request,env.PROJECTS);
+  if(path===root || path.startsWith(root+'/')) {
+    // The separate identity service can still grant access to an archived home.
+    if(env.HOME_DIRECTORY) {
+      const directory=env.HOME_DIRECTORY.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
+      if(!await directory.projectById(env.SOURCE_PROJECT_ID))
+        return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}});
+    }
+    return routeProjectRequest(request,env.PROJECTS);
+  }
   return env.SITE.fetch(request);
 }};

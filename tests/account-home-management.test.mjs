@@ -11,7 +11,11 @@ async function call(rpc,name,args={}) {
   assert.equal(response.status,200,name);
   return (await response.json()).result.structuredContent;
 }
-const confirm = ({projectId,confirmationToken,confirmationText}) => ({projectId,confirmationToken,confirmationText});
+const tokenArgs = ({projectId,confirmationToken}) => ({projectId,confirmationToken});
+function decide(request, cookie, prepared, {decision='approve',confirmationText='DELETE /'+prepared.slug} = {}) {
+  return request(prepared.approvalUrl, {method:'POST',headers:{Origin:origin,Cookie:cookie},
+    body:new URLSearchParams({decision,confirmationText})});
+}
 
 async function fixture(t) {
   const app = homeApp(t);
@@ -56,7 +60,7 @@ test('all five operations require both write scope and current directory ownersh
   const outsider = await connectRpc(request,await login('pat'));
   for (const name of ownerTools) {
     const args = {projectId,...(name==='update_home' && {name:'Other'}),
-      ...(name==='delete_home' && {confirmationText:'DELETE /cedar',confirmationToken:'unknown'})};
+      ...(name==='delete_home' && {confirmationToken:'unknown'})};
     const denied = await invoke(reader,name,args);
     assert.equal(denied.status,403);
     assert.match(denied.headers.get('WWW-Authenticate'),/insufficient_scope/);
@@ -117,16 +121,24 @@ test('permanent deletion requires a fresh, exact owner confirmation and removes 
   const prepared = await call(rpc,'prepare_delete_home',{projectId});
   assert.equal(prepared.url,origin+'/aspen');
   assert.match(prepared.warning,/cannot be undone/);
-  assert.equal(prepared.confirmationText,'DELETE /aspen');
+  assert.equal(new URL(prepared.approvalUrl).origin,origin);
+  assert.ok(!prepared.approvalUrl.includes(prepared.confirmationToken));
+  assert.equal(prepared.confirmationText,undefined);
   assert.ok(Date.parse(prepared.expiresAt)>Date.now());
-  const args = confirm(prepared);
+  const args = tokenArgs(prepared);
+  assert.equal((await call(rpc,'delete_home',args)).error.code,'confirmation_required');
+  assert.equal((await call(rpc,'delete_home',{...args,confirmationText:'DELETE /aspen'})).error.code,'invalid_arguments');
+  assert.equal((await decide(request,cookie,prepared)).status,200);
+  assert.equal((await decide(request,cookie,prepared)).status,404);
   assert.equal((await call(rpc,'delete_home',{projectId})).error.code,'invalid_arguments');
-  for (const patch of [{confirmationToken:'wrong'},{confirmationText:'yes'},{projectId:other.projectId}])
+  for (const patch of [{confirmationToken:'wrong'},{projectId:other.projectId}])
     assert.equal((await call(rpc,'delete_home',{...args,...patch})).error.code,'confirmation_required');
   assert.ok(directory.projectById(projectId));
   await call(rpc,'archive_home',{projectId});
   assert.equal((await call(rpc,'delete_home',args)).error.code,'confirmation_required');
-  const fresh = confirm(await call(rpc,'prepare_delete_home',{projectId}));
+  const replacement = await call(rpc,'prepare_delete_home',{projectId});
+  assert.equal((await decide(request,cookie,replacement)).status,200);
+  const fresh = tokenArgs(replacement);
   assert.deepEqual(await call(rpc,'delete_home',fresh),{projectId,deleted:true});
   assert.equal((await assets()).objects.length,0);
   assert.equal((await scoped('tools/list')).status,404);
@@ -140,13 +152,15 @@ test('permanent deletion requires a fresh, exact owner confirmation and removes 
 });
 
 test('unavailable coordinator or incomplete purge cannot produce a false success',async t=>{
-  const {rpc,projectId,directory,env} = await fixture(t);
+  const {rpc,request,cookie,projectId,directory,env} = await fixture(t);
   const coordinator = env.PROJECTS.get(env.PROJECTS.idFromName(projectId));
   const check = t.mock.method(coordinator,'homeDeletionSupported',()=>false);
   assert.equal((await call(rpc,'prepare_delete_home',{projectId})).error.code,'unsupported_home');
   assert.ok(directory.projectById(projectId));
   check.mock.restore();
-  const args = confirm(await call(rpc,'prepare_delete_home',{projectId}));
+  const prepared = await call(rpc,'prepare_delete_home',{projectId});
+  assert.equal((await decide(request,cookie,prepared)).status,200);
+  const args = tokenArgs(prepared);
   const purge = t.mock.method(coordinator,'purgeHome',()=>({projectId:'wrong',deleted:true}));
   assert.equal((await call(rpc,'delete_home',args)).error.code,'purge_failed');
   assert.equal(directory.projectById(projectId),null);
@@ -154,4 +168,50 @@ test('unavailable coordinator or incomplete purge cannot produce a false success
   assert.equal((await call(rpc,'restore_home',{projectId})).error.code,'deletion_pending');
   purge.mock.restore();
   assert.deepEqual(await call(rpc,'delete_home',args),{projectId,deleted:true});
+});
+
+test('only a signed-in owner can confirm through the same-origin form, and cancellation invalidates the token',async t=>{
+  const {rpc,request,cookie,projectId,login} = await fixture(t);
+  await call(rpc,'update_home',{projectId,name:'Aspen <script>alert(1)</script>'});
+  const prepared = await call(rpc,'prepare_delete_home',{projectId});
+  const link = prepared.approvalUrl;
+  const visit = (url,token) => request(url,{headers:{Cookie:token}});
+  const redirect = await request(link);
+  assert.equal(redirect.status,303);
+  assert.equal(new URL(redirect.headers.get('Location'),origin).searchParams.get('returnTo'),link.slice(origin.length));
+  const other = await login('ray');
+  assert.equal((await visit(link,other)).status,404);
+  assert.equal((await decide(request,other,prepared)).status,404);
+  const page = await visit(link,cookie);
+  assert.match(page.headers.get('Content-Security-Policy'),/frame-ancestors 'none'/);
+  assert.equal(page.headers.get('Cache-Control'),'no-store');
+  const html = await page.text();
+  assert.match(html,/Aspen &lt;script&gt;/);
+  assert.ok(!html.includes(prepared.confirmationToken));
+  assert.match(html,/DELETE \/aspen/);
+  const body = new URLSearchParams({decision:'approve',confirmationText:'DELETE /aspen'});
+  for (const headers of [{Origin:'https://elsewhere.example',Cookie:cookie},{Origin:origin},{Cookie:cookie}])
+    assert.equal((await request(link,{method:'POST',body,headers})).status,403);
+  assert.equal((await visit(link+'&projectId='+projectId,cookie)).status,404);
+  assert.equal((await visit(link+'&requestId=x',cookie)).status,404);
+  assert.equal((await decide(request,cookie,prepared,{confirmationText:'DELETE /other'})).status,400);
+  assert.equal((await call(rpc,'delete_home',tokenArgs(prepared))).error.code,'confirmation_required');
+  assert.equal((await decide(request,cookie,prepared,{decision:'cancel'})).status,200);
+  assert.equal((await decide(request,cookie,prepared)).status,404);
+  assert.equal((await call(rpc,'delete_home',tokenArgs(prepared))).error.code,'confirmation_required');
+});
+
+test('a pre-upgrade account grant keeps the original tools and must reconnect to manage homes',async t=>{
+  const {rpc,projectId,directory} = await fixture(t);
+  const auth = directory.authorizeAccount.bind(directory);
+  t.mock.method(directory,'authorizeAccount',async (...args)=>({...await auth(...args),canManageHomes:undefined}));
+  assert.equal((await call(rpc,'list_homes')).homes[0].projectId,projectId);
+  assert.deepEqual((await call(rpc,'list_branches',{projectId})).branches,[]);
+  for (const name of ['create_home',...ownerTools]) {
+    const args = name === 'create_home' ? {name:'Pine',slug:'pine',requestId:'second'} :
+      {projectId,...(name==='update_home' && {name:'Birch'}),...(name==='delete_home' && {confirmationToken:'test'})};
+    const denied = await invoke(rpc,name,args);
+    assert.equal(denied.status,403);
+    assert.equal((await denied.json()).error.data.code,'reauthorization_required');
+  }
 });

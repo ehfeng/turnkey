@@ -58,27 +58,30 @@ export function createAccountMcpService({authenticate:authorize, projectService,
       const group = toolGroup(id);
       if (!representatives.has(group)) representatives.set(group, id);
     }
-    const catalogs = await Promise.all([...representatives.values()].map(async id => {
+    // Isolate discovery failures so owners can still manage a home while
+    // its coordinator is unavailable. Never log IDs or upstream errors.
+    const catalogs = await Promise.allSettled([...representatives.values()].map(async id => {
       const service = await projectService(id, grant, request);
-      return service.listTools();
+      // Only the app advertises account and public design tools.
+      return mcpTools(await service.listTools())
+        .filter(tool => !isHomeTool(tool.name) && !designRequestTool(tool.name))
+        .map(accountTool);
     }));
+    const unavailable = catalogs.filter(catalog => catalog.status === 'rejected').length;
+    if (unavailable) console.warn({event:'project_catalog_unavailable', groups:unavailable});
     const tools = new Map(homes.available(grant).map(tool => [tool.name, tool]));
     if (publicDesign) {
       const docs=projectTools.find(tool=>tool.name==='get_model_documentation');
       tools.set(docs.name,accountTool(docs));
       for (const {mutates,...tool} of designRequestTools) tools.set(tool.name,tool);
     }
-    for (const tool of catalogs.flatMap(catalog => mcpTools(catalog))) {
-      // Public tools are advertised by this app, never by a representative
-      // home whose feature binding can differ from a sibling's.
-      if (isHomeTool(tool.name) || designRequestTool(tool.name)) continue;
+    for (const tool of catalogs.flatMap(catalog => catalog.status === 'fulfilled' ? catalog.value : [])) {
       const existing = tools.get(tool.name);
       // If two backends disagree, advertise the write-capable variant.
       const preferNew = !existing || (existing.annotations?.readOnlyHint && !tool.annotations?.readOnlyHint);
       if (existing && tool.name === 'apply_project_edits') {
-        const next = accountTool(tool);
-        tools.set(tool.name, {...(preferNew ? next : existing), inputSchema:combinedBatchInput(existing,next)});
-      } else if (preferNew) tools.set(tool.name, accountTool(tool));
+        tools.set(tool.name, {...(preferNew ? tool : existing), inputSchema:combinedBatchInput(existing,tool)});
+      } else if (preferNew) tools.set(tool.name, tool);
     }
     return withProjectOAuthTools({listTools:() => [...tools.values()]}).listTools();
   }
@@ -155,7 +158,7 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     instructions:(publicDesign?'For a shared design URL, take its projectId and read get_model_documentation with topic design_requests, even without membership. For your own homes, ':'')+
       'Start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. '+
       (createHome ? 'For an explicitly requested new project use create_home when listed, then refresh tools and read setup with the returned projectId. ' : '')+
-      (manageHome ? 'For owner operations use list_homes with includeArchived when available. For permanent deletion call prepare_delete_home and wait for the user to reply with the exact confirmation text before delete_home. ' : '')+
+      (manageHome ? 'For owner operations use list_homes with includeArchived when available. For permanent deletion call prepare_delete_home and give the owner the approvalUrl. Wait for them to approve in Turnkey before calling delete_home. ' : '')+
       'Pass the selected projectId to get_model_documentation and every project tool. Available tools may differ by home. Use list_branches with includeAccess to check permissions. For an empty project read the setup topic. Otherwise pass revisionId to get_model_documentation to check editPath. Check the expected heads before committing or merging.',
   };
 }

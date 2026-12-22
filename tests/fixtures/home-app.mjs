@@ -96,8 +96,11 @@ export async function connectRpc(request, cookie, path = '/mcp', scope = 'turnke
   assert.ok(html.includes('action="'+new URL(server.authorization_endpoint).pathname+'"'));
   const post = (path, params) => request(path, {method:'POST', body:new URLSearchParams(params),
     headers:{Origin:origin, Cookie:cookie}});
-  const consentResource = html.match(/name="resource" value="([^"]+)"/)[1];
-  const allowed = await post(server.authorization_endpoint, {...fields, resource:consentResource, decision:'allow'});
+  const form = new URLSearchParams();
+  for (const [,name,value] of html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g))
+    form.append(name,value);
+  form.set('decision','allow');
+  const allowed = await post(server.authorization_endpoint, form);
   const code = new URL(allowed.headers.get('Location')).searchParams.get('code');
   const exchanged = await post(server.token_endpoint, {grant_type:'authorization_code', client_id, redirect_uri:callback,
     resource, code_verifier:verifier, code});

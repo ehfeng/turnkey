@@ -1,5 +1,5 @@
 import {DesignError} from '../shared/design.mjs';
-import {homePath} from '../shared/project-links.mjs';
+import {homeDeletionPath,homePath} from '../shared/project-links.mjs';
 import {validateToolArguments} from './project-api.mjs';
 
 export const projectId = {type:'string', minLength:1, description:'Exact projectId of the intended home returned by the account connector.'};
@@ -27,22 +27,21 @@ const createHomeTool = {
 const ownerTools = [
   {name:'update_home', title:'Update home',
     description:'Owner only. Change the display name, URL slug or both on a home. Changing the slug retires its previous URL. The projectId and design stay the same.',
-    inputSchema:{...schema({projectId,name,slug},['projectId']),anyOf:[{required:['name']},{required:['slug']}]},
+    inputSchema:{...schema({projectId,name,slug},['projectId']),minProperties:2},
     annotations:{...write,destructiveHint:true}},
   {name:'archive_home', title:'Archive home',
-    description:'Owner only. Hide a home and suspend project access for everyone until an owner restores it. Keeps the design and its history.',
+    description:'Owner only. Hide a home and suspend access through Turnkey until an owner restores it. Independent services and open sessions may still be accessible. Keeps the design and its history.',
     inputSchema:schema({projectId}), annotations:{...write,destructiveHint:true}},
   {name:'restore_home', title:'Restore home',
     description:'Owner only. Restore an archived home, including its previous member and public access. Find its ID with list_homes using includeArchived.',
     inputSchema:schema({projectId}), annotations:{...write,destructiveHint:true}},
   {name:'prepare_delete_home', title:'Prepare permanent home deletion',
-    description:'Owner only. Check a Turnkey-managed home and issue a 10-minute confirmation for permanent deletion. Show the user the home, URL, consequences and exact confirmationText. Wait for their explicit reply. Keep confirmationToken private. This step deletes nothing.',
+    description:'Owner only. Check a Turnkey-managed home and issue a 10-minute confirmation for permanent deletion. Show the owner the home, consequences and approvalUrl. They must approve the request in Turnkey. Keep confirmationToken private. This step deletes nothing.',
     inputSchema:schema({projectId}), annotations:{...write,idempotentHint:false}},
   {name:'delete_home', title:'Permanently delete home',
-    description:'Owner only. Irreversibly erase a Turnkey-managed home, its revisions and files for everyone. Call only after the user explicitly replies with the phrase from prepare_delete_home. Never supply the phrase on their behalf.',
+    description:'Owner only. Irreversibly erase a Turnkey-managed home, its revisions and files for everyone. Call only after the owner confirms deletion through the signed-in Turnkey page from prepare_delete_home.',
     inputSchema:schema({projectId,
       confirmationToken:{type:'string',minLength:1,maxLength:256,description:'Unexpired token for this owner and project from prepare_delete_home.'},
-      confirmationText:{type:'string',minLength:1,maxLength:128,description:'Exact phrase provided by the user after seeing the deletion warning.'},
     }), annotations:{...write,destructiveHint:true}},
 ];
 const reserved = new Set([listHomes,createHomeTool,...ownerTools].map(tool=>tool.name));
@@ -76,6 +75,8 @@ export function accountHomeTools({createHome,manageHome,authenticate}) {
       await authenticate(request, 'write');
       throw new DesignError(403,'insufficient_scope','Grant Turnkey write access to manage homes.');
     }
+    if (toolName !== 'list_homes' && grant.canManageHomes !== true)
+      throw new DesignError(403,'reauthorization_required','Reconnect the Turnkey account and approve home management access.');
     const result = toolName === 'create_home'
       ? await createHome(grant.actor.id, args)
       : await manageHome(grant.actor.id, toolName, args);
@@ -85,9 +86,11 @@ export function accountHomeTools({createHome,manageHome,authenticate}) {
       ...homeSummary(home,request), status:home.status, role:home.role, managed:home.managed,
     }))};
     if (toolName === 'prepare_delete_home') {
-      const {projectId,slug} = result;
-      return {...result, url:new URL(homePath({id:projectId,slug}),request.url).href,
-        warning:'Permanent deletion removes this home, its revision history and files for everyone. It cannot be undone. Ask the owner to reply with the exact confirmation text before calling delete_home.'};
+      const {requestId,...details} = result;
+      const approval = new URL(homeDeletionPath,request.url);
+      approval.search = new URLSearchParams({projectId:details.projectId, requestId});
+      return {...details, approvalUrl:approval.href, url:new URL(homePath({id:details.projectId,slug:details.slug}),request.url).href,
+        warning:'Permanent deletion removes this home, its revision history and files for everyone. It cannot be undone. Ask the owner to open approvalUrl and confirm in Turnkey before calling delete_home.'};
     }
     if (toolName === 'delete_home') return result;
     return homeSummary(result.project, request);

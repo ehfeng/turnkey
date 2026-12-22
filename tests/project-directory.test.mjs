@@ -229,22 +229,34 @@ test('confirmation is bound to the current owner, home, exact text and ten minut
   const target = {projectId:id};
   const prepare = () => d.prepareHomeDeletion('kai',target);
   const first = prepare();
-  assert.equal(first.confirmationText,'DELETE /pine');
+  const review = (target,phrase = 'DELETE /pine') => d.reviewHomeDeletion('kai',target,'approve',phrase);
+  assert.equal(d.reviewHomeDeletion('kai',first).confirmationText,'DELETE /pine');
   assert.equal(Date.parse(first.expiresAt),time+600000);
   const next = prepare();
   const invalid = {code:'confirmation_required'};
-  for (const wrong of [target,first,{...next,confirmationText:'DELETE pine'}, {...next,projectId:other.id}])
+  assert.throws(() => review(first),{code:'unavailable'});
+  assert.throws(() => review(next,'DELETE pine'),{code:'incorrect_text'});
+  assert.throws(() => d.reviewHomeDeletion('morgan',next,'approve','DELETE /pine'),{code:'unavailable'});
+  assert.throws(() => review({...next,projectId:other.id}),{code:'unavailable'});
+  await assert.rejects(d.deleteHome('kai',next),invalid);
+  review(next);
+  for (const wrong of [target,first,{...next,projectId:other.id}])
     await assert.rejects(d.deleteHome('kai',wrong),invalid);
   await assert.rejects(d.deleteHome('morgan',next),invalid);
   time += 600000;
   await assert.rejects(d.deleteHome('kai',next),invalid);
+  const expired = prepare();
+  time += 600000;
+  assert.throws(() => review(expired),{code:'unavailable'});
   for (const mutate of [()=>d.updateHome('kai',{...target,name:'Mountain'}),()=>d.archiveHome('kai',target),
     ()=>d.restoreHome('kai',target)]) {
     const stale = prepare();
+    review(stale);
     mutate();
     await assert.rejects(d.deleteHome('kai',stale),invalid);
   }
   const stale = prepare();
+  review(stale);
   d.addMember('kai',id,'editor');
   await assert.rejects(d.deleteHome('kai',stale),{code:'owner_required'});
   d.addMember('kai',id,'owner');
@@ -269,6 +281,7 @@ test('failed deletion stays inaccessible across restarts and a confirmed retry r
   d.updateHome('kai',{...target,name:'Forest',slug:'forest'});
   d.archiveHome('kai',target);
   const confirmation = d.prepareHomeDeletion('kai',target);
+  d.reviewHomeDeletion('kai',confirmation,'approve','DELETE /forest');
   await assert.rejects(d.deleteHome('kai',confirmation),{code:'purge_failed'});
   assert.deepEqual(cleaned,[]);
   const peer = open();
@@ -282,7 +295,7 @@ test('failed deletion stays inaccessible across restarts and a confirmed retry r
   assert.deepEqual(cleaned,[id]);
   assert.deepEqual(peer.ownerHomes('kai'),[]);
   assert.deepEqual(peer.projectById(other.id),other);
-  for (const table of ['home_members','home_preferences','home_originals','home_confirmations','home_claims','home_retired_slugs'])
+  for (const table of ['home_members','home_preferences','home_originals','home_deletion_requests','home_claims','home_retired_slugs'])
     assert.equal(db.prepare('SELECT 1 FROM '+table+' WHERE home=?').get(id),undefined);
   const after = open();
   assert.throws(() => after.registerHome({...old,id,slug:'other'}),{code:'registration_conflict'});
@@ -309,4 +322,32 @@ test('a delayed provisioning reply cannot restore an archived home and deletion 
   await assert.rejects(d.createHome('kai',input),{status:404});
   assert.equal(d.projectById(projectId),null);
   assert.equal(d.ownerHomes('kai')[0].status,'archived');
+});
+
+test('an operator can repair an ownerless archive or interrupted deletion without reopening it',async t=>{
+  let attempts = 0;
+  const {directory:d} = fixture(t,undefined,{purge:async()=>{ if (!attempts++) throw Error('interrupted'); }});
+  const {id} = await d.createHome('kai',input);
+  const target = {projectId:id};
+  d.archiveHome('kai',target);
+  assert.throws(()=>d.addMember('other',id,'owner'),{code:'unavailable'});
+  d.revoke('kai',id);
+  assert.throws(()=>d.addMember('other',id,'editor'),{code:'unavailable'});
+  d.addMember('morgan',id,'owner');
+  assert.equal(d.projectById(id),null);
+  assert.equal(d.ownerHomes('morgan')[0].status,'archived');
+  const prepare = subject => {
+    const confirmation = d.prepareHomeDeletion(subject,target);
+    d.reviewHomeDeletion(subject,confirmation,'approve','DELETE /pine');
+    return confirmation;
+  };
+  const original = prepare('morgan');
+  await assert.rejects(d.deleteHome('morgan',original),{code:'purge_failed'});
+  d.revoke('morgan',id);
+  d.addMember('jo',id,'owner');
+  assert.equal(d.ownerHomes('jo')[0].status,'deleting');
+  assert.throws(()=>d.restoreHome('jo',target),{code:'deletion_pending'});
+  await assert.rejects(d.deleteHome('jo',original),{code:'confirmation_required'});
+  assert.deepEqual(await d.deleteHome('jo',prepare('jo')),{projectId:id,deleted:true});
+  assert.throws(()=>d.addMember('jo',id,'owner'),{code:'unavailable'});
 });
