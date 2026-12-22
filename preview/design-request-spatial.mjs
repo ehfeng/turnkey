@@ -1,5 +1,5 @@
 import {wallSolids} from '../shared/placement-geometry.mjs';
-import {arrow, floorGeometry, paintTag} from './design-request-plan.mjs';
+import {arrow, drawingFonts, floorGeometry, paintTag} from './design-request-plan.mjs';
 
 const clamp = (value,low,high) => Math.min(high,Math.max(low,value));
 const midpoint = (a,b) => a.map((n,i) => (n+b[i])/2);
@@ -179,6 +179,7 @@ export function mountSpatialComparison(canvas, {
   camera={},onCameraChange,onChange,
 }) {
   const ctx=canvas.getContext('2d');
+  const fonts=drawingFonts(canvas);
   const changed=new Map(changes.map(change=>[key(change.group,change.objectId),change]));
   const before=volumes(base,levelId,changed), after=volumes(state,levelId,changed);
   const prior=changeAnchors(before), next=changeAnchors(after);
@@ -208,7 +209,7 @@ export function mountSpatialComparison(canvas, {
     tags=[];
     if (!points.length || (mode==='changes'&&!focused.length)) {
       ctx.fillStyle='#516157';
-      ctx.font='13px system-ui';
+      ctx.font=fonts.message;
       ctx.textAlign='center';
       ctx.fillText(points.length?'No changes on this level':'No measured geometry on this level',width/2,height/2);
       return;
@@ -219,6 +220,7 @@ export function mountSpatialComparison(canvas, {
     if (overlay) paintLayer(ctx,before.filter(part=>part.change),project,'old',true);
     paintLayer(ctx,visible.filter(part=>part.change),project,original?'old':'new');
     if (overlay) previousHeights(ctx,before,project);
+    ctx.font=fonts.label;
     for (const [index,change] of changes.entries()) {
       const old=prior.get(change.id), revised=next.get(change.id);
       const anchor=original ? old : revised ?? (overlay && old);

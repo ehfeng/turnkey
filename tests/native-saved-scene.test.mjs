@@ -1,3 +1,4 @@
+import {brandFonts} from './fixtures/brand.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -94,7 +95,7 @@ test('the hosted plan reloads a saved MCP move and can reopen the original place
   }
   for (const chunk of bundle.output) add(chunk.fileName,Buffer.from(chunk.code));
   add('house.css',await readFile(root+'hosted/browser.css'));
-  for (const file of ['brand.css','brand/lockup.svg','brand/mark.svg','brand/icon-light.svg','brand/icon-dark.svg'])
+  for (const file of ['brand.css',...brandFonts.map(name=>'brand/'+name),'brand/lockup.svg','brand/mark.svg','brand/icon-light.svg','brand/icon-dark.svg'])
     add(file,await readFile(root+'preview/'+file));
   env.APP_ASSETS = createAppAssets(assets);
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,args:['--enable-unsafe-swiftshader']});

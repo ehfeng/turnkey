@@ -8,15 +8,14 @@
   overflow-wrap: anywhere;
 }
 .guide :is(h1, h2, h3, p, blockquote) { margin: 0; }
-.guide :is(h1, h2) { line-height: 1.07; letter-spacing: -.02em; text-wrap: balance; }
+.guide :is(h1, h2) { line-height: 1.07; text-wrap: balance; }
 .guide h1 { margin-block: .7rem 1.15rem; font-size: clamp(2.2rem, 5.5vw, 4.4rem); }
 .guide h2 { font-size: clamp(2rem, 3vw, 2.6rem); margin-bottom: 1.1rem; }
-.guide h3 { margin: 1.85rem 0 .35rem; font-size: 1.22rem; font-weight: 700; letter-spacing: -.02em; }
+.guide h3 { margin: 1.85rem 0 .35rem; font-size: 1.375rem; line-height: 1.25; }
 .guide .guide-label {
   color: var(--terracotta);
   font-family: var(--mono);
   font-size: .74rem;
-  font-weight: 700;
   line-height: 1.4;
   text-transform: uppercase;
   letter-spacing: .12em;
@@ -37,7 +36,7 @@
 .guide nav a::before, .guide section h2::before {
   content: counter(section, decimal-leading-zero) " " / "";
   margin-right: .65rem;
-  font: 500 .78rem/1.4 var(--mono);
+  font: .78rem/1.4 var(--mono);
   color: var(--terracotta);
 }
 .guide nav p { margin-bottom: .5rem; }

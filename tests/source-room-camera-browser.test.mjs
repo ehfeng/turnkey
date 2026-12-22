@@ -1,3 +1,4 @@
+import {checkTypography} from './fixtures/brand.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import test from 'node:test';
@@ -118,11 +119,12 @@ test('a room preview can show the other side of retained geometry without draggi
     if (!files.has(path)) return route.fulfill({status:404});
     const type = {'index.html':'text/html','viewer.js':'text/javascript','viewer.css':'text/css'}[path];
     return route.fulfill({contentType:type ?? 'application/json',body:files.get(path),
-      headers:{'Content-Security-Policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src data: blob:"}});
+      headers:{'Content-Security-Policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src data:; img-src data: blob:"}});
   });
   async function open(extra = '') {
     await page.goto(origin+'/index.html?scope=room%2Fgallery'+extra);
     await page.locator('#status').waitFor({state:'hidden'});
+    await checkTypography(page,{'body':'Barlow'});
   }
   const color = () => page.locator('canvas').evaluate(canvas => {
     const ctx = document.createElement('canvas').getContext('2d');

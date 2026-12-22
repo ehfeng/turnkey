@@ -19,11 +19,11 @@
   padding: 1rem 1.35rem;
   border-bottom: 1px solid var(--espresso);
 }
-.history-heading h2 { margin: 0; font: 700 1.65rem/1.1 var(--sans); letter-spacing: -.025em; }
+.history-heading h2 { margin: 0; font-size: 1.65rem; line-height: 1.1; }
 #close-history, #history-area, #retry-history { min-height: 2.35rem; border-radius: 2px; border: 1px solid var(--rule); }
 .history-body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 1.35rem; }
 .history-baseline { padding-block: 1.1rem; border-bottom: 1px solid var(--rule); }
-.history-baseline h3 { margin: 0; font: 700 1.4rem/1.2 var(--sans); }
+.history-baseline h3 { margin: 0; font-size: 1.4rem; line-height: 1.2; }
 .history-baseline p { margin: .25rem 0 .45rem; font-size: .88rem; line-height: 1.5; }
 .history-baseline a { color: var(--terracotta); text-underline-offset: .17em; font-size: .88rem; font-weight: 500; }
 #history-status { font-size: .9rem; }
@@ -62,7 +62,8 @@
 }
 .history-entry h4 {
   margin: 0 0 .15rem;
-  font: 700 1.27rem/1.2 var(--sans);
+  font-size: 1.27rem;
+  line-height: 1.2;
   overflow-wrap: anywhere;
 }
 .history-headline { margin: .2rem 0; font-size: .9rem; line-height: 1.35; font-weight: 500; overflow-wrap: anywhere; }
@@ -71,7 +72,7 @@
 .history-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: .35rem 1rem; }
 .history-meta { margin-top: .5rem; color: var(--slate); font-size: .76rem; }
 .history-meta time, .history-state, .history-branch { font-family: var(--mono); }
-.history-state { font-weight: 700; color: var(--espresso); }
+.history-state { color: var(--espresso); }
 .history-entry[data-status="open"] .history-state { color: var(--terracotta); }
 .history-detail { margin-top: .35rem; font-size: .79rem; color: var(--slate); }
 .history-detail summary { width: fit-content; cursor: pointer; padding: .2rem 0; }

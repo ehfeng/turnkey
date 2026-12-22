@@ -1,4 +1,5 @@
 import {serveAccountMcp} from './worker-account-mcp.mjs';
+import {fetchAccountPage} from './worker-account-page.mjs';
 import {readOAuthBody} from '../server/oauth-body.mjs';
 import {missing} from './worker-storage.mjs';
 
@@ -19,7 +20,7 @@ export async function routeConnector(request, url, env, dispatch) {
       return serveAccountMcp(request, env, directory);
     }
     if (pathname === metadata+'/mcp' || pathname === '/.well-known/oauth-authorization-server/oauth/account' ||
-        pathname.startsWith('/oauth/account/')) return directory.fetch(request);
+        pathname.startsWith('/oauth/account/')) return fetchAccountPage(directory, request, pathname);
     return dispatch(request);
   }
   const target = '/api/mcp';

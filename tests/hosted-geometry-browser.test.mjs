@@ -1,3 +1,4 @@
+import {brandFonts} from './fixtures/brand.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
@@ -20,6 +21,7 @@ async function fixture(t,{outlying=false,archive}={}) {
   const app = new Map((Array.isArray(bundle) ? bundle : [bundle]).flatMap(result=>result.output)
     .map(file=>['/app/'+file.fileName, file.code]));
   app.set('/app/house.css', await readFile(root+'hosted/browser.css'));
+  for (const name of brandFonts) app.set('/app/brand/'+name,await readFile(root+'preview/brand/'+name));
   app.set('/app/brand.css', await readFile(root+'preview/brand.css'));
   for (const icon of ['mark','icon-light','icon-dark','lockup']) {
     app.set('/app/brand/'+icon+'.svg', await readFile(root+'preview/brand/'+icon+'.svg'));
@@ -28,7 +30,7 @@ async function fixture(t,{outlying=false,archive}={}) {
   const worker = createHostedWorker(archive, {fetch(request) {
     const path = new URL(request.url).pathname;
     return new Response(app.get(path), {status:app.has(path)?200:404,
-      headers:{'Content-Type':path.endsWith('.svg')?'image/svg+xml':path.endsWith('.css')?'text/css':'text/javascript'}});
+      headers:{'Content-Type':path.endsWith('.woff2')?'font/woff2':path.endsWith('.svg')?'image/svg+xml':path.endsWith('.css')?'text/css':'text/javascript'}});
   }});
 
   const objects = new Map(), prefix = 'turnkey-source/'+project+'/';

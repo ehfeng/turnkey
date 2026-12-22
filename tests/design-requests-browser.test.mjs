@@ -1,3 +1,4 @@
+import {brandFonts} from './fixtures/brand.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createServer} from 'node:http';
@@ -89,6 +90,10 @@ test('the browser forks a different house, reviews a subset and merges through o
       } catch (error) {
         res.writeHead(error.status??500,{'Content-Type':'application/json'}).end(JSON.stringify({message:error.message,code:error.code}));
       }
+      return;
+    }
+    if (brandFonts.some(name=>url.pathname==='/preview/brand/'+name)) {
+      res.writeHead(200,{'Content-Type':'font/woff2'}).end(await readFile(new URL('..'+url.pathname,import.meta.url)));
       return;
     }
     if (url.pathname==='/app/brand/lockup.svg') {

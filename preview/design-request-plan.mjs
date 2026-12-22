@@ -210,6 +210,15 @@ function grid(ctx, frame, width, height) {
   for (let y=startY; y<top; y+=step) stroke([left,y],[right,y]);
 }
 
+// Canvas font shorthands cannot resolve CSS variables directly.
+export function drawingFonts(canvas) {
+  const style=getComputedStyle(canvas);
+  return {
+    label:'11px '+(style.getPropertyValue('--mono').trim() || 'ui-monospace, monospace'),
+    message:'13px '+(style.getPropertyValue('--sans').trim() || 'system-ui, sans-serif'),
+  };
+}
+
 function scaleBar(ctx, frame, width, height) {
   const candidates=[500,1000,2000,5000,10000];
   const unit=candidates.find(length=>length*frame.scale>=38) ?? 10000;
@@ -225,7 +234,6 @@ function scaleBar(ctx, frame, width, height) {
   ctx.stroke();
   ctx.fillStyle=slate;
   ctx.textAlign='center';
-  ctx.font='11px ui-monospace, monospace';
   ctx.fillText(unit/1000+' m',left+length/2,y-6);
 }
 
@@ -248,7 +256,6 @@ export function arrow(ctx, from, to) {
 }
 
 export function paintTag(ctx, point, label, tone, selected, width, height) {
-  ctx.font='500 11px ui-monospace, monospace';
   const size = Math.max(21,ctx.measureText(label).width+12);
   const x = Math.max(size/2+4,Math.min(width-size/2-4,point[0]));
   const y = Math.max(15,Math.min(height-35,point[1]-17));
@@ -313,6 +320,8 @@ export function drawRequestPlan(canvas, {
       }
     }
   }
+  const fonts=drawingFonts(canvas);
+  ctx.font=fonts.label;
   const tags=[];
   for (const {change,anchor} of marks) {
     const tone=mode==='before'||change.kind==='removed'?removed:added;
@@ -326,7 +335,7 @@ export function drawRequestPlan(canvas, {
   scaleBar(ctx,frame,width,height);
   if (!main.length && !marks.length) {
     ctx.fillStyle=slate;
-    ctx.font='13px system-ui';
+    ctx.font=fonts.message;
     ctx.textAlign='center';
     ctx.fillText('No measured geometry on this level',width/2,height/2);
   }
@@ -344,7 +353,6 @@ export function drawRequestPlan(canvas, {
 }
 
 function roomLabels(ctx, shapes, frame, tags, width, height) {
-  ctx.font='600 11px system-ui';
   ctx.fillStyle=slate;
   ctx.textAlign='center';
   ctx.textBaseline='middle';

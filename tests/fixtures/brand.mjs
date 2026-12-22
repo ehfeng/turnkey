@@ -38,3 +38,30 @@ export async function checkBrandHeader(page, compact = false) {
   assert.ok(compact ? size.ratio === 1 : size.ratio > 1);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
+
+export const brandFonts = [
+  'barlow-400.woff2', 'barlow-500.woff2', 'barlow-600.woff2', 'barlow-700.woff2',
+  'barlow-semi-condensed-700.woff2', 'ibm-plex-mono-400.woff2',
+];
+
+// A missing face can leave the correct CSS family in place while rendering a
+// system fallback. Require an actual loaded FontFace and check each text role.
+export async function checkTypography(page, roles) {
+  const faces = await page.evaluate(async () => {
+    const required = ['400 16px Barlow', '500 16px Barlow', '600 16px Barlow', '700 16px Barlow',
+      '700 32px "Barlow Semi Condensed"', '400 14px "IBM Plex Mono"'];
+    return Promise.all(required.map(async spec => {
+      const [face] = await document.fonts.load(spec);
+      return [face?.family.replaceAll('"',''),face?.weight,face?.status];
+    }));
+  });
+  assert.deepEqual(faces,[
+    ...['400','500','600','700'].map(weight=>['Barlow',weight,'loaded']),
+    ['Barlow Semi Condensed','700','loaded'],['IBM Plex Mono','400','loaded'],
+  ]);
+  for (const [selector,family] of Object.entries(roles)) {
+    const actual = await page.locator(selector).first().evaluate(el =>
+      getComputedStyle(el).fontFamily.split(',')[0].replaceAll('"',''));
+    assert.equal(actual,family,selector);
+  }
+}

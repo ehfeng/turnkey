@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {onboardingPage, reviewPage} from '../hosted/browser-page.mjs';
-import {checkBrandHeader} from './fixtures/brand.mjs';
+import {brandFonts, checkBrandHeader, checkTypography} from './fixtures/brand.mjs';
 
 const homes = [{id:'canal', name:'Canal House', slug:'canal'}, {id:'hill', name:'Hill House', slug:'hill'}];
 const project = {
@@ -46,6 +46,7 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
   const page = await browser.newPage({viewport:{width:320,height:540}});
   const origin = 'https://turnkey.example';
   const assets = new Map([
+    ...brandFonts.map(name=>['/app/brand/'+name,'preview/brand/'+name]),
     ['/app/brand.css','preview/brand.css'],
     ...['mark','icon-light','icon-dark','lockup'].map(name=>['/app/brand/'+name+'.svg','preview/brand/'+name+'.svg']),
     ['/app/house.css','hosted/browser.css'], ['/app/onboarding.js','hosted/onboarding.mjs'],
@@ -56,7 +57,7 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
   await page.route(origin+'/**', async route => {
     const request = route.request(), url = new URL(request.url());
     if (assets.has(url.pathname)) return route.fulfill({
-      contentType:url.pathname.endsWith('.svg') ? 'image/svg+xml' : url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript',
+      contentType:url.pathname.endsWith('.woff2') ? 'font/woff2' : url.pathname.endsWith('.svg') ? 'image/svg+xml' : url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript',
       body:await readFile(new URL('../'+assets.get(url.pathname),import.meta.url)),
     });
     if (request.method() === 'POST') {
@@ -80,6 +81,7 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
   });
   await page.goto(origin+'/new');
   await checkBrandHeader(page);
+  await checkTypography(page,{'h1':'Barlow Semi Condensed', '.home-primary':'Barlow'});
   for (const colorScheme of ['light','dark','light']) {
     await page.emulateMedia({colorScheme});
     const icons = await page.locator('link[rel=icon]').evaluateAll(links =>
