@@ -119,6 +119,10 @@ Only `projectId` and `revisionId` are required. The tool returns a JPEG image bl
 
 If a saved revision lacks retained geometry, try `render_room` for a measured floor plan where available. For a private source draft, use `preview_working_copy` with `view.includeStill` set to `true` on hosts with browser-enabled source builds.
 
+## Supplying images
+
+When `upload_project_image` is listed, send a chat attachment in `file` or inline PNG, JPEG or WebP bytes in `imageBase64`. Inline inputs accept up to 2,000,000 base64 characters. Use the returned `id` as the pin or floor-plan `assetId`. Floor plans require PNG. Chat download origins can be configured with `imageFileOrigins` on the coordinator. The default is `https://files.oaiusercontent.com`. Binary HTTP uploads can also stage images.
+
 ## Finding source in private drafts
 
 `search_working_files` searches a case-sensitive literal at an exact `workingCopyId` and `draftVersion`. Each matching line identifies its path and line number for `read_working_file`. Continue while `nextCursor` is present, including on a page with zero matches. Each page reports skipped files.

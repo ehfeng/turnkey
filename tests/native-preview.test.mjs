@@ -68,12 +68,13 @@ test('provisioning is bound to the named object and ignores the original public 
   assert.equal((await f.app.fetch(request('/api/projects/original/session'))).status,404);
   assert.deepEqual(f.app.firstModelStatus(),{state:'empty'});
   const listed=await f.mcp('tools/list',{});
-  for (const name of ['upload_floor_plan','initialize_project']) {
+  for (const name of ['upload_floor_plan','upload_project_image','initialize_project']) {
     const tool=listed.result.tools.find(entry=>entry.name===name);
     assert.deepEqual(tool.securitySchemes[0].scopes,['turnkey:read','turnkey:write']);
   }
   assert.equal((await f.call('upload_floor_plan',{pngBase64},'reader')).data.code,'unauthorized');
   assert.equal((await f.call('upload_floor_plan',{pngBase64:'%%%'})).error.code,'invalid_image');
+  assert.deepEqual(await f.call('upload_project_image',{imageBase64:pngBase64}),await f.call('upload_floor_plan',{pngBase64}));
   const {result,args}=await f.setup();
   const {revisionId}=result;
   assert.equal(result.viewerUrl,origin+'/garden?revision='+revisionId);

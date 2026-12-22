@@ -145,8 +145,8 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     if (names.has(descriptor.name)) throw new TypeError('Duplicate project tool: ' + descriptor.name);
     names.add(descriptor.name);
   }
-  const publicTools = () => descriptors.map(({name,description,inputSchema,annotations}) => ({
-    name,description,annotations,inputSchema:{...inputSchema,properties:{...inputSchema.properties,
+  const publicTools = () => descriptors.map(({name,description,inputSchema,annotations,_meta}) => ({
+    name,description,annotations,...(_meta && {_meta}),inputSchema:{...inputSchema,properties:{...inputSchema.properties,
       projectId:{...inputSchema.properties.projectId,const:store.projectId}}},
   }));
   const documented = (value, definition) => ({ $schema: `/api/projects/${encodeURIComponent(store.projectId)}/schemas/project-v1.json#/$defs/${definition}`, ...value });
