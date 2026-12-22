@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.22.1
+
+The viewer preserves depth precision when the camera pulls back from a house. Local validation and full source builds warn about overlapping opaque surfaces. The [finish guide](docs/surface-finishes.md) explains how to resolve warnings and use `surfaceFinish` for intentional overlays. WebGL tests pan across walls and ceilings and check detail after a distant view.
+
+For hosted projects, update the viewer, project coordinator and source compute runtime. [Pin the same runtime digest on both Workers](templates/hosted-source/README.md) to enable the new builder import and review warnings.
+
 ## 0.22.0
 
 Owners can publish an editable plan snapshot and accept [design requests](docs/project-api.md#design-requests). A visitor signs in to create a private fork and chooses which changes to submit. Both sides can compare the plan or schematic 3D view before, after, side by side, overlaid, or with only changes visible. The owner reviews the result against the latest main revision and has exclusive permission to update main.

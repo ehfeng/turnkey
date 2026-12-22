@@ -18,6 +18,8 @@ Link the editable shell and identify its inputs. Give shared walls, openings and
 
 Build the shell in [model/build.mjs](model/build.mjs). Set `elevationMm` there when the datum is known and record its evidence above. The viewer adds the rooms belonging to this floor. Open `/?scope=level/<level-id>` on the local preview server to inspect their fit.
 
+Give each visible wall, floor and ceiling face one owner. Check for duplicate room finishes on the same plane and pan across the assembled surfaces at a shallow angle.
+
 | Feature ID | Phase (existing, demolition or proposed) | Affected room/level IDs | Editable source and measurement IDs |
 | --- | --- | --- | --- |
 

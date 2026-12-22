@@ -22,6 +22,7 @@ test('private source preview binds a retained inventory to an authorized actor, 
     revokeToken:async id=>{assert.equal(id,'t');revoked=true;}};
   const runtimeDigest=digest('turnkey-release');
   const profile={incremental:{eligible:2,reused:1,rebuilt:2}};
+  const renderWarnings=[{kind:'coplanar_overlap',owners:['screen','panel'],pointM:[0,1,0],areaM2:1,message:'Check the panel.'}];
   const requests=[];
   let runningRelease=runtimeDigest,missingRoomMarker=false;
   const compute={async fetch(req){
@@ -30,7 +31,7 @@ test('private source preview binds a retained inventory to an authorized actor, 
       const input=await req.json();
       assert.equal(input.token,'ephemeral');
       requests.push(input);
-      const draft=input.draftRoomId && !missingRoomMarker ? {draftPreview:true,draftRoomId:input.draftRoomId} : {};
+      const draft=input.draftRoomId && !missingRoomMarker ? {draftPreview:true,draftRoomId:input.draftRoomId} : {renderWarnings};
       return Response.json({status:'ready',...draft,runtimeDigest:runningRelease,manifest:{files:inventory},outputId,roomFingerprints:{atelier:digest('room')},profile});
     }
     if(path.includes('/output/')) {
@@ -46,6 +47,7 @@ test('private source preview binds a retained inventory to an authorized actor, 
   const result=await host.build({...input,cacheOwner:'invited'});
   assert.equal(result.outputId,outputId);assert.ok(revoked);
   assert.deepEqual(result.profile,profile);
+  assert.deepEqual(result.renderWarnings,renderWarnings);
   assert.equal(requests[0].cacheOwner,digest(JSON.stringify(['atelier','invited'])));
   assert.equal(requests[0].cleanBuild,false);
   await host.build({...input,cacheOwner:'neighbor',cleanBuild:true});
@@ -60,6 +62,7 @@ test('private source preview binds a retained inventory to an authorized actor, 
   const roomRequest={...input,draftPreview:true,view:{roomId:'loft'},state:{
     model:{rooms:[{id:'loft'},{id:'shop'}],meshes:['loft','shop'].map(roomId=>({id:roomId,roomId,assetRevision:digest(roomId)}))}}};
   const scoped=await configured.build(roomRequest);
+  assert.equal(scoped.renderWarnings,undefined);
   assert.equal(configured.roomDrafts,true);
   assert.equal(scoped.draftRoomId,'loft');
   assert.deepEqual(reads.splice(0),[digest('loft')]);

@@ -10,7 +10,7 @@ const version='retained-document-v1';
 const digest=/^[a-f0-9]{64}$/;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const hashData=data=>hash(JSON.stringify(data));
-const toolkit=new Set(['three','turnkey/frame','turnkey/doors','turnkey/furniture','turnkey/renderer-resources']);
+const toolkit=new Set(['three','turnkey/frame','turnkey/doors','turnkey/surface-finish','turnkey/furniture','turnkey/renderer-resources']);
 const parameters=new Set(['THREE','document','furniture','roomId','option','partId','withLevelShell']);
 const forbidden=new Set(['state','arguments','globalThis','global','window','self','process','console','require',
   'eval','Function','constructor','prototype','__proto__','Reflect','Proxy','WebAssembly','Date','performance',

@@ -69,6 +69,20 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest,sourceOptions={}) {
   return {call,base,store,repository,accept,sql,transaction};
 }
 
+test('a surface advisory survives preview reuse and review without blocking publication',async t=>{
+  const renderWarnings=[{kind:'coplanar_overlap',owners:['slab','paint'],areaM2:2,pointM:[0,1,0],message:'Check the finish.'}];
+  const runtimeDigest='d'.repeat(64);
+  const {call,base,accept}=await fixture(t,()=>({renderWarnings,runtimeDigest,strictValidated:true}),runtimeDigest,{shareUnrenderedPreviews:true});
+  const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const version={workingCopyId:draft.workingCopyId,draftVersion:draft.draftVersion};
+  assert.deepEqual((await call('preview_working_copy',version)).renderWarnings,renderWarnings);
+  const report=await call('review_working_copy',version);
+  assert.equal(report.profile.reusedBuildFrom,'preview');
+  assert.deepEqual(report.renderWarnings,renderWarnings);
+  assert.deepEqual(report.diagnostics,[]);
+  await accept(draft,'publish');
+});
+
 test('a runtime upgrade rebuilds a saved draft and replaces its earlier strict report',async t=>{
   const current='e'.repeat(64),older='d'.repeat(64);
   let builds=0;

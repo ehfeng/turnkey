@@ -128,6 +128,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       });
       await bucket.put(prefix+'manifests/'+result.outputId,JSON.stringify({files:Object.fromEntries(entries)}));
       return {status:'ready',...(result.strictValidated===true ? {strictValidated:true} : {}),
+        ...(result.renderWarnings?.length?{renderWarnings:result.renderWarnings}:{}),
         ...(draftRoomId?{draftRoomId}:{}),
         ...(result.draftPreview ? {draftPreview:true} : {}),...(result.diagnostics?.length ? {diagnostics:result.diagnostics} : {}),
         ...(result.still?{still:result.still}:{}),outputId:result.outputId,viewerUrl:base+result.outputId+'/index.html',

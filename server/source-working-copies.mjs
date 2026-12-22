@@ -351,6 +351,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     const state=builtState(workingState(row,v),ready);
     const report=reviewDesignChanges(store.getRevision(row.base).state,state);
     report.diagnostics=state.model ? modelRelationships(state.model,state.records,state.design,state.catalog) : [];
+    if (ready.renderWarnings?.length) report.renderWarnings=ready.renderWarnings;
     report.sourceCommit=v.commit;
     report.outputId=ready.outputId;
     if(ready.sceneFingerprint) report.sceneFingerprint=ready.sceneFingerprint;
