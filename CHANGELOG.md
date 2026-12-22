@@ -1,10 +1,16 @@
 # Changelog
 
-## 0.23.5
+## 0.23.6
 
 The 3D viewer keeps thin finishes visible on long indoor sightlines. It uses reversed depth when available and checks for nearby geometry before adjusting the clipping distance on other devices. Surface review prioritizes overlaps with different finishes, so a long list of matching joints is less likely to hide a visible conflict.
 
 In hosted projects, a depth-only material change preserves the walls already represented by the standalone room. Update the viewer and the source runtime together.
+
+## 0.23.5
+
+Design forks keep the floor you were viewing. Selecting a room or object opens the editor and highlights it on the plan. Choose the changes to share, then preview the exact proposal before sending it. Homeowners see the comparison against current main before the merge controls.
+
+These interaction changes are viewer-only. The [design request MCP workflow](docs/project-api.md#design-requests) already provides selective preview, submission, review and owner-only merge. Tool arguments and permissions are unchanged.
 
 ## 0.23.4
 
