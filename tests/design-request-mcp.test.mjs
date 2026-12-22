@@ -9,8 +9,9 @@ const scoped='/api/projects/'+projectId+'/mcp';
 const home={id:projectId,slug:'loft-pilot',name:'Loft'};
 const edit={type:'resize_wall',id:'library-wall-0',heightMm:3150};
 
-async function fixture(t) {
-  const {env,directory,request,login,settle}=homeApp(t);
+async function fixture(t,sendEventWebhook) {
+  const {env,directory,request,login,settle}=homeApp(t,undefined,{sendEventWebhook});
+  if (sendEventWebhook) env.MCP_EVENT_WEBHOOK_ORIGINS=['https://receiver.example'];
   env.DESIGN_REQUEST_PROJECTS=[projectId];
   env.DESIGN_REQUEST_OWNERS=JSON.stringify({[projectId]:'primary'});
   directory.registerHome({...home,members:[{subject:'primary',role:'owner'},{subject:'collaborator',role:'editor'}]});
@@ -166,4 +167,139 @@ test('account documentation and calls respect both app and selected home design 
   await denied(owner,'get_public_design',{projectId});
   const project=await connect('primary',scoped);
   assert.ok((await project.call('get_model_documentation')).capabilities.designRequests);
+});
+
+// https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx
+const submitted='design_request.submitted', reviewed='design_request.reviewed', merged='design_request.merged';
+const protocol='2026-07-28';
+function modern(client,method,params={},endpoint='/mcp') {
+  const headers={'Mcp-Method':method,'MCP-Protocol-Version':protocol};
+  if (params.name) headers['Mcp-Name']=params.name;
+  const _meta={'io.modelcontextprotocol/protocolVersion':protocol,
+    'io.modelcontextprotocol/clientCapabilities':{extensions:{'io.modelcontextprotocol/events':{}}}};
+  return client.rpc(method,{_meta,...params},endpoint,headers);
+}
+async function stream(t,client,params,endpoint) {
+  const response=await modern(client,'events/stream',params,endpoint);
+  if (response.headers.get('Content-Type')!=='text/event-stream') assert.fail(await response.text());
+  const reader=response.body.getReader();
+  t.after(()=>reader.cancel());
+  return async kind=>{
+    const {value}=await reader.read();
+    const message=JSON.parse(new TextDecoder().decode(value).replace(/^data: /,''));
+    assert.equal(message.method,'notifications/events/'+kind);
+    assert.equal(message.params._meta['io.modelcontextprotocol/subscriptionId'],1);
+    return message.params;
+  };
+}
+async function submission(client,published,key) {
+  const {forkId,version}=await client.call('fork_design',{publicationId:published.publicationId,operationId:'fork-'+key});
+  const draft=await client.call('edit_design_fork',{forkId,expectedVersion:version,operationId:'edit-'+key,edits:[edit]});
+  return {forkId,expectedVersion:draft.version,changeIds:['walls:library-wall-0'],title:'Private title',description:'Private description',operationId:key};
+}
+
+test('account and scoped streams receive authorized browser and MCP activity and resume at the saved cursor',{timeout:6000},async t=>{
+  const {owner,connect,published,request,directory,settle,env}=await fixture(t);
+  const reader=await connect('primary',scoped,'turnkey:read');
+  const author=await connect('author'), other=await connect('other');
+  const params={name:submitted,arguments:{projectId},cursor:null};
+  const catalog=await (await modern(author,'events/list')).json();
+  assert.deepEqual(catalog.result.events.map(e=>e.name),[submitted,reviewed,merged]);
+  assert.deepEqual(catalog.result.events[0].delivery,['push']);
+  assert.deepEqual((await owner.call('get_model_documentation')).capabilities.designRequestEvents,[submitted,reviewed,merged]);
+  assert.match((await author.call('get_model_documentation',{topic:'design_requests'})).events,/design_request\.reviewed/);
+  assert.ok(!JSON.stringify(catalog).includes(projectId));
+  const discovery=await (await modern(reader,'server/discover',{},scoped)).json();
+  assert.ok(discovery.result.capabilities.extensions['io.modelcontextprotocol/events']);
+  const streamA=await stream(t,reader,params,scoped);
+  const streamB=await stream(t,author,params);
+  const opening=await streamA('active');
+  assert.equal(opening.truncated,false);
+  await streamB('active');
+  const waiting=streamA('event');
+  const otherRequest=await other.call('submit_design_request',await submission(other,published,'other'));
+  const notification=await waiting;
+  assert.equal(notification.data.requestId,otherRequest.requestId);
+  assert.equal((await (await modern(author,'events/stream',{...params,arguments:{projectId,requestId:otherRequest.requestId}})).json()).error.code,-32024);
+  const args=await submission(author,published,'author');
+  const post=()=>request(page,{method:'POST',body:JSON.stringify({name:'submit_design_request',args}),
+    headers:{'Content-Type':'application/json',Origin:origin,Cookie:author.cookie}});
+  const {requestId}=await (await post()).json();
+  assert.equal((await post()).status,200);
+  const own=await streamB('event');
+  assert.deepEqual(own.data,{projectId,requestId,version:1,status:'open',action:'submit'});
+  assert.equal((await streamA('event')).eventId,own.eventId);
+  const resume=await stream(t,owner,{...params,cursor:notification.cursor});
+  assert.equal((await resume('active')).truncated,false);
+  assert.equal((await resume('event')).eventId,own.eventId);
+  const reviewFeed=await stream(t,author,{name:reviewed,arguments:{projectId,requestId}});
+  await reviewFeed('active');
+  const review={requestId,expectedRequestVersion:1};
+  await owner.call('review_design_request',{...review,action:'comment',message:'Private message',operationId:'comment'});
+  const comment=await reviewFeed('event');
+  assert.equal(comment.data.action,'comment');
+  assert.ok(!JSON.stringify(comment).includes('Private'));
+  const mergeFeed=await stream(t,author,{name:merged,arguments:{projectId,requestId}});
+  await mergeFeed('active');
+  const plan=await owner.call('prepare_design_merge',review);
+  await owner.call('merge_design_request',{...review,expectedHeadRevisionId:plan.headRevisionId,reviewId:plan.reviewId,operationId:'merge'});
+  assert.equal((await mergeFeed('event')).data.status,'merged');
+  directory.revoke('primary',projectId);
+  assert.equal((await streamA('terminated')).error.code,-32024);
+  assert.equal((await resume('terminated')).error.code,-32024);
+  env.DESIGN_REQUEST_PROJECTS=[];
+  assert.equal((await streamB('terminated')).error.code,-32024);
+  await settle();
+});
+
+// https://developers.openai.com/plugins/build/mcp-events#test-in-chatgpt
+test('account webhooks and push share occurrences, enforce filters and stop on OAuth revocation',async t=>{
+  const calls=[];
+  const {owner,connect,published,env}=await fixture(t,async req=>{
+    const payload=await req.json();
+    calls.push({payload,url:req.url,message:req.headers.get('webhook-id')});
+    return payload.type==='verification' ? Response.json({challenge:payload.challenge}) : new Response(null,{status:204});
+  });
+  const project=env.PROJECTS.get(env.PROJECTS.idFromName(projectId));
+  const author=await connect('visitor');
+  const reader=await connect('primary','/mcp','turnkey:read');
+  const listen={name:submitted,arguments:{projectId}};
+  const subscription={...listen,delivery:{mode:'webhook',url:'https://receiver.example/notify',secret:'whsec_'+btoa('s'.repeat(32))}};
+  const rpc=async (method,params)=>(await reader.rpc(method,params)).json();
+  assert.ok((await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'test',version:'1'}})).result.capabilities.events);
+  assert.deepEqual((await rpc('events/list',{})).result.events[0].delivery,['webhook']);
+  const denied=async (params,code)=>assert.equal((await rpc('events/subscribe',params)).error.code,code);
+  await denied({...subscription,arguments:{projectId,owner:true}},-32602);
+  await denied({...subscription,arguments:{projectId,toString:true}},-32602);
+  await denied({...subscription,arguments:{projectId:'missing'}},-32024);
+  await denied({...subscription,name:'toString'},-32023);
+  await denied({...subscription,delivery:{...subscription.delivery,url:'https://untrusted.example'}} ,-32602);
+  env.MCP_EVENT_WEBHOOK_ORIGINS=['https://another.example'];
+  await denied(subscription,-32602);
+  env.MCP_EVENT_WEBHOOK_ORIGINS=['https://receiver.example'];
+  assert.equal(calls.length,0);
+  const {result}=await rpc('events/subscribe',subscription);
+  assert.ok(result.id);
+  assert.equal((await rpc('events/subscribe',subscription)).result.id,result.id);
+  assert.equal(calls.length,1);
+  const receive=await stream(t,reader,listen);
+  await receive('active');
+  const input=await submission(author,published,'request');
+  await author.call('submit_design_request',input);
+  await author.call('submit_design_request',input);
+  await project.alarm();
+  await project.alarm();
+  const event=await receive('event');
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].payload.eventId,event.eventId);
+  assert.equal(calls[1].message,event.eventId);
+  assert.equal(calls[1].payload.cursor,event.cursor);
+  assert.deepEqual(calls[1].payload.data,event.data);
+  assert.equal((await reader.rpc.revoke()).status,200);
+  await author.call('submit_design_request',{...input,operationId:'second'});
+  await project.alarm();
+  assert.equal(calls.length,2);
+  assert.equal((await receive('terminated')).error.code,-32024);
+  assert.equal((await reader.rpc('events/list',{})).status,401);
+  assert.equal((await owner.call('list_design_requests')).requests.length,2);
 });

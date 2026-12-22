@@ -91,7 +91,7 @@ export function validateToolArguments(value, schema, path = '') {
     for (const key of schema.required ?? []) if (!Object.hasOwn(value, key)) fail(400, 'invalid_arguments', 'Missing required field: ' + key, { path: path + '/' + key });
     for (const key of Object.keys(value)) {
       if (['__proto__', 'prototype', 'constructor'].includes(key)) invalid('Reserved property name.');
-      const field = schema.properties?.[key];
+      const field = schema.properties && Object.hasOwn(schema.properties,key) ? schema.properties[key] : undefined;
       if (field) validateToolArguments(value[key], field, path + '/' + key);
       else if (schema.additionalProperties === false) fail(400, 'invalid_arguments', 'Unknown field: ' + key, { path: path + '/' + key });
       else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') validateToolArguments(value[key], schema.additionalProperties, path + '/' + key);

@@ -1,10 +1,10 @@
-// Account and project OAuth authorization servers for Turnkey's two supported chat
-// clients. The host supplies its canonical origin and existing membership system.
+// Account and project OAuth authorization servers. The host supplies its
+// canonical origin, allowed local callback port and existing membership system.
 import {readOAuthBody} from './oauth-body.mjs';
 import {accountBrand, browserBrand} from '../shared/browser-brand.mjs';
 import {createBearerProjectAuthorizer, createProjectResourceMetadata} from './project-api.mjs';
 
-const clients = new Map([
+const hostedClients = new Map([
   ['chatgpt',{name:'ChatGPT',redirect:'https://chatgpt.com/connector_platform_oauth_redirect'}],
   ['claude',{name:'Claude',redirect:'https://claude.ai/api/mcp/auth_callback'}],
 ]);
@@ -49,10 +49,10 @@ export function createProjectOAuth(config) {
 // An account grant authenticates a subject, even when they have no homes.
 // It never grants project membership. Resolve homes from the trusted directory
 // on every use so invitations and revocations take effect without a new login.
-export function createAccountOAuth({origin,sql,transaction,getEditor,homes,signInUrl,now}) {
+export function createAccountOAuth({origin,sql,transaction,getEditor,homes,signInUrl,now,localCallbackPort}) {
   if (typeof homes !== 'function') throw TypeError('Supply the account home lookup.');
   const issuerPath='/oauth/account';
-  const server=createOAuth({origin,sql,transaction,getEditor,signInUrl,now,
+  const server=createOAuth({origin,sql,transaction,getEditor,signInUrl,now,localCallbackPort,
     resourcePath:'/mcp',resourceName:'Turnkey',issuerPath,projectId:issuerPath,
     consentName:'all homes you can access now or in the future',isMember:()=>true},true);
   return {...server,async authorize(request,action='read') {
@@ -62,7 +62,17 @@ export function createAccountOAuth({origin,sql,transaction,getEditor,homes,signI
   }};
 }
 
-function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='Turnkey project',consentName=resourceName,sql,transaction,getEditor,isMember,signInUrl,now=Date.now}, account=false) {
+function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='Turnkey project',consentName=resourceName,sql,transaction,getEditor,isMember,signInUrl,now=Date.now,localCallbackPort}, account=false) {
+  const clients=new Map(hostedClients);
+  // Bind the port into the signed registration, so changing it cannot move
+  // existing authorization codes to a different local listener.
+  if (localCallbackPort!==undefined) {
+    const port=Number(localCallbackPort);
+    if (!['number','string'].includes(typeof localCallbackPort) || !Number.isInteger(port) ||
+        port<1024 || port>65535 || String(port)!==String(localCallbackPort))
+      throw TypeError('Supply a fixed local OAuth callback port from 1024 to 65535.');
+    clients.set('local-'+port,{name:'Local MCP client (localhost:'+port+')',redirect:'http://localhost:'+port+'/callback'});
+  }
   if(new URL(origin).origin!==origin || !origin.startsWith('https://') || !projectId || ![transaction,getEditor,isMember,signInUrl].every(v=>typeof v==='function')) throw TypeError('Supply the canonical HTTPS origin, project, membership and sign-in callbacks.');
   const standalone=resourcePath===undefined && !issuerPath;
   const resource=new URL(standalone ? '/mcp' : resourcePath ?? '/api/mcp',origin);
@@ -109,7 +119,7 @@ function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='
     let input;try{input=JSON.parse(await body(request));}catch(error){if(error instanceof OAuthError)throw error;invalid('invalid_client_metadata','Expected client metadata.');}
     const redirects=input?.redirect_uris;
     const entry=Array.isArray(redirects) && redirects.length===1 && [...clients].find(([,c])=>c.redirect===redirects[0]);
-    if(!entry) invalid('invalid_redirect_uri','Register the exact ChatGPT or Claude connector callback.');
+    if(!entry) invalid('invalid_redirect_uri','Register an exact connector callback enabled by the host.');
     const method=input.token_endpoint_auth_method ?? 'client_secret_basic';
     if(!methods.includes(method)) invalid('invalid_client_metadata','Unsupported token endpoint authentication method.');
     const prefix=[entry[0],method,rand()].join('.');
@@ -275,7 +285,21 @@ ${issuerPath ? '<body data-onboarding="consent">' + accountBrand + '<main class=
       throw error;
     }
   };
-  return {authorize,matches:path=>allowed.has(path),async handle(request) {
+  // Bind a watch to the same revocable grant across access-token rotations.
+  // The opaque grant ID cannot be exchanged for credentials.
+  async function eventGrant(authorization) {
+    const token = /^Bearer ([\w-]{43})$/i.exec(authorization ?? '')?.[1];
+    const row = token && tokenRow(await sha(token));
+    if (row?.kind !== 'access' || row.spent || !row.scope.split(' ').includes('turnkey:read')) return null;
+    return {subject:row.subject, grantId:row.grant_id, account, chatgpt:row.client.startsWith('chatgpt.')};
+  }
+  function eventGrantActive({subject, grantId}) {
+    return Boolean(first(`SELECT 1 FROM turnkey_oauth_grants g JOIN turnkey_oauth_tokens t
+      ON g.realm=t.realm AND g.id=t.grant_id WHERE g.realm=? AND g.id=? AND g.subject=?
+      AND g.expires>? AND t.expires>? AND t.spent=0 AND t.kind IN ('access','refresh') LIMIT 1`,
+      realm,grantId,subject,now(),now()));
+  }
+  return {authorize,eventGrant,eventGrantActive,matches:path=>allowed.has(path),async handle(request) {
     const url=new URL(request.url);
     if(url.origin!==origin || !allowed.has(url.pathname))return new Response(null,{status:404});
     try {

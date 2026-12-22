@@ -8,6 +8,7 @@ import {build} from 'vite';
 import {buildWorkspace} from './build-workspace.mjs';
 import {sampleApartment} from './public-model.mjs';
 import {reviewNavigationStyles} from '../preview/review-navigation-styles.mjs';
+import {validateWebhookOrigins} from '../server/mcp-event-webhooks.mjs';
 import {loadLocalCompatibility, localWorkerConfig, writeLocalWorker} from './build-local-compatibility.mjs';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
@@ -54,6 +55,10 @@ export function workerConfig(profile, output=resolve(root,'dist/hosted')) {
     if (!profile.homeDirectory || !Array.isArray(profile.designRequestProjects))
       throw Error('designRequestProjects requires the account directory and a list of project IDs.');
     vars.DESIGN_REQUEST_PROJECTS=profile.designRequestProjects.map(project=>check(project,/^[a-zA-Z0-9_-]{1,128}$/,'designRequestProjects'));
+  }
+  if (profile.mcpEventWebhookOrigins!==undefined) {
+    if (!vars.DESIGN_REQUEST_PROJECTS?.length) throw Error('mcpEventWebhookOrigins requires designRequestProjects.');
+    vars.MCP_EVENT_WEBHOOK_ORIGINS=validateWebhookOrigins(profile.mcpEventWebhookOrigins);
   }
   if (profile.originalConnector !== undefined) {
     if (!['legacy','scoped'].includes(profile.originalConnector)) throw Error('originalConnector must be legacy or scoped.');
@@ -139,6 +144,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const profile=JSON.parse(input);
   if (process.env.TURNKEY_DESIGN_REQUEST_PROJECTS)
     profile.designRequestProjects=JSON.parse(process.env.TURNKEY_DESIGN_REQUEST_PROJECTS);
+  if (process.env.TURNKEY_MCP_EVENT_WEBHOOK_ORIGINS)
+    profile.mcpEventWebhookOrigins=JSON.parse(process.env.TURNKEY_MCP_EVENT_WEBHOOK_ORIGINS);
   if (process.env.TURNKEY_INDEXNOW_KEY) profile.indexNowKey = process.env.TURNKEY_INDEXNOW_KEY;
   if (process.env.TURNKEY_GOOGLE_VERIFICATION_FILE) profile.googleVerificationFile = process.env.TURNKEY_GOOGLE_VERIFICATION_FILE;
   console.log('Worker configuration written to '+await buildWorker(profile,values.output));

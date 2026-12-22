@@ -116,6 +116,37 @@ test('render_view is opt-in and available with read access on account and projec
     const image=await call(rpc,'render_view',{...args,scope:'room/conservatory'});
     assert.equal(image.isError,false,JSON.stringify(image));
     assert.equal(image.content[1].type,'image');
+    assert.equal(image.resultType,undefined);
+
+    const version = '2026-07-28';
+    const modern = (method, params = {}, overrides = {}) => rpc(method, {
+      _meta:{'io.modelcontextprotocol/protocolVersion':version,'io.modelcontextprotocol/clientCapabilities':{}},
+      ...params,
+    }, endpoint, {
+      'MCP-Protocol-Version':version, 'Mcp-Method':method, ...(params.name && {'Mcp-Name':params.name}), ...overrides,
+    });
+    const {result:list} = await (await modern('tools/list')).json();
+    assert.ok(list.tools.some(tool => tool.name === 'render_view'));
+    const doc = await call(modern,'get_model_documentation',{...args,topic:'tool/render_view'});
+    assert.equal(doc.structuredContent.name,'render_view');
+    const view = await call(modern,'render_view',{...args,scope:'room/conservatory'});
+    assert.equal(view.isError,false);
+    assert.deepEqual(view.content,image.content);
+    const error = await call(modern,'render_view',{...args,width:12});
+    assert.equal(error.isError,true);
+    for (const result of [list,doc,view,error]) {
+      assert.equal(result.resultType,'complete');
+      assert.equal(result._meta['io.modelcontextprotocol/serverInfo'].version,pkg.version);
+    }
+    // Rewriting render_view for the authorization read must never turn a
+    // mismatched tool header into a valid request for get_project_revision.
+    const query = {name:'render_view',arguments:args};
+    const bad = await modern('tools/call',query,{'Mcp-Name':'get_project_revision'});
+    assert.equal(bad.status,400);
+    assert.equal((await bad.json()).error.code,-32020);
+    const missing = await modern('tools/call',{...query,_meta:{}});
+    assert.equal(missing.status,400);
+    assert.equal((await missing.json()).error.code,-32602);
   }
   assert.equal(scripts,1,'both connectors share one authorized, immutable image');
   const query = {name:'render_view',arguments:args};

@@ -418,6 +418,11 @@ test('a build profile supplies all project-specific deployment resources',()=>{
     assert.equal(withRooms({originalOnly}).vars.REVIEW_ROOMS_ORIGINAL_ONLY,originalOnly);
   assert.throws(()=>withRooms({originalOnly:'false'}),/reviewRooms.originalOnly must be a boolean/);
   assert.throws(()=>workerConfig({...profile,compatibilityWorker:profile.name}),/different Worker/);
+  const hooks={...profile,homeDirectory:{script:'directory',className:'Directory',objectName:'homes'},
+    identityOrigin:site,designRequestProjects:['courtyard'],mcpEventWebhookOrigins:['https://receiver.example']};
+  assert.deepEqual(workerConfig(hooks).vars.MCP_EVENT_WEBHOOK_ORIGINS,hooks.mcpEventWebhookOrigins);
+  assert.throws(()=>workerConfig({...hooks,designRequestProjects:[]}),/requires designRequestProjects/);
+  assert.throws(()=>workerConfig({...hooks,mcpEventWebhookOrigins:['https://localhost:8080']}));
 });
 test('Collaboration creates only authorised rooms and leaves socket sessions with the existing namespace',async()=>{
   const {env,get,testToken}=await fixture();

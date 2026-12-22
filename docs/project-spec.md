@@ -131,15 +131,15 @@ Publish versioned JSON Schemas at stable URLs. New exported documents identify t
 
 Validation errors include an error code, field path, actionable explanation, schema version, and documentation topic. For example, an opening that exceeds its wall returns the maximum valid offset and a reference to wall_openings. Agents should be able to discover tools, retrieve only the documentation they need, propose a change, and inspect its preview without searching for external instructions.
 
-## Events and future webhooks
+## Events and webhook delivery
 
 Record durable events from the first release. A saved design produces a publication event in the transaction that records its revision, branch advance, receipt and ordered sync entry. Branch and checkpoint creation each record their metadata, receipt and creation event atomically, referring to the exact revision. A metadata-only action keeps existing design heads in place. Include an event ID, type/version, timestamp, project, relevant room and object IDs, actor, causation/operation ID, applicable branch and previous/resulting revisions. Include branch.created, checkpoint.created, project.revision_committed, project.merged and optional proposal events as applicable. A sync cursor tracks delivery to a client. An event ID identifies an occurrence for automation. Presence and private previews produce neither.
 
-Add outbound webhook subscriptions and delivery in a later phase. Deliver committed events from a durable outbox to authorized HTTPS endpoints with signed payloads, retries, and visible delivery status. Assume at-least-once delivery: receivers verify signatures and deduplicate event IDs. Fetch the event’s exact revision for reproducible context, then check the target branch head before proposing any mutation. Filter subscriptions by project, branch, event type, and relevant room. Use origin and causation metadata plus explicit trigger rules to prevent recursive agent-trigger loops.
+[Design request events](project-api.md#design-request-events) use a separate private log for push streams and signed webhook delivery. Receivers verify signatures, deduplicate event IDs and retrieve the current request through MCP. Broader project automation can use branch, event type and room filters. Fetch the event’s exact revision for reproducible context, then check the target branch head before proposing any mutation. Use origin and causation metadata plus explicit trigger rules to prevent recursive agent-trigger loops.
 
 One optional automation starts when a user requests a proposed room model. Turnkey records room.model_update_requested and delivers it to the runner. The runner starts an agent that reads context, writes to an alternative branch through MCP or HTTP, and saves a preview. Turnkey emits model.proposal_created and shows the result. Photo uploads may emit image.added, but automatic model regeneration requires an explicitly configured workflow.
 
-An agent runner starts and manages model API work and writes results back to Turnkey. An outbound webhook does not itself resume a chat. MCP change notifications likewise do not guarantee an agent run. Direct triggering of ChatGPT or another hosted agent requires a supported event integration for that host. Verify that capability before promising updates into an existing conversation. ChatGPT documentation currently describes event-triggered tasks for supported app events; it does not establish a general Turnkey webhook for resuming arbitrary chats. [ChatGPT event-triggered tasks](https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt)
+An agent runner starts and manages model API work and writes results back to Turnkey. The client decides whether an event starts a task or resumes a conversation. Verify the subscription and the intended action in the selected client. See [ChatGPT MCP Events](https://developers.openai.com/plugins/build/mcp-events).
 
 A runner we control can receive Turnkey events and initiate model API requests. Provider completion webhooks can report results back to that runner; these are a separate direction of delivery from Turnkey’s outbound events. Store the association between event, job, provider request, and resulting proposal for recovery. [OpenAI API webhooks](https://developers.openai.com/api/docs/guides/webhooks)
 
@@ -207,7 +207,7 @@ Use a representative source-backed project as the migration fixture. Retain edit
 
 - Verify publication creates its durable event once under retries and a rolled-back publication creates none. Interrupt publication after the Artifacts commit or R2 upload and retry against a stale head. Verify that the accepted branch still resolves its original source and outputs, and that retrying a completed publication returns its original revision. Deduplicate repeated job completions and webhook deliveries separately. Presence alone creates no durable event.
 
-- When webhook delivery ships, interrupt delivery and replay events. Verify signature checks, retry recovery, deduplication, current-state fetching, and no recursive agent-trigger loop. Complete a model-update request through the runner and show the resulting proposal in Turnkey.
+- Interrupt webhook delivery and replay events. Verify signature checks, retry recovery, deduplication, current-state fetching, and no recursive agent-trigger loop. Complete a model-update request through the runner and show the resulting proposal in Turnkey.
 
 - Measure rendering, model API, and webhook delivery costs separately from the household board-hosting target.
 
