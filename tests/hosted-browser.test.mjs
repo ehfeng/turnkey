@@ -318,6 +318,10 @@ test('late hosted review controls leave the 3D canvas in place and menus usable 
     await menu.waitFor();
     if (path==='/public') await page.getByRole('link',{name:'Sign in to arrange furniture'}).waitFor();
     if (path==='/member') await page.getByRole('button',{name:'Furniture',exact:true}).waitFor();
+    if (path!=='/public') {
+      const name = await page.locator('.home-switcher h1 span').boundingBox();
+      assert.ok(name.width >= 44, path+' project name at '+width+'px has only '+name.width+'px');
+    }
     assert.deepEqual(await canvas.boundingBox(),before,path+' at '+width);
     await menu.click();
     await page.getByRole('button',{name:'Turn on grow light'}).click();

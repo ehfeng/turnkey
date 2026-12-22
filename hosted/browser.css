@@ -141,6 +141,15 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
     flex-basis: 4rem; text-align: center; white-space: normal;
   }
 }
+@media (max-width: 22rem) {
+  /* Give the project switcher the mark's space when the last menu arrives.
+     Keep the same header height so the scene doesn't jump. */
+  .house-header:not([data-tools-row]):has(#review-tools > :not([hidden])):has(#latest-main, #current-main) {
+    grid-template-columns: minmax(0,1fr) auto;
+    .home-brand { display: none; }
+    .house-project { gap: .3rem; }
+  }
+}
 @media (max-width: 23.5rem) {
   .house-project { gap: .4rem; font-size: .8125rem; }
   #latest-main { padding-inline: .5rem; }
