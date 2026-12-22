@@ -47,7 +47,7 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
   const origin = 'https://turnkey.example';
   const assets = new Map([
     ['/app/brand.css','preview/brand.css'],
-    ...['icon-light','icon-dark','lockup'].map(name=>['/app/brand/'+name+'.svg','preview/brand/'+name+'.svg']),
+    ...['mark','icon-light','icon-dark','lockup'].map(name=>['/app/brand/'+name+'.svg','preview/brand/'+name+'.svg']),
     ['/app/house.css','hosted/browser.css'], ['/app/onboarding.js','hosted/onboarding.mjs'],
     ['/app/browser-homes.mjs','hosted/browser-homes.mjs'], ['/shared/project-slug.mjs','shared/project-slug.mjs'],
   ]);
@@ -104,6 +104,7 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
   await page.getByText(/Couldn’t reach Turnkey/).waitFor();
   await submit.click();
   await page.waitForURL(origin+'/canal');
+  await checkBrandHeader(page, true);
   assert.deepEqual(posts[1],posts[2]);
   assert.notEqual(posts[0].requestId,posts[1].requestId);
   await page.getByText('How to connect your agent').click();
