@@ -37,12 +37,12 @@ export class SourceCompute {
     if(!Array.isArray(policy) || policy.length>128 ||
        policy.some(key=>typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))) throw new TypeError('Invalid retained builder policy.');
     const runtime=await runtimeLabel(digest,policy);
-    const readyPort=async()=>{
+    const readyPort=async signal=>{
       try {
         // A refused connection can leave a failed tunnel on the old handle.
         // Look up the port after startup and again on each health retry.
         const port=container.getTcpPort(8080);
-        const result=await port.fetch('http://compute/health',{signal:AbortSignal.timeout(1000)});
+        const result=await port.fetch('http://compute/health',{signal});
         if(!result.ok) {
           await result.body?.cancel();
           return null;
@@ -77,7 +77,7 @@ export class SourceCompute {
     const probes=40;
     for(let i=0;i<probes;i++) {
       if(stopped) throw new Error('Source compute stopped during startup: '+stopped);
-      const port=await readyPort();
+      const port=await readyPort(AbortSignal.timeout(1000));
       if(port) return port;
       if(i+1<probes) await new Promise(resolve=>setTimeout(resolve,i<8?250:1000));
     }
