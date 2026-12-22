@@ -131,6 +131,7 @@ figcaption small { margin-left: auto; white-space: nowrap; }
 .layout-heading span { text-transform: none; color: var(--slate); }
 .key-plans { display: grid; grid-template-columns: 1fr 1fr; gap: 1.1rem; }
 .key-plans button {
+  scroll-margin-block: .75rem;
   display: grid;
   justify-items: center;
   padding: .45rem .15rem;

@@ -182,6 +182,15 @@ test('the public demo and MCP guide work without accessing a project', {
   assert.equal(await canvas.isVisible(), false);
   await checkBrandHeader(page, true);
 
+  // A stacked drawing can be taller than the screen. The focused layout
+  // should remain visible even when the demo is using its backup stills.
+  await page.setViewportSize({width:700,height:420});
+  await page.getByText('Try the demo').press('Enter');
+  assert.ok(await button('Layout A').evaluate(node=>{
+    const box=node.getBoundingClientRect();
+    return node===document.activeElement && box.top>=0 && box.bottom<=innerHeight+1;
+  }), 'The demo reveals the focused option on short screens');
+  await page.setViewportSize({width:320,height:660});
   await page.locator('header').getByText('MCP guide').click();
   await checkBrandHeader(page, true);
   await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:{
