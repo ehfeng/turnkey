@@ -1,10 +1,14 @@
 # Changelog
 
-## 0.23.2
+## 0.23.3
 
 Design forks keep the floor you were viewing. Selecting a room or object opens the editor and highlights it on the plan. Choose the changes to share, then preview the exact proposal before sending it. Homeowners see the comparison against current main before the merge controls.
 
 These interaction changes are viewer-only. The [design request MCP workflow](docs/project-api.md#design-requests) already provides selective preview, submission, review and owner-only merge. Tool arguments and permissions are unchanged.
+
+## 0.23.2
+
+Private 3D views [reuse cached models](docs/hosted-worker.md#browser-caching) after the server authorizes the page for the selected revision. A warm reload can skip the separate scene and mesh requests. Signing out still clears the HTTP cache in supporting browsers. This viewer-only update includes compatible archived views. Saved designs, MCP tools, project coordinators and the preview compiler are unchanged.
 
 ## 0.23.1
 

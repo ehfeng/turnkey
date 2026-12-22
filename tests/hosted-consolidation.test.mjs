@@ -87,6 +87,10 @@ test('the Worker build embeds app assets while retaining existing archive storag
   assert.equal(head.headers.get('ETag'),etag);
   assert.equal(await head.text(),'');
   assert.equal((await get(viewerBundle,{headers:{'If-None-Match':etag}})).status,304);
+  const adapter=await get('/app/private-view.js');
+  assert.equal(adapter.status,200);
+  assert.match(adapter.headers.get('Content-Type'),/javascript/);
+  assert.match(await adapter.text(),/X-Turnkey-View/);
   const renderBundle=await get('/app/render-page.js');
   assert.equal(renderBundle.status,200);
   assert.match(renderBundle.headers.get('Content-Type'),/javascript/);
