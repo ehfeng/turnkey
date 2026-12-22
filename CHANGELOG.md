@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.23.1
+## 0.23.2
 
 Design forks keep the floor you were viewing. Selecting a room or object opens the editor and highlights it on the plan. Choose the changes to share, then preview the exact proposal before sending it. Homeowners see the comparison against current main before the merge controls.
 
