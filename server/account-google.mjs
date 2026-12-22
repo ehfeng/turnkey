@@ -12,7 +12,7 @@ const failure = status => new Response(
   '<title>Sign-in unavailable · turnkey.place</title>' + browserBrand + '<link rel="stylesheet" href="/app/house.css">' +
   '<body data-onboarding="sign-in">' + accountBrand +
   '<main class="home-content"><h1>Sign-in unavailable</h1><a class="home-primary" href="/">Return home</a></main></html>',
-  {status, headers:{...headers, 'Content-Type':'text/html; charset=utf-8', 'Content-Security-Policy':"default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'"}});
+  {status, headers:{...headers, 'Content-Type':'text/html; charset=utf-8', 'Content-Security-Policy':"default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; frame-ancestors 'none'"}});
 const hex = bytes => Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const hash = async value => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));

@@ -28,7 +28,7 @@ ${content}</body></html>`;
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', Vary: 'Cookie',
     'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
     ...(state ? {'X-Turnkey-Model':state} : {}),
-    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: ${socketOrigin}; img-src 'self' data: blob:; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'`,
+    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: ${socketOrigin}; font-src 'self'; img-src 'self' data: blob:; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'`,
   }});
 }
 

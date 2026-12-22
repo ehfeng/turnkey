@@ -129,7 +129,7 @@ ${docs ? '<a class="sign-in" href="/">Open turnkey.place <span aria-hidden="true
 <footer class="foot wrap">${brand}<a href="/docs/mcp">MCP guide</a><a href="https://github.com/ehfeng/turnkey">GitHub <span aria-hidden="true">↗</span></a></footer>
 </body></html>`, 'text/html', {
     'Referrer-Policy':'no-referrer',
-    'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'",
+    'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'",
     ...(docs ? {} : {...privateHeaders, 'X-Turnkey-Model':'sign-in'}),
   });
   // Keep Cloudflare's automatic analytics script out of our self-only script policy.

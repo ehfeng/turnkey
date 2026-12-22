@@ -206,7 +206,7 @@ export async function serveCloudflareSourcePreview(request,{bucket,previewSecret
   const types={'index.html':'text/html; charset=utf-8','viewer.js':'application/javascript','viewer.css':'text/css'};
   return new Response(request.method==='HEAD'?null:item.body,{headers:{'Content-Type':types[name]??'application/json','Cache-Control':'no-store',
     'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Access-Control-Allow-Origin':'*',
-    'Content-Security-Policy':"default-src 'none'; script-src "+allowedOrigin+"; style-src "+allowedOrigin+"; connect-src "+allowedOrigin+"; img-src data: blob:; base-uri 'none'; form-action 'none'" }});
+    'Content-Security-Policy':"default-src 'none'; script-src "+allowedOrigin+"; style-src "+allowedOrigin+"; connect-src "+allowedOrigin+"; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'" }});
 }
 
 // The deployment, not a tool argument, selects its project and authority.

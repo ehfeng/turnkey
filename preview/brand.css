@@ -1,3 +1,42 @@
+/* Vite inlines these files for portable viewer archives. The hosted site
+   serves the same faces from its own brand directory. See docs/fonts. */
+@font-face {
+  font-family: "Barlow";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./brand/barlow-400.woff2?inline") format("woff2");
+}
+@font-face {
+  font-family: "Barlow";
+  font-weight: 500;
+  font-display: swap;
+  src: url("./brand/barlow-500.woff2?inline") format("woff2");
+}
+@font-face {
+  font-family: "Barlow";
+  font-weight: 600;
+  font-display: swap;
+  src: url("./brand/barlow-600.woff2?inline") format("woff2");
+}
+@font-face {
+  font-family: "Barlow";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./brand/barlow-700.woff2?inline") format("woff2");
+}
+@font-face {
+  font-family: "Barlow Semi Condensed";
+  font-weight: 700;
+  font-display: swap;
+  src: url("./brand/barlow-semi-condensed-700.woff2?inline") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("./brand/ibm-plex-mono-400.woff2?inline") format("woff2");
+}
+
 :root {
   color-scheme: light;
   --parchment: #F3EDE1;
@@ -11,8 +50,9 @@
   --rule: color-mix(in srgb, var(--slate) 48%, var(--parchment));
   --draft-cell: 24px;
   --grid-line: color-mix(in srgb, var(--slate) 9%, transparent);
-  --sans: Inter, "Helvetica Neue", system-ui, sans-serif;
-  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --display: "Barlow Semi Condensed", "Arial Narrow", "Helvetica Neue", system-ui, sans-serif;
+  --sans: "Barlow", "Helvetica Neue", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 
   accent-color: var(--terracotta);
   font-variant-numeric: tabular-nums;
@@ -22,6 +62,7 @@
     repeating-linear-gradient(to right, var(--grid-line) 0 1px, transparent 1px var(--draft-cell)),
     repeating-linear-gradient(to bottom, var(--grid-line) 0 1px, transparent 1px var(--draft-cell));
 }
+:where(h1,h2,h3,h4,h5,h6) { font-family: var(--display); font-weight: 700; letter-spacing: -.02em; }
 :focus-visible { outline: 2px solid var(--terracotta); outline-offset: 3px; }
 code, kbd, samp, pre, input[type=number] { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .tk-brand img { display: block; height: 1.5rem; width: auto; }

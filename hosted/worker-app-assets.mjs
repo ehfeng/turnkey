@@ -7,6 +7,7 @@ const types = {
   png:'image/png',
   js:'text/javascript',
   svg:'image/svg+xml',
+  woff2:'font/woff2',
 };
 
 const decode=Uint8Array.fromBase64 ?? (value=>Uint8Array.from(atob(value),char=>char.charCodeAt(0)));
