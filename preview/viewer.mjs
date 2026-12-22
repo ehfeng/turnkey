@@ -465,6 +465,11 @@ function updateConditionLegend(condition, drawing) {
   else delete conditionLegend.dataset.color;
 }
 
+function selectedOption(requested = new URL(location.href).searchParams.get('option')) {
+  // Distinguish the dropdown's initial placeholder from an explicit ?option=.
+  return optionSelect.value || (requested === '' ? '' : undefined);
+}
+
 async function updateOptions(scopeId, request) {
   if (renovation.condition === 'existing') {
     acceptedPhoto = null;
@@ -488,7 +493,7 @@ async function updateOptions(scopeId, request) {
     acceptedRender.href = acceptedPhoto.renderUrl;
     acceptedRender.textContent = project.acceptedRenderLabel ?? 'Accepted render';
   }
-  return optionSelect.value;
+  return selectedOption(requested);
 }
 
 function releaseModel(group) {
@@ -799,7 +804,7 @@ function applyFloorSelection(id, immediate = false) {
   const group = focusedGroup() ?? model;
   walkView.setModel(group);
   acceptedRender.hidden = !acceptedPhoto || Boolean(selected && !group.getObjectByName(acceptedPhoto.room_id));
-  const option = optionSelect.value, condition = renovation.condition;
+  const option = selectedOption(), condition = renovation.condition;
   wallPanel.setModel(condition === 'design' ? group : null, scope, option);
   editor.attach(condition === 'design' && !isExistingConditionOption(option) ? scope : '', group, renderer.domElement);
   const label = selected ? floorName(selected) : 'Whole house';

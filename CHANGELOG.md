@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.26.1
+
+Source builds now pass the same option to a room builder and its furniture schedule. A supported `turnkey.source.json` room option wins. If it is missing or unavailable, the builder’s selectable `DEFAULT_OPTION` applies, followed by the base schedule. Builders without declared options or schedule choices still receive explicit source options.
+
+MCP clients can check `get_model_documentation` with topic `source_authoring`, then run `preview_working_copy` with `view.cleanBuild` or `review_working_copy` with `cleanBuild` to regenerate a preview. Upgrade the source compiler and project coordinator together for the new build behavior and documentation. Upgrade the viewer for matching defaults when an empty option is also selectable.
+
 ## 0.26.0
 
 Agents can pass a saved revision to `get_model_documentation` to check how to edit it. Look up any installed schema with `topic: "tool/<name>"`. The tool catalog identifies the serving package and includes a fingerprint. Source projects support reading up to 16 working files in one call.

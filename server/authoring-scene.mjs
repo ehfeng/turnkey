@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { measurePlacementEnvelope, verifyPlacementEnvelope } from './placement-envelope.mjs';
-import { parseFurniture, resolveFurniture } from '../lib/furniture.mjs';
+import { parseFurniture } from '../lib/furniture.mjs';
 import { viewAssetRevisions } from '../lib/house-model.mjs';
 import { validateProjectModel } from '../shared/project-model.mjs';
 import { sourcePath } from './source-paths.mjs';
@@ -269,9 +269,11 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
       if (manifest.rooms?.[room.id]) throw Error('Missing room builder ' + path);
       continue;
     }
-    const option = manifest.rooms?.[room.id]?.option ?? '';
+    // The isolated runtime can resolve the schedule only after it loads the
+    // builder's options and DEFAULT_OPTION from this exact source revision.
+    const option = manifest.rooms?.[room.id]?.option;
     const schedule = read('rooms/' + room.id + '/furniture.csv');
-    jobs.push({roomId:room.id,path,method:'buildRoom',option,furniture:schedule ? resolveFurniture(parseFurniture(schedule.toString('utf8')),option) : []});
+    jobs.push({roomId:room.id,path,method:'buildRoom',option,furniture:schedule ? parseFurniture(schedule.toString('utf8')) : []});
   }
   for (const [assetId,path] of Object.entries(captured ? {} : manifest.assets ?? {})) {
     if(draftRoom && !draftRoom.assets.has(assetId)) continue;
