@@ -114,6 +114,15 @@ test('the Worker build embeds app assets while retaining existing archive storag
     newProjectCoordinator:{script:'orchard-homes',className:'Coordinator'},
   };
   const combinedApp=workerConfig(combined);
+  const indexNowKey = 'a'.repeat(32), googleVerificationFile = 'google0123456789abcdef.html';
+  assert.equal(combinedApp.vars.INDEXNOW_KEY, undefined);
+  assert.equal(combinedApp.vars.GOOGLE_VERIFICATION_FILE, undefined);
+  const verified = workerConfig({...combined, redirectHome:true, indexNowKey, googleVerificationFile});
+  const configured = localWorkerConfig(verified,{config:legacy}).vars;
+  assert.equal(configured.INDEXNOW_KEY, indexNowKey);
+  assert.equal(configured.GOOGLE_VERIFICATION_FILE, googleVerificationFile);
+  assert.throws(()=>workerConfig({...combined,indexNowKey:'abc'}), /indexNowKey/);
+  assert.throws(()=>workerConfig({...combined,googleVerificationFile:'other.html'}), /googleVerificationFile/);
   const enabled=workerConfig({...combined,browserRun:true});
   const browserBinding={binding:'BROWSER'};
   assert.deepEqual(enabled.browser,browserBinding);
