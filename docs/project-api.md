@@ -1,6 +1,21 @@
 # Project HTTP and MCP interfaces
 
-The interfaces share `createProjectService` and the immutable project store. They do not provide a second write path. Mount `handleProjectRequest(request, service)` at `/api/projects/{projectId}` and `handleProjectMcpRequest(request, service)` at `/api/mcp`.
+## Design requests
+
+Use the account connector at `/mcp` with the project ID from a [shared design link](hosted-worker.md#enable-design-requests). Sign in to create a fork. Read `get_model_documentation` with topic `design_requests`. Each write needs write scope. Generate a fresh `operationId` for each action that accepts it and reuse it for retries.
+
+| Step | Tools and result |
+| --- | --- |
+| Publish | The owner reads `get_public_design` and calls `publish_design` with the exact `expectedHeadRevisionId`. Call `unpublish_design` with the current `publicationId` to withdraw it. |
+| Fork | Read `get_public_design`, then `fork_design` with its `publicationId`. Resume a private draft through `list_design_forks` and `get_design_fork`. Supply `roomId` for one room or `includeState: true` for the entire plan. |
+| Edit | `edit_design_fork` takes `forkId`, `expectedVersion` and a batch of `edits`. For example, move a chair with `[{"type":"move_furniture","id":"chair","pose":{"xMm":1200}}]`. The tool schema lists supported placement, wall, opening and footprint operations. |
+| Propose | Select the desired `changes[].id` values. Call `preview_design_request` with `forkId`, `expectedVersion` and `changeIds`. Send those same values with a title and description to `submit_design_request`. Only selected objects enter the request. Related changes must form a valid plan. |
+| Discuss | Use `list_design_requests` and `get_design_request`. Inspect the before and after values or open the returned link. Send `review_design_request` with `requestId`, `expectedRequestVersion`, a message and action `comment`. The owner can also choose `request_changes` or `close`. The author can resubmit from the same fork by including the request ID and its expected version. |
+| Accept | The designated owner calls `prepare_design_merge` with the request ID and expected request version. Inspect the changes against current main and the private build preview when supplied. Pass those same inputs plus `reviewId` and the reviewed `expectedHeadRevisionId` to `merge_design_request`. Rebuild the comparison if either side changes. Republish explicitly to update the public snapshot. |
+
+## Project access
+
+The interfaces share `createProjectService` and the immutable project store. They do not provide a second write path. Mount `handleProjectRequest(request, service)` at `/api/projects/{projectId}` and `handleProjectMcpRequest(request, service)` at `/mcp`. On upgrades, route `/api/mcp` to the same handler to preserve existing connections.
 
 ```js
 const service = createProjectService({
@@ -55,7 +70,13 @@ The trusted migration path can hydrate a source-only revision by filling its mis
 
 The optional `turnkey/project-oauth` implementation serves OAuth discovery, client registration, project consent, token exchange and revocation. A host creates it with a canonical HTTPS origin, project ID, project SQLite storage, a synchronous transaction, a browser session lookup, a membership lookup and its existing sign-in URL. Mount the paths returned by `matches(path)` on that origin, use `authorize(request,context)` for MCP requests, and pass `withProjectOAuthTools(service)` to the MCP transport. The browser session must identify the same project member across sign-in and return to the original consent URL. Keep administrative routes under their existing owner authorization.
 
-For an enabled host, add its `/api/mcp` URL as a custom connector, choose automatic OAuth registration, and sign in with the project's invited account. Turnkey displays the connector name and requested access before approval. A workspace administrator may need to enable the connector. The implementation supports the stable issuer-identified ChatGPT callback and the Claude connector callback. [OpenAI connector authentication](https://developers.openai.com/plugins/build/auth) and [Claude custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
+On a shared host, `/mcp` uses `createAccountOAuth` in the home directory. Sign in with Google and approve read or read/write access to your current and future homes. Use `list_homes` with no arguments. It returns each accessible home's name, slug, URL and `projectId`. Match the intended home by name or URL, ask if ambiguous, and supply its exact ID for each project tool. Browser preferences never select the target of an MCP call.
+
+Membership is resolved for every request. Removing a member from one home leaves the others usable. Accounts without homes can still call `list_homes`. Refresh tool discovery after adding your first home or gaining access to a different set of tools. Existing project-only connections remain limited to one home. To upgrade an old `/mcp` connection, reconnect and accept the account consent screen.
+
+On a single-project host with the default settings, `createProjectOAuth` advertises `/mcp`. Both `/mcp` and `/api/mcp` use the existing project's registrations and grants. Serve the discovery paths returned by `matches` so each URL advertises its own protected resource. An explicit `resourcePath` limits the issuer to that URL.
+
+For an enabled host, add `https://<project-domain>/mcp` as a custom connector, choose automatic OAuth registration, and sign in with the project's invited account. Turnkey displays the connector name and requested access before approval. A workspace administrator may need to enable the connector. The implementation supports the stable issuer-identified ChatGPT callback and the Claude connector callback. [OpenAI connector authentication](https://developers.openai.com/plugins/build/auth) and [Claude custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
 The server binds each authorization code to its registered client, resource, redirect and S256 PKCE challenge. Access tokens expire in one hour. Refresh tokens rotate, expire after 30 days, and are subject to a 90-day grant lifetime. Reusing a consumed refresh credential revokes that grant. Each MCP request checks current project membership and the required read or write scope.
 
@@ -65,7 +86,38 @@ The endpoint implements stateless Streamable HTTP. Send POST with `Content-Type:
 
 Supported JSON-RPC methods are `initialize`, `ping`, `tools/list` and `tools/call`. Notifications return 202 and never mutate projects. No session ID is issued. GET/DELETE return 405 because unsolicited event streams and sessions are not implemented; durable project events are read through the explicit event tool. JSON-RPC batches are rejected. MCP errors preserve project error codes and details in `structuredContent.error` with `isError:true`; authentication failures retain HTTP 401/403.
 
-Start with `get_model_documentation`. Tool discovery exposes only implemented capabilities. Optional `roomContext` receives `{revision,roomId}` and authenticated context; it must resolve records from that exact revision. Additional adapters can be registered with `{name,description,inputSchema,annotations,mutates,execute}`. They must include an explicit `projectId` argument and validate domain changes through the same store; never use an adapter to bypass publication validation. Unsupported geometry tools are not advertised.
+After selecting a home on a shared host, start with `get_model_documentation`. Tool discovery exposes only implemented capabilities. Optional `roomContext` receives `{revision,roomId}` and authenticated context; it must resolve records from that exact revision. Additional adapters can be registered with `{name,description,inputSchema,annotations,mutates,execute}`. They must include an explicit `projectId` argument and validate domain changes through the same store; never use an adapter to bypass publication validation. Unsupported geometry tools are not advertised.
+
+## Review a saved 3D view without WebGL
+
+Hosted Workers with the `BROWSER` binding advertise `render_view` on their account and project MCP routes. Refresh tool discovery after the host upgrades. A read grant for the selected home is sufficient. Check `get_model_documentation` with topic `render_view` for the installed controls.
+
+Get the exact `revisionId` from a checkpoint or the `headRevisionId` returned by `list_branches`. Read that revision with `get_project_revision` for the room and level IDs. This example requests a closer view of the conservatory.
+
+```json
+{
+  "name": "render_view",
+  "arguments": {
+    "projectId": "cove",
+    "revisionId": "saved-a",
+    "scope": "room/conservatory",
+    "angle": 45,
+    "zoom": 1.5,
+    "width": 1280
+  }
+}
+```
+
+Only `projectId` and `revisionId` are required. The tool returns a JPEG image block and separate metadata with the selected project, revision, camera and image dimensions. Changing the camera leaves the design untouched.
+
+| Option | Accepted values | Default |
+| --- | --- | --- |
+| `scope` | `house`, `room/<roomId>`, `level/<levelId>` | `house` |
+| `angle` | 0 through 315 degrees in steps of 45 | 0 |
+| `zoom` | 1, 1.5, 2 | 1 |
+| `width` | 640 or 1280 pixels at a 4∶3 aspect ratio | 640 |
+
+If a saved revision lacks retained geometry, try `render_room` for a measured floor plan where available. For a private source draft, use `preview_working_copy` with `view.includeStill` set to `true` on hosts with browser-enabled source builds.
 
 ## Reviewed merge example
 

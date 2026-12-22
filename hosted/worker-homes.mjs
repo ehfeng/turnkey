@@ -1,0 +1,211 @@
+import {serveWorkspaceAsset} from './worker-workspace.mjs';
+import {onboardingPage,designRequestsPage} from './browser-page.mjs';
+import {landingPage, publicResource, isLandingVisit} from './public-site.mjs';
+import {connectorPath, homePath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
+import {accountSessionDigest, legacyEditorSessionDigest} from '../server/account-google.mjs';
+import {missing, privateHeaders} from './worker-storage.mjs';
+import {readJsonRequest} from '../server/project-api.mjs';
+
+export function legacyDirectory(env) {
+  return env.SESSION_DIRECTORY.get(env.SESSION_DIRECTORY.idFromName(env.SESSION_OBJECT));
+}
+
+async function account(request, env, directory) {
+  if (directory) {
+    const hash = await accountSessionDigest(request);
+    const current = hash && await directory.getAccountSession(hash);
+    if (current) return current;
+  }
+  if (!env.SESSION_DIRECTORY) return null;
+  const legacy = await legacyEditorSessionDigest(request);
+  const editor = legacy && await legacyDirectory(env).getEditorSession(legacy, null);
+  return editor ? {...editor, legacyEditor:true} : null;
+}
+
+const redirect = location => new Response(null, {status:302, headers:{...privateHeaders, Location:location}});
+const answer = (value, status = 200) => Response.json(value, {status, headers:privateHeaders});
+const canRead = request => ['GET','HEAD'].includes(request.method);
+const unavailable = () => answer({error:'Project unavailable.'}, 404);
+
+export function projectStorage(env, id) {
+  const namespace = id === env.PROJECT_ID ? env.PROJECTS : env.HOME_PROJECTS ?? env.PROJECTS;
+  return {namespace, coordinator:namespace.get(namespace.idFromName(id))};
+}
+
+async function designRequests(request,env,directory,current) {
+  const url=new URL(request.url);
+  const id=url.searchParams.get('projectId');
+  if (url.searchParams.getAll('projectId').length!==1 || !env.DESIGN_REQUEST_PROJECTS.includes(id)) return unavailable();
+  const project=await directory.projectById(id);
+  if (!project) return unavailable();
+  const {coordinator}=projectStorage(env,id);
+  const subject=current?.subject;
+  const identity={subject,member:Boolean(subject && await directory.membership(subject,id))};
+  if (canRead(request)) {
+    const result=await coordinator.productionDesignRequest('get_public_design',{projectId:id},identity);
+    if (result.status!==200 || (!result.value.publicationId && !subject)) return unavailable();
+    return designRequestsPage(request,{projectId:id,owner:result.owner,signedIn:Boolean(subject),
+      homeUrl:identity.member || project.publicBranches?.length ? homePath(project) : undefined,
+      signInUrl:signInPath(url.pathname+url.search)});
+  }
+  if (request.method!=='POST') return answer({error:'Use POST.'},405);
+  if (request.headers.get('Origin')!==url.origin) return answer({error:'Open the design on its own site.'},403);
+  let input;
+  try { input=await readJsonRequest(request,256*1024); }
+  catch (error) { return answer({error:'Invalid design request.'},error.status||400); }
+  if (typeof input?.name!=='string' || !input.args || typeof input.args!=='object' || Array.isArray(input.args))
+    return answer({error:'Supply a design action and arguments.'},400);
+  const result=await coordinator.productionDesignRequest(input.name,{...input.args,projectId:id},identity);
+  return result.error ? answer({error:result.error.message,code:result.error.code,details:result.error.details},result.status) : answer(result.value);
+}
+
+async function changeHome(request, env, directory, user) {
+  const {origin, pathname} = new URL(request.url);
+  if (request.method !== 'POST') return answer({error:'Use POST.'}, 405);
+  if (!user || request.headers.get('Origin') !== origin) return answer({error:'Sign in to continue.'}, 403);
+  let input;
+  try { input = await readJsonRequest(request, 4096); }
+  catch (error) { return answer({error:'Invalid project request.'}, error.status || 400); }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return answer({error:'Invalid project request.'}, 400);
+  if (pathname === '/api/homes/retry') {
+    if (typeof input.id !== 'string' || typeof input.revisionId !== 'string' || !input.revisionId ||
+        !await directory.membership(user.subject, input.id)) return unavailable();
+    const project = await directory.projectById(input.id);
+    if (!project) return unavailable();
+    const {coordinator} = projectStorage(env, project.id);
+    try {
+      const result = await coordinator.retryFirstModel(input.revisionId);
+      if (result.state === 'unavailable' || result.revisionId !== input.revisionId) return unavailable();
+      return answer({url:homePath(project, input.revisionId)});
+    } catch {
+      return answer({error:'Could not retry this preview. Check its status and try again.'}, 503);
+    }
+  }
+  const creating = pathname === '/api/homes';
+  if (creating && env.ALLOW_CREATION !== true) return unavailable();
+  if (!creating && (pathname !== '/api/homes/select' || typeof input.id !== 'string')) return unavailable();
+  const result = await directory.changeHome(user.subject, creating ? 'create' : 'select', input);
+  if (result.error) return answer({error:result.error, suggestion:result.suggestion}, result.status);
+  return answer({url:homePath(result.project)});
+}
+
+export function modelPage(request, context, state, revisionId) {
+  const {project, homes, canCreate, mcpPath} = context;
+  return onboardingPage(request, {state, revisionId, homes, canCreate, title:project.name, projectId:project.id,
+    projectUrl:new URL(homePath(project), request.url).href, mcpUrl:new URL(mcpPath, request.url).href});
+}
+
+const archiveSelectors = [
+  'branch','projectBranch','designBranch','revision','version','projectRevision','designVersion',
+  'checkpoint','projectCheckpoint','designCheckpoint','room','scope','view','option','floor','assembly',
+  'cutaway','condition','compare','drawings','sheetLayout','previews','compareCamera','fallback',
+];
+
+function scopedConnectorRoute(path, id) {
+  const resource = connectorPath(id), issuer = projectIssuerPath(id);
+  return path === resource || path === '/.well-known/oauth-protected-resource'+resource ||
+    path === '/.well-known/oauth-authorization-server'+issuer || path.startsWith(issuer+'/');
+}
+
+// A request either ends at an account route or acquires exactly one project.
+// Only bare-root navigation reads the preference. All unscoped legacy APIs
+// and bookmarks belong to the original deployment, even after switching.
+export async function resolveHome(request, env, {assets, fetchLegacy}) {
+  const url = new URL(request.url);
+  const {pathname, search, searchParams} = url;
+  const originalId = env.PROJECT_ID;
+  const legacyConnector = env.ORIGINAL_CONNECTOR === 'legacy';
+  const directory = env.HOME_DIRECTORY?.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
+  let session;
+  const user = () => session ??= account(request, env, directory);
+  const signInUrl = signInPath(pathname + search);
+  const missingPage = async () => onboardingPage(request, {state:'missing', signInUrl:await user() ? undefined : signInUrl});
+  const canCreate = env.ALLOW_CREATION === true;
+  let project = {id:originalId, name:env.PROJECT_TITLE || originalId};
+  const root = pathname === '/' || pathname === '/index.html';
+  let viewerPage = root;
+  if (directory) {
+    const publicSite = env.REDIRECT_HOME === true;
+    const landing = publicSite && root && isLandingVisit(searchParams);
+    if (publicSite && (url.origin === env.IDENTITY_ORIGIN ||
+        (url.protocol === 'http:' && 'https://' + url.host === env.IDENTITY_ORIGIN))) {
+      const resource = publicResource(request, url, landing, env);
+      if (resource) return resource;
+    }
+    if (url.origin !== env.IDENTITY_ORIGIN) return missing();
+    if (pathname==='/design-requests' && searchParams.has('projectId') && env.DESIGN_REQUEST_PROJECTS?.length)
+      return designRequests(request,env,directory,await user());
+    if (legacyConnector && scopedConnectorRoute(pathname, originalId)) return missing();
+    if (/^\/(?:auth\/|oauth\/projects\/|\.well-known\/oauth-(?:protected-resource\/api\/projects\/|authorization-server\/oauth\/projects\/))/.test(pathname))
+      return directory.fetch(request);
+    if (pathname === '/api/homes' || pathname.startsWith('/api/homes/'))
+      return changeHome(request, env, directory, await user());
+    if (pathname === '/new' || landing) {
+      if (!canRead(request)) return new Response(null, {status:405, headers:{Allow:'GET, HEAD'}});
+      const current = await user();
+      if (!current) {
+        // A first login may claim a home. Resolve that membership before showing the creation form.
+        if (landing) return landingPage(request);
+        const afterLogin = publicSite ? signInPath('/') : signInUrl;
+        return onboardingPage(request, {state:'sign-in', signInUrl:afterLogin});
+      }
+      if (root) {
+        const preferred = await directory.defaultHome(current.subject);
+        if (preferred) return redirect(homePath(preferred));
+        if (legacyConnector && current.legacyEditor) return redirect(signInPath('/'));
+      }
+      if (!canCreate) return root ? onboardingPage(request, {state:'no-homes', signInUrl}) : redirect('/');
+      return onboardingPage(request, {state:'create', canCreate, homes:await directory.homes(current.subject)});
+    }
+    // Workspace bundles are application code shared by all authenticated homes.
+    if (pathname.startsWith('/app/workspace/')) return serveWorkspaceAsset(request, user, assets);
+    const api = /^\/api\/(?:projects|public)\/([\w-]+)(?:\/|$)/.exec(pathname);
+    const workspace = ['/design','/design.html'].includes(pathname) || pathname.startsWith('/read-only/');
+    const staticFile = /^\/[A-Za-z0-9_.-]+\.[A-Za-z0-9]+$/.test(pathname);
+    const slug = !root && !workspace && !staticFile && /^\/([^/]+)\/?$/.exec(pathname)?.[1];
+    viewerPage = root || Boolean(slug);
+    const queryId = searchParams.get('projectId');
+    const id = api?.[1] ?? ((root || workspace) ? queryId : null) ?? originalId;
+    project = slug ? await directory.projectBySlug(slug) : await directory.projectById(id);
+    if (!project || (queryId !== null && project.id !== queryId) || searchParams.getAll('projectId').length > 1)
+      return viewerPage || workspace ? missingPage() : missing();
+  }
+
+  async function directoryMember() {
+    const current = await user();
+    if (!current || !directory) return current;
+    return await directory.membership(current.subject, project.id) ? current : null;
+  }
+  let membership;
+  const member = () => membership ??= directoryMember();
+  const original = project.id === originalId;
+  // A previously invited editor may first arrive via the original editor sign-in.
+  // Let Google prove their email for the new directory before opening the original home.
+  if (directory && legacyConnector && original && (viewerPage || ['/design','/design.html'].includes(pathname)) &&
+      (await user())?.legacyEditor && !await member()) return redirect(signInUrl);
+  const {namespace, coordinator} = projectStorage(env, project.id);
+  function fetchOriginal() {
+    if (!directory || !viewerPage || root) return fetchLegacy(request);
+    const legacy = new URL('/', url);
+    legacy.search = search;
+    return fetchLegacy(new Request(legacy, request));
+  }
+  function fetchPublicArchive() {
+    const target = new URL('/', url);
+    for (const key of archiveSelectors) {
+      if (searchParams.has(key)) target.searchParams.set(key, searchParams.get(key));
+    }
+    return fetchLegacy(new Request(target, {method:request.method}));
+  }
+  const context = {project, namespace, coordinator, member, directory, viewerPage, missingPage, canCreate, original,
+    storage:{PROJECT_ID:project.id, PROJECT_ASSETS:env.PROJECT_ASSETS, SOURCE_OUTPUTS:env.SOURCE_OUTPUTS},
+    mcpPath:'/mcp',
+    compatibility:original && fetchLegacy ? fetchOriginal : undefined,
+    publicCompatibility:original && fetchLegacy ? fetchPublicArchive : undefined};
+
+  if (directory && viewerPage) {
+    const current = await user();
+    context.homes = current ? await directory.homes(current.subject) : null;
+  }
+  return context;
+}

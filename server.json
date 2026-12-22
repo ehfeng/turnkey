@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ehfeng/turnkey",
+  "title": "Turnkey — 3D Home Design and Renovation Planning",
+  "description": "Build 3D homes from floor plans and compare furniture layouts with ChatGPT or Claude.",
+  "version": "1.0.0",
+  "websiteUrl": "https://turnkey.place/docs/mcp",
+  "repository": {
+    "url": "https://github.com/ehfeng/turnkey",
+    "source": "github",
+    "id": "1461118949"
+  },
+  "icons": [
+    {
+      "src": "https://turnkey.place/app/turnkey.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://turnkey.place/mcp"
+    }
+  ]
+}

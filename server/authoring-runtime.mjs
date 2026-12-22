@@ -1,9 +1,10 @@
 // Only project Git blobs enter this WebAssembly VM. It has no host objects,
 // network, filesystem or process APIs. Module names are resolved in virtual trees.
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
-import { getQuickJS } from 'quickjs-emscripten';
-import { evaluateBuilders } from './authoring-evaluate.mjs';
+import { getQuickJS, Scope } from 'quickjs-emscripten';
+import { builderTimeLimit,builderTimeout,evaluateBuilders,profileBuilders } from './authoring-evaluate.mjs';
 import { sourcePath } from './source-paths.mjs';
 
 const library = new URL('../lib/', import.meta.url);
@@ -11,63 +12,254 @@ const three = new URL('./', import.meta.resolve('three'));
 const addons = new URL('../examples/jsm/',three);
 const publicModules = new Map([
   ['three', 'three/three.core.js'], ['turnkey/frame', 'lib/frame.mjs'],
+  ['turnkey/doors', 'lib/doors.mjs'],
+  ['turnkey/surface-finish', 'lib/surface-finish.mjs'],
   ['turnkey/furniture', 'lib/furniture.mjs'], ['turnkey/renderer-resources', 'lib/renderer-resources.mjs'],
 ]);
 const builtins = new Map([...publicModules.values()].map(name => [
   name, readFileSync(new URL(posix.basename(name), name.startsWith('lib/') ? library : three), 'utf8')
 ]));
+const diagnosticsModule='turnkey:build-diagnostics';
+const diagnosticsSource=`const inputs = globalThis.__turnkeyBuildInputs;
+delete globalThis.__turnkeyBuildInputs;
+const report = inputs.report;
+const parse = JSON.parse;
+export function takeState() {
+  const text = inputs.state;
+  inputs.state = undefined;
+  return JSON.parse(text);
+}
+export function takeJobs() {
+  const jobs = inputs.jobs;
+  inputs.jobs = undefined;
+  for(let i=0;i<jobs.length;i++) {
+    const entry=jobs[i];
+    if(typeof entry==='string') jobs[i]=parse(entry);
+    else {
+      jobs[i]=parse(entry[0]);
+      jobs[i].retained.document=parse(entry[1]);
+    }
+  }
+  return jobs;
+}
+const BuildPromise = Promise;
+const then = Function.call.bind(Promise.prototype.then);
+export function finish(evaluation) {
+  return new BuildPromise((resolve,reject)=>{
+    then(evaluation,result=>report(-1,0,()=>resolve(JSON.stringify(result))),reject);
+  });
+}
+export default report;`;
 
-export async function runSourceBuilders({jobs, read, state, imports={}, runtime:kind="quickjs"}) {
+function isolationError() {
+  return Object.assign(Error('The retained builder requires a full source build.'),{kind:'source_incremental_boundary'});
+}
+
+// Appended to the private first module only for a single planned retained job.
+// Record denials on the host, even if project code catches the guest exception.
+function isolatedDiagnostics(job) {
+  const identity=JSON.stringify([job.retained.kind,job.retained.id,job.retained.scopeRoomId,job.roomId]);
+  const seed=createHash('sha256').update(identity).digest().readUInt32BE();
+  return diagnosticsSource+`
+const define = Object.defineProperty;
+function deny() {
+  report(-2,0);
+  throw Error('Unavailable in an isolated retained builder.');
+}
+for(const name of ['Date','performance','crypto','WeakRef','FinalizationRegistry','setTimeout','setInterval',
+    'requestAnimationFrame','fetch','XMLHttpRequest','WebSocket']) {
+  define(globalThis,name,{get:deny,configurable:false});
+}
+// Three allocates UUIDs via Math.random. Keep its sequence independent of
+// other parts and of which jobs were cached.
+let seed = ${seed};
+Math.random = () => {
+  seed = (1664525 * seed + 1013904223) >>> 0;
+  return seed / 4294967296;
+};
+export function isolatedModule(module) {
+  const builder = module.editRetainedPart;
+  if(typeof builder !== 'function') return module;
+  return {editRetainedPart(options) {
+    define(options,'state',{get:deny});
+    return builder(options);
+  }};
+}`;
+}
+
+function vmMemoryUsage(runtime,vm) {
+  try {
+    const usage=runtime.computeMemoryUsage();
+    try {
+      const {malloc_count,memory_used_size}=vm.dump(usage);
+      return {vmAllocationCount:malloc_count,vmUsedBytes:memory_used_size};
+    } finally {usage.dispose();}
+  } catch {return {};}
+}
+
+export async function runSourceBuilders({jobs, read, state, imports={}, runtime:kind="quickjs",
+  deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile,isolation}) {
+  if(isolation!==undefined && (kind!=='quickjs' || state!==undefined || jobs.length!==1 ||
+      !jobs[0].retained || jobs[0].method!=='editRetainedPart' ||
+      !(isolation?.allowedPaths instanceof Set) || !isolation.allowedPaths.has(jobs[0].path))) throw isolationError();
   if (kind === 'browser') {
     const {runBrowserBuilders} = await import('./authoring-browser.mjs');
-    return runBrowserBuilders({jobs,read,state,imports});
+    return runBrowserBuilders({jobs,read,state,imports,deadlineAt,assemblyReserveMs,onProfile});
   }
   if (kind !== 'quickjs') throw Error('Unknown source runtime ' + kind);
-  const engine = await getQuickJS();
-  const runtime = engine.newRuntime();
-  const deadline = Date.now() + 40_000;
-  runtime.setInterruptHandler(() => Date.now() > deadline);
-  runtime.setMemoryLimit(192 * 1024 * 1024);
-  runtime.setMaxStackSize(1024 * 1024);
-  let totalBytes = 0;
-  runtime.setModuleLoader(name => {
-    if (builtins.has(name)) return builtins.get(name);
-    if (name.startsWith('addons/')) {
-      const path = sourcePath(name.slice(7));
-      if (!/^[\w./-]+\.js$/.test(path)) throw Error('Unavailable Three.js add-on ' + path);
-      return readFileSync(new URL(path,addons),'utf8');
-    }
-    if (!name.startsWith('project/')) throw Error('Unavailable source module ' + name);
-    const path = sourcePath(name.slice(8));
-    const bytes = read(path);
-    if (!bytes) throw Error('Missing source module ' + path);
-    totalBytes += bytes.length;
-    if (totalBytes > 32 * 1024 * 1024) throw Error('The builder dependency graph exceeds 32 MiB.');
-    const text = new TextDecoder('utf8', {fatal:true}).decode(bytes);
-    return path.endsWith('.json') ? 'export default JSON.parse(' + JSON.stringify(text) + ')' : text;
-  }, (base, name) => {
-    if (publicModules.has(name)) return publicModules.get(name);
-    if (name.startsWith('three/addons/')) return 'addons/' + sourcePath(name.slice(13));
-    if (Object.hasOwn(imports,name)) return 'project/' + sourcePath(imports[name]);
-    if (base === 'driver' && name.startsWith('project/')) return 'project/' + sourcePath(name.slice(8));
-    if (!name.startsWith('./') && !name.startsWith('../')) throw Error('Unresolved project dependency ' + name);
-    const path = posix.normalize(posix.join(posix.dirname(base),name));
-    if (path.split('/')[0] !== base.split('/')[0]) throw Error('Import outside the module tree.');
-    return path;
-  });
-  const vm = runtime.newContext();
+  const timeoutMs=builderTimeLimit(deadlineAt,quickjsTimeoutMs,assemblyReserveMs);
+  const deadline=Date.now()+timeoutMs;
+  const profile=profileBuilders({jobs,runtime:kind,onProfile});
+  let endStage=profile.stage('Initialize QuickJS',{selectedJobCount:jobs.length,timeoutMs});
+  let runtime,vm,interrupted=false,endSerialization,serialize,denied=false;
+  let sourceModuleCount=0,sourceModuleBytes=0,sourceModuleLoadMs=0;
+  const checkDeadline=()=>{
+    if(Date.now()<deadline) return;
+    interrupted=true;
+    throw builderTimeout(kind,timeoutMs);
+  };
+  const moduleMetrics=()=>({sourceModuleCount,sourceModuleBytes,sourceModuleLoadMs:Math.round(sourceModuleLoadMs)});
   try {
-    const imports = jobs.map((job,i) => 'import * as b' + i + ' from ' + JSON.stringify('project/' + sourcePath(job.path)) + ';');
+    checkDeadline();
+    const engine=await getQuickJS();
+    checkDeadline();
+    runtime=engine.newRuntime();
+    runtime.setInterruptHandler(()=>{
+      if(Date.now()>=deadline) interrupted=true;
+      return interrupted || denied;
+    });
+    runtime.setMemoryLimit(192 * 1024 * 1024);
+    runtime.setMaxStackSize(1024 * 1024);
+    // A dynamic import may catch a resolution or read failure. Such a result
+    // cannot establish that the planned dependency closure was sufficient.
+    const planned=fn=>!isolation ? fn : (...args)=>{
+      try {return fn(...args);}
+      catch(error) {
+        denied=true;
+        throw error;
+      }
+    };
+    runtime.setModuleLoader(planned(name => {
+      if (name===diagnosticsModule) return isolation ? isolatedDiagnostics(jobs[0]) : diagnosticsSource;
+      if (builtins.has(name)) return builtins.get(name);
+      if (name.startsWith('addons/')) {
+        const path = sourcePath(name.slice(7));
+        if (!/^[\w./-]+\.js$/.test(path)) throw Error('Unavailable Three.js add-on ' + path);
+        return readFileSync(new URL(path,addons),'utf8');
+      }
+      if (!name.startsWith('project/')) throw Error('Unavailable source module ' + name);
+      const started=performance.now(), path=sourcePath(name.slice(8));
+      if(isolation && !isolation.allowedPaths.has(path)) throw isolationError();
+      sourceModuleCount++;
+      try {
+        const bytes = read(path);
+        if (!bytes) throw Error('Missing source module ' + path);
+        sourceModuleBytes += bytes.length;
+        if (sourceModuleBytes > 32 * 1024 * 1024) throw Error('The builder dependency graph exceeds 32 MiB.');
+        const text = new TextDecoder('utf8', {fatal:true}).decode(bytes);
+        return path.endsWith('.json') ? 'export default JSON.parse(' + JSON.stringify(text) + ')' : text;
+      } finally {sourceModuleLoadMs+=performance.now()-started;}
+    }), planned((base,name) => {
+      if (base==='driver' && name===diagnosticsModule) return name;
+      if (publicModules.has(name)) return publicModules.get(name);
+      if (name.startsWith('three/addons/')) return 'addons/' + sourcePath(name.slice(13));
+      if (Object.hasOwn(imports,name)) return 'project/' + sourcePath(imports[name]);
+      if (base === 'driver' && name.startsWith('project/')) return 'project/' + sourcePath(name.slice(8));
+      if (!name.startsWith('./') && !name.startsWith('../')) throw Error('Unresolved project dependency ' + name);
+      const path = posix.normalize(posix.join(posix.dirname(base),name));
+      if (path.split('/')[0] !== base.split('/')[0]) throw Error('Import outside the module tree.');
+      return path;
+    }));
+    vm=runtime.newContext();
+    endStage();
+    endStage=profile.stage('Serialize builder inputs');
+    const stateJson=isolation?'':JSON.stringify(state);
+    // Keep data out of the module source. Each JSON string can be released
+    // as soon as its job is parsed, without retaining a second full copy.
+    let jobBytes=2+Math.max(0,jobs.length-1);
+    Scope.withScope(scope=>{
+      const progress=scope.manage(vm.newFunction('turnkeyBuildProgress',(job,status,callback)=>{
+        const index=vm.getNumber(job), phase=vm.getNumber(status);
+        if(index===-2 && isolation) denied=true;
+        else if(index===-1) {
+          if(serialize) throw Error('Duplicate builder result.');
+          serialize=callback.dup();
+        } else profile.progress(index,phase,interrupted);
+      }));
+      const inputs=scope.manage(vm.newObject()),jobData=scope.manage(vm.newArray());
+      vm.setProp(inputs,'report',progress);
+      vm.setProp(inputs,'state',scope.manage(vm.newString(stateJson)));
+      // Several retained parts can reference the same verified geometry.
+      // Share the input string only. Each job still parses its own writable
+      // document, with the original key order and logical input byte count.
+      const seen=new WeakSet(),shared=new WeakMap();
+      if(jobs.length>1) for(const job of jobs) {
+        checkDeadline();
+        const doc=job.retained?.document;
+        if(!doc || typeof doc!=='object') continue;
+        if(seen.has(doc)) shared.set(doc,null);
+        else seen.add(doc);
+      }
+      for(const [index,job] of jobs.entries()) {
+        checkDeadline();
+        const doc=job.retained?.document;
+        if(shared.has(doc)) {
+          let data=shared.get(doc);
+          if(!data) {
+            const json=JSON.stringify(doc);
+            data={text:scope.manage(vm.newString(json)),size:Buffer.byteLength(json)};
+            shared.set(doc,data);
+          }
+          const header=JSON.stringify({...job,retained:{...job.retained,document:null}});
+          const entry=scope.manage(vm.newArray());
+          vm.setProp(entry,0,scope.manage(vm.newString(header)));
+          vm.setProp(entry,1,data.text);
+          vm.setProp(jobData,index,entry);
+          profile.inputBytes[index]=Buffer.byteLength(header)-4+data.size; // replace null
+        } else {
+          const json=JSON.stringify(job);
+          vm.setProp(jobData,index,scope.manage(vm.newString(json)));
+          profile.inputBytes[index]=Buffer.byteLength(json);
+        }
+        jobBytes+=profile.inputBytes[index];
+      }
+      vm.setProp(inputs,'jobs',jobData);
+      vm.setProp(vm.global,'__turnkeyBuildInputs',inputs);
+    });
+    const entryImports=jobs.map((job,i) => 'import * as b' + i + ' from ' + JSON.stringify('project/' + sourcePath(job.path)) + ';');
     const program = [
-      ...imports, "import * as THREE from 'three';",
-      'const state = JSON.parse(' + JSON.stringify(JSON.stringify(state)) + ');',
-      'const jobs = ' + JSON.stringify(jobs) + ';',
-      'const builders = [' + jobs.map((_,i) => 'b' + i).join(',') + '];',
+      // The first imported module captures and removes the private inputs before
+      // project modules execute. The normalizer only admits this import from the driver.
+      `import report,{takeState,takeJobs,finish${isolation?',isolatedModule':''}} from '${diagnosticsModule}';`, ...entryImports, "import * as THREE from 'three';",
+      isolation?'const state = undefined;':'const state = takeState();',
+      'const jobs = takeJobs();',
+      isolation?'const builders = [isolatedModule(b0)];':'const builders = [' + jobs.map((_,i) => 'b' + i).join(',') + '];',
       'const evaluate = ' + evaluateBuilders.toString() + ';',
-      'globalThis.buildResult = evaluate(THREE,jobs,state,(_,i)=>builders[i]).then(result=>JSON.stringify(result));'
+      'globalThis.buildResult = finish(evaluate(THREE,jobs,state,(_,i)=>builders[i],report));'
     ].join('\n');
+    endStage({stateBytes:Buffer.byteLength(stateJson),jobBytes,programBytes:Buffer.byteLength(program)});
+    endStage=profile.stage('Evaluate driver and load modules');
+    checkDeadline();
     vm.unwrapResult(vm.evalCode(program,'driver',{type:'module'})).dispose();
-    vm.unwrapResult(runtime.executePendingJobs());
+    endStage(moduleMetrics());
+    endStage=profile.stage('Run QuickJS jobs');
+    // QuickJS can abort during teardown if a large stringify triggers GC inside
+    // a promise reaction. Run the guest continuation synchronously at that same
+    // queue position, before any later microtasks can mutate the documents.
+    while(!serialize && runtime.hasPendingJob()) {
+      checkDeadline();
+      vm.unwrapResult(runtime.executePendingJobs(1));
+      if(denied) throw isolationError();
+    }
+    if(serialize) {
+      checkDeadline();
+      endSerialization=profile.stage('Serialize builder output');
+      vm.unwrapResult(vm.callFunction(serialize,vm.undefined)).dispose();
+      endSerialization();
+      endSerialization=undefined;
+      vm.unwrapResult(runtime.executePendingJobs());
+    }
+    if(denied) throw isolationError();
     const promise = vm.getProp(vm.global,'buildResult');
     try {
       const result = vm.getPromiseState(promise);
@@ -76,8 +268,26 @@ export async function runSourceBuilders({jobs, read, state, imports={}, runtime:
         try { throw Error(String(vm.dump(result.error)?.message ?? 'Source builder failed.')); }
         finally { result.error.dispose(); }
       }
-      try { return JSON.parse(vm.getString(result.value)); }
+      endStage({...moduleMetrics(),...(onProfile?vmMemoryUsage(runtime,vm):{})});
+      endStage=profile.stage('Deserialize builder output');
+      try {
+        const output=vm.getString(result.value), parsed=JSON.parse(output);
+        endStage({outputBytes:Buffer.byteLength(output)});
+        return parsed;
+      }
       finally { result.value.dispose(); }
     } finally { promise.dispose(); }
-  } finally { vm.dispose(); runtime.dispose(); }
+  } catch(error) {
+    const status=interrupted?'interrupted':'failed';
+    profile.finish(status);
+    endSerialization?.(undefined,status);
+    endStage(moduleMetrics(),status);
+    if(interrupted) throw builderTimeout(kind,timeoutMs);
+    if(denied) throw isolationError();
+    throw error;
+  } finally {
+    serialize?.dispose();
+    try {vm?.dispose();}
+    finally {runtime?.dispose();}
+  }
 }

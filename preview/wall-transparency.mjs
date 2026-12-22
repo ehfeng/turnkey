@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { depthInView } from './camera-depth.mjs';
+import { hasFloorOnBothSides, insideFootprint } from './wall-classification.mjs';
 
 const FADED_OPACITY = 0.025;
 const RESPONSE_SECONDS = 0.09;
@@ -7,7 +9,7 @@ const VIEW_MARGIN = 0.08;
 
 /** Camera policy belongs here; builders supply only wall IDs, room bounds/floors and ceilings. */
 export function createWallTransparency(model, {
-  roomRegion, sampleObjects, wallFor, willShow,
+  roomRegion, sampleObjects, wallFor, interiorWallFor, willShow, shell,
   editMaterial = (object, edit) => { object.material = edit(object.material); },
 } = {}) {
   model.updateWorldMatrix(true, true);
@@ -21,6 +23,7 @@ export function createWallTransparency(model, {
   const lastView = new THREE.Matrix4(), lastProjection = new THREE.Matrix4();
   const lastTarget = new THREE.Vector3(Infinity, Infinity, Infinity);
   const obstructing = new Set();
+  let initialFades = shell?.fadedWallIds && new Set(shell.fadedWallIds);
   let lastPlan;
   let activeRoom;
 
@@ -32,12 +35,12 @@ export function createWallTransparency(model, {
   }
   function barrierFor(object, wallId) {
     const group = ownerOf(object);
-    if (!byOwner.has(group)) byOwner.set(group, { walls: new Map(), visible: true });
+    if (!byOwner.has(group)) byOwner.set(group, { group, walls: new Map(), visible: true });
     const owner = byOwner.get(group);
     const map = owner.walls;
     const key = object.userData.ceiling ? object : wallId;
     if (!map.has(key)) {
-      const barrier = { owner, objects: [], meshes: [], occluders: [], faces: [], factor: 1, ceiling: !!object.userData.ceiling };
+      const barrier = { owner, wallId, interior: interiorWallFor?.(wallId), objects: [], meshes: [], occluders: [], faces: [], spans: [], factor: 1, ceiling: !!object.userData.ceiling };
       map.set(key, barrier); barriers.push(barrier);
     }
     return map.get(key);
@@ -57,11 +60,12 @@ export function createWallTransparency(model, {
     if (wallId || object.userData.ceiling) {
       const barrier = barrierFor(object, wallId);
       barrier.objects.push(object);
+      if (object.userData.interiorWall === true) barrier.interior = true;
       object.traverse((child) => {
         if (!child.material || !child.geometry || meshBarrier.has(child)) return;
         barrier.meshes.push(child); meshBarrier.set(child, barrier);
         // Attachments fade with their wall but must not make a back wall disappear (e.g. a deep cabinet).
-        if (!object.userData.itemId && child.isMesh) {
+        if (barrier.interior !== true && !object.userData.itemId && child.isMesh) {
           // A wall still blocks the view from its back, even when its authored finish only renders one side.
           // These raycast-only meshes share geometry, never enter the scene, and leave render materials intact.
           const occluder = new THREE.Mesh(child.geometry, occlusionMaterial);
@@ -72,25 +76,39 @@ export function createWallTransparency(model, {
           occluderSources.set(occluder, child);
         }
       });
-      if (!object.userData.itemId) {
-        const wallPlane = object.userData.wallPlane;
-        if (wallPlane) {
-          barrier.faces.push(new THREE.Plane().setFromNormalAndCoplanarPoint(
-            new THREE.Vector3(...wallPlane.normal).normalize(), new THREE.Vector3(...wallPlane.point),
-          ).applyMatrix4(object.matrixWorld));
-        } else {
-          const localBox = new THREE.Box3(), transform = new THREE.Matrix4();
-          const inverse = object.matrixWorld.clone().invert();
-          object.traverse((child) => {
-            if (!child.geometry) return;
-            child.geometry.computeBoundingBox();
-            localBox.union(child.geometry.boundingBox.clone().applyMatrix4(transform.multiplyMatrices(inverse, child.matrixWorld)));
-          });
-          if (!localBox.isEmpty()) {
-            const size = localBox.getSize(new THREE.Vector3()), center = localBox.getCenter(new THREE.Vector3());
-            const normal = barrier.ceiling ? new THREE.Vector3(0, 1, 0)
-              : size.x > size.z ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
-            barrier.faces.push(new THREE.Plane().setFromNormalAndCoplanarPoint(normal, center).applyMatrix4(object.matrixWorld));
+      if (barrier.interior !== true && !object.userData.itemId) {
+        const localBox = new THREE.Box3(), transform = new THREE.Matrix4();
+        const inverse = object.matrixWorld.clone().invert();
+        object.traverse((child) => {
+          if (!child.geometry) return;
+          child.geometry.computeBoundingBox();
+          localBox.union(child.geometry.boundingBox.clone().applyMatrix4(transform.multiplyMatrices(inverse, child.matrixWorld)));
+        });
+        if (!localBox.isEmpty()) {
+          const size = localBox.getSize(new THREE.Vector3()), center = localBox.getCenter(new THREE.Vector3());
+          const wallPlane = object.userData.wallPlane;
+          const normal = barrier.ceiling ? new THREE.Vector3(0, 1, 0)
+            : size.x > size.z ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+          const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+            wallPlane ? new THREE.Vector3(...wallPlane.normal).normalize() : normal,
+            wallPlane ? new THREE.Vector3(...wallPlane.point) : center,
+          ).applyMatrix4(object.matrixWorld);
+          barrier.faces.push(plane);
+          if (barrier.interior === undefined && !barrier.ceiling && Math.abs(plane.normal.y) < .1) {
+            // Use the oriented structural bounds (not the wall's attached cabinets
+            // or its world AABB) to locate the two sides of a legacy wall.
+            const tangent = new THREE.Vector3(plane.normal.z, 0, -plane.normal.x).normalize();
+            const origin = plane.projectPoint(center.applyMatrix4(object.matrixWorld), new THREE.Vector3());
+            let lo = Infinity, hi = -Infinity, halfThickness = 0, minY = Infinity, maxY = -Infinity;
+            for (const x of [localBox.min.x, localBox.max.x]) for (const y of [localBox.min.y, localBox.max.y]) for (const z of [localBox.min.z, localBox.max.z]) {
+              const corner = new THREE.Vector3(x, y, z).applyMatrix4(object.matrixWorld);
+              minY = Math.min(minY, corner.y); maxY = Math.max(maxY, corner.y);
+              halfThickness = Math.max(halfThickness, Math.abs(plane.distanceToPoint(corner)));
+              const along = tangent.dot(corner.sub(origin));
+              lo = Math.min(lo, along); hi = Math.max(hi, along);
+            }
+            const point = t => [origin.x + tangent.x * t, origin.z + tangent.z * t];
+            barrier.spans.push({ start: point(lo), end: point(hi), halfThickness, minY, maxY });
           }
         }
       }
@@ -99,7 +117,10 @@ export function createWallTransparency(model, {
     // extend into adjoining rooms, which must not influence this cutaway.
     if ((sampleObjects && !sampleObjects.has(object)) || (roomRegion && object !== model)) return;
     const region = roomRegion ?? object.userData.roomRegion;
-    if (!region && !object.userData.roomSurface) return;
+    // Before authored surfaces arrive, sample the measured room polygon
+    // using the same sightlines as a traced floor.
+    const measuredFloor = shell && object.isMesh && object.userData.kind === 'room';
+    if (!region && !object.userData.roomSurface && !measuredFloor) return;
     const box = region
       ? new THREE.Box3(new THREE.Vector3(...region.min), new THREE.Vector3(...region.max)).applyMatrix4(object.matrixWorld)
       : new THREE.Box3().setFromObject(object);
@@ -112,15 +133,7 @@ export function createWallTransparency(model, {
     for (const u of SAMPLE_POSITIONS) for (const v of SAMPLE_POSITIONS) {
       const x = THREE.MathUtils.lerp(min[0], max[0], u);
       const z = THREE.MathUtils.lerp(min[2], max[2], v);
-      if (region?.footprint) {
-        let inside = false;
-        const polygon = region.footprint;
-        for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-          const [xi, zi] = polygon[i], [xj, zj] = polygon[j];
-          if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
-        }
-        if (!inside) continue;
-      }
+      if (region?.footprint && !insideFootprint([x, z], region.footprint)) continue;
       if (!region) {
         // Respect concave room footprints instead of treating their bounding rectangle as floor.
         raycaster.set(new THREE.Vector3(x, floorY + 1, z), new THREE.Vector3(0, -1, 0));
@@ -132,11 +145,29 @@ export function createWallTransparency(model, {
         samples.push(region ? sample.applyMatrix4(object.matrixWorld) : sample);
       }
     }
-    if (samples.length) rooms.push({ object, box, samples, center: box.getCenter(new THREE.Vector3()), visible: true });
+    if (samples.length) rooms.push({ object, box, samples, region, inverse: region && object.matrixWorld.clone().invert(), center: box.getCenter(new THREE.Vector3()), visible: true });
   });
   for (const barrier of barriers) {
     barrier.box = new THREE.Box3();
     for (const object of barrier.objects) barrier.box.union(new THREE.Box3().setFromObject(object));
+    if (barrier.ceiling) continue;
+    // Structured models know all room footprints even in a scoped room view.
+    // Older Three.js builders have no typed wall records; infer partitions
+    // from their authored room regions / floor surfaces at the wall's height.
+    barrier.interior ??= barrier.spans.some(span =>
+      hasFloorOnBothSides(span.start, span.end, span.halfThickness, ([x, z]) => rooms.some(room => {
+        const { box, region } = room;
+        if (ownerOf(room.object) !== barrier.owner.group || box.min.y >= span.maxY || box.max.y <= span.minY ||
+            x < box.min.x || x > box.max.x || z < box.min.z || z > box.max.z) return false;
+        if (region) {
+          const local = new THREE.Vector3(x, box.min.y, z).applyMatrix4(room.inverse);
+          return local.x >= region.min[0] && local.x <= region.max[0] && local.z >= region.min[2] && local.z <= region.max[2] &&
+            (!region.footprint || insideFootprint([local.x, local.z], region.footprint));
+        }
+        raycaster.set(new THREE.Vector3(x, box.min.y + 1, z), new THREE.Vector3(0, -1, 0));
+        raycaster.far = 2;
+        return raycaster.intersectObject(room.object, false).length > 0;
+      })));
   }
 
   function visible(object) {
@@ -189,6 +220,13 @@ export function createWallTransparency(model, {
 
   return {
     get activeRoom() { return activeRoom?.object; },
+    fadedWallIds() {
+      const ids = new Set();
+      for (const barrier of barriers) {
+        if (!barrier.ceiling && barrier.factor <= FADED_OPACITY) ids.add(barrier.wallId);
+      }
+      return [...ids];
+    },
     isCutAway(object) { return (meshBarrier.get(object)?.factor ?? 1) <= FADED_OPACITY; },
     reveal(amount) {
       for (const barrier of barriers) {
@@ -199,7 +237,8 @@ export function createWallTransparency(model, {
     update({ camera, target, delta = 0, plan = camera.isOrthographicCamera }) {
       camera.updateMatrixWorld();
       camera.getWorldPosition(cameraPosition);
-      frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+        camera.coordinateSystem, camera.reversedDepth);
       let visibilityChanged = false;
       for (const [group, owner] of byOwner) {
         const shown = visible(group);
@@ -229,19 +268,30 @@ export function createWallTransparency(model, {
         // Keep the current room across small movements around a shared corner.
         if (best && activeRoom && score(activeRoom, camera, target) <= bestScore * 1.12 + 0.15) best = activeRoom;
         activeRoom = best;
+        // Reuse only known structural walls at the opening pose. The normal
+        // view cache retains this result until the camera or visible floors change.
+        let candidates = barriers;
+        if (initialFades) {
+          candidates = [];
+          for (const barrier of barriers) {
+            if (barrier.ceiling || !shell.wallIds.has(barrier.wallId)) candidates.push(barrier);
+            else if (barrier.owner.visible && !barrier.interior && initialFades.has(barrier.wallId)) obstructing.add(barrier);
+          }
+        }
         // Clear sightlines into every room on screen. A single nearest room can leave the room
         // the user is actually inspecting behind an opaque wall, especially in a floor overview.
         for (const room of rooms) {
+          if (!candidates.length) break;
           if (!room.visible || !frustum.intersectsBox(room.box)) continue;
           for (const sample of room.samples) {
             nearest.copy(sample).project(camera);
             // Keep a small margin so a wall clears before a cropped room moves fully into view.
-            if (Math.abs(nearest.x) > 1 + VIEW_MARGIN || Math.abs(nearest.y) > 1 + VIEW_MARGIN || Math.abs(nearest.z) > 1) continue;
+            if (Math.abs(nearest.x) > 1 + VIEW_MARGIN || Math.abs(nearest.y) > 1 + VIEW_MARGIN || !depthInView(camera, nearest.z)) continue;
             direction.copy(sample).sub(cameraPosition);
             raycaster.far = Math.max(0, direction.length() - 0.025);
             raycaster.set(cameraPosition, direction.normalize());
-            for (const barrier of barriers) {
-              if (!barrier.owner.visible || obstructing.has(barrier) || !raycaster.ray.intersectsBox(barrier.box)) continue;
+            for (const barrier of candidates) {
+              if (barrier.interior || !barrier.owner.visible || obstructing.has(barrier) || !raycaster.ray.intersectsBox(barrier.box)) continue;
               // Cross the wall's plane as well as its geometry; furniture projecting into the interior is not a wall.
               if (!barrier.faces.some((plane) => plane.distanceToPoint(cameraPosition) * plane.distanceToPoint(sample) < 0)) continue;
               if (raycaster.intersectObjects(barrier.occluders, false).some((hit) => visible(occluderSources.get(hit.object)))) obstructing.add(barrier);
@@ -249,6 +299,7 @@ export function createWallTransparency(model, {
           }
         }
       } else if (plan) activeRoom = undefined;
+      initialFades = undefined;
       const blend = delta > 0 ? 1 - Math.exp(-Math.min(delta, 0.1) / RESPONSE_SECONDS) : 1;
       let needsFrame = false;
       for (const barrier of barriers) {

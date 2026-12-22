@@ -1,0 +1,89 @@
+import {suggestSlug} from '../shared/project-slug.mjs';
+import {prepareSwitcher, rememberInvitation, submitHomeAction} from './browser-homes.mjs';
+
+function prepareCreation(form) {
+  const name = form.elements.namedItem('name'), slug = form.elements.namedItem('slug');
+  const submit = form.querySelector('button[type=submit]'), error = form.querySelector('[role=alert]');
+  let edited = false, attempt;
+  name.addEventListener('input', () => {
+    if (!edited) slug.value = suggestSlug(name.value);
+  });
+  slug.addEventListener('input', () => { edited = true; });
+  form.addEventListener('input', () => {
+    error.replaceChildren();
+    slug.removeAttribute('aria-invalid');
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    // Resubmission after a dropped response must replay the same claim.
+    if (attempt?.name !== name.value || attempt.slug !== slug.value)
+      attempt = {name:name.value, slug:slug.value, requestId:crypto.randomUUID()};
+    name.readOnly = slug.readOnly = true;
+    const suggestion = await submitHomeAction('', attempt, submit, error);
+    name.readOnly = slug.readOnly = false;
+    if (!suggestion) return;
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.textContent = 'Use ' + suggestion;
+    use.addEventListener('click', () => {
+      slug.value = suggestion;
+      slug.dispatchEvent(new Event('input', {bubbles:true}));
+      slug.focus();
+    });
+    slug.setAttribute('aria-invalid','true');
+    error.append(' ', use);
+  });
+}
+
+function prepareCopy(button) {
+  const prompt = document.querySelector('#setup-prompt'), status = document.querySelector('#copy-status');
+  let reset;
+  button.addEventListener('click', async () => {
+    clearTimeout(reset);
+    try {
+      await navigator.clipboard.writeText(prompt.textContent);
+      status.textContent = 'Copied';
+      reset = setTimeout(() => { status.textContent = ''; }, 2000);
+    } catch {
+      prompt.focus();
+      getSelection()?.selectAllChildren(prompt);
+      status.textContent = 'Copy the selected prompt manually.';
+    }
+  });
+}
+
+function watchModel(state, error) {
+  const interval = state === 'building' ? 3000 : 15000;
+  async function check() {
+    if (!document.hidden) {
+      try {
+        const response = await fetch(location.href, {method:'HEAD', cache:'no-store'});
+        const next = response.headers.get('X-Turnkey-Model');
+        if (!next) throw Error('Missing preview status.');
+        if (next !== state) return location.reload();
+        error.replaceChildren();
+      } catch {
+        const retry = document.createElement('button');
+        retry.textContent = 'Check status';
+        retry.onclick = () => location.reload();
+        error.replaceChildren('Preview status unavailable. ', retry);
+        return;
+      }
+    }
+    setTimeout(check, interval);
+  }
+  setTimeout(check, interval);
+}
+
+prepareSwitcher();
+const data = document.body.dataset, error = document.querySelector('#home-error');
+const login = document.querySelector('#google-login');
+if (login) rememberInvitation(login);
+if (data.onboarding === 'create') prepareCreation(document.querySelector('#create-home'));
+if (data.onboarding === 'empty') prepareCopy(document.querySelector('#copy-setup'));
+if (['building','empty'].includes(data.onboarding)) watchModel(data.onboarding, error);
+document.querySelector('#check-status')?.addEventListener('click', () => location.reload());
+document.querySelector('#retry-preview')?.addEventListener('click', event => {
+  submitHomeAction('/retry', {id:data.projectId, revisionId:data.projectRevision}, event.currentTarget, error);
+});

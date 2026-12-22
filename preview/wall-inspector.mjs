@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { depthInView } from './camera-depth.mjs';
 import { planToScene } from '../lib/frame.mjs';
 
 function wallAxes(wall) {
@@ -69,8 +70,9 @@ export function createWallInspector({ canvas, viewport, getCamera, isInteractive
   let labels = [], badges = [], contours = [];
 
   function screenPoint(vector, width, height) {
-    projected.copy(vector).applyMatrix4(model.matrixWorld).project(getCamera());
-    if (projected.z < -1 || projected.z > 1) return null;
+    const camera = getCamera();
+    projected.copy(vector).applyMatrix4(model.matrixWorld).project(camera);
+    if (!depthInView(camera, projected.z)) return null;
     return { x: (projected.x + 1) * width / 2, y: (1 - projected.y) * height / 2 };
   }
 
@@ -301,7 +303,7 @@ export function createWallInspector({ canvas, viewport, getCamera, isInteractive
   canvas.addEventListener('pointerup', event => {
     const tap = pointerDown;
     pointerDown = null;
-    if (tap?.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= 5) pick(event);
+    if (!event.defaultPrevented && tap?.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= 5) pick(event);
   });
   canvas.addEventListener('pointercancel', () => { pointerDown = null; clearHover(); });
   canvas.addEventListener('pointerleave', clearHover);

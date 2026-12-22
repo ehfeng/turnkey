@@ -4,7 +4,9 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
+import {BoxGeometry, Group, Mesh, MeshBasicMaterial, PointLight} from 'three';
 import {reviewPage} from '../hosted/browser-page.mjs';
+import {checkBrandHeader} from './fixtures/brand.mjs';
 import {projectReview,savedLayoutLocation} from '../hosted/browser-review.mjs';
 
 const options = {
@@ -22,12 +24,17 @@ test('the browser page pins the project and escapes its presentation and local p
   const result = reviewPage(req, options);
   const html = await result.text();
   assert.match(html,/Glass &lt;House&gt;/);
-  assert.match(html,/projectId=arboretum&amp;revision=receipt-v3&amp;branch=conservatory&amp;room=fernery/);
+  assert.match(html,/projectId=arboretum&amp;branch=conservatory&amp;revision=receipt-v3&amp;room=fernery&amp;pane=versions/);
   assert.match(html,/data-review-data="\/records\/v3\/review.json"/);
+  assert.match(html,/rel="preload" as="fetch" href="\/api\/outputs\/approved\/scene.json\?render=6" crossorigin="anonymous"/);
+  assert.match(html,/rel="preload" as="fetch" href="\/records\/v3\/review.json" crossorigin="anonymous"/);
   assert.match(html,/data-layout-api=""/);
   assert.equal(result.headers.get('vary'),'Cookie');
   assert.throws(() => reviewPage(req, {...options,scriptUrl:'https://outsider.example/app.js'}),/same-origin/);
   assert.throws(() => reviewPage(req, {...options,workspaceUrl:'https://viewer.example//outsider.example/'}),/same-origin/);
+  assert.throws(() => reviewPage(req, {...options,renderUrl:'https://outsider.example/image'}),/same-origin/);
+  assert.match(await reviewPage(req,{...options,renderUrl:'/preview?revision=v3&quality=low'}).text(),
+    /data-render-url="\/preview\?revision=v3&amp;quality=low"/);
   assert.equal(await reviewPage(new Request(req,{method:'HEAD'}), options).text(),'');
 });
 
@@ -48,9 +55,7 @@ test('wall aliases and fixtures follow the exact model and saved links preserve 
   assert.equal(saved.hash,'');
 });
 
-test('the hosted browser loads a different project with no house checkout and reopens the pinned wall', {
-  skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
-}, async t => {
+async function serveFixture(t,renderUrl) {
   const root = fileURLToPath(new URL('../',import.meta.url));
   const bundled = await build({root,configFile:false,envFile:false,publicDir:false,logLevel:'silent',
     build:{write:false,lib:{entry:root+'hosted/browser.mjs',formats:['es'],fileName:()=>'house-review.js'}}});
@@ -58,16 +63,31 @@ test('the hosted browser loads a different project with no house checkout and re
   const assets = new Map([
     ...scripts.map(file=>['/app/'+file.fileName,['text/javascript', file.code]]),
     ['/app/house.css',['text/css',await readFile(new URL('../hosted/browser.css',import.meta.url))]],
+    ['/app/brand.css',['text/css',await readFile(new URL('../preview/brand.css',import.meta.url))]],
+    ...await Promise.all(['mark','icon-light','icon-dark','lockup'].map(async name=>[
+      '/app/brand/'+name+'.svg',['image/svg+xml',await readFile(new URL('../preview/brand/'+name+'.svg',import.meta.url))],
+    ])),
     [options.reviewDataUrl,['application/json',JSON.stringify(descriptor)]],
     ['/records/v3/fixtures.json',['application/json','{}']],
     ['/api/outputs/approved/scene.json',['application/json',JSON.stringify({model,design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]}})]],
   ]);
+  let mainHead = 'receipt-v4';
   const hits = [];
   const server = createServer(async (req,res) => {
     const url = new URL(req.url, 'http://'+req.headers.host);
-    if (url.pathname === '/') {
-      const response = reviewPage(new Request(url),options);
+    if (['/','/arboretum','/member','/public'].includes(url.pathname)) {
+      const main = url.searchParams.get('branch') === 'main';
+      const response = reviewPage(new Request(url),url.pathname === '/' ? {...options,workspaceUrl:'/design.html?custom=1'} : {
+        ...options, renderUrl, mainRevisionId:mainHead, ...(main ? {revisionId:mainHead, branch:'main'} : {}),
+        member:url.pathname!=='/public', homes:url.pathname==='/public'?null:[{id:options.projectId,name:options.title}],
+        ...(url.pathname==='/arboretum' ? {layoutApi:'', roomsApi:''} : {}),
+      });
       res.writeHead(200,Object.fromEntries(response.headers));res.end(await response.text());
+      return;
+    }
+    if (url.pathname === '/api/projects/arboretum/branches') {
+      res.writeHead(200,{'Content-Type':'application/json'});
+      res.end(JSON.stringify({branches:[{name:'main',headRevisionId:mainHead}]}));
       return;
     }
     const asset = assets.get(url.pathname);
@@ -77,6 +97,13 @@ test('the hosted browser loads a different project with no house checkout and re
   });
   await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
   t.after(()=>server.close());
+  return {server,hits,setMain:head=>{mainHead=head;}};
+}
+
+test('the hosted browser loads a different project with no house checkout and reopens the pinned wall', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
+}, async t => {
+  const {server,hits,setMain} = await serveFixture(t,'/preview?revision=receipt-v3');
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
     args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -85,13 +112,284 @@ test('the hosted browser loads a different project with no house checkout and re
   await page.goto('http://127.0.0.1:'+server.address().port+'/?scope=wall/fernery/W8&revision=receipt-v3');
   await page.getByLabel('From left (in)').waitFor({timeout:10000}).catch(async err => { throw Error(await page.locator('body').innerText(),{cause:err}); });
   assert.equal(await page.getByRole('heading',{name:'Glass <House>'}).isVisible(),true);
+  await checkBrandHeader(page);
   assert.ok(hits.includes('/records/v3/fixtures.json'));
   assert.equal(new URL(await page.getByRole('link',{name:'Sign in to arrange furniture'}).getAttribute('href')).pathname,'/edit');
   await page.getByRole('button',{name:'Up to Fernery'}).click();
   await page.waitForURL(url => url.searchParams.get('scope')==='room/fernery');
+  assert.equal(await page.locator('#project-versions').getAttribute('href'),'/design.html?custom=1');
   await page.goBack();
   await page.getByLabel('From left (in)').waitFor();
   assert.equal(new URL(page.url()).searchParams.get('revision'),'receipt-v3');
   await page.reload();
   await page.getByLabel('From left (in)').waitFor();
+  await page.setViewportSize({width:375,height:740});
+  await page.goto(new URL('/arboretum?scope=wall/fernery/W8&checkpoint=early#room=old&token=secret',page.url()).href);
+  await page.locator('#review-status').waitFor({state:'hidden'});
+  assert.equal(await page.locator('#review-tools').isVisible(),false);
+  assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
+  await checkBrandHeader(page,true);
+  assert.equal(await page.getByRole('button',{name:options.title}).isVisible(),true);
+  const latest = page.getByRole('link',{name:'Latest main'});
+  const current = page.getByRole('status').filter({hasText:'✓ Latest main'});
+  assert.equal(await current.count(),0);
+  const versions = page.getByRole('link',{name:'Project versions'});
+  const destination = async link => new URL(await link.getAttribute('href'),page.url());
+  assert.equal((await destination(latest)).searchParams.get('scope'),'wall/fernery/W8');
+  assert.equal((await destination(versions)).searchParams.get('pane'),'versions');
+  assert.equal((await destination(versions)).searchParams.get('room'),'fernery');
+  assert.ok((await latest.boundingBox()).x + (await latest.boundingBox()).width <= 375);
+  await page.getByRole('button',{name:'Up to Fernery'}).click();
+  await page.waitForURL(url => url.searchParams.get('scope')==='room/fernery');
+  assert.equal(await page.locator('#review-stage > canvas').isVisible(),true);
+  assert.equal(await page.getByRole('button',{name:'3D preview'}).count(),0);
+  assert.deepEqual(Object.fromEntries((await destination(latest)).searchParams),{branch:'main',scope:'room/fernery'});
+  assert.equal((await destination(latest)).hash,'');
+  await page.goBack();
+  await page.getByLabel('From left (in)').waitFor();
+  assert.equal((await destination(latest)).searchParams.get('scope'),'wall/fernery/W8');
+  await latest.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(url => url.searchParams.get('revision')==='receipt-v4');
+  assert.equal(await latest.count(),0);
+  assert.equal(await current.isVisible(),true);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  assert.equal(new URL(page.url()).searchParams.get('scope'),'wall/fernery/W8');
+  setMain('receipt-v5');
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await latest.waitFor();
+  assert.equal(await current.count(),0);
+  assert.equal(new URL(page.url()).searchParams.get('revision'),'receipt-v4');
+  await latest.click();
+  await page.waitForURL(url => url.searchParams.get('revision')==='receipt-v5');
+  assert.equal(await latest.count(),0);
+  assert.equal(await current.isVisible(),true);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});
+
+test('without WebGL the hosted review measures SVG plans and shows only current, revision-pinned stills', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
+}, async t => {
+  const renderUrl = '/preview?revision=receipt-v3';
+  const {server} = await serveFixture(t,renderUrl);
+  const origin = 'http://127.0.0.1:'+server.address().port;
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--disable-webgl']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage({viewport:{width:375,height:740}});
+  page.setDefaultTimeout(5000);
+  const errors = [], requests = [];
+  page.on('pageerror',error=>errors.push(error.message));
+  const jpeg = await page.screenshot({type:'jpeg',clip:{x:0,y:0,width:360,height:270}});
+  let next = 'ok';
+  const slow = Promise.withResolvers();
+  await page.route(origin+renderUrl,async route=>{
+    const req = route.request();
+    requests.push([req.method(),req.postDataJSON()]);
+    const mode = next;
+    next = 'ok';
+    if (mode === 'slow') await slow.promise;
+    if (mode === 'fail') return route.fulfill({status:503});
+    await route.fulfill({contentType:'image/jpeg',body:jpeg});
+  });
+  const button = name=>page.getByRole('button',{name,exact:true});
+  const query = key=>new URL(page.url()).searchParams.get(key);
+  const image = page.getByRole('img',{name:/3D preview of/});
+  const plan = page.getByRole('img',{name:'Plan of Garden floor'});
+  await page.goto(origin+'/?room=fernery');
+  assert.equal(await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2')),false);
+  await plan.waitFor();
+  assert.equal(query('view'),'plan');
+  assert.equal(query('scope'),'room/fernery');
+  assert.equal(await button('3D').count()+await button('3D preview').count()+await button('Walk through').count(),0);
+  await button('Measure distance').click();
+  await plan.click({position:{x:75,y:100}});
+  await plan.click({position:{x:170,y:100}});
+  assert.ok((await plan.boundingBox()).width >= 340);
+  assert.ok((await button('Measure distance').boundingBox()).width >= 100);
+  assert.match(await page.locator('.tk-review-reading').innerText(),/^Distance /);
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Wall elevation').selectOption('W8');
+  await page.getByLabel('From left (in)').waitFor();
+  assert.equal(query('scope'),'wall/fernery/W8');
+  await page.goBack();
+  await plan.waitFor();
+
+  await page.goto(origin+'/arboretum?scope=room/fernery&view=plan');
+  await plan.waitFor();
+  assert.equal(requests.length,0);
+  await button('3D preview').click();
+  await image.waitFor();
+  assert.deepEqual(requests[0],['POST',{scope:'room/fernery',angle:0,zoom:1,width:640}]);
+  assert.equal(query('view'),null);
+  assert.equal(query('revision'),'receipt-v3');
+  assert.equal(await button('Measure distance').count(),0);
+  await button('Rotate left').click();
+  await image.waitFor();
+  assert.equal(requests.at(-1)[1].angle,315);
+  await page.getByLabel('Zoom').selectOption('1.5');
+  await image.waitFor();
+  await page.getByLabel('Image width').selectOption('1280');
+  await image.waitFor();
+  assert.deepEqual(requests.at(-1)[1],{scope:'room/fernery',angle:315,zoom:1.5,width:1280});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  next = 'fail';
+  await button('Rotate right').click();
+  await button('Retry preview').waitFor();
+  assert.equal(await image.count(),0);
+  await button('Retry preview').click();
+  await image.waitFor();
+  assert.equal(requests.at(-1)[1].angle,0);
+  next = 'slow';
+  const pending = page.waitForRequest(origin+renderUrl);
+  const cancelled = page.waitForEvent('requestfailed',req=>req.url()===origin+renderUrl);
+  await button('Up to Garden floor').click();
+  await pending;
+  assert.equal(requests.at(-1)[1].scope,'level/garden');
+  await button('Up to Whole house').click();
+  await cancelled;
+  await image.waitFor();
+  slow.resolve();
+  assert.equal(requests.at(-1)[1].scope,'house');
+  assert.match(await image.getAttribute('alt'),/Whole house/);
+  await page.goBack();
+  await image.waitFor();
+  assert.equal(requests.at(-1)[1].scope,'level/garden');
+  // Some hosts actively reject context creation instead of returning null.
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type,...args) {
+      if (type === 'webgl2') throw new DOMException('Denied by host','SecurityError');
+      return original.call(this,type,...args);
+    };
+  });
+  await page.goto(origin+'/arboretum?room=fernery');
+  await image.waitFor();
+  assert.deepEqual(requests.at(-1)[1],{scope:'room/fernery',angle:0,zoom:1,width:640});
+  await page.goto(origin+'/member?view=plan');
+  await plan.waitFor();
+  assert.equal(await page.locator('#review-tools').isVisible(),false);
+  assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
+  assert.deepEqual(errors,[]);
+});
+
+function lampFixture() {
+  const hash = 'b'.repeat(64);
+  const lamp = new Group().add(new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial({color:0xff0000})),new PointLight());
+  const mesh = {id:'grow-light',roomId:room.id,positionMm:[2000,1500,1400],assetRevision:hash,editableParameters:[]};
+  const scene = {model:{...model,walls:[{...model.walls[0],thicknessMm:100}],meshes:[mesh]},
+    design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]}};
+  const fixtures = {[hash]:[{id:'light',kind:'light',label:'grow light',targets:[[0]],lights:[[1]]}]};
+  return {hash,lamp,scene,fixtures};
+}
+
+test('late hosted review controls leave the 3D canvas in place and menus usable on a phone', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
+}, async t => {
+  const {server} = await serveFixture(t);
+  const origin = 'http://127.0.0.1:'+server.address().port;
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  const {hash,lamp,scene,fixtures} = lampFixture();
+  await page.route('**/scene.json*',route=>route.fulfill({json:scene}));
+  await page.route('**/blobs/'+hash+'*',route=>route.fulfill({json:lamp.toJSON()}));
+  let lights;
+  t.after(()=>lights?.resolve());
+  await page.route('**/fixtures.json',async route=>{
+    await lights.promise;
+    return route.fulfill({json:fixtures});
+  });
+  const canvas = page.locator('#review-stage > canvas');
+  for (const width of [1280,390,320]) for (const path of ['/public','/member','/arboretum']) {
+    lights = Promise.withResolvers();
+    await page.setViewportSize({width,height:740});
+    await page.goto(origin+path+'?branch=main',{waitUntil:'domcontentloaded'});
+    await page.locator('#review-status').waitFor({state:'hidden'});
+    await canvas.waitFor();
+    const before = await canvas.boundingBox();
+    assert.equal(await page.locator('#review-tools').isVisible(),false);
+    lights.resolve();
+    const menu = page.getByText('Doors and lights',{exact:true});
+    await menu.waitFor();
+    if (path==='/public') await page.getByRole('link',{name:'Sign in to arrange furniture'}).waitFor();
+    if (path==='/member') await page.getByRole('button',{name:'Furniture',exact:true}).waitFor();
+    if (path!=='/public') {
+      const name = await page.locator('.home-switcher h1 span').boundingBox();
+      assert.ok(name.width >= 44, path+' project name at '+width+'px has only '+name.width+'px');
+    }
+    assert.deepEqual(await canvas.boundingBox(),before,path+' at '+width);
+    await menu.click();
+    await page.getByRole('button',{name:'Turn on grow light'}).click();
+    await page.getByRole('button',{name:'Turn off grow light'}).waitFor();
+    assert.deepEqual(await canvas.boundingBox(),before,path+' menu at '+width);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }
+});
+
+test('hosted 3D renders retained meshes and accepts navigation before review data and lights arrive', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
+}, async t => {
+  const {server} = await serveFixture(t);
+  const origin = 'http://127.0.0.1:'+server.address().port;
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on('pageerror',error=>errors.push(error.message));
+  const {hash,lamp,scene,fixtures} = lampFixture();
+  const review = Promise.withResolvers(), lights = Promise.withResolvers();
+  t.after(()=>{review.resolve();lights.resolve();});
+  let failure;
+  await page.route('**/scene.json*',route=>route.fulfill({json:scene}));
+  await page.route('**/blobs/'+hash+'*',route=>route.fulfill({json:lamp.toJSON()}));
+  await page.route(origin+options.reviewDataUrl,async route=>{
+    await review.promise;
+    return failure==='review'?route.fulfill({status:503}):route.fulfill({json:descriptor});
+  });
+  await page.route('**/fixtures.json',async route=>{
+    await lights.promise;
+    return failure==='lights'?route.fulfill({status:503}):route.fulfill({json:fixtures});
+  });
+  await page.goto(origin+'/arboretum?branch=main',{waitUntil:'domcontentloaded'});
+  await page.locator('#review-status').waitFor({state:'hidden'});
+  // Only the retained mesh contains the red lamp.
+  await page.waitForFunction(()=>{
+    const sample = document.createElement('canvas').getContext('2d');
+    sample.drawImage(document.querySelector('#review-stage > canvas'),0,0,80,60);
+    return sample.getImageData(0,0,80,60).data.some((value,i,pixels)=>
+      i%4===0 && value>240 && pixels[i+1]<15 && pixels[i+2]<15);
+  });
+  review.resolve();
+  await page.getByLabel('Floor',{exact:true}).selectOption('garden');
+  await page.getByLabel('Room',{exact:true}).selectOption('fernery');
+  await page.waitForURL(url=>url.searchParams.get('scope')==='room/fernery');
+  assert.equal(new URL(page.url()).searchParams.get('revision'),'receipt-v4');
+  await page.goBack();
+  await page.locator('#review-stage[data-review-scope="level/garden"]').waitFor();
+  await page.goForward();
+  await page.locator('#review-stage[data-review-scope="room/fernery"]').waitFor();
+  lights.resolve();
+  await page.getByText('Doors and lights',{exact:true}).click();
+  await page.getByRole('button',{name:'Turn on grow light'}).click();
+  await page.getByRole('button',{name:'Turn off grow light'}).waitFor();
+  await page.getByLabel('Wall elevation').selectOption('W8');
+  await page.getByLabel('From left (in)').waitFor();
+  failure='lights';
+  await page.reload();
+  await page.getByText('Door and light controls unavailable.').waitFor();
+  await page.getByLabel('From left (in)').waitFor();
+  failure='review';
+  await page.goto(origin+'/arboretum?branch=main');
+  await page.getByText('Review information unavailable.').waitFor();
+  await page.getByRole('button',{name:'Plan',exact:true}).click();
+  await page.getByRole('img',{name:'Plan of Garden floor'}).waitFor();
+  assert.deepEqual(errors,[]);
 });

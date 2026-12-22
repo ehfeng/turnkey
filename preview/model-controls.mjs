@@ -60,7 +60,25 @@ export function mountModelControls({container,getState,getRoomId,apply,onError,o
   const openingSelect=field(openingForm,'Opening','opening','select');
   const openingFields=['offsetMm','widthMm','sillMm','heightMm'];
   for(const [i,label] of ['Offset (mm)','Width (mm)','Sill (mm)','Height (mm)'].entries())field(openingForm,label,openingFields[i],'number');
-  submit(openingForm,'Preview opening change',()=>({type:'edit_opening',id:openingSelect.value,...numbers(openingForm,openingFields)}));
+  const doorType=field(openingForm,'Door type','doorType','select');
+  choices(doorType,[{id:'plain',name:'Open doorway'},{id:'inline-sliding',name:'Inline sliding closet door'}]);
+  const faceSide=field(openingForm,'Front face, looking from wall start to end','faceSide','select');
+  choices(faceSide,[{id:'right',name:'Right'},{id:'left',name:'Left'}]);
+  function showDoorSide() {
+    faceSide.parentNode.hidden=doorType.parentNode.hidden || doorType.value!=='inline-sliding';
+  }
+  doorType.addEventListener('change',showDoorSide);
+  submit(openingForm,'Preview opening change',()=>{
+    const edit={type:'edit_opening',id:openingSelect.value,...numbers(openingForm,openingFields)};
+    const current=getState().model.openings.find(o=>o.id===edit.id);
+    if(current.kind==='door') {
+      if(doorType.value==='inline-sliding') {
+        edit.doorType=doorType.value;
+        if(faceSide.value!==(current.faceSide??'right')) edit.faceSide=faceSide.value;
+      } else if(current.doorType) edit.doorType=null;
+    }
+    return edit;
+  });
   removeButton(openingForm,'Remove opening from preview',()=>({type:'remove_opening',id:openingSelect.value}));
 
   const furnitureSection=section('Furniture placement');
@@ -172,6 +190,10 @@ export function mountModelControls({container,getState,getRoomId,apply,onError,o
     const o=s.model.openings.find(o=>o.id===openingSelect.value);
     if (o && (force||lastOpening!==JSON.stringify(o))) {
       for(const key of openingFields) openingForm.elements.namedItem(key).value=String(o[key]);
+      doorType.parentNode.hidden=o.kind!=='door';
+      doorType.value=o.doorType??'plain';
+      faceSide.value=o.faceSide??'right';
+      showDoorSide();
       lastOpening=JSON.stringify(o);
     }
     const item=s.design.instances.find(i=>i.id===move.target.value);

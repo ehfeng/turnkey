@@ -1,11 +1,22 @@
 import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
-import { WALK_EYE_HEIGHT } from './walk-floor.mjs';
 
 const ENTRY_PITCH = MathUtils.degToRad(-15);
 const PITCH_LIMIT = MathUtils.degToRad(85);
 const DRAG_THRESHOLD = 6; // CSS pixels
 const LOOK_SPEED = 0.005; // radians per CSS pixel
 const TRAVEL_MS = 1000;
+const WALK_SPEED = 1.2; // metres per second
+const WASD_SPEED = WALK_SPEED * 2;
+const MAX_KEY_FRAME_SECONDS = 0.05;
+const TURN_SPEED = Math.PI / 2; // radians per second
+const WALK_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
+
+function walkKey({ key, code }) {
+  if (key.startsWith('Arrow')) return key;
+  // Use the conventional key positions across keyboard layouts.
+  if (code && code !== 'Unidentified') return code;
+  return key.length === 1 ? 'Key' + key.toUpperCase() : key;
+}
 
 // A critically damped spring accelerates from rest and settles without overshoot.
 // Taper its clock at the end so velocity reaches zero at the exact arrival time.
@@ -16,8 +27,9 @@ function travelProgress(t) {
 
 /** The viewer owns the orbit pose and restores it on exit. Both controllers share the focus target. */
 export function createWalkControls(canvas, {
-  getCamera, target, pickFloor, canSteer, onChange, onExit, runAction = action => action(),
+  getCamera, target, pickDestination, canSteer, onChange, onExit, runAction = action => action(),
   canEnter = () => false, onEnter, reducedMotion, destinationZoom = camera => camera.zoom,
+  walkPosition, invalidate = () => {},
 }) {
   const doc = canvas.ownerDocument;
   const win = doc.defaultView;
@@ -25,23 +37,36 @@ export function createWalkControls(canvas, {
   const prefersReducedMotion = reducedMotion ?? (() => motionPreference?.matches);
   const rotation = new Euler(0, 0, 0, 'YXZ');
   const direction = new Vector3();
+  const proposed = new Vector3();
   let active = false, entered = false, generation = 0;
-  let gesture, motion;
+  let gesture, motion, keyboard;
 
-  function updatePose(camera, focusDistance) {
+  function updatePose(camera, focusDistance, fromKeyboard = false) {
     camera.getWorldDirection(direction);
     target.copy(camera.position).addScaledVector(direction, focusDistance);
-    onChange();
+    onChange(fromKeyboard);
+  }
+
+  function stopKeyboard() {
+    keyboard?.resolve?.();
+    keyboard = undefined;
   }
 
   function cancelMotion() {
     motion?.resolve();
     motion = undefined;
+    stopKeyboard();
   }
 
   function step(time) {
-    if (!motion) return false;
+    if (!motion && !keyboard?.resolve) return false;
     if (!canSteer()) { cancelMotion(); return false; }
+    if (keyboard?.resolve) {
+      const seconds = MathUtils.clamp((time - keyboard.time) / 1000, 0, MAX_KEY_FRAME_SECONDS);
+      keyboard.time = time;
+      moveWithKeys(keyboard.keys, seconds);
+      return Boolean(keyboard);
+    }
     const { camera, from, to, startLook, endLook, fromZoom, toZoom, focusDistance, started } = motion;
     const t = MathUtils.clamp((time - started) / TRAVEL_MS, 0, 1);
     const arrived = t === 1 || doc.hidden || prefersReducedMotion();
@@ -56,7 +81,7 @@ export function createWalkControls(canvas, {
     return Boolean(motion);
   }
 
-  function moveTo(point) {
+  function moveTo(point, eyeHeight) {
     const camera = getCamera();
     cancelMotion();
     let endLook;
@@ -67,7 +92,7 @@ export function createWalkControls(canvas, {
       rotation.set(ENTRY_PITCH, Math.atan2(-direction.x, -direction.z), 0);
       endLook = new Quaternion().setFromEuler(rotation);
     }
-    point.y += WALK_EYE_HEIGHT;
+    point.y += eyeHeight;
     entered = true;
     const started = win.performance.now();
     // The shared steering action holds its lease through arrival or cancellation.
@@ -79,15 +104,47 @@ export function createWalkControls(canvas, {
     return complete;
   }
 
+  function rotate(camera, yaw, pitch = 0) {
+    rotation.setFromQuaternion(camera.quaternion, 'YXZ');
+    rotation.y += yaw;
+    rotation.x = MathUtils.clamp(rotation.x + pitch, -PITCH_LIMIT, PITCH_LIMIT);
+    camera.quaternion.setFromEuler(rotation);
+  }
+
   function turn(dx, dy) {
     const camera = getCamera();
     // A look gesture takes over the entry rotation. Travel can finish under the new heading.
     if (motion) motion.endLook = undefined;
-    rotation.setFromQuaternion(camera.quaternion, 'YXZ');
-    rotation.y += dx * LOOK_SPEED;
-    rotation.x = MathUtils.clamp(rotation.x + dy * LOOK_SPEED, -PITCH_LIMIT, PITCH_LIMIT);
-    camera.quaternion.setFromEuler(rotation);
+    rotate(camera, dx * LOOK_SPEED, dy * LOOK_SPEED);
     updatePose(camera, camera.position.distanceTo(target));
+  }
+
+  function moveWithKeys(keys, seconds) {
+    const yaw = Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'));
+    const forward = Number(keys.has('ArrowUp') || keys.has('KeyW')) - Number(keys.has('ArrowDown') || keys.has('KeyS'));
+    const strafe = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
+    if (!seconds || (!yaw && !forward && !strafe)) return;
+    const camera = getCamera();
+    const focusDistance = camera.position.distanceTo(target);
+    if (yaw) rotate(camera, yaw * TURN_SPEED * seconds);
+    if (forward || strafe) {
+      const { x, z } = camera.getWorldDirection(direction);
+      direction.set(x * forward - z * strafe, 0, z * forward + x * strafe).normalize();
+      const movingWithWasd = strafe !== 0 || (forward !== 0 && (keys.has('KeyW') || keys.has('KeyS')));
+      const distance = (movingWithWasd ? WASD_SPEED : WALK_SPEED) * seconds;
+      // Keep collision probes within the existing arrow-step distance.
+      const steps = Math.ceil(distance / (WALK_SPEED * MAX_KEY_FRAME_SECONDS));
+      let moved = false;
+      for (let i = 0; i < steps; i++) {
+        proposed.copy(camera.position).addScaledVector(direction, distance / steps);
+        const position = walkPosition?.(camera.position, proposed);
+        if (!position) break;
+        camera.position.copy(position);
+        moved = true;
+      }
+      if (!moved && !yaw) return;
+    }
+    updatePose(camera, focusDistance, true);
   }
 
   function clearGesture() {
@@ -144,19 +201,20 @@ export function createWalkControls(canvas, {
       !gesture.dragging && !dragged(event) && event.button === 0 && !modified(event);
     clearGesture();
     if (!tap) return;
-    const point = pickFloor(event);
-    if (!point) return;
+    const pick = pickDestination(event);
+    if (!pick) return;
     // A view change can invalidate a queued pick while the steering lease is pending.
     const selection = generation;
-    const destination = point.clone();
+    const destination = pick.point.clone();
     runAction(() => {
       if (selection !== generation || !canSteer()) return;
       if (!active) {
         if (!canEnter()) return;
         onEnter?.();
         active = true;
+        canvas.focus({ preventScroll: true });
       }
-      return moveTo(destination);
+      return moveTo(destination, pick.eyeHeight);
     });
   }
 
@@ -166,17 +224,53 @@ export function createWalkControls(canvas, {
   function keydown(event) {
     if (active && event.key === 'Escape' && canSteer() && !event.defaultPrevented) onExit();
   }
+  async function onWalkKeyDown(event) {
+    if (!entered || event.target !== canvas || event.defaultPrevented || event.isComposing) return;
+    const key = walkKey(event);
+    if (!WALK_KEYS.has(key)) return;
+    // Bypass orbit and its per-key collaboration handler while in the walkthrough.
+    event.stopPropagation();
+    if (modified(event)) return;
+    event.preventDefault();
+    if (!canSteer() || motion || event.repeat) return;
+    if (keyboard) { keyboard.keys.add(key); return; }
+    const press = keyboard = { keys: new Set([key]) };
+    try {
+      await runAction(() => {
+        if (keyboard !== press || !canSteer()) return;
+        // A quick tap still takes a step if its keyup arrived before the lease.
+        if (!press.keys.size) return moveWithKeys(new Set([key]), 1 / 30);
+        press.time = win.performance.now();
+        const complete = new Promise(resolve => { press.resolve = resolve; });
+        moveWithKeys(press.keys, 1 / 30);
+        invalidate();
+        return complete;
+      });
+    } finally {
+      if (keyboard === press) stopKeyboard();
+    }
+  }
+  function onWalkKeyUp(event) {
+    if (keyboard?.keys.delete(walkKey(event)) && !keyboard.keys.size && keyboard.resolve) stopKeyboard();
+  }
   function visibilityChanged() {
-    if (doc.hidden) step(Infinity);
+    if (doc.hidden) {
+      stopKeyboard();
+      step(Infinity);
+    }
   }
   function blur(event) {
-    if (event.target === win) clearGesture();
+    if (event.target === win) {
+      clearGesture();
+      stopKeyboard();
+    }
   }
 
   const listeners = [
     [doc, 'pointerdown', down, true], [canvas, 'pointerdown', capture],
     [doc, 'pointermove', move, true], [doc, 'pointerup', up, true], [doc, 'pointercancel', cancel, true],
     [canvas, 'lostpointercapture', cancel], [win, 'blur', blur], [doc, 'keydown', keydown],
+    [doc, 'keydown', onWalkKeyDown, true], [doc, 'keyup', onWalkKeyUp, true], [canvas, 'blur', stopKeyboard],
     [doc, 'visibilitychange', visibilityChanged],
   ];
   for (const [node, name, handler, capture] of listeners) node.addEventListener(name, handler, capture);

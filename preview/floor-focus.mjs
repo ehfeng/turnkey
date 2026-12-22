@@ -4,11 +4,33 @@ const HOVER_OPACITY = 0.14;
 const DURATION = 0.68;
 const SEPARATION = 0.7; // additional metres per floor during the transition
 
+export function createFloorCover() {
+  let floor;
+  const hidden = [];
+  return next => {
+    if (floor === next) return;
+    for (const object of hidden) object.visible = true;
+    hidden.length = 0;
+    floor = next;
+    floor?.traverse(object => {
+      if (object === floor || !object.visible) return;
+      const { roof, ceiling, kind, roomId, itemId, walkable, roomSurface } = object.userData;
+      const namedRoof = (!kind || kind === 'mesh') && !roomId && !itemId && !walkable && !roomSurface
+        && /(?:^|[-_:\s])roof$/i.test(object.name);
+      if (roof === true || ceiling === true || namedRoof) {
+        object.visible = false;
+        hidden.push(object);
+      }
+    });
+  };
+}
+
 export function createFloorFocus({ THREE, root, invalidate, reducedMotion = false }) {
   const white = new THREE.Color(0xffffff);
   const hoverGlow = new THREE.Color().setRGB(0.09, 0.11, 0.10);
   const levels = new Map();
   const floors = [];
+  const hideCover = createFloorCover();
   const materialLayers = new WeakMap();
   for (const group of root.children) {
     const id = group.userData.levelId;
@@ -56,7 +78,7 @@ export function createFloorFocus({ THREE, root, invalidate, reducedMotion = fals
       }
       // Outline the actual footprint (including its notches) when the level supplies a slab.
       const slab = floor.group.getObjectByName(next + '-slab');
-      const ink = new THREE.LineBasicMaterial({ color: 0x13c0a4, depthTest: false, depthWrite: false, toneMapped: false });
+      const ink = new THREE.LineBasicMaterial({ color: 0xb34420, depthTest: false, depthWrite: false, toneMapped: false });
       if (slab?.geometry) {
         outline = new THREE.LineSegments(new THREE.EdgesGeometry(slab.geometry), ink);
         slab.add(outline);
@@ -179,6 +201,7 @@ export function createFloorFocus({ THREE, root, invalidate, reducedMotion = fals
     hover(null);
     focusedId = id;
     const selected = levels.get(id);
+    hideCover(selected?.group);
     for (const floor of floors) {
       floor.fromAlpha = fromHover && floor.id !== fromHover ? HOVER_OPACITY : floor.alpha;
       floor.fromOffset = floor.offset;
@@ -194,6 +217,7 @@ export function createFloorFocus({ THREE, root, invalidate, reducedMotion = fals
     disposed = true;
     hoveredId = null;
     clearOutline();
+    hideCover();
     for (const floor of floors) {
       releaseMaterials(floor);
       floor.group.visible = floor.visible;
@@ -202,6 +226,9 @@ export function createFloorFocus({ THREE, root, invalidate, reducedMotion = fals
   }
 
   return { hover, focus, update, dispose, editMaterial,
+    setCoverVisible(visible) {
+      if (!disposed) hideCover(visible ? undefined : levels.get(focusedId)?.group);
+    },
     // Include arriving floors in sightlines before their first visible frame.
     willShow(object) {
       return elapsed < DURATION && floors.some(floor => floor.group === object && floor.visible && floor.toAlpha === 1);

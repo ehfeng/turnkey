@@ -2,7 +2,12 @@
 import { createProjectService, handleProjectRequest, jsonResponse, matchesEntity, privateCacheHeaders, projectError, projectErrorHeaders } from './project-api.mjs';
 import {createSourceWorkingCopies,guardSourcePublication} from './source-working-copies.mjs';
 import { createProjectStore } from './project-store.mjs';
-import { createProjectAssetService, createProjectUploadRegistry } from './project-assets.mjs';
+import {createDesignRequests} from './design-requests.mjs';
+import {designOwner, projectDesignTools} from './design-request-tools.mjs';
+import { createProjectAssetService, createProjectUploadRegistry, describeProjectImage } from './project-assets.mjs';
+import {withProjectOAuthTools} from './project-oauth.mjs';
+import {createNativePreviews, nativeRenderer, validateNativePreview} from './project-native-preview.mjs';
+import {homePath} from '../shared/project-links.mjs';
 import { handleProjectMcpRequest } from './project-mcp.mjs';
 import { branchSubscriptionRoute, createBranchSubscriptions } from './branch-subscriptions.mjs';
 import { createRetainedProjectBlobs, retainedBlobResponse, validatePublishedProject } from './project-coordinator-assets.mjs';
@@ -54,7 +59,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       return task;
     }
 
-    open(projectId) {
+    open(projectId,home) {
       if (!namespace(this.env).idFromName(projectId).equals(this.ctx.id)) return null;
       if (this.runtime) return this.runtime;
       const {storage} = this.ctx, {sql} = storage, env=this.env, objects=bucket(env);
@@ -64,7 +69,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
         // Establish the dispatcher before an authenticated write can commit. An
         // unauthenticated request must never start a recurring project alarm.
         if (grant && (workflows?.subscriptionsEnabled || workflows?.runnerEnabled)) await this.schedule(Date.now()+workflowIntervalMs);
-        if (grant?.actor!=null && context.tool==='initialize_project' && !store.listBranches().length) {
+        if (!home && grant?.actor!=null && context.tool==='initialize_project' && !store.listBranches().length) {
           initialViewer.buildId=await viewer.ensureCurrent();
         }
         return grant;
@@ -78,7 +83,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       }
       const retained=createRetainedProjectBlobs({sql,projectId,bucket:objects});
       const viewer=createHostedViewer({projectId,sql,transaction,retained,staticAssets:viewerAssets(env)});
-      const initialViewer={schemaVersion:1,renderer:'turnkey'};
+      const initialViewer={schemaVersion:1,renderer:home?nativeRenderer:'turnkey'};
       const uploads=createProjectUploadRegistry({sql,transaction,projectId,scheduleSweep:deadline=>this.schedule(deadline),objects:{
         put:(key,bytes,asset)=>objects.put(uploadKey(key),bytes,{sha256:asset.sha256,httpMetadata:{contentType:asset.mimeType}}),
         async get(key,asset,{headOnly=false}={}) {
@@ -89,9 +94,16 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
         delete:key=>objects.delete(uploadKey(key)),
       }});
       const resolveAsset=id=>uploads.resolveAsset(id) ?? retained.resolveAsset(id);
-      const store=createProjectStore({sql,transaction,projectId,
+      const mainOwner=designOwner(env,projectId);
+      const store=createProjectStore({sql,transaction,projectId,mainOwner,
         validateState(state,parent,context) {
           guardSourcePublication(sourceAuthoring,state,parent,context);
+          if (home && (state.viewer?.renderer===nativeRenderer || parent?.viewer?.renderer===nativeRenderer)) {
+            if (state.viewer?.renderer!==nativeRenderer || parent && parent.viewer?.renderer!==nativeRenderer) {
+              throw Object.assign(Error('Keep the project renderer.'),{status:400,code:'invalid_renderer'});
+            }
+            validateNativePreview(state,retained);
+          }
           const build=state.viewer?.buildId, old=parent?.viewer?.buildId;
           if ((build && build!==old && !viewer.has(build)) || (old && !build && context.kind!=='project.reverted')) {
             throw Object.assign(new Error('The viewer build must be retained by this project.'),{status:400,code:'unverified_viewer'});
@@ -99,12 +111,33 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
           return validatePublishedProject(state,parent,context,{store,resolveAsset,info:retained.info,
             validateState:validateState && ((s,p,c)=>validateState(s,p,{...c,projectId,env}))});
         },
-        onBranchAdvance:event=>hub.notify(event)});
+        onBranchAdvance(event) {
+          const task=previews?.build(event.revisionId);
+          if (task) ctx.waitUntil?.(task);
+          return hub.notify(event);
+        }});
+      const ctx=this.ctx;
+      const previews=home && createNativePreviews({store,sql,retained,bucket:env.SOURCE_OUTPUTS});
       const sourceConfig=createSourceAuthoring?.({env,projectId,sql,transaction,store,retained});
       const sourceAuthoring=sourceConfig && createSourceWorkingCopies({store,projectId,sql,transaction,...sourceConfig});
       const workflows=createWorkflows?.({env,store,sql,transaction,projectId});
       const roomLink=({revisionId,roomId})=>'/design.html?'+new URLSearchParams({projectId,revision:revisionId,room:roomId});
-      const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools:{resolveAsset,roomLink,initialViewer}});
+      const boardTools={resolveAsset,roomLink,initialViewer};
+      if (home) {
+        boardTools.viewerLink=({revisionId})=>homePath(home,revisionId);
+        boardTools.uploadFloorPlan=async bytes=>{
+          const asset=await describeProjectImage(bytes);
+          if (asset.mimeType!=='image/png') {
+            throw Object.assign(Error('Floor plans require a PNG.'),{status:400,code:'invalid_image'});
+          }
+          await uploads.put(asset,bytes);
+          return asset;
+        };
+      }
+      const designRequests=mainOwner && createDesignRequests({sql,transaction,store,sourceAuthoring});
+      const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools,
+        tools:designRequests ? projectDesignTools(designRequests,mainOwner) : [],
+        capabilities:designRequests ? {designRequests:true,protectedBranches:['main']} : {}});
       const hub=createBranchSubscriptions(async (request,branch,cursor,limit,includePatch=false)=>{
         await service.authenticate(request,'read','get_branch_changes');
         return store.branchChanges({branch,cursor,limit,includePatch});
@@ -122,7 +155,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       // project selection, never the user credential presented to a socket.
       sql.exec('CREATE TABLE IF NOT EXISTS project_coordinator_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), project TEXT NOT NULL)');
       sql.exec('INSERT OR IGNORE INTO project_coordinator_identity VALUES(1,?)',projectId);
-      this.runtime={store,service,assets,retained,uploads,hub,workflows,viewer,sourceAuthoring,sourcePreview:sourceConfig?.previewRoute};
+      this.runtime={store,service,previews,assets,retained,uploads,hub,workflows,viewer,sourceAuthoring,designRequests,sourcePreview:sourceConfig?.previewRoute};
       return this.runtime;
     }
 
@@ -156,7 +189,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
           if (request.method!=='GET' && request.method!=='HEAD') return jsonResponse({code:'method_not_allowed'},405);
           return await runtime.viewer.serve(request,target.path.slice('viewers/'.length));
         }
-        if (target.path==='mcp') return await handleProjectMcpRequest(request,service);
+        if (target.path==='mcp') return await handleProjectMcpRequest(request,runtime.previews?withProjectOAuthTools(service):service);
         if (target.path==='assets' || target.path.startsWith('assets/')) return await assets(request) ?? missing();
         if (target.path.startsWith('blobs/')) {
           await service.authenticate(request,'read','get_project_blob');

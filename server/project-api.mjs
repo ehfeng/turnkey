@@ -17,7 +17,7 @@ export const jsonResponse = (value, status = 200, headers = {}) => Response.json
 // The host supplies cryptographic token verification (issuer, signature,
 // expiry/nbf). This adapter then enforces resource audience, project membership
 // and scopes; it never decodes an unverified JWT or trusts request actor fields.
-export function createBearerProjectAuthorizer({ verifyToken, projectId, resource, resourceMetadataUrl }) {
+export function createBearerProjectAuthorizer({ verifyToken, projectId, resource, resourceMetadataUrl, includeWriteAccess = false }) {
   if (typeof verifyToken !== 'function' || typeof projectId !== 'string' || !projectId || typeof resource !== 'string' || !resource) throw new TypeError('Bearer authorization requires token verification, project and resource.');
   const metadata = resourceMetadataUrl && new URL(resourceMetadataUrl);
   if (metadata && (metadata.protocol !== 'https:' || metadata.hash)) throw new TypeError('Resource metadata must use an HTTPS URL without a fragment.');
@@ -38,7 +38,8 @@ export function createBearerProjectAuthorizer({ verifyToken, projectId, resource
     const scopes = new Set(typeof claims.scope === 'string' ? claims.scope.split(/\s+/) : []);
     const requiredScope = context.action === 'write' ? 'turnkey:write' : 'turnkey:read';
     if (!scopes.has(requiredScope)) fail(403, 'insufficient_scope', 'Token lacks ' + requiredScope + '.', { requiredScope });
-    return { actor: { id: claims.sub, ...(typeof claims.iss === 'string' ? { issuer: claims.iss } : {}) } };
+    const actor = { id: claims.sub, ...(typeof claims.iss === 'string' ? { issuer: claims.iss } : {}) };
+    return includeWriteAccess ? { actor, canWrite: scopes.has('turnkey:write') } : { actor };
   };
 }
 

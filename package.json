@@ -1,6 +1,6 @@
 {
   "name": "turnkey",
-  "version": "0.8.1",
+  "version": "0.24.3",
   "private": true,
   "description": "Renovation design app, hosted Worker, and tools for versioned house projects",
   "type": "module",
@@ -10,6 +10,9 @@
   },
   "exports": {
     "./frame": "./lib/frame.mjs",
+    "./doors": "./lib/doors.mjs",
+    "./surface-finish": "./lib/surface-finish.mjs",
+    "./surface-overlaps": "./lib/surface-overlaps.mjs",
     "./furniture": "./lib/furniture.mjs",
     "./dom-stub": "./lib/dom-stub.mjs",
     "./validate": "./lib/validate.mjs",
@@ -57,6 +60,7 @@
     "./source-cloudflare": "./server/source-cloudflare.mjs",
     "./source-container": "./server/source-container.mjs",
     "./source-compute-node": "./server/source-compute-node.mjs",
+    "./home-directory": "./server/home-directory.mjs",
     "./project-oauth": "./server/project-oauth.mjs",
     "./house-review": "./preview/house-review.mjs",
     "./review-geometry": "./preview/review-geometry.mjs",
@@ -73,7 +77,8 @@
     "index.html",
     "design.html",
     "schemas",
-    "docs"
+    "docs",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "dev": "node bin/turnkey.mjs dev",

@@ -26,11 +26,12 @@ function keys(value, allowed, required = []) {
   }
 }
 
-function applyOperations(snapshot, operations, supported) {
+// The hosted review and standalone preview accept the same strictly typed
+// operations. Their owners apply them to different draft histories.
+export function validatePreviewOperations(operations, supported = operationTypes) {
   if (!Array.isArray(operations) || !operations.length || operations.length > 100) {
     fail('invalid_batch', 'Supply between 1 and 100 typed edits.');
   }
-  const candidate = clone(snapshot);
   for (const edit of operations) {
     if (!object(edit) || !supported.includes(edit.type)) {
       fail('unsupported_operation', 'This viewer does not support that preview operation.', {
@@ -42,22 +43,17 @@ function applyOperations(snapshot, operations, supported) {
       keys(edit, ['type', 'instance'], ['type', 'instance']);
       const fields = ['id', 'roomId', 'assetRevision', 'xMm', 'yMm', 'zMm', 'yawDeg'];
       keys(edit.instance, fields, fields);
-      if (candidate.instances.some(item => item.id === edit.instance.id)) {
-        fail('duplicate_instance', 'This instance ID already exists.', { id: edit.instance.id });
+      if (![edit.instance.id, edit.instance.roomId, edit.instance.assetRevision].every(identifier) ||
+          !['xMm', 'yMm', 'zMm', 'yawDeg'].every(key => Number.isFinite(edit.instance[key]))) {
+        fail('invalid_edit', 'A placement requires stable IDs and finite coordinates.');
       }
-      candidate.instances.push(clone(edit.instance));
       continue;
     }
 
     const fields = edit.type === 'move' ? ['type', 'id', 'pose'] : ['type', 'id'];
     keys(edit, fields, fields);
     if (!identifier(edit.id)) fail('invalid_edit', 'An edit requires an instance ID.');
-    const index = candidate.instances.findIndex(item => item.id === edit.id);
-    if (index < 0) fail('unknown_instance', 'The furniture instance is unavailable.', { id: edit.id });
-    if (edit.type === 'remove') {
-      candidate.instances.splice(index, 1);
-      continue;
-    }
+    if (edit.type === 'remove') continue;
 
     keys(edit.pose, poseFields);
     if (!Object.keys(edit.pose).length) fail('invalid_edit', 'A move needs at least one pose field.');
@@ -66,7 +62,24 @@ function applyOperations(snapshot, operations, supported) {
         fail('invalid_edit', 'Pose values must be finite dimensions or a room ID.', { field: key });
       }
     }
-    Object.assign(candidate.instances[index], edit.pose);
+  }
+}
+
+function applyOperations(snapshot, operations, supported) {
+  validatePreviewOperations(operations, supported);
+  const candidate = clone(snapshot);
+  for (const edit of operations) {
+    if (edit.type === 'place') {
+      if (candidate.instances.some(item => item.id === edit.instance.id)) {
+        fail('duplicate_instance', 'This instance ID already exists.', { id: edit.instance.id });
+      }
+      candidate.instances.push(clone(edit.instance));
+      continue;
+    }
+    const index = candidate.instances.findIndex(item => item.id === edit.id);
+    if (index < 0) fail('unknown_instance', 'The furniture instance is unavailable.', { id: edit.id });
+    if (edit.type === 'remove') candidate.instances.splice(index, 1);
+    else Object.assign(candidate.instances[index], edit.pose);
   }
   return normalizeDesignSnapshot(candidate);
 }

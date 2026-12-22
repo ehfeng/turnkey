@@ -11,7 +11,7 @@ import {startLocalProject} from '../server/local-project.mjs';
 const projectId='observatory';
 const base = '/api/projects/'+projectId;
 const route = (path,options={},init) => routeWorkspace(new Request('https://fixture.example'+path,init),{
-  env:{PROJECT_ID:projectId,COMPATIBILITY:{},APP_ASSETS:{fetch:()=>new Response('installed workspace')}},
+  env:{PROJECT_ID:projectId,APP_ASSETS:{fetch:()=>new Response('installed workspace')}},
   member:async()=>({subject:'observer'}),
   coordinator:{browserSelection:async()=>({revisionId:'receipt-3',outputId:'assets'}),
     productionBrowserRead:async q=>Response.json({query:q})},
@@ -33,7 +33,7 @@ test('Versions navigation canonicalizes saved selectors and preserves frozen ren
 });
 test('fresh projects open private authored previews only on a signed, isolated origin',async()=>{
   const id='f'.repeat(64),path=base+'/source-previews/'+id+'/index.html';
-  const options={env:{PROJECT_ID:projectId},coordinator:{productionBrowserPreview:async(path,subject)=>{
+  const options={env:{PROJECT_ID:projectId},compatibility:undefined,coordinator:{productionBrowserPreview:async(path,subject)=>{
     assert.equal(subject,'observer');
     return Response.redirect('https://preview.example/signed/'+id+'/index.html?receipt=signed',302);
   }}};

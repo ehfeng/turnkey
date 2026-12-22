@@ -55,7 +55,7 @@ export async function registerLocalPreviewTools({
   if (view?.isSecureContext === false || (view && view.top !== view.self) || !modelContext || typeof modelContext.registerTool !== 'function') {
     return { available: false, tools: [], dispose: async () => {} };
   }
-  if (!session || !['read', 'apply', 'undo', 'reset', 'capture'].every(name => typeof session[name] === 'function')) {
+  if (!session || !['read', 'apply', 'undo'].every(name => typeof session[name] === 'function')) {
     throw new TypeError('WebMCP preview tools require a local preview session.');
   }
   if (typeof prefix !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(prefix)) {
@@ -116,7 +116,9 @@ export async function registerLocalPreviewTools({
 
   try {
     open();
-    const state = await session.read();
+    // A host with a shared UI history can register while its first render
+    // is still in progress, without exposing that transitional draft.
+    const capabilities = session.capabilities ?? (await session.read()).capabilities;
     open();
     const definitions = [tool(
       'state',
@@ -125,7 +127,7 @@ export async function registerLocalPreviewTools({
       true,
       (input, options) => { emptyInput(input); return session.read(options); },
     )];
-    const supported = state.capabilities.operations;
+    const supported = capabilities.operations;
     if (supported.length) {
       definitions.push(tool(
         'apply',
@@ -139,12 +141,14 @@ export async function registerLocalPreviewTools({
       ));
       definitions.push(tool(
         'undo',
-        'Undo the latest local edit batch and await its rendered frame. Requires the current local expectedRevision. Does not save or modify project history.',
+        capabilities.sharedUndo
+          ? 'Undo the latest change in the shared browser draft, including a user gesture or import. Check undoSource and use the current expectedRevision. Does not save.'
+          : 'Undo the latest local edit batch and await its rendered frame. Requires the current local expectedRevision. Does not save or modify project history.',
         schema({ expectedRevision: identifier }),
         false,
         (input, options) => session.undo(input, options),
       ));
-      definitions.push(tool(
+      if (typeof session.reset === 'function') definitions.push(tool(
         'reset',
         'Discard all local preview edits and restore the preview starting design, awaiting its rendered frame. Requires the current local expectedRevision. Does not save.',
         schema({ expectedRevision: identifier }),
@@ -152,7 +156,7 @@ export async function registerLocalPreviewTools({
         (input, options) => session.reset(input, options),
       ));
     }
-    if (state.capabilities.capture) {
+    if (capabilities.capture && typeof session.capture === 'function') {
       definitions.push(tool(
         'capture',
         'Capture the current acknowledged preview revision. Returns image data and dimensions as JSON with the local revision; native image display is host-dependent. Use the visible viewer/browser screenshot if the client cannot display image data. Requires current expectedRevision; does not save.',

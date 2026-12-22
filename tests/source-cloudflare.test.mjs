@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createCloudflareSourceHost,serveCloudflareSourcePreview} from '../server/source-cloudflare.mjs';
+import {SourceCompute} from '../server/source-container.mjs';
+import {createSourceComputeServer} from '../server/source-compute-node.mjs';
 
 const digest=value=>createHash('sha256').update(value).digest('hex');
 test('private source preview binds a retained inventory to an authorized actor, output and isolated origin',async()=>{
@@ -19,12 +21,18 @@ test('private source preview binds a retained inventory to an authorized actor, 
   const repo={info:async()=>({id:'private',remote:'https://example.invalid/private'}),createToken:async()=>({id:'t',plaintext:'ephemeral'}),
     revokeToken:async id=>{assert.equal(id,'t');revoked=true;}};
   const runtimeDigest=digest('turnkey-release');
-  let runningRelease=runtimeDigest;
+  const profile={incremental:{eligible:2,reused:1,rebuilt:2}};
+  const renderWarnings=[{kind:'coplanar_overlap',owners:['screen','panel'],pointM:[0,1,0],areaM2:1,message:'Check the panel.'}];
+  const requests=[];
+  let runningRelease=runtimeDigest,missingRoomMarker=false;
   const compute={async fetch(req){
     const path=new URL(req.url).pathname;
     if(path.endsWith('/build')) {
-      assert.equal((await req.json()).token,'ephemeral');
-      return Response.json({status:'ready',runtimeDigest:runningRelease,manifest:{files:inventory},outputId,roomFingerprints:{atelier:digest('room')}});
+      const input=await req.json();
+      assert.equal(input.token,'ephemeral');
+      requests.push(input);
+      const draft=input.draftRoomId && !missingRoomMarker ? {draftPreview:true,draftRoomId:input.draftRoomId} : {renderWarnings};
+      return Response.json({status:'ready',...draft,runtimeDigest:runningRelease,manifest:{files:inventory},outputId,roomFingerprints:{atelier:digest('room')},profile});
     }
     if(path.includes('/output/')) {
       const bytes=files[path.split('/').at(-1)];
@@ -35,8 +43,36 @@ test('private source preview binds a retained inventory to an authorized actor, 
   const previewOrigin='https://preview.invalid';
   const host=createCloudflareSourceHost({projectId:'atelier',artifacts:{get:async()=>repo},name:'house',id:'private',initialCommit:'c'.repeat(40),compute,
     runtimeDigest,bucket,retained:{get:async()=>null},previewOrigin,previewSecret:secret});
-  const result=await host.build({projectId:'atelier',sourceCommit:'c'.repeat(40),state:{}});
+  const input={projectId:'atelier',sourceCommit:'c'.repeat(40),state:{}};
+  const result=await host.build({...input,cacheOwner:'invited'});
   assert.equal(result.outputId,outputId);assert.ok(revoked);
+  assert.deepEqual(result.profile,profile);
+  assert.deepEqual(result.renderWarnings,renderWarnings);
+  assert.equal(requests[0].cacheOwner,digest(JSON.stringify(['atelier','invited'])));
+  assert.equal(requests[0].cleanBuild,false);
+  await host.build({...input,cacheOwner:'neighbor',cleanBuild:true});
+  assert.notEqual(requests[1].cacheOwner,requests[0].cacheOwner);
+  assert.equal(requests[1].cleanBuild,true);
+  await host.build(input);
+  assert.ok(!Object.hasOwn(requests[2],'cacheOwner'));
+  const reads=[],draftDetail={shelf:{maxTextureSize:384}};
+  const configured=createCloudflareSourceHost({projectId:'atelier',artifacts:{get:async()=>repo},name:'house',id:'private',
+    initialCommit:'c'.repeat(40),compute,runtimeDigest,bucket,retained:{get:async hash=>{reads.push(hash);return null;}},
+    previewOrigin,previewSecret:secret,roomDrafts:true,draftDetail});
+  const roomRequest={...input,draftPreview:true,view:{roomId:'loft'},state:{
+    model:{rooms:[{id:'loft'},{id:'shop'}],meshes:['loft','shop'].map(roomId=>({id:roomId,roomId,assetRevision:digest(roomId)}))}}};
+  const scoped=await configured.build(roomRequest);
+  assert.equal(scoped.renderWarnings,undefined);
+  assert.equal(configured.roomDrafts,true);
+  assert.equal(scoped.draftRoomId,'loft');
+  assert.deepEqual(reads.splice(0),[digest('loft')]);
+  assert.deepEqual(requests.at(-1).draftDetail,draftDetail);
+  await configured.build({...roomRequest,cleanBuild:true});
+  assert.deepEqual(reads.splice(0),[digest('loft'),digest('shop')]);
+  assert.equal(requests.at(-1).draftRoomId,undefined);
+  assert.equal(requests.at(-1).draftDetail,undefined);
+  missingRoomMarker=true;
+  await assert.rejects(configured.build(roomRequest),/requested draft scope/);
   runningRelease=digest('previous release');
   await assert.rejects(host.build({projectId:'atelier',sourceCommit:'c'.repeat(40),state:{}}),/configured Turnkey release/);
   const start=new Request('https://app.invalid'+result.viewerUrl);
@@ -52,4 +88,41 @@ test('private source preview binds a retained inventory to an authorized actor, 
   assert.equal((await serve(link.href.replace(link.host,'wrong.invalid'))).status,404);
   const parts=link.pathname.split('/');parts[2]='0'.repeat(64);
   assert.equal((await serve(new URL(parts.join('/'),previewOrigin))).status,404);
+});
+
+test('a trusted retained policy reaches compute and a changed policy replaces the old process',async()=>{
+  const runtimeDigest=digest('release'), policy=[digest('studio')], launches=[];
+  const env={SOURCE_RUNTIME_SHA256:runtimeDigest,SOURCE_REPOSITORY_ID:'studio',
+    SOURCE_REPOSITORY_REMOTE:'https://example.invalid/studio.git',SOURCE_RUNTIME:{get:async()=>({body:'archive'})}};
+  // https://developers.cloudflare.com/containers/api/durable-object-container/#inspect
+  const container={
+    running:false,
+    start({labels,image}){this.running=true;this.labels=labels;this.image=image;},
+    async inspect(){return this.running?{image:this.image,labels:this.labels}:null;},
+    async destroy(){this.running=false;},
+    async setInactivityTimeout(){},
+    getTcpPort(){return {fetch:async()=>Response.json({ok:true,runtimeDigest})};},
+    async exec([command,...args],{env}){
+      if(command==='sh') return {output:async()=>({exitCode:0})};
+      assert.equal(command,'node');
+      assert.equal(env.TURNKEY_RUNTIME_SHA256,runtimeDigest);
+      assert.match(args.at(-1),/incrementalPolicy:JSON.parse\(process.env.TURNKEY_INCREMENTAL_RETAINED/);
+      launches.push(env.TURNKEY_INCREMENTAL_RETAINED);
+      return {output:()=>new Promise(()=>{})};
+    }
+  };
+  const start=setting=>new SourceCompute({container},{...env,SOURCE_INCREMENTAL_RETAINED:setting}).start();
+  await start();
+  assert.equal(container.labels.runtime,runtimeDigest);
+  await start([]);
+  await start(policy);
+  await start(JSON.stringify(policy));
+  container.labels={};
+  await start(policy);
+  await start();
+  assert.deepEqual(launches,[undefined,JSON.stringify(policy),JSON.stringify(policy),undefined]);
+  for(const invalid of [{},['not-a-digest'],Array(129).fill(policy[0])]) {
+    await assert.rejects(start(invalid),/Invalid retained builder policy/);
+    assert.throws(()=>createSourceComputeServer({remotes:{},runtimeDigest,incrementalPolicy:invalid}),/Invalid retained builder policy/);
+  }
 });

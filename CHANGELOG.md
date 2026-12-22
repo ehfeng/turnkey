@@ -1,0 +1,161 @@
+# Changelog
+
+## 0.24.3
+
+On hosts serving a single project, opening a private viewer link now returns you to the same branch, revision and wall after sign-in. This viewer-only fix leaves MCP tools and permissions unchanged.
+
+## 0.24.2
+
+The door mark now has a transparent background in the viewer, Versions, homepage and MCP guide. The full wordmark stays dark on parchment even when the browser prefers dark mode. Browser icons still follow the system theme. This viewer-only update leaves MCP tools, permissions and saved designs unchanged.
+
+## 0.24.1
+
+The 3D viewer keeps thin finishes visible on long indoor sightlines. It uses reversed depth when available and checks for nearby geometry before adjusting the clipping distance on other devices. Surface review prioritizes overlaps with different finishes, so a long list of matching joints is less likely to hide a visible conflict.
+
+In hosted projects, a depth-only material change preserves the walls already represented by the standalone room. Update the viewer and the source runtime together.
+
+## 0.24.0
+
+The public homepage, MCP guide, viewer, Versions, design requests and account pages use the turnkey.place door mark and drafting palette. Browser icons follow the system light or dark setting. Compact headers keep the project name beside the door mark.
+
+This is a viewer-only release. Project models, permissions, MCP tools and schemas are unchanged. Account consent pages and newly generated standalone previews pick up the new templates when their respective services upgrade. Saved previews retain their original appearance.
+
+## 0.23.5
+
+Design forks keep the floor you were viewing. Selecting a room or object opens the editor and highlights it on the plan. Choose the changes to share, then preview the exact proposal before sending it. Homeowners see the comparison against current main before the merge controls.
+
+These interaction changes are viewer-only. The [design request MCP workflow](docs/project-api.md#design-requests) already provides selective preview, submission, review and owner-only merge. Tool arguments and permissions are unchanged.
+
+## 0.23.4
+
+The source compute Worker now requests a fresh port for each readiness check, so an early connection failure can recover during the same preview request. It still verifies the compiler runtime before sending work. Redeploy the compute Worker to pick up this change. Project formats and MCP calls are unchanged.
+
+## 0.23.3
+
+The public homepage and MCP guide ask proxies to leave their HTML untouched so injected analytics scripts do not conflict with the site's script policy. Multi-home deployments can serve [search verification files](docs/hosted-worker.md#public-homepage-and-mcp-guide) at their identity origin.
+
+## 0.23.2
+
+Private 3D views [reuse cached models](docs/hosted-worker.md#browser-caching) after the server authorizes the page for the selected revision. A warm reload can skip the separate scene and mesh requests. Signing out still clears the HTTP cache in supporting browsers. This viewer-only update includes compatible archived views. Saved designs, MCP tools, project coordinators and the preview compiler are unchanged.
+
+## 0.23.1
+
+The source compute Worker now allows 33 seconds between its first and last readiness probes. It still checks the runtime digest before forwarding requests. Full-house stills capture the rendered canvas without waiting for additional animation frames.
+
+For hosted projects, deploy the compute Worker and pin the updated runtime on both the coordinator and the compiler. Existing MCP calls, including `preview_working_copy` with `view.includeStill`, and project formats are unchanged.
+
+## 0.23.0
+
+Visitors to the [hosted homepage](docs/hosted-worker.md#public-homepage-and-mcp-guide) can try two furniture layouts in a sample room before signing in. The demo runs in the browser and never opens a real project. Returning members still go straight to their selected home.
+
+The public MCP guide explains how to connect ChatGPT or Claude and check account access with `list_homes`. The sitemap and agent links cover public pages only. Existing MCP tools, project links and permissions are unchanged.
+
+## 0.22.1
+
+The viewer preserves depth precision when the camera pulls back from a house. Local validation and full source builds warn about overlapping opaque surfaces. The [finish guide](docs/surface-finishes.md) explains how to resolve warnings and use `surfaceFinish` for intentional overlays. WebGL tests pan across walls and ceilings and check detail after a distant view.
+
+For hosted projects, update the viewer, project coordinator and source compute runtime. [Pin the same runtime digest on both Workers](templates/hosted-source/README.md) to enable the new builder import and review warnings.
+
+## 0.22.0
+
+Owners can publish an editable plan snapshot and accept [design requests](docs/project-api.md#design-requests). A visitor signs in to create a private fork and chooses which changes to submit. Both sides can compare the plan or schematic 3D view before, after, side by side, overlaid, or with only changes visible. The owner reviews the result against the latest main revision and has exclusive permission to update main.
+
+The account MCP connector supports publication, forks, editing, selective submission, discussion, revision, preview and acceptance. Open `get_model_documentation` with the shared project ID and topic `design_requests`. Camera and display controls are viewer-only. [Host configuration](docs/hosted-worker.md#enable-design-requests)
+
+Furniture and wall checks now look up nearby objects on each level. Source previews batch vertex checks and room reads, and reuse verified geometry when serializing builder inputs and assembling scenes. Existing builders, saved designs and MCP calls keep the same formats.
+
+## 0.21.3
+
+The hosted viewer can [reuse private scenes and geometry](docs/hosted-worker.md#browser-caching) after checking access on each reload. Signing out asks the browser to clear the site's HTTP cache. This viewer-only change leaves saved designs and MCP tools unchanged.
+
+## 0.21.2
+
+The hosted viewer remembers the finished framing and visible walls when you reopen a public model. Details fill in without moving the house, and the toolbar holds its space while controls load. On a first visit, the viewer gently adjusts the framing if the full model extends beyond the walls. This is a viewer-only update. Saved designs, project builders and MCP tools are unchanged.
+
+## 0.21.1
+
+The 3D viewer shows **Loading details…** beside the floor selector while you explore the early view of the walls and floors. It clears when the detailed view draws. If a file is missing, the viewer reports the incomplete view. This change is viewer-only and leaves MCP tools unchanged.
+
+## 0.21.0
+
+The 3D viewer prepares shaders and textures together for the first detailed frame. It decodes supported images as bitmaps. The hosted viewer also [caches large geometry attributes in binary form](docs/hosted-worker.md#browser-caching). The first visit refreshes the geometry cache. These optimizations are viewer-only and leave saved designs, project builders and MCP tools unchanged.
+
+## 0.20.0
+
+The hosted viewer shows measured floors and walls as the house opens. Detailed geometry and review controls load in parallel. Browsers can [reuse unchanged geometry across revisions](docs/hosted-worker.md#browser-caching) for up to 90 days on published projects. Private geometry requires an access check on every reuse. These changes are viewer-only and leave MCP tools and arguments unchanged.
+
+## 0.19.0
+
+In the hosted viewer, **Furniture** opens a browser draft shared with a connected agent in the same tab. Click a library product and press on the room plan. Drag to aim its front, or click to accept the initial angle. Drag a piece to move it or a corner to turn it. **Save layout** submits the final changes together. [Gestures and WebMCP tools](docs/local-preview.md#arrange-furniture-in-the-hosted-viewer)
+
+The page provides `turnkey_preview_state`, `turnkey_preview_apply` and `turnkey_preview_undo` while the panel is open. Each gesture or agent batch is one undo step. Project MCP clients can discover this workflow under `get_model_documentation` with `topic: "local_preview"`. Only a connected browser client can inspect the unsaved layout.
+
+## 0.18.0
+
+Hosts can [enable room drafts](templates/hosted-source/README.md#room-drafts) for projects with independent room builders. Pass `view.roomId` to `preview_working_copy` to compile the room and shared geometry it needs. A room draft can use lighter clothing meshes and smaller textures. Review and publication always use the complete design at original detail.
+
+## 0.17.0
+
+Hosted previews can reuse normalized geometry and placement measurements for unchanged parts. The compiler still verifies asset bytes and checks the complete design. MCP clients can use [`profile.geometry`](docs/hosted-authoring.md) to compare decoding and assembly costs with the amount of geometry each room loads. No new arguments are required.
+
+## 0.16.0
+
+Hosted QuickJS builds can reuse verified parts even when other builders need to run together. A new preview still checks the complete scene. MCP clients can see how many parts ran in `profile.incremental` and compare the result with a clean build. See [host configuration](templates/hosted-source/README.md#incremental-builds).
+
+## 0.15.0
+
+For source edits, `review_working_copy` can reuse a preview that passed every strict check. An unchanged working copy can reopen its published scene. New revisions include the IDs of rooms with changed geometry in `affectedObjectIds`.
+
+In a standalone room preview, choose **Opposite side** to see behind an object or **Fit view** to restore the default camera. Chat clients can pass `view.roomId` and `view.orbitDeg: 180` to `preview_working_copy` for the same angle in the viewer and optional still.
+
+## 0.14.6
+
+Walkthroughs accept clicks on visible floor finishes between rooms, including shared slabs whose builder names are omitted from hosted previews. This fix is viewer-only.
+
+## 0.14.5
+
+Visual Review groups comparisons, photos and changes in the selected view. Photos open in a larger view, with keyboard focus returning to the control that opened it. This update is viewer-only.
+
+## 0.14.4
+
+WASD moves twice as fast as the arrow keys in walkthroughs. This feature is viewer-only.
+
+## 0.14.3
+
+In a walkthrough, use W and S to walk forward and backward, and A and D to strafe. You can use these keys together with the arrow controls. This feature is viewer-only.
+
+## 0.14.2
+
+In a walkthrough, use Up and Down to walk forward and backward, and Left and Right to turn. This feature is viewer-only.
+
+## 0.14.1
+
+3D cutaways preserve interior partitions and their mounted fixtures, while camera-facing exterior walls can still fade to reveal the house. This viewer-only change leaves MCP schemas and tools unchanged.
+
+## 0.14.0
+
+During a walkthrough, click a bed or couch to sit there without changing your viewing direction. Click the floor to stand and move again. This viewer-only change leaves MCP tools unchanged.
+
+## 0.13.0
+
+The hosted viewer opens in **Plan** when WebGL 2 is unavailable. You can select floors and rooms, inspect measured walls and measure distances. Walkthroughs, furniture editing, evidence and live collaboration still require the interactive viewer.
+
+On hosts with [Browser Run enabled](docs/hosted-worker.md#enable-browser-run-for-3d-stills), signed-in members can also use **3D preview** to rotate and zoom a saved view. The [render_view MCP tool](docs/project-api.md#review-a-saved-3d-view-without-webgl) returns the same JPEG to a connected assistant. Refresh the connector's tool list after enabling the binding. Draft previews still use the source builder.
+
+## 0.12.1
+
+The viewer and Versions workspace show **✓ Latest main** when you’re on the newest revision of `main`. On an older revision or another branch, the same spot holds the **Latest main** link. This viewer-only update leaves MCP tools unchanged.
+
+## 0.12.0
+
+**Latest main** opens the newest revision of `main` from a different branch or an older revision. The hosted viewer keeps your floor, room or wall when it exists in the latest design. The Versions workspace also includes this shortcut. Switching versions leaves the saved design unchanged.
+
+**Project versions** opens the Versions tab for the project’s branches, checkpoints and revision history. **Visual review** stays in the viewer for side-by-side comparisons, photos and changes in the selected view. **Exit comparison** returns to the revision you were viewing.
+
+These are viewer-only changes. MCP clients can use `list_branches` to find the `headRevisionId` of `main` and `get_project_revision` to read that revision.
+
+## 0.7.0
+
+Furniture and finish schedules gained support for project-defined columns. Projects upgrading from 0.6 that used `TRADES` or `SCOPE_FLAGS` should define their own lists and pass their rules to `validateProject`. See the [room starter](templates/room/README.md#furniture) for the validation hook and CSV format.
+
+The viewer began publishing the selected option from a room’s `accepted-target.json` and its selected image under `preview/`.

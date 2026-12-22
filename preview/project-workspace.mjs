@@ -10,6 +10,7 @@ import { mountProjectBoards, attachFloorPlanMapper } from './project-room-boards
 import { attachWalkthroughPresence } from './walkthrough-presence.mjs';
 import { attachBoardPresence } from './board-presence.mjs';
 import { showProjectMaterials } from './project-materials.mjs';
+import { watchMain } from './watch-main.mjs';
 import { createBranchSession } from './branch-session.mjs';
 
 const el = (id) => document.getElementById(id);
@@ -31,6 +32,7 @@ let auth,
   session,
   revision,
   branches = [],
+  mainHead,
   defaultBranch = 'main',
   pending = [],
   modelDraft,
@@ -90,6 +92,20 @@ function href(selector) {
     else url.searchParams.delete(key);
   }
   return url.href;
+}
+function updateLatestMain() {
+  const link = el('latest-main');
+  const known = Boolean(mainHead && revision);
+  const current = branch === 'main' && (!historical || revision?.id === mainHead);
+  el('main-status').hidden = !known || !current;
+  link.hidden = !known || current;
+  if (link.hidden) return;
+  const query = new URLSearchParams({ projectId, branch: 'main' });
+  if (roomId) {
+    if (hostedReadOnly) query.set('scope', 'room/' + roomId);
+    else query.set('room', roomId);
+  }
+  link.href = (hostedReadOnly ? '/?' : '/design.html?') + query;
 }
 function selectOptions(select, entries, selected) {
   const keep = selected ?? select.value;
@@ -164,6 +180,7 @@ function updateForm(state) {
     for (const r of floor.rooms ?? []) if (!allRooms.has(r.id)) allRooms.set(r.id, r.name);
   selectOptions(el('room'), [['Whole house', ''], ...[...allRooms].map(([id, name]) => [name, id])], roomId);
   roomId = el('room').value;
+  updateLatestMain();
   for (const select of [el('add-wall').elements.room, el('footprint').elements.id])
     selectOptions(
       select,
@@ -197,10 +214,11 @@ function updateModelInfo(state, loadingDetails = false) {
   const walls = state.model?.walls.filter(w => !roomId || w.roomIds.includes(roomId)) ?? [];
   const missing = stage?.isDisplaying(state, roomId) ? stage.status() : null;
   if (authoredStage.visible()) { el('model-info').textContent = 'Verified source build · ' + (roomId || 'Whole house'); return; }
-  const parts = state.model ? [state.model.rooms.length + ' rooms', walls.length + ' walls in view'] : ['This revision uses the retained historical viewer.'];
+  const count = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
+  const parts = state.model ? [count(state.model.rooms.length, 'room'), count(walls.length, 'wall') + ' in view'] : ['This version uses its original viewer.'];
   if (loadingDetails) parts.push('Loading model details…');
-  if (missing?.unavailableAssetIds.length) parts.push(missing.unavailableAssetIds.length + ' asset(s) unavailable at this revision');
-  if (missing?.unmeasuredRoomIds.length) parts.push(missing.unmeasuredRoomIds.length + ' unmeasured room(s)');
+  if (missing?.unavailableAssetIds.length) parts.push(count(missing.unavailableAssetIds.length, 'asset') + ' unavailable in this version');
+  if (missing?.unmeasuredRoomIds.length) parts.push(count(missing.unmeasuredRoomIds.length, 'unmeasured room'));
   if (state.source) parts.unshift('Local model edits · review to rebuild the authored design');
   el('model-info').textContent = parts.join(' · ');
 }
@@ -327,6 +345,8 @@ async function trial(operations) {
 }
 function showBranches(branchList) {
   branches = branchList.branches;
+  mainHead = branches.find((item) => item.name === 'main')?.headRevisionId;
+  updateLatestMain();
   defaultBranch = branchList.defaultBranch ?? 'main';
   el('compare-options').hidden = branches.length < 2;
   const items = branches.map((b) => [b.name, b.name]);
@@ -552,19 +572,30 @@ action(
     ]),
   'submit',
 );
+const openingForm = el('window-edit');
+openingForm.elements.openingType.onchange = () => {
+  const door = openingForm.elements.openingType.value === 'inline-sliding';
+  openingForm.elements.faceSide.parentElement.hidden = !door;
+  openingForm.querySelector('small').hidden = !door;
+  openingForm.querySelector('button').textContent = door ? 'Preview closet door' : 'Preview window';
+  if (door && !openingForm.elements.sillMm.value) openingForm.elements.sillMm.value = '0';
+};
 action(
   'window-edit',
-  (form) =>
-    trial([
+  (form) => {
+    const door = form.elements.openingType.value === 'inline-sliding';
+    return trial([
       {
-        type: 'add_window',
-        id: 'window-' + makeId(),
+        type: door ? 'add_door' : 'add_window',
+        id: (door ? 'door-' : 'window-') + makeId(),
+        ...(door && { doorType: 'inline-sliding', faceSide: form.elements.faceSide.value }),
         wallId: form.elements.wallId.value,
         ...Object.fromEntries(
           ['offsetMm', 'widthMm', 'sillMm', 'heightMm'].map((key) => [key, form.elements[key].valueAsNumber]),
         ),
       },
-    ]),
+    ]);
+  },
   'submit',
 );
 action('fit', () => authoredStage.visible() ? authoredStage.fit() : stage?.fit(roomId));
@@ -897,8 +928,8 @@ function registerSiteTools() {
 }
 async function start() {
   if (!projectId) throw new Error('Open the project link containing its project ID.');
-  el('title').textContent = projectId;
   const [identity, result] = await Promise.all([request('/session'), request('/branches')]);
+  el('title').textContent = identity.projectName || projectId;
   auth = hostedReadOnly ? {...identity,canEdit:false} : identity;
   if (!result.branches.length && !historical) {
     if (!auth.canEdit) throw new Error('A project editor can set up this project.');
@@ -912,7 +943,7 @@ async function start() {
       regionsInput: form.elements.rooms,
       report: notice,
     });
-    notice('Upload the floor plan and its room mapping.');
+    notice('Upload a floor plan. Click each corner to mark the first room.');
     return;
   }
   showBranches(result);
@@ -931,6 +962,10 @@ async function start() {
       }
     }
     displayRevision({ revision: saved });
+    if (branch === 'main') watchMain(projectId, (head) => {
+      mainHead = head;
+      updateLatestMain();
+    });
     notice(
       !exactViewerAvailable
         ? 'The saved data is available. This preview uses the current viewer because the original build is unavailable.'

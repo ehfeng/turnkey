@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { startLocalProject } from '../server/local-project.mjs';
+import { checkBrandHeader } from './fixtures/brand.mjs';
 
 test('compare three pinned room options, inspect fork history, accept one and delete another', {skip:!process.env.PLAYWRIGHT_MODULE}, async t => {
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
@@ -45,8 +46,12 @@ test('compare three pinned room options, inspect fork history, accept one and de
   t.after(() => browser.close());
   const page = await browser.newPage({viewport:{width:1280,height:850}});
   const errors=[]; page.on('pageerror',err=>errors.push(err.message));
+  const latestMain = page.getByRole('link',{name:'Latest main'});
+  const mainStatus = page.locator('header [role="status"]');
   await page.goto(app.url+'/design.html?projectId=courtyard&branch=main&room=reading');
+  await checkBrandHeader(page);
   await page.getByRole('button',{name:'Compare options'}).click();
+  assert.equal(await latestMain.count(),0);
   const cards=page.locator('.comparison-card');
   await page.locator('.comparison-card canvas').nth(2).waitFor();
   const first=cards.first();
@@ -60,7 +65,7 @@ test('compare three pinned room options, inspect fork history, accept one and de
   assert.ok((await page.locator('.comparison-card a').allTextContents()).every(s=>s.startsWith('Open revision ')));
   await page.setViewportSize({width:390,height:844});
   await page.waitForFunction(()=>document.querySelectorAll('.comparison-card')[1].offsetTop > document.querySelector('.comparison-card').offsetTop);
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await checkBrandHeader(page, true);
   await page.setViewportSize({width:1280,height:850});
   await cards.filter({has:page.getByRole('link',{name:'Open revision '+tips.ash.slice(0,12)})}).getByRole('button',{name:'Accept into main'}).click();
   await page.getByRole('button',{name:'Merge into this branch'}).click();
@@ -77,5 +82,46 @@ test('compare three pinned room options, inspect fork history, accept one and de
   await page.getByRole('navigation',{name:'Branch tree'}).waitFor();
   assert.ok(await page.locator('#revision-neighbors a').first().getAttribute('href'));
   assert.equal((await call('/revisions/'+tips.maple)).state.model.openings[0].widthMm,1800);
+  await page.locator('#room').selectOption('reading');
+  await latestMain.click();
+  await page.waitForURL(app.url+'/design.html?projectId=courtyard&branch=main&room=reading');
+  await page.locator('#workspace').waitFor();
+  assert.equal(await latestMain.count(),0);
+  assert.equal(await mainStatus.isVisible(),true);
+  assert.equal(await mainStatus.innerText(),'✓ Latest main');
+  assert.equal(await page.locator('#room').inputValue(),'reading');
+
+  // The hosted bundle marks the same workspace as read-only and returns to the house viewer.
+  await page.route('**/design.html?*',async route=>{
+    const response = await route.fetch();
+    const body = (await response.text()).replace('<head>','<head><meta name="turnkey-workspace-mode" content="read-only">');
+    await route.fulfill({response,body});
+  });
+  await page.goto(app.url+'/design.html?projectId=courtyard&revision='+latest.id+'&pane=versions');
+  await page.getByRole('navigation',{name:'Branch tree'}).waitFor();
+  assert.equal(await latestMain.count(),0);
+  assert.equal(await mainStatus.isVisible(),true);
+  await call('/edits',{branch:'main',baseRevisionId:latest.id,message:'Second window',
+    edits:[{type:'add_window',id:'second',wallId:'face',heightMm:800,widthMm:600,sillMm:1000,offsetMm:2600}]});
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await latestMain.waitFor();
+  assert.equal(await mainStatus.isVisible(),false);
+  assert.equal(await latestMain.getAttribute('href'),'/?projectId=courtyard&branch=main');
+  await page.goto(app.url+'/design.html?projectId=courtyard&branch=oak&room=reading');
+  await page.locator('#workspace').waitFor();
+  assert.equal(await mainStatus.isVisible(),false);
+  assert.equal(await latestMain.getAttribute('href'),'/?projectId=courtyard&branch=main&scope=room%2Freading');
+  await page.locator('#room').selectOption('');
+  assert.equal(await latestMain.getAttribute('href'),'/?projectId=courtyard&branch=main');
+  // A workspace without a main branch can offer neither a status nor a shortcut.
+  await page.route('**/api/projects/courtyard/branches',async route=>{
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({response,json:{...data,branches:data.branches.filter(row=>row.name!=='main'),defaultBranch:'oak'}});
+  });
+  await page.reload();
+  await page.locator('#workspace').waitFor();
+  assert.equal(await latestMain.count(),0);
+  assert.equal(await mainStatus.isVisible(),false);
   assert.deepEqual(errors,[]);
 });

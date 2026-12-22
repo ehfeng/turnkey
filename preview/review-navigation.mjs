@@ -1,4 +1,5 @@
-import {clearSpan,faceLength,fixturesOnFace,footprint,reviewLengths,levelWallData,roomFaces,wallPoint} from './review-geometry.mjs';
+import {clearSpan,faceLength,fixturesOnFace,footprint,footprintDimensions,reviewLengths,levelWallData,roomFaces,wallPoint} from './review-geometry.mjs';
+import {reviewNavigationStyles} from './review-navigation-styles.mjs';
 
 const ns='http://www.w3.org/2000/svg';
 const element=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
@@ -54,8 +55,8 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,state,params=new URLSearchParams(),revisionId,onChange,lengthUnit=state.review?.lengthUnit}) {
-  const {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
+export function mountReviewNavigation({host,stage,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit}) {
+  let {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
   function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
   const savedViews=new Map(), poses=new Map(), modes=new Map(), wallGeometry=new Map();
@@ -63,24 +64,16 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
   const sheets=element('section');sheets.className='tk-review-sheets';
   const dock=element('div');dock.className='tk-review-tools';
   const message=element('output');message.className='tk-review-reading';message.setAttribute('aria-live','polite');
+  const loading=element('output');loading.className='tk-review-loading';loading.setAttribute('role','status');
   const style=element('style');
-  style.textContent=`
-    .tk-review-nav,.tk-review-tools,.tk-review-reading{position:absolute;z-index:3;left:.65rem;display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;max-width:calc(100% - 1.3rem);font:14px system-ui;color:#152e2c}
-    .tk-review-nav{top:.65rem}.tk-review-tools{bottom:.65rem}.tk-review-reading{bottom:3.4rem;pointer-events:none;background:#fff;padding:.25rem .5rem}
-    .tk-review-sheets>.tk-review-reading{position:static;min-height:1.1rem;background:transparent;padding:0}
-    .tk-review-reading:empty,.tk-review-sheets[hidden],.tk-review-tools:empty{display:none}
-    .tk-review-nav button,.tk-review-nav select,.tk-review-tools button,.tk-review-tools select,.tk-review-form button{font:inherit;padding:.42rem .62rem;color:inherit;background:#fff;border:1px solid #99a9a1;border-radius:.35rem;max-width:100%}
-    .tk-review-tools button[aria-pressed=true]{background:#244d41;color:white}
-    .tk-review-sheets{position:absolute;z-index:2;inset:0;display:flex;flex-direction:column;padding:3.5rem .65rem 3.1rem;box-sizing:border-box;background:#f4f6f1;gap:.5rem;overflow:auto;color:#15352f;font:14px system-ui}
-    .tk-review-plans{display:flex;gap:.7rem;min-height:6rem;flex:1}.tk-review-sheet{display:flex;flex-direction:column;min-width:0;flex:1}.tk-review-sheet h3{font:600 14px system-ui;margin:.25rem}
-    .tk-review-sheets svg{display:block;width:100%;height:100%;min-height:6rem;flex:1;touch-action:none;overflow:hidden;background:#fff}
-    .tk-review-form{display:flex;align-items:end;gap:.6rem;flex-wrap:wrap}.tk-review-form label{display:grid;gap:.15rem}.tk-review-form input{width:6em}
-    .tk-review-form textarea{width:100%}.tk-review-sheets svg [tabindex]{cursor:pointer}
-    main:has(>.tk-review-nav)>.stage-floor-navigation{top:auto;left:auto;right:.65rem;bottom:.65rem;z-index:3}
-    @media(max-width:640px){.tk-review-plans{flex-direction:column}.tk-review-sheets{padding-top:5.5rem}.tk-review-nav select{max-width:44vw}}
-  `;
-  host.append(style,sheets,bar,dock,message);
+  if (!document.getElementById('tk-preview-styles')) {
+    style.textContent=reviewNavigationStyles;
+    host.append(style);
+  }
+  host.append(sheets,bar,dock,message);
   let query=new URLSearchParams(params),selected={},scope='',mode='',room,level,face,measuring=false,walkPick=false,planReturn,start,serial=Promise.resolve(),disposed=false;
+  let closeStill, navigationId=0;
+  function loadingDetails() { loading.textContent='Loading details…'; }
   function clearFeedback(){start=null;message.textContent='';}
   function go(id,view) {
     const next=new URLSearchParams(query);next.set('scope',id);
@@ -95,22 +88,47 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
     const r=(kind==='room'||kind==='wall')&&rooms.find(row=>row.id===id);
     const l=levels.find(row=>row.id===(r?r.levelId:kind==='level'?id:null));
     const faces=r?roomFaces(state,r):[], f=kind==='wall'&&faces.find(row=>row.id===faceId||row.featureId===faceId);
+    const modelMode=stage?'3d':showStill?'still':'plan';
     return {room:r||null,level:l,faces,face:f||null,
       scope:f?'wall/'+r.id+'/'+f.id:r?'room/'+r.id:l?'level/'+l.id:'house',
-      mode:f?'wall':p.get('view')==='plan'?'plan':'3d'};
+      mode:f?'wall':p.get('view')==='plan'?'plan':modelMode};
   }
   function navigate(newParams,{emit=true,remember=true}={}) {
+    const next = new URLSearchParams(newParams);
+    const evidenceKeys = ['previews', 'history'];
+    if (evidenceKeys.some(key => query.get(key) !== next.get(key))) {
+      const viewParams = params => {
+        const copy = new URLSearchParams(params);
+        for (const key of evidenceKeys) copy.delete(key);
+        copy.sort();
+        return copy.toString();
+      };
+      if (viewParams(query) === viewParams(next)) {
+        query = next;
+        if (emit) onChange?.(new URLSearchParams(query));
+        return serial;
+      }
+    }
+    const id=++navigationId;
     const fromAssembly=mode==='3d' && !room;
     const fromHouse=fromAssembly && scope==='house';
     if(remember){saveCamera();if(scope&&!face)modes.set(scope,mode);}
-    if(stage.isWalking){planReturn=null;stage.endReviewWalk?.();}
-    query=new URLSearchParams(newParams);selected=resolve(query);({scope,mode,room,level,face}=selected);
+    if(stage?.isWalking){planReturn=null;stage.endReviewWalk?.();}
+    query=next;selected=resolve(query);({scope,mode,room,level,face}=selected);
     query.set('scope',scope);
     if(mode!=='plan')query.delete('view');
+    else query.set('view','plan');
+    // The opening notice covers the initial blank canvas. Once there's a
+    // view to interact with, keep the pending state separate from tool hints.
+    if (id>1 && mode==='3d' && !stage.isDisplaying(state,room?.id??null)) loadingDetails();
+    else loading.textContent='';
     measuring=walkPick=false;host.removeAttribute('data-review-measuring');clearFeedback();render();
     const target={...selected};
+    // A return to the same view can use the pending draw. Only the latest
+    // navigation can clear its indicator or report an error.
+    const isCurrent=()=>!disposed && scope===target.scope && mode===target.mode;
     serial=serial.catch(()=>{}).then(async()=>{
-      if(disposed||scope!==target.scope||mode!==target.mode)return;
+      if(!stage||!isCurrent())return;
       const levelId=target.room?null:target.level?.id??null;
       if(target.mode!=='3d'){
         if(stage.isDisplaying(state,null))stage.setReviewLevel?.(levelId);
@@ -118,12 +136,26 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
       }
       const r=target.room?.id??null;
       const sameAssembly=fromAssembly && !target.room && stage.isDisplaying(state,null);
-      if(!stage.isDisplaying(state,r)){await stage.update(state,r);if(disposed||scope!==target.scope||mode!==target.mode)return;stage.fit(r);}
+      if(!stage.isDisplaying(state,r)){
+        let drewShell=false;
+        await stage.update(state,r,{fitView:true,levelId,isCurrent,onShell(){
+          drewShell=true;
+          // Standalone previews without this callback retain their opening notice.
+          if (!isCurrent() || !onShell) return;
+          loadingDetails();
+          onShell();
+        }});
+        if(!isCurrent())return;
+        // The stage preserved any orbit made on this shell. A saved pose
+        // from a detour to Plan would overwrite a more recent camera move.
+        if(drewShell)poses.delete(scope);
+      }
       stage.setReviewLevel?.(levelId,{animate:sameAssembly});
       // A floor entered from the house inherits the live orbit, even on a repeat visit.
       if(!(sameAssembly && fromHouse && target.level) && poses.has(scope))stage.applyPose(poses.get(scope));
       if(!stage.status().complete)message.textContent='Some geometry is unavailable in this revision.';
-    }).catch(e=>{if(!disposed)message.textContent=e.message;});
+    }).catch(e=>{if(id===navigationId && isCurrent())message.textContent=e.message;})
+      .finally(()=>{if(!disposed && id===navigationId)loading.textContent='';});
     if(emit)onChange?.(new URLSearchParams(query));
     return serial;
   }
@@ -144,25 +176,35 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
     message.textContent='Distance '+lengthLabel(start.point,point);start=null;
   }
   function render() {
+    closeStill?.();closeStill=undefined;
     bar.replaceChildren();dock.replaceChildren();sheets.replaceChildren();sheets.hidden=mode==='3d';
     host.dataset.reviewScope=scope;host.dataset.reviewView=mode;
+    host.toggleAttribute('data-review-walk-pick',walkPick);
     if(scope!=='house'){const [id,name]=parentLocation();bar.append(button('Up to '+name,()=>go(id,modes.get(id)??(face?'3d':mode))));}
     bar.append(select('Floor',[['','Whole house'],...levels.map(l=>[l.id,l.name])],level?.id??'',v=>go(v?'level/'+v:'house',mode)));
     if(level)bar.append(select('Room',[['',level.name],...rooms.filter(r=>r.levelId===level.id).map(r=>[r.id,r.name])],room?.id??'',v=>go(v?'room/'+v:'level/'+level.id,mode)));
     if(room&&selected.faces.length)bar.append(select('Wall elevation',[['','Choose a wall'],...selected.faces.map(f=>[f.id,nameOf(f)])],face?.id??'',v=>go(v?'wall/'+room.id+'/'+v:'room/'+room.id,'3d')));
+    if(mode==='3d')bar.append(loading);
     if(!face){
-      for(const [label,key] of [['3D','3d'],['Plan','plan']]){
-        const b=button(label,()=>go(scope,key));b.setAttribute('aria-pressed',String(mode===key));dock.append(b);
+      const views=stage ? [['3D','3d']] : showStill ? [['3D preview','still']] : [];
+      if(views.length)views.push(['Plan','plan']);
+      for(const [label,key] of views){
+        const b=button(label,()=>{if(mode!=='still'||mode!==key)go(scope,key);});b.setAttribute('aria-pressed',String(mode===key));dock.append(b);
+      }
+      if(mode==='still'){
+        closeStill=showStill({scope,name:room?.name??level?.name??'Whole house',sheets,dock});
+        return;
       }
       const b=button('Measure distance',()=>setTool('measure'));b.setAttribute('aria-pressed',String(measuring));dock.append(b);
-      if(mode==='plan'){const w=button('Walk through',()=>setTool('walk'));w.setAttribute('aria-pressed',String(walkPick));dock.append(w);}
+      if(stage&&mode==='plan'){const w=button('Walk through',()=>setTool('walk'));w.setAttribute('aria-pressed',String(walkPick));dock.append(w);}
       if(mode==='plan')drawPlans();
     }else drawWall();
     if(mode==='wall')sheets.append(message);else host.append(message);
     dock.append(button('Fit view',()=>{
-      if(mode==='3d'){stage.fit(room?.id);stage.setReviewLevel?.(room?null:level?.id??null);}
+      if(mode==='3d')stage.fit(room?.id,room?null:level?.id??null);
       else{for(const key of [...savedViews.keys()])if(key.startsWith(scope+'|'))savedViews.delete(key);render();}
     }));
+    if(mode==='plan')host.dispatchEvent(new CustomEvent('turnkey:plan-render'));
   }
   function drawPlans() {
     const row=element('div');row.className='tk-review-plans';sheets.append(row);
@@ -183,7 +225,7 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
       zoomPan(sheet,v=>saveSheet(key,v),savedViews.get(key));
       for(const r of members){
         if(!r.polygonMm)continue;
-        const area=svg('polygon',{points:coords(r.polygonMm),fill:'#e3ebe1',stroke:'#9eaea0','stroke-width':12,tabindex:0,role:'button','aria-label':r.name},sheet);
+        const area=svg('polygon',{points:coords(r.polygonMm),fill:'var(--parchment, #F3EDE1)',stroke:'var(--slate, #5C554C)','stroke-width':12,tabindex:0,role:'button','aria-label':r.name},sheet);
         area.dataset.room=r.id;area.addEventListener('keydown',e=>{if(e.key==='Enter')go('room/'+r.id,'plan');});
         for(const item of state.design?.instances??[]){
           if(item.roomId!==r.id)continue;
@@ -191,11 +233,12 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
           const obj=svg('polygon',{points:coords(shape),fill:'#c7ad83',stroke:'#775e3f','stroke-width':9},sheet);
           obj.dataset.room=r.id;obj.dataset.instanceId=item.id;
           const asset=state.catalog.assets.find(a=>a.id===item.assetRevision);
-          svg('title',{},obj).textContent=(item.name??asset.name??item.id)+' · '+dimension(asset.widthMm)+' × '+dimension(asset.depthMm);
+          const {widthMm,depthMm}=footprintDimensions(asset);
+          svg('title',{},obj).textContent=(item.name??asset.name??item.id)+' · '+dimension(widthMm)+' × '+dimension(depthMm);
         }
       }
       for(const part of parts){
-        const wall=svg('polygon',{points:coords(part.polygon),fill:'#52625c'},sheet);
+        const wall=svg('polygon',{points:coords(part.polygon),fill:'var(--espresso, #231F1B)'},sheet);
         wall.dataset.wall=part.wall.id;svg('title',{},wall).textContent=(part.wall.name??part.wall.id)+' · '+lengthLabel(part.wall.startMm,part.wall.endMm);
       }
       const guide=svg('g',{'pointer-events':'none'},sheet);
@@ -206,7 +249,7 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
         const p=[v[0],-v[1]], dimensions=[];
         for(const axis of [[1,0],[0,1]]){
           const span=clearSpan(data,p,axis);if(!span)continue;
-          const [a,b]=span;svg('line',{x1:a[0],y1:-a[1],x2:b[0],y2:-b[1],stroke:'#176453','stroke-width':10},guide);
+          const [a,b]=span;svg('line',{x1:a[0],y1:-a[1],x2:b[0],y2:-b[1],stroke:'var(--terracotta, #B34420)','stroke-width':10},guide);
           dimensions.push(lengthLabel(a,b));
         }
         message.textContent=dimensions.join(' × ');
@@ -234,16 +277,16 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
     const f=face,width=faceLength(f),height=f.heightMm,margin=Math.max(width,height)*.06;
     const drawing=svg('svg',{role:'img','aria-label':'Inside elevation of '+nameOf(f),viewBox:[-margin,-margin,width+2*margin,height+2*margin].join(' ')},sheets);
     const key=scope+'|wall';zoomPan(drawing,v=>saveSheet(key,v),savedViews.get(key));
-    svg('rect',{x:0,y:0,width,height,fill:'#e3ebe1',stroke:'#52625c','stroke-width':8},drawing);
+    svg('rect',{x:0,y:0,width,height,fill:'var(--parchment, #F3EDE1)',stroke:'var(--espresso, #231F1B)','stroke-width':8},drawing);
     for(const o of f.openings??[]){
-      svg('rect',{x:o.fromMm,y:height-o.topMm,width:o.toMm-o.fromMm,height:o.topMm-o.bottomMm,fill:'#fbfcfb',stroke:'#658177','stroke-width':7},drawing);
+      svg('rect',{x:o.fromMm,y:height-o.topMm,width:o.toMm-o.fromMm,height:o.topMm-o.bottomMm,fill:'var(--paper, #FCFAF5)',stroke:'var(--slate, #5C554C)','stroke-width':7},drawing);
     }
     const form=element('div');form.className='tk-review-form';sheets.append(form);
     function distanceInput(label){
       const wrap=element('label',label),input=element('input');input.type='number';input.step='any';input.min='0';wrap.append(input);form.append(wrap);return input;
     }
     const x=distanceInput('From left ('+unit+')'),z=distanceInput('Above floor ('+unit+')');
-    const mark=svg('circle',{r:Math.max(width,height)*.012,fill:'#ba5537',stroke:'white','stroke-width':4,visibility:'hidden'},drawing);
+    const mark=svg('circle',{r:Math.max(width,height)*.012,fill:'var(--terracotta, #B34420)',stroke:'white','stroke-width':4,visibility:'hidden'},drawing);
     let point;
     function display() {
       point=wallPoint(f,x.valueAsNumber*mmPerUnit,z.valueAsNumber*mmPerUnit);
@@ -302,11 +345,11 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
     measure([p[0]*1000,-p[2]*1000],level?.id??p[1].toFixed(1));
   }
   function keyDown(e){
-    if(e.defaultPrevented||e.key!=='Escape'||stage.isWalking||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
+    if(e.defaultPrevented||e.key!=='Escape'||stage?.isWalking||e.target.closest?.('dialog[open], .tk-review-evidence[open]')||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
     if(measuring||walkPick){setTool(measuring?'measure':'walk');return;}
     if(scope!=='house'){e.preventDefault();const [parent]=parentLocation();go(parent,modes.get(parent)??(face?'3d':mode));}
   }
-  function floorPick(e){if(!stage.isWalking)go(e.detail.id?'level/'+e.detail.id:'house','3d');}
+  function floorPick(e){if(stage&&!stage.isWalking)go(e.detail.id?'level/'+e.detail.id:'house','3d');}
   function walkExit(event){
     const restored=planReturn;planReturn=null;
     if(event.detail?.wholeHouse)go('house','3d');
@@ -348,10 +391,19 @@ export function mountReviewNavigation({host,stage,state,params=new URLSearchPara
     const matrix=drawing?.getScreenCTM();if(!matrix)return null;
     return new DOMPoint(world[0]*1000,world[mode==='wall'?1:2]*1000).matrixTransform(matrix);
   }
+  // Refresh labels in the current view without interrupting an orbit or walk.
+  function refreshReview() {
+    ({unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit ?? state.review?.lengthUnit));
+    if (!room && mode === '3d') return;
+    selected = resolve(query);
+    ({scope,mode,room,level,face} = selected);
+    query.set('scope',scope);
+    render();
+  }
   const ready=navigate(query,{emit:false,remember:false});
-  return {navigate,readSheetView,applySheetView,sheetRaycast,projectSheetWorld,getParams:()=>new URLSearchParams(query),ready,dispose(){
-    disposed=true;host.removeEventListener('pointerdown',pointerDown,true);host.removeEventListener('pointerup',pointerUp,true);
+  return {navigate,refreshReview,readSheetView,applySheetView,sheetRaycast,projectSheetWorld,getParams:()=>new URLSearchParams(query),ready,dispose(){
+    closeStill?.();disposed=true;host.removeEventListener('pointerdown',pointerDown,true);host.removeEventListener('pointerup',pointerUp,true);
     document.removeEventListener('keydown',keyDown,true);host.removeEventListener('turnkey:pick-level',floorPick);host.removeEventListener('turnkey:walk-exit',walkExit);
-    host.removeAttribute('data-review-measuring');delete host.dataset.reviewScope;delete host.dataset.reviewView;for(const e of [style,bar,sheets,dock,message])e.remove();
+    host.removeAttribute('data-review-walk-pick');host.removeAttribute('data-review-measuring');delete host.dataset.reviewScope;delete host.dataset.reviewView;for(const e of [style,bar,sheets,dock,message])e.remove();
   }};
 }

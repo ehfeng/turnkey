@@ -63,6 +63,21 @@ test('an in-place finish edit updates only its bound materials on the retained r
   scene.dispose();
 });
 
+test('changing to inline leaves preserves the captured wall and replaces only its door detail',()=>{
+  const {state,scene}=fixture();
+  scene.update(state.model);
+  const wall=scene.root.getObjectByName('mesh:wall-capture');
+  const revised=applyModelOperations(state,[{type:'edit_opening',id:'passage',doorType:'inline-sliding'}]);
+  scene.update(revised.model);
+  assert.ok(scene.root.getObjectByName('opening:passage'));
+  assert.equal(scene.root.getObjectByName('mesh:door-leaves'),undefined);
+  assert.equal(scene.root.getObjectByName('mesh:wall-capture'),wall);
+  scene.update(state.model);
+  assert.ok(scene.root.getObjectByName('mesh:door-leaves'));
+  assert.equal(scene.root.getObjectByName('opening:passage'),undefined);
+  scene.dispose();
+});
+
 test('an independently edited window preserves the surveyed door on both sides of the wall',()=>{
   const {state,scene}=fixture();
   for (const roomId of ['atelier','landing']) {

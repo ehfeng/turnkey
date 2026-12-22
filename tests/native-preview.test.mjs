@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {DatabaseSync} from 'node:sqlite';
+import {nodeDesignStorage} from '../server/design-plugin.mjs';
+import {createProjectAppCoordinator} from '../server/project-app-coordinator.mjs';
+import {modelFile} from '../hosted/worker-storage.mjs';
+import {pngBase64,setupArguments} from './fixtures/native-home.mjs';
+
+const home={id:'garden-id',slug:'garden'};
+const origin='https://test.example';
+const request=path=>new Request(origin+path);
+function fixture(t) {
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const {sql,transaction}=nodeDesignStorage(db);
+  const waits=[],objects=new Map();
+  const idFromName=name=>({name,equals:other=>name===other.name});
+  const ctx={id:idFromName(home.id),waitUntil:task=>waits.push(task),
+    storage:{sql,transactionSync:transaction,getAlarm:async()=>null,setAlarm:async()=>{}}};
+  const bucket={
+    async put(key,data) { objects.set(key,new Blob([data])); },
+    async get(key) {
+      const blob=objects.get(key);
+      return blob && {size:blob.size,body:blob.stream(),arrayBuffer:()=>blob.arrayBuffer(),json:async()=>JSON.parse(await blob.text())};
+    },
+  };
+  const env={PROJECTS:{idFromName},SOURCE_PROJECT_ID:'original',PUBLIC_BRANCHES:['main'],
+    PROJECT_ASSETS:bucket,SOURCE_OUTPUTS:{...bucket}};
+  const Type=createProjectAppCoordinator(class {},{authorize:(req,{projectId,action})=>{
+    if (projectId!==home.id || action==='write' && req.headers.get('Authorization')!=='editor') return null;
+    return {actor:{id:'operator'}};
+  }});
+  const restart=()=>new Type(ctx,env);
+  let app=restart();
+  async function mcp(method,params,token='editor') {
+    const response=await app.fetch(new Request(origin+'/api/projects/'+home.id+'/mcp',{method:'POST',
+      headers:{Authorization:token,'Content-Type':'application/json',Accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})}));
+    return response.json();
+  }
+  async function call(name,args,token) {
+    const result=await mcp('tools/call',{name,arguments:{projectId:home.id,...args}},token);
+    return result.result?.structuredContent ?? result.error;
+  }
+  async function setup() {
+    const asset=await call('upload_floor_plan',{pngBase64});
+    assert.equal(asset.mimeType,'image/png');
+    assert.equal(asset.width,160);
+    const args=setupArguments(asset.id);
+    const result=await call('initialize_project',args);
+    assert.ok(result.revisionId,JSON.stringify(result));
+    return {args,result};
+  }
+  return {env,db,call,mcp,setup,objects,wait:()=>Promise.all(waits),
+    get app(){return app;},restart(){app=restart();}};
+}
+
+test('provisioning is bound to the named object and ignores the original public branch list',async t=>{
+  const f=fixture(t);
+  const session=request('/api/projects/'+home.id+'/session');
+  assert.equal((await f.app.fetch(session)).status,404);
+  assert.throws(()=>f.app.provisionProject({...home,id:'original'}),/Invalid/);
+  assert.throws(()=>f.app.provisionProject({...home,slug:'app'}),/Invalid/);
+  f.app.provisionProject(home);
+  f.restart();
+  f.app.provisionProject(home);
+  assert.throws(()=>f.app.provisionProject({...home,publicBranches:['main']}),/already exists/);
+  assert.equal((await f.app.fetch(request('/api/projects/original/session'))).status,404);
+  assert.deepEqual(f.app.firstModelStatus(),{state:'empty'});
+  const listed=await f.mcp('tools/list',{});
+  for (const name of ['upload_floor_plan','initialize_project']) {
+    const tool=listed.result.tools.find(entry=>entry.name===name);
+    assert.deepEqual(tool.securitySchemes[0].scopes,['turnkey:read','turnkey:write']);
+  }
+  assert.equal((await f.call('upload_floor_plan',{pngBase64},'reader')).data.code,'unauthorized');
+  assert.equal((await f.call('upload_floor_plan',{pngBase64:'%%%'})).error.code,'invalid_image');
+  const {result,args}=await f.setup();
+  const {revisionId}=result;
+  assert.equal(result.viewerUrl,origin+'/garden?revision='+revisionId);
+  assert.deepEqual(await f.call('initialize_project',args),result);
+  await f.wait();
+  f.restart();
+  assert.deepEqual(f.app.firstModelStatus(),{state:'ready',revisionId});
+  assert.equal(f.app.browserSelection({revision:revisionId}),null);
+  const selected=f.app.browserSelection({revision:revisionId},false);
+  assert.equal(selected.native,true);
+  assert.equal(f.app.publicBrowserOutput(selected.outputId),false);
+  const response=await modelFile(request('/model/scene.json'),{...f.env,PROJECT_ID:home.id},selected.outputId,'scene.json',false);
+  assert.equal(response.status,200);
+  const scene=await response.json();
+  assert.equal(scene.model.rooms[0].id,'studio');
+  assert.equal(scene.model.walls.length,4);
+  assert.equal(scene.boards,undefined);
+  assert.equal((await modelFile(request('/model/scene.json'),{...f.env,PROJECT_ID:'other'},selected.outputId,'scene.json',false)).status,404);
+  assert.equal(f.app.firstModelStatus('unknown').state,'unavailable');
+});
+
+test('render progress lasts only for the live build and a retry targets one immutable revision',async t=>{
+  const f=fixture(t);
+  f.app.provisionProject({...home,publicBranches:['main']});
+  const outputs=f.env.SOURCE_OUTPUTS, put=outputs.put;
+  const hold=Promise.withResolvers();
+  outputs.put=async()=>{await hold.promise; throw Error('Storage temporarily unavailable');};
+  const {result}=await f.setup(),{revisionId}=result;
+  assert.deepEqual(f.app.firstModelStatus(),{state:'building',revisionId});
+  assert.equal(f.app.browserSelection({}).outputId,null);
+  hold.resolve();
+  await f.wait();
+  f.restart();
+  assert.deepEqual(f.app.firstModelStatus(),{state:'failed',revisionId});
+  assert.equal((await f.app.retryFirstModel('unknown')).state,'unavailable');
+  assert.equal(f.app.firstModelStatus().state,'failed');
+  outputs.put=put;
+  assert.deepEqual(await f.app.retryFirstModel(revisionId),{state:'ready',revisionId});
+  const selected=f.app.browserSelection({});
+  assert.equal(f.app.publicBrowserOutput(selected.outputId),true);
+  assert.equal(selected.revisionId,revisionId);
+  const manifest='turnkey-source/'+home.id+'/manifests/'+selected.outputId;
+  assert.ok(f.objects.delete(manifest));
+  await f.app.retryFirstModel(revisionId);
+  assert.ok(f.objects.has(manifest));
+  assert.equal(f.app.browserSelection({}).outputId,selected.outputId);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM project_revisions').get().n,1);
+});
+
+test('missing historical output and orphan history never report a fresh project',async t=>{
+  const f=fixture(t);
+  f.app.provisionProject(home);
+  assert.equal(f.app.firstModelStatus().state,'empty');
+  const record={id:'prior',projectId:home.id,parentRevisionIds:[],components:{}};
+  f.db.prepare('INSERT INTO project_revisions(project,id,document) VALUES(?,?,?)').run(home.id,'prior',JSON.stringify(record));
+  assert.equal(f.app.firstModelStatus().state,'unavailable');
+  f.db.prepare('INSERT INTO project_branches VALUES(?,?,?)').run(home.id,'main','prior');
+  assert.deepEqual(f.app.firstModelStatus(),{state:'unavailable',revisionId:'prior'});
+  assert.equal((await f.app.retryFirstModel('prior')).state,'unavailable');
+});

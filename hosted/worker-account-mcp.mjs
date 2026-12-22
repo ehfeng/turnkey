@@ -1,0 +1,68 @@
+import {createAccountMcpService} from '../server/account-mcp.mjs';
+import {handleProjectMcpRequest} from '../server/project-mcp.mjs';
+import {renderView} from './worker-render.mjs';
+import {viewTools, viewDocumentation, renderViewImage} from './worker-render-mcp.mjs';
+import {projectStorage} from './worker-homes.mjs';
+import {connectorPath} from '../shared/project-links.mjs';
+
+// The directory verifies the bearer token. Only the resulting subject and
+// scope cross the private binding to a coordinator, never a cookie or token.
+export function serveAccountMcp(request, env, directory, render = renderView) {
+  const service = createAccountMcpService({
+    async authenticate(req, action) {
+      const grant = await directory.authorizeAccount(req.headers.get('Authorization'), action);
+      if (!grant.actor) throw Object.assign(new Error(grant.message), grant);
+      return grant;
+    },
+    // The original home may have source authoring tools. All other homes run
+    // the same self-service coordinator, so only one catalog is needed for them.
+    toolGroup:id => id === env.PROJECT_ID ? 'original' : 'homes',
+    publicDesign:env.DESIGN_REQUEST_PROJECTS?.length ? async (name,args,identity)=>{
+      if (!env.DESIGN_REQUEST_PROJECTS.includes(args.projectId) || !await directory.projectById(args.projectId))
+        return {status:404,error:{code:'unavailable',message:'Design requests are unavailable.'}};
+      const {coordinator}=projectStorage(env,args.projectId);
+      return coordinator.productionDesignRequest(name,args,identity);
+    } : undefined,
+    projectService(projectId, {actor, canWrite}) {
+      const original = projectId === env.PROJECT_ID;
+      const namespace = original ? env.PROJECTS : env.HOME_PROJECTS ?? env.PROJECTS;
+      const coordinator = namespace.get(namespace.idFromName(projectId));
+      const path = original && env.ORIGINAL_CONNECTOR === 'legacy' ? '/api/mcp' : connectorPath(projectId);
+
+      async function rpc(method, params, id) {
+        const headers = new Headers({'Content-Type':'application/json', Accept:'application/json, text/event-stream'});
+        for (const key of ['Origin','MCP-Protocol-Version','X-Turnkey-Editor']) {
+          if (request.headers.has(key)) headers.set(key, request.headers.get(key));
+        }
+        const forwarded = new Request(env.IDENTITY_ORIGIN+path, {method:'POST', headers,
+          body:JSON.stringify({jsonrpc:'2.0', id, method, params})});
+        const response = await coordinator.productionMcp(forwarded, {actorId:actor.id, canWrite});
+        if (response.status !== 403 || canWrite) return response;
+        const denied = new Response(response.body, response);
+        denied.headers.set('WWW-Authenticate', 'Bearer resource_metadata="'+env.IDENTITY_ORIGIN+
+          '/.well-known/oauth-protected-resource/mcp", error="insufficient_scope", scope="turnkey:read turnkey:write"');
+        return denied;
+      }
+
+      return {
+        async listTools() {
+          const response = await rpc('tools/list', {}, 1);
+          const tools = response.ok && (await response.json()).result?.tools;
+          if (!Array.isArray(tools)) throw Error('The project catalog is unavailable.');
+          return env.BROWSER ? viewTools(tools) : tools;
+        },
+        async execute(name, args, _request, id) {
+          if (env.BROWSER && name === 'render_view') {
+            return renderViewImage(id, args, (revisionId, options) => render(env, projectId, coordinator, revisionId, options));
+          }
+          if (env.BROWSER && name === 'get_model_documentation' && (!args.topic || ['rooms','render_view'].includes(args.topic))) {
+            const query = args.topic === 'render_view' ? {...args,topic:'images'} : args;
+            return viewDocumentation(await rpc('tools/call', {name,arguments:query}, id), args.topic);
+          }
+          return rpc('tools/call', {name, arguments:args}, id);
+        },
+      };
+    },
+  });
+  return handleProjectMcpRequest(request, service);
+}

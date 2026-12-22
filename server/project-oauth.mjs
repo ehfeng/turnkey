@@ -1,5 +1,7 @@
-// A project-scoped OAuth authorization server for Turnkey's two supported chat
+// Account and project OAuth authorization servers for Turnkey's two supported chat
 // clients. The host supplies its canonical origin and existing membership system.
+import {readOAuthBody} from './oauth-body.mjs';
+import {accountBrand, browserBrand} from '../shared/browser-brand.mjs';
 import {createBearerProjectAuthorizer, createProjectResourceMetadata} from './project-api.mjs';
 
 const clients = new Map([
@@ -25,14 +27,9 @@ function single(fields,key) {
   return fields.get(key);
 }
 async function body(request) {
-  let bytes=0;
-  const chunks=[];
-  for await(const chunk of request.body ?? []) {
-    bytes+=chunk.byteLength;
-    if(bytes>16384) invalid('invalid_request','Request body too large.',413);
-    chunks.push(chunk);
-  }
-  return new Blob(chunks).text();
+  const data=await readOAuthBody(request);
+  if(!data) invalid('invalid_request','Request body too large.',413);
+  return data.text();
 }
 function requestedScopes(value) {
   const requested = value===null ? ['turnkey:read'] : [...new Set(value.split(' '))].sort();
@@ -45,14 +42,52 @@ function assertType(request,type) {
   if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!==type) invalid('invalid_request','Unexpected request media type.',415);
 }
 
-export function createProjectOAuth({origin,projectId,resourcePath='/api/mcp',resourceName='Turnkey project',sql,transaction,getEditor,isMember,signInUrl,now=Date.now}) {
+export function createProjectOAuth(config) {
+  return createOAuth(config);
+}
+
+// An account grant authenticates a subject, even when they have no homes.
+// It never grants project membership. Resolve homes from the trusted directory
+// on every use so invitations and revocations take effect without a new login.
+export function createAccountOAuth({origin,sql,transaction,getEditor,homes,signInUrl,now}) {
+  if (typeof homes !== 'function') throw TypeError('Supply the account home lookup.');
+  const issuerPath='/oauth/account';
+  const server=createOAuth({origin,sql,transaction,getEditor,signInUrl,now,
+    resourcePath:'/mcp',resourceName:'Turnkey',issuerPath,projectId:issuerPath,
+    consentName:'all homes you can access now or in the future',isMember:()=>true},true);
+  return {...server,async authorize(request,action='read') {
+    if (action!=='read' && action!=='write') throw TypeError('Expected a read or write operation.');
+    const grant=await server.authorize(request,{projectId:issuerPath,action});
+    return {...grant,homes:await homes(grant.actor.id)};
+  }};
+}
+
+function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='Turnkey project',consentName=resourceName,sql,transaction,getEditor,isMember,signInUrl,now=Date.now}, account=false) {
   if(new URL(origin).origin!==origin || !origin.startsWith('https://') || !projectId || ![transaction,getEditor,isMember,signInUrl].every(v=>typeof v==='function')) throw TypeError('Supply the canonical HTTPS origin, project, membership and sign-in callbacks.');
-  const resource=new URL(resourcePath,origin);
+  const standalone=resourcePath===undefined && !issuerPath;
+  const resource=new URL(standalone ? '/mcp' : resourcePath ?? '/api/mcp',origin);
   if(resource.origin!==origin || resource.search || resource.hash) throw TypeError('The resource must use a path on the configured origin.');
-  const issuer=origin,realm=JSON.stringify([projectId,resource.href]);
-  const metadata='/.well-known/oauth-protected-resource'+resource.pathname;
-  const asMetadata='/.well-known/oauth-authorization-server';
-  const allowed=new Set([metadata,'/.well-known/oauth-protected-resource',asMetadata,'/oauth/register','/oauth/authorize','/oauth/token','/oauth/revoke']);
+  if (!account && issuerPath && !/^\/oauth\/projects\/[a-zA-Z0-9_-]{1,128}$/.test(issuerPath)) throw TypeError('Invalid project issuer path.');
+  const endpoints = issuerPath || '/oauth';
+  // The standalone routes identify one resource. Retain the original realm
+  // so existing registrations, pending codes and refresh grants keep working.
+  const issuer=origin+issuerPath;
+  // Keep account grants and signing keys distinct even if an older project
+  // used the same /mcp URL in this database.
+  const realm=JSON.stringify(account ? ['account',issuer,resource.href] : [projectId,standalone ? origin+'/api/mcp' : resource.href]);
+  const metadataPath='/.well-known/oauth-protected-resource';
+  const metadata=new Map(),targets=new Map();
+  function addTarget(url) {
+    const path=metadataPath+url.pathname,resourceMetadataUrl=origin+path;
+    metadata.set(path,url.href);
+    const verify=createBearerProjectAuthorizer({projectId,resource:url.href,resourceMetadataUrl,verifyToken,includeWriteAccess:account});
+    targets.set(url.href,{resourceMetadataUrl,verify});
+  }
+  addTarget(resource);
+  if (standalone) addTarget(new URL('/api/mcp',origin));
+  if (!issuerPath) metadata.set(metadataPath,resource.href);
+  const asMetadata='/.well-known/oauth-authorization-server'+issuerPath;
+  const allowed=new Set([...metadata.keys(),asMetadata,...['register','authorize','token','revoke'].map(action=>endpoints+'/'+action)]);
   const run=(q,...args)=>sql.exec(q,...args);
   const first=(q,...args)=>[...run(q,...args)][0];
   transaction(()=>{
@@ -119,22 +154,38 @@ export function createProjectOAuth({origin,projectId,resourcePath='/api/mcp',res
     try {
       if(state!==null && state.length>1024) invalid('invalid_request','State is too long.');
       if(single(fields,'response_type')!=='code') invalid('unsupported_response_type','Use the authorization code flow.');
-      if(single(fields,'resource')!==resource.href) invalid('invalid_target','Request this project MCP resource.');
+      const target=single(fields,'resource');
+      if(!targets.has(target)) invalid('invalid_target','Request this project MCP resource.');
       const scope=requestedScopes(single(fields,'scope'));
       const challenge=single(fields,'code_challenge');
       if(single(fields,'code_challenge_method')!=='S256' || !/^[\w-]{43}$/.test(challenge??'')) invalid('invalid_request','Supply an S256 PKCE challenge.');
       const editor=await getEditor(request);
       if(typeof editor?.subject!=='string' || !editor.subject || !await isMember(editor.subject)) {
-        if(post) invalid('access_denied','Sign in as an invited project editor.',403);
+        if(post || (issuerPath && editor)) invalid('access_denied',account?'Sign in to your Turnkey account.':'Sign in as an invited project editor.',403);
         return redirect(signInUrl(url.pathname+url.search));
       }
       if(!post) {
         // Render only recognized fields. Neither the client name nor the
         // requested permissions are accepted as human-readable caller input.
-        const data={client_id:c.id,redirect_uri:c.redirect,response_type:'code',resource:resource.href,scope,code_challenge:challenge,code_challenge_method:'S256',...(state?{state}:{})};
+        const data={client_id:c.id,redirect_uri:c.redirect,response_type:'code',resource:target,scope,code_challenge:challenge,code_challenge_method:'S256',...(state?{state}:{})};
         const hidden=Object.entries(data).map(([k,v])=>'<input type="hidden" name="'+k+'" value="'+escape(v)+'">').join('');
         const rights=scope.split(' ').includes('turnkey:write')?'view designs, edit working copies and save revisions':'view designs and their history';
-        return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect '+c.name+' · Turnkey</title><link rel="stylesheet" href="/google-login.css"><main><span class="brand">Turnkey</span><h1>Connect '+c.name+'</h1><p>Allow '+c.name+' to '+rights+' in '+escape(resourceName)+'?</p><p>This connection can stay active for up to 90 days.</p><form method="post" action="/oauth/authorize">'+hidden+'<button name="decision" value="allow">Allow access</button> <button name="decision" value="deny">Cancel</button></form></main></html>',{headers:{...properties,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'" }});
+        const page = `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connect ${c.name} · turnkey.place</title>
+${issuerPath ? browserBrand : ''}
+<link rel="stylesheet" href="${issuerPath ? '/app/house.css' : '/google-login.css'}">
+${issuerPath ? '<body data-onboarding="consent">' + accountBrand + '<main class="home-content">' : '<main><span class="brand">turnkey.place</span>'}
+<h1>Connect ${c.name}</h1>
+<p>Allow ${c.name} to ${account?'list your homes and ':''}${rights} in ${escape(consentName)}?</p>
+<p>This connection can stay active for up to 90 days.</p>
+<form method="post" action="${endpoints}/authorize">${hidden}
+<button class="home-primary" name="decision" value="allow">Allow access</button>
+<button class="home-secondary" name="decision" value="deny">Cancel</button></form></main></html>`;
+        // no-referrer makes browsers send Origin: null on a form POST.
+        // Keep the origin for the CSRF check without disclosing the OAuth query.
+        return new Response(page,{headers:{...properties,'Referrer-Policy':'strict-origin','Content-Type':'text/html; charset=utf-8',
+          'Content-Security-Policy':"default-src 'none'; style-src 'self'; " + (issuerPath ? "img-src 'self'; " : "") + "frame-ancestors 'none'; base-uri 'none'"}});
       }
       if(single(fields,'decision')!=='allow') return callback({error:'access_denied'});
       const grant=rand(),code=rand(),digest=await sha(code);
@@ -184,7 +235,7 @@ export function createProjectOAuth({origin,projectId,resourcePath='/api/mcp',res
     }
     if(!row || row.client!==c.id || row.kind!==(refresh?'refresh':'code')) invalid('invalid_grant','Invalid or expired authorization.');
     const target=single(form,'resource');
-    if((!refresh || target!==null) && target!==resource.href) invalid('invalid_target','Incorrect project resource.');
+    if((!refresh || target!==null) && !targets.has(target)) invalid('invalid_target','Incorrect project resource.');
     if(!refresh) {
       const verifier=single(form,'code_verifier')??'';
       if(!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || await sha(verifier)!==row.data || single(form,'redirect_uri')!==c.redirect) invalid('invalid_grant','Code verification failed.');
@@ -206,19 +257,21 @@ export function createProjectOAuth({origin,projectId,resourcePath='/api/mcp',res
     if(!success) invalid('invalid_grant','Reconnect the account to obtain a new grant.');
     return json({access_token:access,token_type:'Bearer',expires_in:3600,refresh_token:next,scope:row.scope});
   }
-  const verify=createBearerProjectAuthorizer({projectId,resource:resource.href,resourceMetadataUrl:origin+metadata,
-    async verifyToken(raw) {
-      if(!/^[\w-]{43}$/.test(raw))return null;
-      const row=tokenRow(await sha(raw));
-      if(row?.kind!=='access' || row.spent) return null;
-      if(!await isMember(row.subject)) {transaction(()=>revoke(row.grant_id));return null;}
-      // The trusted Google subject is also the browser editor's durable identity.
-      return {sub:row.subject,aud:resource.href,projects:[projectId],scope:row.scope};
-    }});
+  async function verifyToken(raw) {
+    if(!/^[\w-]{43}$/.test(raw))return null;
+    const row=tokenRow(await sha(raw));
+    if(row?.kind!=='access' || row.spent) return null;
+    if(!await isMember(row.subject)) {transaction(()=>revoke(row.grant_id));return null;}
+    // The trusted Google subject is also the browser editor's durable identity.
+    return {sub:row.subject,aud:[...targets.keys()],projects:[projectId],scope:row.scope};
+  }
   const authorize=async(request,context)=>{
-    try {return await verify(request,context);}
+    const {origin:host,pathname}=new URL(request.url);
+    const verifier=targets.get(host+pathname);
+    if(!verifier) invalid('invalid_target','Incorrect project resource.',403);
+    try {return await verifier.verify(request,context);}
     catch(error) {
-      if(error.code==='insufficient_scope') error.headers={'WWW-Authenticate':'Bearer resource_metadata="'+origin+metadata+'", error="insufficient_scope", scope="turnkey:read turnkey:write"'};
+      if(error.code==='insufficient_scope') error.headers={'WWW-Authenticate':'Bearer resource_metadata="'+verifier.resourceMetadataUrl+'", error="insufficient_scope", scope="turnkey:read turnkey:write"'};
       throw error;
     }
   };
@@ -229,14 +282,14 @@ export function createProjectOAuth({origin,projectId,resourcePath='/api/mcp',res
       const path=url.pathname;
       if(path.startsWith('/.well-known/')) {
         if(!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
-        const doc=path===asMetadata?{issuer,authorization_endpoint:origin+'/oauth/authorize',token_endpoint:origin+'/oauth/token',registration_endpoint:origin+'/oauth/register',revocation_endpoint:origin+'/oauth/revoke',
-          token_endpoint_auth_methods_supported:methods,response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],scopes_supported:[...scopes,'offline_access'],code_challenge_methods_supported:['S256'],authorization_response_iss_parameter_supported:true}:createProjectResourceMetadata({resource:resource.href,authorizationServers:[issuer],resourceName});
+        const doc=path===asMetadata?{issuer,authorization_endpoint:origin+endpoints+'/authorize',token_endpoint:origin+endpoints+'/token',registration_endpoint:origin+endpoints+'/register',revocation_endpoint:origin+endpoints+'/revoke',
+          token_endpoint_auth_methods_supported:methods,response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],scopes_supported:[...scopes,'offline_access'],code_challenge_methods_supported:['S256'],authorization_response_iss_parameter_supported:true}:createProjectResourceMetadata({resource:metadata.get(path),authorizationServers:[issuer],resourceName});
         return new Response(request.method==='HEAD'?null:JSON.stringify(doc),{headers:{...properties,'Content-Type':'application/json'}});
       }
-      if(path==='/oauth/authorize' && ['GET','POST'].includes(request.method))return await consent(request,url);
-      if(request.method!=='POST')return new Response(null,{status:405,headers:{Allow:path==='/oauth/authorize'?'GET, POST':'POST'}});
-      if(path==='/oauth/register')return await registration(request);
-      return await exchange(request,path==='/oauth/revoke');
+      if(path===endpoints+'/authorize' && ['GET','POST'].includes(request.method))return await consent(request,url);
+      if(request.method!=='POST')return new Response(null,{status:405,headers:{Allow:path===endpoints+'/authorize'?'GET, POST':'POST'}});
+      if(path===endpoints+'/register')return await registration(request);
+      return await exchange(request,path===endpoints+'/revoke');
     }catch(error){
       if(error instanceof OAuthError)return json({error:error.code,error_description:error.message},error.status);
       throw error;

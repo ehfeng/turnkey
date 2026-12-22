@@ -6,13 +6,16 @@ import { createWalkControls } from '../preview/walk-controls.mjs';
 function eventTarget() {
   const handlers = new Map();
   return {
-    addEventListener(type, fn) { handlers.set(type, fn); },
-    removeEventListener(type) { handlers.delete(type); },
-    fire(type, args) { handlers.get(type)?.(args); },
+    addEventListener(type, fn) {
+      if (!handlers.has(type)) handlers.set(type, new Set());
+      handlers.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { handlers.get(type)?.delete(fn); },
+    fire(type, args) { for (const fn of handlers.get(type) ?? []) fn(args); },
   };
 }
 
-function fixture({ runAction, reduced = true, destinationZoom, canEnter } = {}) {
+function fixture({ runAction, reduced = true, destinationZoom, canEnter, walkPosition = (_from, proposed) => proposed } = {}) {
   const win = eventTarget();
   const doc = Object.assign(eventTarget(), { defaultView: win });
   const captures = new Set();
@@ -27,7 +30,10 @@ function fixture({ runAction, reduced = true, destinationZoom, canEnter } = {}) 
   const state = { floor: new Vector3(1, -3, 2), steer: true, now: 100, reduced };
   win.performance = { now: () => state.now };
   const controls = createWalkControls(canvas, { getCamera: () => camera, target,
-    canSteer: () => state.steer, canEnter, pickFloor: () => state.floor, onChange() {}, runAction,
+    canSteer: () => state.steer, canEnter,
+    pickDestination: () => state.floor && { point: state.floor, eyeHeight: state.eyeHeight ?? 1.6 },
+    walkPosition,
+    onChange() {}, runAction,
     reducedMotion: () => state.reduced, destinationZoom,
     onExit: () => controls.stop(),
   });
@@ -42,7 +48,12 @@ function fixture({ runAction, reduced = true, destinationZoom, canEnter } = {}) 
     fire('pointerdown'); fire('pointermove', { clientX: x, clientY: y }); fire('pointerup', { clientX: x, clientY: y });
   };
   const advance = ms => controls.step(state.now += ms);
-  return { camera, canvas, doc, win, target, state, controls, fire, click, drag, captures, advance };
+  const key = (type, key, fields) => {
+    const event = { key, target: canvas, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...fields };
+    doc.fire(type, event);
+    return event;
+  };
+  return { camera, canvas, doc, win, target, state, controls, fire, click, drag, captures, advance, key };
 }
 
 const closeTo = (a, b) => assert.ok(a.distanceTo(b) < 1e-8, `Expected ${a.toArray()} to be near ${b.toArray()}`);
@@ -243,4 +254,143 @@ test('reduced motion and hiding the page finish exactly at the eye point and set
   doc.hidden = true; doc.fire('visibilitychange'); await action;
   assert.equal(controls.moving, false);
   closeTo(camera.position, new Vector3(8, 4.6, 5));
+});
+
+test('sitting glides to eye height above the cushion and the next floor tap stands up', () => {
+  const { camera, controls, state, click, advance } = fixture();
+  controls.start();
+  click();
+  const from = camera.position.clone(), look = camera.quaternion.clone();
+  state.reduced = false;
+  state.floor.set(3, -2.55, 4);
+  state.eyeHeight = .75;
+  click();
+  assert.ok(advance(500));
+  assert.ok(camera.position.y < from.y && camera.position.y > -1.8);
+  advance(500);
+  closeTo(camera.position, new Vector3(3, -1.8, 4));
+  state.floor.set(4, -3, 5);
+  state.eyeHeight = 1.6;
+  click();
+  advance(1000);
+  closeTo(camera.position, new Vector3(4, -1.4, 5));
+  assert.ok(camera.quaternion.equals(look));
+});
+
+test('held arrows use one steering action and stop when focus or steering is lost', async () => {
+  const actions = [];
+  const { camera, controls, canvas, state, advance, key } = fixture({ runAction: action => {
+    const complete = action();
+    actions.push(complete);
+    return complete;
+  } });
+  const original = camera.position.clone();
+  assert.ok(!key('keydown', 'ArrowUp').defaultPrevented);
+  controls.start({ entered: true });
+  assert.ok(!key('keydown', 'ArrowUp', { target: {} }).defaultPrevented);
+  assert.ok(!key('keydown', 'ArrowUp', { ctrlKey: true }).defaultPrevented);
+  closeTo(camera.position, original);
+
+  assert.ok(key('keydown', 'ArrowUp').defaultPrevented);
+  assert.ok(advance(100));
+  key('keydown', 'ArrowUp', { repeat: true });
+  assert.equal(actions.length, 1);
+  assert.ok(camera.position.z < original.z);
+  const moved = camera.position.clone();
+  canvas.fire('blur');
+  assert.equal(advance(100), false);
+  await actions[0];
+  closeTo(camera.position, moved);
+
+  key('keydown', 'ArrowDown');
+  state.steer = false;
+  const beforeLoss = camera.position.clone();
+  assert.equal(advance(100), false);
+  await actions[1];
+  closeTo(camera.position, beforeLoss);
+});
+
+test('a tap still steps after the lease arrives, but a queued tap is discarded on exit', async () => {
+  let grant, complete;
+  const { camera, controls, advance, key } = fixture({
+    runAction: action => { complete = new Promise(resolve => { grant = () => resolve(action()); }); return complete; },
+  });
+  controls.start({ entered: true });
+  const original = camera.position.clone();
+  key('keydown', 'ArrowUp');
+  key('keyup', 'ArrowUp');
+  closeTo(camera.position, original);
+  grant();
+  assert.ok(camera.position.z < original.z);
+  assert.equal(advance(100), false);
+  await complete;
+
+  const moved = camera.position.clone();
+  key('keydown', 'ArrowUp');
+  controls.stop();
+  grant();
+  await complete;
+  closeTo(camera.position, moved);
+});
+
+test('WASD strafes relative to the view and combines with arrow keys at walking speed', () => {
+  const { camera, controls, advance, key } = fixture();
+  controls.start({ entered: true });
+  camera.lookAt(camera.position.clone().add(new Vector3(1, -1, -1)));
+  const orientation = camera.quaternion.clone();
+  const forward = new Vector3(1, 0, -1).normalize();
+  const right = new Vector3(1, 0, 1).normalize();
+
+  key('keydown', 'ArrowUp');
+  key('keydown', 'z', { code: 'KeyW' });
+  const start = camera.position.clone();
+  advance(40);
+  const step = camera.position.clone().sub(start);
+  closeTo(step.clone().normalize(), forward);
+
+  key('keyup', 'ArrowUp');
+  advance(40);
+  closeTo(camera.position, start.clone().addScaledVector(step, 2));
+
+  key('keydown', 'd');
+  const beforeDiagonal = camera.position.clone();
+  advance(40);
+  closeTo(camera.position.clone().sub(beforeDiagonal), forward.clone().add(right).setLength(step.length()));
+
+  key('keyup', 'Z', { code: 'KeyW' });
+  const beforeStrafe = camera.position.clone();
+  advance(40);
+  closeTo(camera.position.clone().sub(beforeStrafe), right.clone().setLength(step.length()));
+  assert.ok(camera.quaternion.equals(orientation));
+
+  key('keyup', 'D');
+  assert.equal(advance(40), false);
+});
+
+test('WASD doubles arrow movement and checks for obstacles along each step', () => {
+  let obstacleZ = -Infinity;
+  const probes = [];
+  const { camera, controls, advance, key } = fixture({
+    walkPosition(from, proposed) {
+      probes.push(from.distanceTo(proposed));
+      return proposed.z >= obstacleZ ? proposed : null;
+    },
+  });
+  controls.start({ entered: true });
+  const start = camera.position.clone();
+  key('keydown', 'ArrowUp');
+  key('keyup', 'ArrowUp');
+  const afterArrow = camera.position.clone();
+  const arrowStep = afterArrow.clone().sub(start);
+  assert.ok(Math.abs(arrowStep.length() - 0.04) < 1e-8);
+
+  key('keydown', 'w');
+  closeTo(camera.position, afterArrow.addScaledVector(arrowStep, 2));
+  const beforeObstacle = camera.position.clone();
+  obstacleZ = beforeObstacle.z - 0.07;
+  advance(50);
+  closeTo(camera.position, beforeObstacle.addScaledVector(arrowStep, 1.5));
+  assert.equal(probes.length, 5);
+  assert.ok(probes.every(distance => distance <= 0.06 + 1e-8));
+  key('keyup', 'w');
 });

@@ -1,14 +1,20 @@
-# Turnkey
+# turnkey.place
 
-Turnkey is a renovation design app. Its Cloudflare Worker opens a hosted project at a branch, checkpoint, or exact revision. The project stores its house model, furniture, reference material, and design history. A push to the app repository can deploy a new viewer, and a saved project revision can change the house independently. See [deploy the Turnkey app](docs/hosted-worker.md) for the Git build and Worker configuration.
+Plan a renovation in 3D with [turnkey.place](https://turnkey.place/). Use floor plans and measurements to model your home, try furniture layouts and compare saved designs. [Connect ChatGPT or Claude to Turnkey with MCP](https://turnkey.place/docs/mcp).
+
+The Cloudflare Worker opens a hosted project at a branch, checkpoint, or exact revision. The project stores its house model, furniture, reference material, and design history. A push to the app repository can deploy a new viewer, and a saved project revision can change the house independently. See [deploy the Turnkey app](docs/hosted-worker.md) for the Git build and Worker configuration.
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
+
+![Dayst demo. Explore a 3D floor cutaway, switch to the measured plan, and orbit a furnished room.](media/dayst-demo.gif)
+
+[Changelog](CHANGELOG.md)
 
 ## Edit a source-backed design
 
 Open a working copy on a named design branch. A connected assistant can read and edit individual Three.js files, build an exact preview, review the rooms that changed, and commit the result with an intent and a TL;DR for each affected room. In the browser, **Versions** lets you compare three pinned options, accept one into a branch, browse its parents, or delete an alternative.
 
-For a local filesystem checkout, point the CLI at the project's MCP endpoint. A loopback editor supplies local authorization. For a hosted editor, supply its access token in `TURNKEY_MCP_TOKEN` and set `TURNKEY_MCP_URL` to the same endpoint.
+For a local filesystem checkout, point the CLI at the project's MCP endpoint. A loopback editor supplies local authorization. For a hosted editor, set `TURNKEY_MCP_URL` to `https://<project-domain>/mcp` and supply its access token in `TURNKEY_MCP_TOKEN`. On a shared host, sign in once and use `list_homes` to find the project ID for each home. Pass that ID to the CLI or project tool. [Connect Claude or ChatGPT](docs/project-api.md#connect-a-chat-client)
 
 ```sh
 export TURNKEY_MCP_URL=http://127.0.0.1:4173/mcp
@@ -65,11 +71,36 @@ The project argument identifies the directory containing the house files. Edit t
 
 The [starter directories](templates/) show the asset, room, and level layouts. A project builder returns a Three.js group. Asset modules export `buildAsset({ THREE })`; levels export `buildLevel({ THREE })` and their elevation; rooms export `buildRoom({ THREE, option, furniture })` and their level ID. Use `turnkey/frame` for plan coordinates and `turnkey/furniture` for schedules and placement. Project-specific rules may use additional files beside the builder.
 
-Version 0.7 accepts project-defined columns on furniture and finish schedules. `FURNITURE_COLUMNS` from `turnkey/furniture` and `FINISH_COLUMNS` from `turnkey/validate` list the shared columns. Projects upgrading from 0.6 that used `TRADES` or `SCOPE_FLAGS` should define their own lists and pass their rules to `validateProject`. The [room starter](templates/room/README.md#furniture) documents the validation hook and CSV format.
+Give each visible surface one owner. Run `turnkey validate --project ./my-house` to find overlapping opaque faces, including conflicts between level and room builders. Full source builds also return advisory `renderWarnings` in preview and review. See [Preventing flicker on flat surfaces](docs/surface-finishes.md) for intentional overlays, the `turnkey/surface-finish` helper and camera checks.
+
+Furniture and finish schedules accept project-defined columns. `FURNITURE_COLUMNS` from `turnkey/furniture` and `FINISH_COLUMNS` from `turnkey/validate` list the shared columns. The [room starter](templates/room/README.md#furniture) documents the validation hook and CSV format.
 
 The viewer discovers model entries and schedules under the selected root. A project can supply its own viewer integration in `project/viewer.mjs` and Vite plugins from `turnkey.project.mjs`. The build includes the selected project revision in `build-info.json`.
 
-In the 3D whole-house view, click a floor to isolate it, then click the floor surface to start a walkthrough. Click another spot to move, drag to look around, or press Escape to return to the floor overview. The viewer recognizes a level’s `<levelId>-slab` mesh and room floors marked with `userData.roomSurface = true`. Builders can mark additional floor surfaces with `userData.walkable = true` or exclude a surface with `userData.walkable = false`.
+In the 3D whole-house view, click a floor to isolate it, then click the floor surface to start a walkthrough. With the 3D view focused, use W and S or Up and Down to walk, A and D to strafe, and Left and Right to turn. Click another spot to move, drag to look around, or press Escape to exit the walkthrough. The viewer recognizes a level’s `<levelId>-slab` mesh, room floors marked with `userData.roomSurface = true`, and visible level shell surfaces within 50 mm of the finished-floor datum. Builders can mark additional floor surfaces with `userData.walkable = true` or exclude a surface with `userData.walkable = false`.
+
+The walkthrough places your eyes 75 cm above a cushion or mattress. The viewer recognizes beds and couches from furniture names, item IDs, placement IDs and Three.js object names. For a custom builder, name the whole furniture group something like `guest-bed` or `corner-sofa` so a click on the frame or back can find the sitting surface.
+
+Interior walls remain visible during 3D cutaways. Structured models use their level-local room footprints; older builders use room regions or surfaces when available. Mark a wall group with `userData.interiorWall = true` alongside its existing wall ID to preserve a partition whose adjacent rooms are not modeled. The exterior cutaway remains optional in the standalone viewer.
+
+Single-floor overviews hide roofs and ceilings so the floor is open from above. Mark an overhead mesh or group with `userData.roof = true` or `userData.ceiling = true`. The viewer also recognizes names such as `roof` and `pitched-roof`.
+
+### Inline sliding closet doors
+
+In the local editor under **Model → Add an opening**, choose **Inline sliding closet door**. For an existing door use **Existing openings**. Pick the front face by looking along the wall from its start to its end. In a 3D room or isolated floor, click either panel to slide it over its neighbor. Click the moving panel again to reverse it. The panels sit flush when closed. The preview respects reduced motion and keeps the open position local to the viewer.
+
+Room, level and asset builders can also add a freestanding door.
+
+```js
+import { buildInlineSlidingDoor } from 'turnkey/doors';
+
+const door = buildInlineSlidingDoor({ THREE, widthMm: 1800, heightMm: 2100 });
+group.add(door);
+```
+
+Dimensions describe the full opening. The origin is at the bottom center of the closed panels, with X across, Y up and +Z toward the viewer, in metres. The default 20 mm panels move forward 28 mm before sliding, leaving 8 mm of clearance. Builders can override `thicknessMm`, `clearanceMm` and `material`. For a fixed pose, import `setInlineSlidingDoorPosition(door, position)` from the same module. Use −1 for the left panel open, 0 for closed and 1 for the right panel open.
+
+For structured models, use `add_door` with the same dimensions as `add_window`, `doorType: "inline-sliding"` and optional `faceSide: "right"` (default) or `"left"`. Omitting `doorType` keeps a plain opening. Set it to `null` in `edit_opening` to remove the panels.
 
 ### Shared furniture layouts
 
@@ -83,7 +114,7 @@ For **Extract with AI**, configure `OPENAI_API_KEY` on the server. `TURNKEY_IMPO
 
 ### Design history
 
-In 0.7 the viewer publishes the selected option from a room’s `accepted-target.json` and the image named by its `render` path under that room’s `preview/` directory. A project that uses an option to show an existing condition sets `existingConditionOption` to that option’s ID in `project/viewer.mjs`. Without it, every option is a design option.
+The viewer publishes the selected option from a room’s `accepted-target.json` and the image named by its `render` path under that room’s `preview/` directory. A project that uses an option to show an existing condition sets `existingConditionOption` to that option’s ID in `project/viewer.mjs`. Without it, every option is a design option.
 
 Projects with custom drawing builders can supply `levelPlan(levelId)` and `drawings.records` from `project/viewer.mjs`. The optional records accessors are `level(levelId)`, `baseline(roomId)`, `changes(roomId)`, and `target(roomId)`. On upgrading a drawing project, have these accessors return the records you intend to publish. `drawings.buildLevel` receives the same `{ plan, levelRecord, rooms, state, targets, warnings }` arguments. With no records, builders receive an empty level record and no room inputs. A level builder may export its own `plan`, and virtual placement rooms default to their record’s `plan`.
 
@@ -98,5 +129,7 @@ Supply an `entries` array. Each entry needs a `title`, Git `revision` and `statu
 Revision details accept `integration` (`direct`, `squash`, or `merge`) and `parentRevision` (previous main revision). When the branch is known, include its `branch`, `baseRevision`, tip `revision` and, if merged, `mergedRevision`. A matching starting revision links to the recorded design. An optional same-origin `thumbnail` illustrates the change. An entry’s `links` can include `preview` for an interactive model, `image` for a saved image, and `review` for its pull request or commit. Use verified URLs for that entry.
 
 ## Ship a release
+
+Record pending changes under **Unreleased** in the changelog. When preparing a release, move those entries under a heading matching the package version.
 
 Run the package tests, inspect `npm pack --dry-run`, and package the exact version with `npm pack`. CI verifies tagged versions (for example, `v0.1.0`) and attaches the package archive to the workflow run. Applications that need a single private checkout can commit the resulting archive and its npm lockfile in the project repository. Their collaborators install with `npm ci`, run the project's own preview and validation scripts, and merge through the project's deployment workflow. New viewer capabilities are adopted by updating the project’s pinned archive and lockfile together.

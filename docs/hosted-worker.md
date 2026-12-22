@@ -1,10 +1,70 @@
 # Deploy the Turnkey app
 
-A clean app checkout builds the Cloudflare Worker, browser and versions workspace. The Worker opens the project configured for the deployment. House geometry, review files and photos are loaded for the selected project revision. Application deployments and project revisions are independent.
+A clean app checkout builds the Cloudflare Worker, browser and versions workspace. The Worker can serve a fixed project or route multiple homes through one account directory. House geometry, review files and photos are loaded for the selected project revision. Application deployments and project revisions are independent.
+
+## Public homepage and MCP guide
+
+With `homeDirectory` configured and `redirectHome` enabled, signed-out visitors to the identity origin see the homepage and a sample room at `/`. Returning members still open their selected home. The public setup guide at `/docs/mcp` explains how to connect an assistant to the authenticated account endpoint at `/mcp`. See [Connect a chat client](project-api.md#connect-a-chat-client) for the OAuth flow.
+
+After deployment, check `/robots.txt`, `/sitemap.xml` and `/llms.txt` on the canonical HTTPS origin. The sitemap should list only `/` and `/docs/mcp`. Verify the guide and discovery files are identical with and without a session, and keep private home names, links and IDs out of public examples. Submit the sitemap in Google Search Console and Bing Webmaster Tools.
+
+Two optional settings serve verification files on the HTTPS identity origin. Set them for the production build and deploy before verifying the property. Keep the values out of source control and leave the files available for repeat checks.
+
+- For a [Google Search Console URL-prefix property](https://support.google.com/webmasters/answer/9008080), set the environment variable `TURNKEY_GOOGLE_VERIFICATION_FILE` to the supplied filename (`google`, 16 lowercase hex digits and `.html`). Check the file at the root and select **Verify** in the owner's account.
+- For [IndexNow](https://www.indexnow.org/documentation), generate 16 random bytes as 32 lowercase hex digits. Store them as the production secret `TURNKEY_INDEXNOW_KEY`. Confirm the matching root-level text file serves that key, then submit only changed public URLs. The build embeds the proof in the server-side Worker. Keep the filename out of public links and logs.
+
+### MCP Registry
+
+The hosted [registry manifest](https://github.com/ehfeng/turnkey/blob/main/server.json) describes the account endpoint. Check the guide, icon, OAuth challenge and endpoint before publishing. Registry versions are immutable. Review the name, version and metadata on `main`, then run **Publish to MCP Registry** manually on that branch in the upstream repository. The [publisher](https://modelcontextprotocol.io/registry/github-actions) authenticates with GitHub OIDC. Check the [registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.ehfeng%2Fturnkey/versions/latest) after the run. A viewer release alone does not require a new listing.
+
+## Enable design requests
+
+1. Upgrade the project coordinator first. Configure its private `DESIGN_REQUEST_OWNERS` JSON binding with one verified account subject per protected project, for example `{"courtyard":"example-owner-subject"}`. Use the same stable subject for browser and MCP authentication. Check membership in the account directory. Main becomes owner-only immediately, including direct writes, merges, restores and furniture saves. Projects omitted from this binding keep their existing permissions.
+2. On a host with an account directory, add `"designRequestProjects":["courtyard"]` to the application profile. The production workflow also accepts the JSON array through the environment variable `TURNKEY_DESIGN_REQUEST_PROJECTS`. Omitting both leaves the public routes disabled. A host wrapping a coordinator can forward its private `productionDesignRequest(name,input,identity)` method to `productionDesignRequest(runtime,env,name,input,identity)` from `turnkey/project-app-coordinator`. The app supplies the verified subject and current membership flag on the private binding.
+3. Open **Design requests** in the viewer. **Publish design** copies the current main plan into a new public snapshot. Share the resulting `/design-requests?projectId=courtyard` URL. It exposes names, IDs, room dimensions, walls, openings and placed furniture including product labels. Project records, history, source files, detailed meshes and photo attachments stay outside the copy. Existing branch publication through `PUBLIC_BRANCHES` is independent. Unpublishing withdraws the snapshot from new visits and forks. Existing private copies and their requests remain available.
+
+Check the [account MCP workflow](project-api.md#design-requests) with an account that has no memberships. Confirm that a second editor cannot advance main and the owner can accept only the latest reviewed candidate.
+
+## Browser caching
+
+Each visit resolves the requested branch, checkpoint or revision on the server. The HTML stays uncached and preloads published scenes and available review information. In 3D, measured floors and walls can appear before detailed models and lighting controls. Plan and wall links wait for the project's measurement units and wall labels.
+
+The browser can reuse published geometry for 90 days, subject to eviction. The URL includes the project, projection version, logical asset ID and digest of the retained file. On a miss the viewer sends the selected output in the `X-Turnkey-Output` header. The Worker verifies publication and checks the asset against that output's projected scene and file manifest. A new revision that moves a chair can reuse the chair's geometry. Replacing its geometry requests a new file. A previously public file may remain in that browser's cache after publication changes.
+
+The viewer keeps the default center, radius and faded wall IDs for up to 32 recently opened public 3D views in local storage for 90 days. Each entry matches one project, published output and view (house, level or room). It recalculates camera distance for the current viewport and only reuses wall visibility at the same aspect ratio. Manual camera positions, private views, incomplete loads and unsaved edits are excluded.
+
+A new output or unavailable storage starts with the measured walls and floors. When the detailed geometry needs a different fit, the viewer shows the details immediately and eases the camera into place over 200 ms. Reduced motion skips the animation. Orbiting or zooming during loading takes precedence over automatic framing.
+
+On each private reload the Worker checks membership and resolves the selected revision and output before returning the page. The viewer uses a cache key scoped to the current sessions, member, project, revision, output and projection version. With that key in `X-Turnkey-View`, it can read previously verified scene and geometry responses from the browser's HTTP cache using `force-cache`. A matching archived review page uses the same policy for its original scene and direct blob requests. Unrecognized archives keep their existing behavior.
+
+Viewer responses vary by cookie and request headers and have zero freshness lifetime. Ordinary reads revalidate. The key grants no access at the server. Every network request still needs authorization for the exact revision and output, and the Worker verifies the model against the retained manifest. A matching ETag can return 304. Unverified archive fallbacks, unpublished drafts, source files and evidence stay out of this cache. The browser still builds the 3D scene on each load.
+
+Successful account and editor sign-outs send [`Clear-Site-Data: "cache"`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Clear-Site-Data#cache). On HTTPS, supporting browsers clear the origin's HTTP cache, including public models, scripts and styles. This leaves local drafts and the other session's cookies alone. An already open tab can still display what it loaded. The server requires fresh authorization even if a browser ignores the header.
+
+The consolidated Worker gives content-versioned viewer scripts and styles a 90-day lifetime.
+
+The v6 browser projection packs large floating-point mesh attributes as base64-encoded Float32 buffers. The viewer unpacks them before constructing the Three.js scene. The v5 route remains available to open tabs. Direct blob reads, stored projections and project files retain ordinary Three.js arrays. The browser can decode compatible texture images as bitmaps and falls back to the Three.js image loader when needed.
+
+When changing the geometry projection, bump `RENDER_VERSION` in `hosted/browser-geometry.mjs` and review the stored projection version in `hosted/worker-storage.mjs`. To verify a release, leave browser caching enabled and open two successive revisions. Check that the new scene loads, unchanged published files come from the browser cache and changed files draw correctly. The viewer Worker supplies this behavior. The project coordinators and preview compiler need no upgrade. MCP clients continue to resolve revisions through the existing tools.
+
+## Deploy a consolidated Worker from GitHub Actions
+
+The `Check viewer` workflow runs the tests for pull requests, `main`, and release tags. A successful push to `main` also deploys its exact commit to the production Worker. GitHub serializes production deployments and skips queued commits that `main` has superseded. Use the GitHub workflow as the production deploy trigger.
+
+Set up a GitHub Actions `production` environment restricted to `main`. Configure its variables as follows.
+
+- `CLOUDFLARE_ACCOUNT_ID` is the account containing the Worker and the private R2 bucket.
+- `TURNKEY_COMPATIBILITY_OBJECT` is the private `s3://bucket/key` URL of the pinned compatibility archive. The archive contains `deployment.json`, `legacy-worker.mjs`, and `legacy-wrangler.json` at its root. The deployment profile references the two files by relative path.
+- `TURNKEY_COMPATIBILITY_SHA256` is the SHA-256 digest of that archive.
+- `TURNKEY_PRODUCTION_URL` is the public website URL displayed in the deployment record.
+
+Set `TURNKEY_R2_ACCESS_KEY_ID` and `TURNKEY_R2_SECRET_ACCESS_KEY` as environment secrets for a read-only R2 credential scoped to the archive bucket. Set `CLOUDFLARE_API_TOKEN` as an environment secret for a separate token with Editor permission on the production Worker. The deploy command verifies that the uploaded version inherited the earlier version's runtime settings and bindings before promoting it.
+
+To verify a deploy, compare the commit in the GitHub Actions run with the `Git <commit>` annotation on the active version in Cloudflare Workers Deployments. The job also logs the exact deployed version ID.
 
 ## Connect Git Builds
 
-1. In the app Worker’s Cloudflare Builds settings, connect this repository and select `main` as the production branch. Select a dedicated user-owned deploy token. The production command needs Workers Editor access to upload and deploy versions. The route is managed separately, and the app reads storage through its bindings. [Cloudflare build tokens](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#api-token) · [Worker deployment permissions](https://developers.cloudflare.com/workers/authorization/workers/#wrangler)
+1. In the app Worker's Cloudflare Builds settings connect this repo, branch `main`. Bind a deploy credential for that Worker.
 2. Use Node 22.12 or newer. Set the build command to `npm test && npm run build:worker`, the production deploy command to `npm run deploy:worker`, and the root to the repository root. Set `TURNKEY_DEPLOYMENT` as a build environment variable containing a JSON deployment profile.
 3. For non-production branch previews, use `npx wrangler@4.162.0 versions upload --config dist/hosted/wrangler.json` as their deploy command. It uploads an inactive version.
 4. Before attaching a production route, deploy to an isolated Worker and exercise an exact project revision. For an upgrade, retain the previous Worker version for rollback. The Git build only changes app code and its bindings.
@@ -33,4 +93,92 @@ The following example uses fictional resource names. Each named Worker, external
 
 For a local build, run `npm ci` and `npm run build:worker -- --profile /path/to/deployment.json`. The generated config and browser assets are in `dist/hosted`. Wrangler bundles the Worker entry from this checkout. The deployment profile contains resource names and public routing configuration. Supply operational credentials through Cloudflare separately.
 
-The production command uploads with pinned Wrangler, reads the version ID from that invocation's structured output and promotes that exact ID to 100%. For a push-triggered build, compare the Git commit shown in Cloudflare Builds with the active version’s `Git <commit>` deployment message in Workers > Deployments. Worker versions deploy application assets and bindings while preserving externally managed routes. For an existing Worker, run `npm run deploy:worker -- --config /path/to/wrangler.json` to use a locally built profile. [Wrangler version commands](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-upload)
+The production command uploads with pinned Wrangler, reads the version ID from that invocation's structured output and promotes that exact ID to 100%. The build commit is recorded when available. Worker versions deploy application assets and bindings while preserving externally managed routes. For an existing Worker, run `npm run deploy:worker -- --config /path/to/wrangler.json` to use a locally built profile. [Wrangler version commands](https://developers.cloudflare.com/workers/wrangler/commands/workers/#versions-upload)
+
+## Enable Browser Run for 3D stills
+
+Set `"browserRun": true` in the deployment profile to give the hosted app a [Cloudflare Browser Run binding](https://developers.cloudflare.com/browser-run/script/) named `BROWSER`. Leave this field out or set it to `false` to disable the integration. The renderer uses the binding directly and needs no Cloudflare API token in the Worker. The app build includes a standalone renderer at `/app/render-page.js`.
+
+For a consolidated Worker, provision the `BROWSER` binding on the active Worker first. The retained uploader checks the binding name and type before uploading and verifies the inherited settings before promotion. Update the pinned deployment profile in the private compatibility archive and its checksum together. For rollback, turn off `browserRun` in the profile. The app stops using the binding and the uploader preserves it on the Worker.
+
+Test on an isolated deployment with a synthetic model. Verify an authenticated request returns a JPEG and that unauthorized requests cannot retrieve private renders. Check the viewer with WebGL disabled and check `render_view` in the authenticated account MCP tool catalog. Local Wrangler mode needs a remote browser binding to exercise `script()`. A dry run alone cannot verify a render.
+
+A request must identify a saved revision with retained model output. The app checks project access and resolves that revision before reading a cached JPEG. The renderer receives projected geometry and a trusted app bundle. It has no project credentials. Only members can request 3D stills. Visitors with access to published designs can still use the plan.
+
+Browser Run sessions can be reused for camera changes in the same Worker isolate and expire after 30 seconds of inactivity. The app writes private JPEGs under `turnkey-source/<projectId>/renders/v1/` in the existing `SOURCE_OUTPUTS` bucket. The cache key includes the project, immutable output, renderer bundle, scope, resolution, angle and zoom. Treat only this image prefix as disposable. Configure a lifecycle rule for this prefix if desired. Browser time and object storage count toward your Cloudflare usage.
+
+The renderer sends at most 48 MiB of compressed geometry per view, split into batches for Browser Run. If a view is too large or incomplete, try a single room or the measured plan. A failed render leaves the saved model intact.
+
+Before rollout, verify the browser and both MCP paths on a staging project. Open an exact revision with WebGL 2 disabled, rotate the room, and confirm a second request for the original angle returns the same image. Check that a signed-out request and a request from a different origin cannot read the cache. Using a read-only MCP grant, check `tools/list`, `get_model_documentation` with topic `render_view`, and an actual image for that room. Repeat with the authenticated production connector after promotion. Project coordinators still supply model selection and existing tools. The hosted app adds the new tool, while the source compute service continues building private drafts independently.
+
+## Adopt an existing Worker
+
+Deploy onto the existing Worker to preserve its Durable Object namespaces, secrets, archived assets, and custom domain. Supply the existing Worker module and Wrangler JSON configuration from a pinned project release. Store both files in the project's deployment artifact. The module exports the original `default.fetch` handler and its existing Durable Object classes. Set the profile's `name` to that Worker, use that same name in `sessionDirectory.script` and `reviewRooms.script`, and supply these paths in the profile in place of `compatibilityWorker`.
+
+```json
+{
+  "localCompatibility": {
+    "module": "/path/to/release/worker.mjs",
+    "config": "/path/to/release/wrangler.json"
+  }
+}
+```
+
+The legacy Wrangler JSON names the existing Durable Object and R2 bindings. Its `assets.binding` is `ASSETS`. The build resolves the app's Durable Object aliases to the existing bindings and embeds its own browser assets in the generated module. The original router continues serving historical files from the existing `ASSETS` binding. The old classes retain their names on the original Worker, so their migration tags are already applied.
+
+Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, then run `npm run deploy:worker`. The latest upload must be active so the new version inherits its exact assets. The command bundles with pinned Wrangler, uploads the new code with `keep_assets: true` and the existing binding metadata, and promotes the exact uploaded version. The original asset settings and encrypted bindings stay in Cloudflare. [Cloudflare asset upload metadata](https://developers.cloudflare.com/workers/configuration/multipart-upload-metadata/)
+
+Test production and historical views, sign-in and sign-out, an authenticated exact revision, and existing collaboration rooms before retiring the separate app Worker. If a zone route still points at the separate app Worker, remove that route once the combined version is ready so the existing custom domain serves the combined app. Store the previous versions and route configuration with the deployment record.
+
+## Enable project URLs and signup
+
+Keep the original project ID, coordinator namespace, asset and output buckets, session directory and compatibility handler. The original ID resolves old links such as `/?revision=rev-a&scope=room/study`. On a host with a home directory, connect clients to `https://<project-domain>/mcp` for the signed-in account. This uses a separate issuer at `/oauth/account`. Anyone who used `/mcp` before the upgrade must reconnect and approve the new scope. No single-home grant acquires access to additional homes. The existing session directory continues to serve `/api/mcp` and its issuer. Existing project-scoped connections also keep their URLs.
+
+Upgrade the directory and native project coordinators before the app. The combined private entry is `templates/hosted-source/home-backend.mjs`. Retain the SQLite namespaces, Google credentials, buckets and origin. The app calls the directory’s private `authorizeAccount` method on each request, then passes the verified subject and write permission to the selected coordinator’s private `productionMcp` method. Keep both methods off public HTTP routes. The legacy original coordinator must support this method on its internal `/api/mcp` URL. A host without a directory keeps its single-project behavior.
+
+To check the rollout, request `/mcp` without a token on the canonical host. Expect a 401 Bearer challenge pointing to `/.well-known/oauth-protected-resource/mcp`. That document's `resource` must be the full HTTPS URL ending in `/mcp`. Verify the previous connector still works and complete a new sign-in before changing client settings. Keep the same identity origin. Use separate resources for staging.
+
+1. Pin the release archive and lockfile in the deployment repository. Use `templates/hosted-source/project-worker.mjs` for self-service coordinators. An existing deployment can keep its current coordinator and supply a separate `newProjectCoordinator` for new homes. Set `originalConnector` to `"legacy"` when the original coordinator accepts grants only through the existing `/api/mcp` issuer. Other homes use project-scoped issuers. Omit the option when the original coordinator also supports project-scoped grants. Leave `SOURCE_PROJECT_ID`, `PUBLIC_BRANCHES` and source bindings on the original project. New coordinators persist their own identity and start private. Bind `PROJECTS`, `PROJECT_ASSETS` and `SOURCE_OUTPUTS` to the same resources as the app.
+2. Create a SQLite Durable Object namespace for `HomeDirectory` using `templates/hosted-source/home-directory.mjs`. Bind its `PROJECTS` to the coordinator namespace that provisions new homes. Set `IDENTITY_ORIGIN`, `GOOGLE_CLIENT_ID` and the secret `GOOGLE_CLIENT_SECRET`. Register the exact HTTPS origin plus `/auth/google/callback` with Google. Bind `HOME_DIRECTORY` and the same `HOME_OBJECT` name to the coordinator and app. Keep directory RPCs private.
+3. From a trusted migration Worker, register the original ID once with the existing members' verified Google subjects. Check the original coordinator's publication settings against the registration. Registration only writes directory rows. For an invited member who has not signed in, include their intended role and the SHA-256 digest of their trimmed, lowercase email address in `invitations`. The first Google login with that verified email claims the invitation once. Repeating the same registration preserves later revocations.
+
+```js
+const homes = env.HOME_DIRECTORY.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
+await homes.registerHome({
+  id: 'courtyard', slug: 'courtyard', name: 'Courtyard House',
+  publicBranches: ['main'], members: [{subject: verifiedSubject, role: 'owner'}],
+  invitations: [{emailHash: pendingMemberEmailHash, role: 'editor'}],
+});
+```
+
+Add the directory to the app profile. When new homes use a separate namespace, set `newProjectCoordinator` as shown below. Otherwise they use `projectCoordinator`. Both rollout switches default to false.
+
+For a consolidated Worker, provision the external directory and any separate coordinator binding on the active Worker before deploying this profile. The retained deployment checks the existing bindings before upload. Historical assets, original room objects and the original project coordinator keep their existing identities. If the existing room service authenticates only original-project editors, set `originalOnly: true` on its `reviewRooms` profile. New homes then omit the room control and keep their room endpoints closed. Deployments with a project-aware room service can share it across homes.
+
+The account flow uses the `__Host-turnkey-account` cookie. The existing editor keeps `__Host-turnkey-editor`. Signing out of the account revokes its directory session and preserves the original editor session. Accounts signed in on version 0.9.1 can continue using their previous token until it expires or they sign out.
+
+```json
+{
+  "homeDirectory": {"script":"courtyard-homes","className":"HomeDirectory","objectName":"homes"},
+  "newProjectCoordinator": {"script":"courtyard-new-homes","className":"ProjectCoordinator"},
+  "originalConnector": "legacy",
+  "redirectHome": false,
+  "allowCreation": false
+}
+```
+
+Verify the canonical URL and the original revision and room links first. Enable `redirectHome` to send returning members to their last explicit selection. Then enable `allowCreation` for self-service ownership. To roll back, disable creation and the bare-root redirect independently. Keep the directory binding and both coordinator namespaces online so existing URLs, preferences, revisions and grants remain usable. A directory revocation applies to new project-specific requests. Also revoke original membership in the legacy authority and verify that the room service disconnects existing private sockets. Test both operations in staging before promotion.
+
+## Recover creation and the first preview
+
+A repeated create request with the same account and request ID recovers the successful response. After a tab closes during provisioning, submit the same name and slug under the same account. The pending claim resolves to its original ID. Back up the directory database, each coordinator database, and the corresponding project assets and source outputs together. Restore them under their original IDs and object names.
+
+The setup prompt identifies the project. Connection help shows `/mcp` for all homes. Use `list_homes` to match the name or URL to a project ID and pass that ID to every project tool. Grant write access, use `upload_floor_plan` with a prepared PNG (up to 2,000,000 base64 characters), then call `initialize_project` with the verified asset ID, room mapping, measured state, branch and operation ID. Its revision link opens the saved model once the scene is available. Retry a failed preview from that link. A status check reads the current revision without creating a new one.
+
+Run `node --test tests/account-connector.test.mjs tests/hosted-connector.test.mjs tests/home-onboarding.test.mjs tests/home-routing.test.mjs tests/native-preview.test.mjs` for the local acceptance checks. They use synthetic homes, SQLite and simulated Google and cloud bindings. For browser checks, set `PLAYWRIGHT_MODULE=playwright-core` and `CHROMIUM_EXECUTABLE` to the installed Chromium binary and run `node --test tests/onboarding-browser.test.mjs tests/hosted-browser.test.mjs`.
+
+## Diagnose a preview status error
+
+For a "Preview status unavailable" page, note the time and the response's `CF-Ray` header. In the viewer's [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), filter on `event = preview_unavailable` and match `rayId` or the project and time. Enable persistent application logs on the Worker with query redaction. Invocation logging and traces can stay off.
+
+Check `stage` to locate the failed operation. Selection and status resolve the revision and its output. Inventory reads the pinned review information, visibility checks public access, and model verifies the stored manifest and scene. Archive and page cover compatibility and viewer rendering. A missing file and a digest mismatch have distinct reasons. For an exception, check `errorType`, `upstreamStatus`, `retryable`, `overloaded` and elapsed time when available. The event omits exception text, stacks, cookies, user identity and the request URL. A public request may receive a 404 for the same underlying failure.

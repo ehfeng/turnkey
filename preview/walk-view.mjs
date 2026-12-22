@@ -12,8 +12,8 @@ export function createWalkView({ canvas, scene, camera, controls, canSteer, canE
   const interiorZoom = Math.tan(MathUtils.degToRad(camera.fov / 2)) / Math.tan(MathUtils.degToRad(INTERIOR_FOV / 2));
   const ray = new Raycaster();
   const pointer = new Vector2();
-  const marker = new Mesh(new RingGeometry(0.76, 1, 40), new MeshBasicMaterial({ color: 0xffffff, depthWrite: false }));
-  const outline = new Mesh(new RingGeometry(0.68, 1.08, 40), new MeshBasicMaterial({ color: 0x254536, depthWrite: false }));
+  const marker = new Mesh(new RingGeometry(0.76, 1, 40), new MeshBasicMaterial({ color: 0xf3ede1, depthWrite: false }));
+  const outline = new Mesh(new RingGeometry(0.68, 1.08, 40), new MeshBasicMaterial({ color: 0x231f1b, depthWrite: false }));
   marker.name = 'walk-destination';
   marker.visible = false;
   marker.rotation.x = -Math.PI / 2;
@@ -44,20 +44,21 @@ export function createWalkView({ canvas, scene, camera, controls, canSteer, canE
     }
   }
 
-  function pickFloor(event) {
+  function pickDestination(event) {
     const rect = canvas.getBoundingClientRect();
     const x = (event.clientX - rect.left) / rect.width, y = (event.clientY - rect.top) / rect.height;
     if (!rect.width || !rect.height || x < 0 || x > 1 || y < 0 || y > 1) return null;
     pointer.set(2 * x - 1, 1 - 2 * y);
     camera.updateWorldMatrix(true, false);
     ray.setFromCamera(pointer, camera);
-    return picker?.pick(ray) ?? null;
+    return picker?.pickDestination(ray, { allowSeats: gestures.entered }) ?? null;
   }
 
   function updateMarker() {
     hoverFrame = undefined;
-    const point = pickFloor(lastPointer);
-    if (!point) return clearMarker();
+    const destination = pickDestination(lastPointer);
+    if (!destination) return clearMarker();
+    const { point } = destination;
     marker.position.copy(point);
     marker.position.y += 0.008;
     // Keep the ring legible in the overview and modest at arm's length.
@@ -73,13 +74,15 @@ export function createWalkView({ canvas, scene, camera, controls, canSteer, canE
   }
 
   const gestures = createWalkControls(canvas, {
-    getCamera: () => camera, target: controls.target, pickFloor, canSteer, canEnter, runAction, onExit,
+    getCamera: () => camera, target: controls.target, pickDestination, canSteer, canEnter, runAction, onExit,
     onEnter: saveOverview,
     destinationZoom: () => interiorZoom,
-    onChange() {
+    walkPosition: (from, proposed) => picker?.walkPosition(from, proposed),
+    invalidate,
+    onChange(fromKeyboard) {
       clearMarker();
       showInterior(true);
-      onChange();
+      onChange(fromKeyboard);
     },
   });
   function hover(event) {

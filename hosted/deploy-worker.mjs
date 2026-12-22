@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
+import {deployRetainedWorker} from './deploy-retained-worker.mjs';
 
 const wranglerVersion = '4.162.0';
 const versionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -23,13 +24,21 @@ function wrangler(args,env) {
 
 export async function deployWorker({config='dist/hosted/wrangler.json',env=process.env,run=wrangler}={}) {
   const configPath=resolve(config);
-  const {name}=JSON.parse(await readFile(configPath,'utf8'));
+  const deployment=JSON.parse(await readFile(configPath,'utf8'));
+  const {name,main}=deployment;
   if(typeof name!=='string' || !name.length) throw Error('The deployment config must name the Worker.');
-  const commit=env.WORKERS_CI_COMMIT_SHA;
+  const commit=env.WORKERS_CI_COMMIT_SHA||env.GITHUB_SHA;
   if(commit && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit)) throw Error('Invalid build commit.');
   const annotation=commit?['--message','Git '+commit]:[];
   const directory=await mkdtemp(join(tmpdir(),'turnkey-worker-release-'));
   try {
+    if (main==='consolidated-worker.mjs') {
+      const buildEnv={...env};
+      delete buildEnv.CLOUDFLARE_API_TOKEN;
+      await run(['versions','upload','--dry-run','--config',configPath,'--outdir',directory],buildEnv);
+      const code=await readFile(join(directory,'consolidated-worker.js'));
+      return await deployRetainedWorker({deployment,code,commit,env});
+    }
     const output=join(directory,'upload.ndjson');
     await run(['versions','upload','--config',configPath,...annotation],{...env,WRANGLER_OUTPUT_FILE_PATH:output});
     const data=await readFile(output,'utf8');

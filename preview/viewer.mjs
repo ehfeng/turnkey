@@ -1,4 +1,5 @@
 import { isExistingConditionOption } from './project-options.mjs';
+import { depthInView, interiorNear } from './camera-depth.mjs';
 import project from 'virtual:turnkey-project';
 import { renovationView, writeRenovationView } from './renovation-views.mjs';
 import * as THREE from 'three';
@@ -7,8 +8,9 @@ import { furnitureEditor } from './furniture-editor.mjs';
 import { loadCatalog, selectDesignGeometry } from './active-geometry.mjs';
 import { openDesign } from './open-design.mjs';
 import { enableFloorPicking } from './floor-picking.mjs';
-import { createFloorFocus } from './floor-focus.mjs';
+import { createFloorCover, createFloorFocus } from './floor-focus.mjs';
 import { createWalkView } from './walk-view.mjs';
+import { createDoorControls } from './door-controls.mjs';
 import { createPreviewGallery } from './gallery.mjs';
 import { createRemoteCameraMotion } from './remote-camera.mjs';
 import { setupCollaboration } from './collaboration-ui.mjs';
@@ -17,6 +19,7 @@ import { createWallTransparency } from './wall-transparency.mjs';
 import { createRenderScheduler } from './render-scheduler.mjs';
 import { disposeRendererResources } from '../lib/renderer-resources.mjs';
 
+const previewTitle = document.title;
 const viewport = document.querySelector('#scene');
 const fullscreenTarget = document.querySelector('#viewport');
 const fullscreenButton = document.querySelector('#fullscreen');
@@ -85,7 +88,9 @@ let lastFrame = 0;
 let wallTransparency;
 let wallPanel;
 let floorFocus, floorPicker, floorFrameTime;
-let walkView;
+const hideScopedFloorCover = createFloorCover();
+let scopedFloor;
+let walkView, doors;
 let editing = false;
 let animated = false;
 let modelKey;
@@ -182,6 +187,7 @@ const editorOptions = {
     updateFloorNavigation();
   },
   onModelChanged() {
+    doors?.setModel(model);
     // New instances may add fixture lights and frame hooks to the current room.
     frameHooks = [];
     animated = false;
@@ -232,9 +238,9 @@ function resize() {
 
 function initializeRenderer() {
   if (renderer) return;
-  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer = new THREE.WebGLRenderer({ antialias: true, reversedDepthBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setClearColor(0xedf0e9);
+  renderer.setClearColor(getComputedStyle(viewport).getPropertyValue('--parchment').trim());
   // Renderer convention (see AGENTS.md): sRGB output, no tone mapping, physically based light units, no shadows.
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
@@ -242,6 +248,11 @@ function initializeRenderer() {
   canvas.tabIndex = 0;
   canvas.setAttribute('aria-label', '3D design. Drag to orbit. Drag with the middle mouse button or use arrow keys to pan.');
   viewport.prepend(canvas);
+  doors = createDoorControls(canvas, {
+    getCamera: () => camera, invalidate,
+    enabled: () => canSteer && !editing && camera.isPerspectiveCamera && !canPickFloor() &&
+      !floorFocus?.transitioning && !walkView?.moving,
+  });
   floorPicker = enableFloorPicking(canvas, {
     getHouse: () => canPickFloor() ? model : null,
     getCamera: () => camera,
@@ -269,11 +280,11 @@ function initializeRenderer() {
   walkView = createWalkView({
     canvas, scene, controls, camera: perspectiveCamera, canSteer: () => canSteer, canEnter: canEnterWalk,
     runAction: action => collaboration.runAction(action), onExit: exitWalk, invalidate,
-    onChange() {
+    onChange(fromKeyboard) {
       if (exitWalkButton.hidden) syncWalkMode();
       updateClipping();
       invalidate();
-      if (!applyingRemote) collaboration.publish({ duringAction: walkView.moving });
+      if (!applyingRemote) collaboration.publish({ duringAction: fromKeyboard || walkView.moving });
       sendComparisonPose();
     },
   });
@@ -300,6 +311,7 @@ function updateClipping() {
   const radius = Math.max(bounds.radius, 0.01);
   const depth = -camera.worldToLocal(centerInView.copy(bounds.center)).z;
   camera.near = Math.max(radius / 10000, depth - 1.2 * radius);
+  if (!renderer.capabilities.reversedDepthBuffer) camera.near = interiorNear(camera, model, camera.near);
   camera.far = Math.max(camera.near + radius, depth + 1.2 * radius);
   camera.updateProjectionMatrix();
 }
@@ -416,8 +428,12 @@ function renderFrame(time) {
   lastFrame = time;
   const cameraMoving = stepRemoteCamera(time);
   const walkMoving = walkView.step(time);
+  const doorMoving = doors.step(time);
   // Model hooks and viewer-owned wall transitions run before the displayed frame.
   for (const object of frameHooks) object.userData.onFrame({ camera, renderer, scene, delta, object, invalidate });
+  const inside = walkView.stage === 'inside' && walkView.wallReveal >= 1;
+  floorFocus?.setCoverVisible(inside);
+  hideScopedFloorCover(inside ? undefined : scopedFloor);
   const fading = updateWalls(delta);
   const wasMoving = floorFocus?.transitioning;
   // The renderer sleeps when idle. Start the transition clock with its first
@@ -432,7 +448,7 @@ function renderFrame(time) {
   renderer.render(scene, camera);
   wallPanel.update();
   collaboration?.render();
-  if (animated || fading || cameraMoving || floorMoving || walkMoving) invalidate();
+  if (animated || fading || cameraMoving || floorMoving || walkMoving || doorMoving) invalidate();
 }
 
 function updateConditionLegend(condition, drawing) {
@@ -498,6 +514,7 @@ function clearFloorCache() {
 }
 
 function clearView({ nextScope } = {}) {
+  doors?.setModel(null);
   setWalkStage(null);
   walkView?.setModel(null);
   floorPicker?.clear();
@@ -505,6 +522,8 @@ function clearView({ nextScope } = {}) {
   wallTransparency = undefined;
   floorFocus?.dispose();
   floorFocus = undefined;
+  hideScopedFloorCover();
+  scopedFloor = undefined;
   backToHouse.hidden = floorHint.hidden = true;
   wallPanel?.setModel(null);
   editor.detach();
@@ -600,7 +619,7 @@ async function showScope() {
   conditionLegend.hidden = true;
   scopeSelect.value = id;
   document.querySelector('#current-scope').textContent = scope?.label ?? 'Unknown scope';
-  document.title = scope ? `${scope.label} · Renovation preview` : 'Renovation preview';
+  document.title = scope ? `${scope.label} · ${previewTitle}` : previewTitle;
   if (!scope) {
     showNotice('Scope not found', `Choose an available scope to continue. The requested scope was “${id}”.`);
     return;
@@ -640,6 +659,7 @@ async function showScope() {
     initializeRenderer();
     bounds = box.getBoundingSphere(new THREE.Sphere());
     scene.add(group);
+    doors.setModel(group);
     walkView.setModel(group);
     group.traverse(object => object.userData.onActivate?.());
     group.traverse((object) => {
@@ -652,6 +672,9 @@ async function showScope() {
     if (id === 'house' && group.children.some(child => child.userData.levelId)) {
       floorFocus = createFloorFocus({ THREE, root: group, invalidate,
         reducedMotion: () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) });
+    } else if (!drawing && id.startsWith('level/')) {
+      scopedFloor = group.children.find(child => child.userData.levelId);
+      hideScopedFloorCover(scopedFloor);
     }
     if (keepCamera) {
       applyWallCutaway();
@@ -746,9 +769,11 @@ function updateFloorNavigation() {
   if (renovation.condition === 'design' && (floorFocus?.focusedId || displayedScope?.startsWith('level/') || (displayedScope === 'house' && plan))) {
     hint += ' · Click a room name for wall references';
   }
-  navigation.textContent = walking ? 'Click the floor to move · Drag to look around · Esc to exit' : hint;
+  navigation.textContent = walking ? 'WASD to move faster · ↑ ↓ to walk · ← → to turn · Click to move or sit · Drag to look around · Esc to exit' : hint;
+  if (doors?.available && !plan && !canPickFloor() && !editing) navigation.textContent += ' · Click a closet panel to open or close it';
   const cameraLabel = plan ? 'Floor plan. Use arrow keys to pan.' : '3D design. Use arrow keys to pan.';
-  renderer?.domElement.setAttribute('aria-label', walking ? navigation.textContent : cameraLabel + ' ' + hint);
+  const walkLabel = 'Walkthrough. Use W and S or Up and Down to walk, A and D to strafe, and Left and Right to turn. WASD moves twice as fast. Click the floor to move or a bed or couch to sit. Drag to look around. Press Escape to exit.';
+  renderer?.domElement.setAttribute('aria-label', walking ? walkLabel : cameraLabel + ' ' + navigation.textContent);
   exitWalkButton.hidden = !walking;
   exitWalkButton.disabled = !canSteer;
   floorHint.hidden = !canPickFloor();
@@ -779,7 +804,7 @@ function applyFloorSelection(id, immediate = false) {
   editor.attach(condition === 'design' && !isExistingConditionOption(option) ? scope : '', group, renderer.domElement);
   const label = selected ? floorName(selected) : 'Whole house';
   document.querySelector('#current-scope').textContent = label;
-  document.title = label + ' · Renovation preview';
+  document.title = label + ' · ' + previewTitle;
   gallery.clear(scope);
   void gallery.load(() => catalog.previewsFor(scope, { option, condition }));
   if (!floorFocus.transitioning) applyWallCutaway();
@@ -1040,7 +1065,7 @@ collaboration = setupCollaboration({
   projectWorld(world) {
     if (!Array.isArray(world) || world.length !== 3 || !world.every(Number.isFinite)) return null;
     const point = new THREE.Vector3().fromArray(world).project(camera);
-    return point.z >= -1 && point.z <= 1 ? { x: (point.x + 1) / 2, y: (1 - point.y) / 2 } : null;
+    return depthInView(camera, point.z) ? { x: (point.x + 1) / 2, y: (1 - point.y) / 2 } : null;
   },
 });
 // For scripted matched screenshots: set window.__preview.camera / controls, then call controls.update().

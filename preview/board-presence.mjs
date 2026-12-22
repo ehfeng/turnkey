@@ -150,7 +150,7 @@ export function attachBoardPresence({element, getSession, getScope, getName = ()
   const doc = element.ownerDocument, view = doc.defaultView;
   const indicator = doc.createElement('div'), label = doc.createElement('span'), jump = doc.createElement('button');
   indicator.setAttribute('aria-live','polite');
-  Object.assign(indicator.style, {position:'fixed',zIndex:'1000',background:'#182c39',color:'white',padding:'3px 6px',
+  Object.assign(indicator.style, {position:'fixed',zIndex:'1000',background:'var(--espresso, #231F1B)',color:'var(--parchment, #F3EDE1)',padding:'3px 6px',
     borderRadius:'4px',pointerEvents:'none',transition:'transform 48ms linear',top:'0',left:'0'});
   jump.textContent = 'Jump to pin'; jump.type = 'button'; jump.style.pointerEvents = 'auto';
   indicator.append(label, jump); doc.body.append(indicator); indicator.hidden = true;
@@ -204,11 +204,11 @@ export function attachBoardPresence({element, getSession, getScope, getName = ()
           x = px; y = py; imagePoint = true;
         }
       }
-      if (!imagePoint) { highlighted = card; card.style.outline = '2px solid #346a86'; }
+      if (!imagePoint) { highlighted = card; card.style.outline = '2px solid var(--terracotta, #B34420)'; }
     }
     if (sample.action === 'drag' && sample.beforePinId) {
       destination = cardFor(sample.beforePinId);
-      if (destination) destination.style.borderTop = '3px solid #346a86';
+      if (destination) destination.style.borderTop = '3px solid var(--terracotta, #B34420)';
     }
     indicator.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)';
   }
