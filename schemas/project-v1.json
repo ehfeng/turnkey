@@ -444,6 +444,47 @@
       "required": ["id", "roomId", "edgeIndex", "fromMm", "toMm", "toleranceMm", "sourceRef"],
       "additionalProperties": false
     },
+    "AddRoom": {
+      "type": "object",
+      "description": "Add a measured footprint on an existing level. Use level-local millimetres. Add walls separately and reuse the same room ID for any board mapping.",
+      "properties": {
+        "type": {"const": "add_room"},
+        "id": {"type": "string", "minLength": 1, "maxLength": 256},
+        "name": {"$ref": "#/$defs/identifier"},
+        "levelId": {"$ref": "#/$defs/identifier"},
+        "polygonMm": {"type": "array", "minItems": 3, "maxItems": 1000, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}}},
+        "originMm": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}, "description": "Level-local origin of this room's furniture frame. Defaults to [0,0]."},
+        "yawDeg": {"type": "number", "description": "Counterclockwise rotation of the furniture frame. Defaults to zero."},
+        "finishId": {"$ref": "#/$defs/identifier"}
+      },
+      "required": ["type", "id", "name", "levelId", "polygonMm"],
+      "additionalProperties": false
+    },
+    "AddCatalogAsset": {
+      "type": "object",
+      "description": "Register a measured cuboid for placement with assetRevision equal to id. Source builds require matching asset geometry before review.",
+      "properties": {
+        "type": {"const": "add_catalog_asset"},
+        "id": {"$ref": "#/$defs/identifier"},
+        "name": {"$ref": "#/$defs/identifier"},
+        "widthMm": {"type": "number", "exclusiveMinimum": 0, "maximum": 100000},
+        "depthMm": {"type": "number", "exclusiveMinimum": 0, "maximum": 100000},
+        "heightMm": {"type": "number", "exclusiveMinimum": 0, "maximum": 100000},
+        "placementEnvelope": {
+          "type": "object",
+          "description": "Optional single cuboid matching the dimensions in asset-local x, y, z millimetres. Defaults to floor support with the origin centered on the bottom face.",
+          "properties": {
+            "support": {"enum": ["floor", "wall"]},
+            "minMm": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+            "maxMm": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}
+          },
+          "required": ["support", "minMm", "maxMm"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["type", "id", "name", "widthMm", "depthMm", "heightMm"],
+      "additionalProperties": false
+    },
     "AddWall": {
       "type": "object",
       "properties": {
@@ -847,7 +888,7 @@
               "uniqueItems": true
             },
             "scope": {
-              "$ref": "#/$defs/identifier"
+              "type": "string", "format": "multiline", "minLength": 1
             },
             "status": {
               "$ref": "#/$defs/identifier"

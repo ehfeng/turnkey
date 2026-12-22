@@ -1,4 +1,5 @@
 import {mcpVersion} from './mcp-catalog.mjs';
+import {editVariants, mcpTools} from './mcp-surface.mjs';
 import {mapMcpDocumentation} from './project-mcp.mjs';
 import {DesignError} from '../shared/design.mjs';
 import {homePath} from '../shared/project-links.mjs';
@@ -27,6 +28,19 @@ function accountTool(tool) {
       ? {...projectId,description:'Project ID from list_homes or an enabled shared design link.'} : projectId},
     required:[...new Set(['projectId', ...(inputSchema.required ?? [])])],
   }};
+}
+
+// A client may validate every call against this union before the selected
+// coordinator checks its own narrower schema. Preserve an open-ended batch
+// when a backend doesn't enumerate its operations.
+function combinedBatchInput(first, next) {
+  const a = editVariants(first), b = editVariants(next);
+  if (!a || !b) return (!a ? first : next).inputSchema;
+  const types = new Map([...a,...b].map(op => [op.properties.type.const,op]));
+  const schema = first.inputSchema;
+  const {edits} = schema.properties;
+  return {...schema, properties:{...schema.properties,
+    edits:{...edits,items:{...edits.items,oneOf:[...types.values()]}}}};
 }
 
 // The transport passes a fresh grant down the call stack. No selected home,
@@ -60,14 +74,17 @@ export function createAccountMcpService({authenticate:authorize, projectService,
       tools.set(docs.name,accountTool(docs));
       for (const {mutates,...tool} of designRequestTools) tools.set(tool.name,tool);
     }
-    for (const tool of catalogs.flat()) {
+    for (const tool of catalogs.flatMap(catalog => mcpTools(catalog))) {
       // Public tools are advertised by this app, never by a representative
       // home whose feature binding can differ from a sibling's.
       if (tool.name === listHomes.name || designRequestTool(tool.name)) continue;
       const existing = tools.get(tool.name);
       // If two backends disagree, advertise the write-capable variant.
-      if (!existing || (existing.annotations?.readOnlyHint && !tool.annotations?.readOnlyHint))
-        tools.set(tool.name, accountTool(tool));
+      const preferNew = !existing || (existing.annotations?.readOnlyHint && !tool.annotations?.readOnlyHint);
+      if (existing && tool.name === 'apply_project_edits') {
+        const next = accountTool(tool);
+        tools.set(tool.name, {...(preferNew ? next : existing), inputSchema:combinedBatchInput(existing,next)});
+      } else if (preferNew) tools.set(tool.name, accountTool(tool));
     }
     return withProjectOAuthTools({listTools:() => [...tools.values()]}).listTools();
   }
@@ -134,6 +151,6 @@ export function createAccountMcpService({authenticate:authorize, projectService,
 
   return {authenticate, listTools, execute, catalogScope:'account',
     instructions:(publicDesign?'For a shared design URL, take its projectId and read get_model_documentation with topic design_requests, even without membership. For your own homes, ':'')+
-      'Start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. Pass its projectId to get_model_documentation and every project tool. Available tools may differ by home. Pass revisionId to get_model_documentation to check editPath. Specify the branch. Check the expected heads before committing or merging.',
+      'Start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. Pass its projectId to get_model_documentation and every project tool. Available tools may differ by home. Use list_branches with includeAccess to check permissions. For an empty project read the setup topic. Otherwise pass revisionId to get_model_documentation to check editPath. Check the expected heads before committing or merging.',
   };
 }

@@ -15,8 +15,11 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   if (mainOwner !== undefined) required(mainOwner,'main owner');
   // All head changes, including restores and reviewed source publications,
   // pass through this store with the server-authenticated actor.
+  function allowsBranchWrite(branch, actor) {
+    return branch !== 'main' || mainOwner === undefined || actor?.id === mainOwner;
+  }
   function checkWriter(branch, actor) {
-    if (branch === 'main' && mainOwner !== undefined && actor?.id !== mainOwner)
+    if (!allowsBranchWrite(branch,actor))
       throw projectError(403,'protected_branch','Only the designated homeowner can update main.');
   }
   const rows=(q,...args)=>Array.from(sql.exec(q,...args));
@@ -649,6 +652,6 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const row=first('SELECT result FROM project_operations WHERE project=? AND id=?',projectId,required(operationId,'operation ID'));
     if(!row) throw missing('Operation receipt'); return JSON.parse(row.result);
   }
-  return {projectId,commonBase,validateCommitCandidate,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,applyEdits,createProposal,updateBoards,
+  return {projectId,commonBase,allowsBranchWrite,validateCommitCandidate,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,applyEdits,createProposal,updateBoards,
     branchChanges:sync.branchChanges,branchSnapshot:sync.branchSnapshot,getRevision,listBranches,defaultBranch,createBranch,deleteBranch,revisionNeighbors,branchTree,commit,history,compare,prepareMerge,getMergePlan,resolveMerge,commitMerge,revert,events,importHistory,receipt,hydrate};
 }

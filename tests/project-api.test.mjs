@@ -215,7 +215,7 @@ test('pending writes reject an editor change before reading the request body',as
   assert.equal((await handleProjectRequest(req('branches',input,'editor',{'X-Turnkey-Editor':encodeURIComponent(identity.editorId)}),service)).status,200);
 });
 
-test('HTTP and MCP share the checkpoint, typed edit and branch-sync store contracts', async () => {
+test('HTTP and MCP share checkpoints and typed edits while branch sync stays on HTTP', async () => {
   const {handleProjectMcpRequest} = await import('../server/project-mcp.mjs');
   const calls = [];
   const store = {projectId:'synthetic-cabin',supportedEditTypes:['add_window']};
@@ -246,6 +246,12 @@ test('HTTP and MCP share the checkpoint, typed edit and branch-sync store contra
       'Content-Type':'application/json',Authorization:'Bearer '+(read?'reader':'editor'),Accept:'application/json, text/event-stream'},
       body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:{projectId:store.projectId,...body,...params}}})}),service);
     const payload = await rpc.json();
+    if (name==='get_branch_snapshot' || name==='get_branch_changes') {
+      assert.equal(payload.result.structuredContent.error.code,'unsupported_tool');
+      assert.equal(calls.at(-1),httpCall);
+      assert.equal((await http.json()).id,'demo');
+      continue;
+    }
     assert.deepEqual(payload.result.structuredContent,await http.json(),name);
     assert.deepEqual(calls.at(-1),httpCall,name);
     if (!read) assert.equal((await handleProjectRequest(req(path,body,'reader'),service)).status,403);

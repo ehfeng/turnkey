@@ -59,9 +59,12 @@ function fixture(t) {
 test('a reader can discover a blank project and reopen an editor’s measured, evidenced design at a named checkpoint',async t=>{
   const {store,assets,http,mcp,call}=fixture(t);
   const listed=await mcp('tools/list',{},'reader');
-  for(const name of ['initialize_project','add_evidence','add_measurement','record_decision','record_permit','record_validation']) {
-    const tool=listed.tools.find(tool=>tool.name===name);
-    assert.equal(tool.inputSchema.properties.projectId.const,projectId);
+  const batch=listed.tools.find(t=>t.name==='apply_project_edits');
+  assert.equal(batch.inputSchema.properties.projectId.const,projectId);
+  assert.equal(listed.tools.find(t=>t.name==='initialize_project').inputSchema.properties.projectId.const,projectId);
+  for(const name of ['add_evidence','add_measurement','record_decision','record_permit','record_validation']) {
+    assert.ok(batch.inputSchema.properties.edits.items.oneOf.some(op=>op.properties.type.const===name));
+    assert.ok(!listed.tools.some(t=>t.name===name));
   }
   assert.equal((await http('session',undefined,'reader')).canEdit,false);
   const upload=token=>assets(new Request(root+'/assets',{method:'POST',headers:{Authorization:token},body:png}));
@@ -79,7 +82,7 @@ test('a reader can discover a blank project and reopen an editor’s measured, e
   const photo={id:'survey-image',assetId:image.id,sha256:image.sha256};
   const evidenceRequest={branch,baseRevisionId:start.revisionId,operationId:'evidence',record:photo};
   await http('tools/add_evidence',evidenceRequest,'reader',403);
-  const evidence=await call('add_evidence',evidenceRequest);
+  const evidence=await call('apply_project_edits',{branch,baseRevisionId:start.revisionId,operationId:'evidence',edits:[{type:'add_evidence',record:photo}]});
   assert.deepEqual(await http('tools/add_evidence',evidenceRequest),evidence);
   const reading={id:'height',roomId,evidenceIds:[photo.id],classification:'reported',original:{value:9,unit:'ft'},normalizedMm:2743.2};
   const measured=await http('tools/add_measurement',{branch,operationId:'reading',baseRevisionId:evidence.revisionId,record:reading});
@@ -90,9 +93,11 @@ test('a reader can discover a blank project and reopen an editor’s measured, e
   const denied=await mcp('tools/call',{name:'record_decision',arguments:{projectId,...args}},'reader',403);
   assert.equal(denied.data.code,'forbidden');
   const chosen=await call('record_decision',args);
-  const permit={id:'survey-release',roomId,status:'submitted',scope:'Survey plan',
+  const permit={id:'survey-release',roomId,status:'submitted',scope:'Survey plan.\nMeasure return wall.',
     frozenRelease:{revisionId:chosen.revisionId,artifacts:[{sha256:image.sha256}]}};
-  const release=await call('record_permit',{branch,operationId:'permit',baseRevisionId:chosen.revisionId,record:permit});
+  const submit={branch,operationId:'permit',baseRevisionId:chosen.revisionId,edits:[{type:'record_permit',record:permit}]};
+  const release=await http('edits',submit);
+  assert.deepEqual(await call('apply_project_edits',submit),release);
   const validation={id:'review',roomId,valid:true,ruleRevision:'survey-review-v1',inputRevisionId:chosen.revisionId,evidenceIds:[photo.id]};
   const validated=await http('tools/record_validation',{branch,operationId:'validate',baseRevisionId:release.revisionId,record:validation});
   const checkpoint=await http('checkpoints',{name:'Survey accepted',operationId:'checkpoint',revisionId:validated.revisionId});

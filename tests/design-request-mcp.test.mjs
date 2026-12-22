@@ -98,7 +98,11 @@ test('protected main rejects direct edits, merge and restore from editors on bot
   const plan=await editor.call('prepare_merge',{sourceBranch:'option',targetBranch:'main',
     expectedSourceHeadRevisionId:option.revisionId,expectedTargetHeadRevisionId:revisionId,operationId:'plan'});
   assert.equal((await project.send('commit_merge',{planId:plan.id,operationId:'promote'})).status,403);
-  assert.equal((await editor.call('get_branch_snapshot',{branch:'main'})).revisionId,revisionId);
+  const {branches,canEditDefault}=await editor.call('list_branches',{includeAccess:true});
+  assert.equal(canEditDefault,false);
+  assert.equal(branches.find(row=>row.name==='main').headRevisionId,revisionId);
+  assert.equal(branches.find(row=>row.name==='main').canEdit,false);
+  assert.equal(branches.find(row=>row.name==='option').canEdit,true);
   await settle();
 });
 

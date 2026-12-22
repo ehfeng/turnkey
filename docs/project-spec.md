@@ -104,7 +104,7 @@ Use the authenticated HTTP API for rooms, images, edits, history, sync catch-up 
 
 Use semantic tools for supported operations such as querying evidence or adjusting a placement. Local agents can express design changes directly in project source. Provide get_room_context for geometry, linked images, measurements and uncertainty, evidence, decisions, permit state, validation results and the resolved revision. Add tools such as add_window, place_furniture, attach_image and render_room as capabilities ship. An editor’s tool call updates typed records on the selected branch. An agent asked for a proposal uses an alternative branch. Each tool documents units, coordinates, affected objects, dependencies, effects and returned IDs. Raw import/export uses the same versioned schemas. Whole-project submissions can express changes beyond the typed operations. Validate the complete candidate and require its expected branch head to match before accepting it. Long-running rendering, validation, generation or model preparation returns a job ID with readable status and revision-pinned results.
 
-HTTP and MCP expose equivalent edit and history contracts. HTTP paths below are relative to `/api`. The table describes target capabilities for discovery as they ship.
+HTTP and MCP share typed edit and history contracts. Internal synchronization and whole-state replacement use HTTP. HTTP paths below are relative to `/api`. The table describes target capabilities for discovery as they ship.
 
 | Operation | HTTP API | MCP tool |
 | --- | --- | --- |
@@ -115,7 +115,7 @@ HTTP and MCP expose equivalent edit and history contracts. HTTP paths below are 
 | List or open a checkpoint | GET /projects/{id}/checkpoints or GET /projects/{id}/checkpoints/{checkpointId} | list_design_checkpoints / get_design_checkpoint |
 | Compare revisions by room and object | GET /projects/{id}/diff?from={revisionId}&to={revisionId} | compare_revisions |
 | Apply typed edits to a branch | POST /projects/{id}/edits | apply_project_edits |
-| Commit exact state with a strict head check | POST /projects/{id}/commits | commit_changes |
+| Commit exact state with a strict head check | POST /projects/{id}/commits | HTTP only |
 | Prepare merge | POST /projects/{id}/merge-plans | prepare_merge |
 | Submit explicit resolutions | POST /projects/{id}/merge-plans/{planId}/resolutions | resolve_merge_conflicts |
 | Commit a merge | POST /projects/{id}/merge-plans/{planId}/commit | commit_merge |
@@ -125,7 +125,7 @@ A checkpoint read returns its immutable revision ID. Pass that ID to branch, com
 
 ## Documentation discovery
 
-Expose get_model_documentation through MCP and an equivalent HTTP endpoint. Without a topic, return a short introduction, supported schema versions, available capabilities and a topic index. Cover coordinates, rooms, walls, openings, images, measurements, evidence, decisions, permits, validation, database ownership, revisions, named checkpoints, branch sync and recovery, conflict resolution, optional proposals and complete examples. Explain the difference between a design checkpoint, a branch sync cursor and a history or event pagination cursor. MCP resources may expose the same material.
+Expose get_model_documentation through MCP and an equivalent HTTP endpoint. Without a topic, return a short introduction, supported schema versions, available capabilities and a topic index. Cover coordinates, rooms, walls, openings, images, measurements, evidence, decisions, permits, validation, database ownership, revisions, named checkpoints, operation recovery, conflict resolution, optional proposals and complete examples. HTTP documentation also explains branch sync, checkpoints and pagination cursors. MCP resources may expose the same material.
 
 Publish versioned JSON Schemas at stable URLs. New exported documents identify their $schema URL and schemaVersion. Document legacy fields. Define schemas for ProjectRevision, Branch, DesignCheckpoint, typed edit requests and receipts, branch sync messages, MergePlan, conflicts, component references and domain projections. Design reads return a resolved project revision. Reuse authoritative schema definitions in validation and tool arguments, validate documentation examples, and publish migrations for incompatible versions.
 

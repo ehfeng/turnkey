@@ -1,4 +1,5 @@
 import {catalogMetadata, mcpVersion} from './mcp-catalog.mjs';
+import {checkMcpCall, mcpDocumentation, mcpTools} from './mcp-surface.mjs';
 import { jsonResponse, projectError, projectErrorHeaders, readJsonRequest } from './project-api.mjs';
 
 export const supportedMcpVersions = ['2025-06-18', '2025-03-26'];
@@ -51,13 +52,15 @@ export async function handleProjectMcpRequest(request, service) {
         return jsonResponse(rpcResult(id, {
           protocolVersion: supportedMcpVersions.includes(params.protocolVersion) ? params.protocolVersion : supportedMcpVersions[0],
           capabilities: { tools: {} }, serverInfo: { name: 'turnkey-projects', version: mcpVersion },
-          instructions: service.instructions ?? 'Read get_model_documentation and resolve a branch with list_branches. Pass revisionId to get_model_documentation to check editPath before changing a model. Exact-state commits and merges require expected heads. When open_working_copy is listed, edit Three.js modules with the source authoring tools and review the pinned preview before publishing.',
+          instructions: service.instructions ?? 'Use list_branches with includeAccess to find the target branch and check permissions. Read get_model_documentation with its revisionId to check editPath. For typed revisions use apply_project_edits. For source revisions use open_working_copy and review the pinned preview before publishing. For an empty project read the setup topic.',
         }));
       }
       case 'ping': return jsonResponse(rpcResult(id, {}));
       case 'tools/list': {
         if (params.cursor !== undefined) return jsonResponse(rpcError(id, -32602, 'This tool list is not paginated; omit cursor.'));
-        const tools = await service.listTools(request, grant);
+        const listed = await service.listTools(request, grant);
+        // Account discovery has already filtered each project's catalog.
+        const tools = service.catalogScope === 'account' ? listed : mcpTools(listed);
         const _meta = service.catalogScope === 'account'
           ? await catalogMetadata(tools,'account','app') : await catalogMetadata(tools);
         return jsonResponse(rpcResult(id, {tools, _meta}));
@@ -65,7 +68,9 @@ export async function handleProjectMcpRequest(request, service) {
       case 'tools/call': {
         if (typeof params.name !== 'string' || (params.arguments !== undefined && (!params.arguments || typeof params.arguments !== 'object' || Array.isArray(params.arguments)))) return jsonResponse(rpcError(id, -32602, 'tools/call requires a tool name and object arguments.'));
         try {
+          checkMcpCall(params.name, params.arguments);
           let result = await service.execute(params.name, params.arguments ?? {}, request, grant, id);
+          if (params.name === 'get_model_documentation') result = await mapMcpDocumentation(result, mcpDocumentation);
           // A remote project coordinator has already encoded its MCP result,
           // including images, errors and any scope challenge.
           if (result instanceof Response) return result;
@@ -93,6 +98,10 @@ export async function handleProjectMcpRequest(request, service) {
           return jsonResponse(rpcResult(id, { content, structuredContent: result && typeof result === 'object' && !Array.isArray(result) ? result : { result }, isError: false }));
         } catch (error) {
           const result = projectError(error);
+          if (result.error.documentationTopic === 'branch_sync') {
+            result.error.documentationTopic = ['list_working_files','search_working_files'].includes(params.name)
+              ? 'source_authoring' : 'revisions';
+          }
           // Authentication failure remains an HTTP challenge, not a successful
           // RPC result, so clients do not cache a false authenticated session.
           if (result.status === 401 || result.status === 403) return jsonResponse(rpcError(id, -32001, result.error.message, result.error), result.status, projectErrorHeaders(error));
