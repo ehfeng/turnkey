@@ -179,7 +179,8 @@ function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='
         // requested permissions are accepted as human-readable caller input.
         const data={client_id:c.id,redirect_uri:c.redirect,response_type:'code',resource:target,scope,code_challenge:challenge,code_challenge_method:'S256',...(state?{state}:{})};
         const hidden=Object.entries(data).map(([k,v])=>'<input type="hidden" name="'+k+'" value="'+escape(v)+'">').join('');
-        const rights=scope.split(' ').includes('turnkey:write')?'view designs, edit working copies and save revisions':'view designs and their history';
+        const write=scope.split(' ').includes('turnkey:write');
+        const rights=write?'view designs, edit working copies and save revisions':'view designs and their history';
         const page = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Connect ${c.name} · turnkey.place</title>
@@ -188,6 +189,7 @@ ${issuerPath ? browserBrand : ''}
 ${issuerPath ? '<body data-onboarding="consent"><main class="home-content">' : '<main>'}
 <h1>Connect ${c.name}</h1>
 <p>Allow ${c.name} to ${account?'list your homes and ':''}${rights} in ${escape(consentName)}?</p>
+${account && write ? '<p>This also lets the assistant create new homes where enabled.</p>' : ''}
 <p>This connection can stay active for up to 90 days.</p>
 <form method="post" action="${endpoints}/authorize">${hidden}
 <button class="home-primary" name="decision" value="allow">Allow access</button>

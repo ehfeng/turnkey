@@ -160,7 +160,7 @@ export function createProjectDirectory({sql, transaction, provision}) {
     return first('SELECT * FROM homes WHERE id=?', id);
   }
 
-  async function createHome(subject, input) {
+  async function createHome(subject, input, {select = true} = {}) {
     checkSubject(subject);
     const fields = homeFields(input);
     const {requestId} = input;
@@ -178,7 +178,7 @@ export function createProjectDirectory({sql, transaction, provision}) {
       if (!projectById(row.id)) {
         run('UPDATE homes SET ready=1 WHERE id=?', row.id);
         addMember(subject, row.id, 'owner');
-        remember(subject, row.id);
+        if (select) remember(subject, row.id);
       }
       if (!membership(subject, row.id)) fail(404, 'unavailable', 'Project unavailable.');
       return projectById(row.id);

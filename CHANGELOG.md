@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.35.0
+
+The account MCP now offers `create_home` on hosts that allow home creation. With write access you can create a separate private home, including your first one. Existing designs and the website’s home selection stay unchanged. Refresh the tool list after creation and use the returned project ID to set up the model.
+
+Upgrade the home directory first and then the hosted app. Existing account write grants cover creation where enabled. Project-only connections remain limited to their original home.
+
 ## 0.34.0
 
 Hosted draft previews can reopen a matching scene and still across working copies for the same editor. The coordinator verifies retained files and registered inputs. The compiler reuses eligible geometry on edits, runs validation again, and loads a smaller Three.js math module for compatible isolated builders. Draft-only results cannot authorize publication. Small input transfers are batched when both services support it.

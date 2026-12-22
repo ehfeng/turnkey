@@ -143,7 +143,7 @@ test('browser consent posts to '+endpoints+' with the exact origin and no OAuth 
   const project=fixture(t);
   const f=endpoints==='/oauth' ? project : clientFixture(createAccountOAuth({...project.config,homes:()=>[]}),'/mcp',endpoints);
   const client=await(await f.register(chatgpt)).json();
-  const url=origin+endpoints+'/authorize?'+f.fields(client,chatgpt);
+  const url=origin+endpoints+'/authorize?'+f.fields(client,chatgpt,'turnkey:read turnkey:write');
   const consent=await f.call(url,{headers:{Cookie:'session=owner'}});
   await page.route('**/*',async route=>{
     if(route.request().url()===url) return route.fulfill({
@@ -152,6 +152,7 @@ test('browser consent posts to '+endpoints+' with the exact origin and no OAuth 
     return route.fulfill({status:204});
   });
   await page.goto(url);
+  assert.equal(await page.getByText(/create new homes/).isVisible(),endpoints==='/oauth/account');
   const posted=page.waitForRequest(r=>r.method()==='POST');
   await page.getByRole('button',{name:'Allow access'}).click();
   const request=await posted,headers=await request.allHeaders();
@@ -246,6 +247,7 @@ test('account grants have their own issuer and cannot replace project grants, ev
     const html=await(await f.call(url,{headers:{Cookie:'session=owner'}})).text();
     assert.match(html,/all homes you can access now or in the future/);
     assert.equal(html.includes('save revisions'),write);
+    assert.equal(html.includes('create new homes'),write);
     const allowed=new URL((await f.consent(params)).headers.get('Location'));
     assert.equal(allowed.searchParams.get('iss'),origin+path);
     const code=allowed.searchParams.get('code');

@@ -52,12 +52,13 @@ export function createHomeDirectory(DurableObject) {
     async changeHome(subject, action, input) {
       try {
         if (action === 'select') return {project:this.#directory.selectHome(subject, input.id)};
-        if (action === 'create') return {project:await this.#directory.createHome(subject, input)};
+        if (action === 'create' || action === 'createFromMcp')
+          return {project:await this.#directory.createHome(subject, input, {select:action === 'create'})};
         return {status:400, error:'Unknown action.'};
       } catch (error) {
         // RPC exceptions lose custom properties. Return only safe field errors.
         if (error.status >= 400 && error.status < 500)
-          return {status:error.status, error:error.message, suggestion:error.suggestion};
+          return {status:error.status, code:error.code, error:error.message, suggestion:error.suggestion};
         return {status:503, error:'Could not finish setting up this home. Try again.'};
       }
     }
@@ -81,7 +82,8 @@ export function createHomeDirectory(DurableObject) {
       const request = new Request(new URL('/mcp', this.#env.IDENTITY_ORIGIN),
         {headers:authorization ? {Authorization:authorization} : {}});
       try {
-        return await this.#accountOAuth().authorize(request, action);
+        const grant = await this.#accountOAuth().authorize(request, action);
+        return {...grant, supportsHomeCreation:true};
       } catch (error) {
         if (![401,403].includes(error.status)) throw error;
         return {status:error.status, code:error.code, message:error.message, headers:error.headers};
