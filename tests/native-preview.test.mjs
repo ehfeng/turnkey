@@ -135,3 +135,34 @@ test('missing historical output and orphan history never report a fresh project'
   assert.deepEqual(f.app.firstModelStatus(),{state:'unavailable',revisionId:'prior'});
   assert.equal((await f.app.retryFirstModel('prior')).state,'unavailable');
 });
+
+test('an MCP client finds a wall, adds a door, and compares exact saved revisions', async t => {
+  const f = fixture(t);
+  f.app.provisionProject(home);
+  const upload = await f.call('upload_project_image', {imageBase64:pngBase64});
+  const roomId = 'pottery-room', levelId = 'courtyard';
+  const {revisionId:before} = await f.call('initialize_project', setupArguments(upload.id, {roomId,levelId}));
+  const walls = await f.call('find_model_objects', {revisionId:before, type:'wall', roomId, levelId});
+  assert.equal(walls.items.length, 4);
+  const wall = walls.items.find(item => item.lengthMm === 4000);
+  const created = await f.call('add_door', {branch:'main', baseRevisionId:before, operationId:'install-door',
+    id:'workroom-door', doorType:'inline-sliding', faceSide:'right', wallId:wall.id, offsetMm:500, widthMm:900, heightMm:2000, sillMm:0});
+  assert.ok(created.revisionId, JSON.stringify(created));
+  const after = created.revisionId;
+  const measure = revisionId => f.call('measure_geometry', {revisionId, unit:'m', targets:[{type:'wall', id:wall.id}]});
+  const originalArea = await measure(before), changedArea = await measure(after);
+  assert.equal(originalArea.totalArea, 10.4);
+  assert.equal(changedArea.totalArea, 8.6);
+  assert.deepEqual(changedArea.items[0].deductedOpeningIds, ['workroom-door']);
+  for (const [revisionId, count] of [[before,0],[after,1]]) {
+    const doors = await f.call('find_model_objects', {revisionId, roomId, type:'door'});
+    assert.equal(doors.items.length, count);
+    if (count) assert.deepEqual([doors.items[0].doorType,doors.items[0].faceSide],['inline-sliding','right']);
+  }
+  const render = revisionId => f.call('render_room', {revisionId,roomId,cameraPreset:'isometric',frameRevisionId:before});
+  const oldView = await render(before), newView = await render(after);
+  assert.equal(oldView.frameRevisionId, before);
+  assert.equal(newView.frameRevisionId, before);
+  assert.notEqual(newView.data, oldView.data);
+  await f.wait();
+});

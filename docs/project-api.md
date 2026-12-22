@@ -133,6 +133,8 @@ For a cabinet, select a mesh or furniture instance. Use `nodeQuery` to discover 
 
 The optional `geometryAssets` service hook supplies `retained.info(hash)` and `retained.get(hash)` for project blobs. For source-backed designs, `readBuildFile(outputId, path, sha256, maxBytes)` reads only the selected project’s saved files. It returns `{size, body}` or null. Without these hooks, discovery still returns typed records and measurement reports unavailable meshes. The service checks the saved inventory and file digests before using geometry. A request can read up to 8 MiB of geometry, including the source manifest and scene, and inspect up to 10,000 nodes and 200,000 triangles.
 
+To compare saved views, call the native `render_room` for each revision with the same `roomId`, `cameraPreset` and `frameRevisionId`. The floor plan remains the default. The two isometric presets draw the typed model and furniture bounds. Detailed authored meshes and finishes are available in the source preview.
+
 ## Supplying images
 
 When `upload_project_image` is listed, send a chat attachment in `file` or inline PNG, JPEG or WebP bytes in `imageBase64`. Inline inputs accept up to 2,000,000 base64 characters. Use the returned `id` as the pin or floor-plan `assetId`. Floor plans require PNG. Chat download origins can be configured with `imageFileOrigins` on the coordinator. The default is `https://files.oaiusercontent.com`. Binary HTTP uploads can also stage images.
