@@ -1,6 +1,6 @@
 {
   "name": "turnkey",
-  "version": "0.21.3",
+  "version": "0.22.0",
   "private": true,
   "description": "Renovation design app, hosted Worker, and tools for versioned house projects",
   "type": "module",
@@ -11,6 +11,8 @@
   "exports": {
     "./frame": "./lib/frame.mjs",
     "./doors": "./lib/doors.mjs",
+    "./surface-finish": "./lib/surface-finish.mjs",
+    "./surface-overlaps": "./lib/surface-overlaps.mjs",
     "./furniture": "./lib/furniture.mjs",
     "./dom-stub": "./lib/dom-stub.mjs",
     "./validate": "./lib/validate.mjs",

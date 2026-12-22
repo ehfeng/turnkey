@@ -3,7 +3,7 @@ import { sourcePath,sourceOid } from './source-paths.mjs';
 import { parseFurniture, resolveFurniture } from '../lib/furniture.mjs';
 import { posix } from 'node:path';
 import { parseAst } from 'vite';
-const toolkit=new Set(['three','turnkey/frame','turnkey/doors','turnkey/furniture','turnkey/renderer-resources']);
+const toolkit=new Set(['three','turnkey/frame','turnkey/doors','turnkey/surface-finish','turnkey/furniture','turnkey/renderer-resources']);
 
 // Follow actual module imports so editing a shared relative helper rebuilds
 // every bound part that uses it, even when the helper was added after import.

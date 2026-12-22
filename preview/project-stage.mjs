@@ -83,7 +83,24 @@ export function createProjectStage(container, options = {}) {
   const light = new THREE.DirectionalLight(0xfff7e9, 2.2);
   light.position.set(4, 8, 6);
   scene.add(light);
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1000);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.005, 1000);
+  const modelBounds = new THREE.Box3(), referenceBounds = new THREE.Box3();
+  const direction = new THREE.Vector3(), nearest = new THREE.Vector3();
+  function updateDepthRange(bounds) {
+    // A fixed walkthrough near plane loses centimetres of depth precision
+    // in exterior views. Project the closest corner along the viewing axis,
+    // leaving half the free space for moving doors and floor transitions.
+    camera.getWorldDirection(direction);
+    for (const axis of ['x', 'y', 'z']) {
+      nearest[axis] = direction[axis] >= 0 ? bounds.min[axis] : bounds.max[axis];
+    }
+    const clearance = bounds.isEmpty() ? 0 : nearest.sub(camera.position).dot(direction);
+    const near = THREE.MathUtils.clamp(clearance * 0.5, 0.005, 0.5);
+    if (near !== camera.near) {
+      camera.near = near;
+      camera.updateProjectionMatrix();
+    }
+  }
   camera.position.set(5, 5, 5);
   const controls = new OrbitControls(camera, renderer.domElement);
   const canvas = renderer.domElement;
@@ -301,6 +318,7 @@ export function createProjectStage(container, options = {}) {
     // A camera or resize event can arrive before the requested floor has
     // geometry. Never expose other floors as a substitute for that view.
     if (!readyToRender && !reviewReference) return;
+    updateDepthRange(reviewReference ? referenceBounds : modelBounds);
     if (walkView?.stage === 'inside' && cutaway) {
       const reveal = walkView.wallReveal;
       if (reveal < 1) cutaway.reveal?.(reveal);
@@ -377,7 +395,6 @@ export function createProjectStage(container, options = {}) {
     camera.position
       .copy(controls.target)
       .addScaledVector(new THREE.Vector3(1, 0.8, 1).normalize(), distance);
-    camera.near = Math.max(0.005, distance / 10000);
     camera.far = Math.max(1000, distance * 20);
     camera.updateProjectionMatrix();
     if (!controls.update()) render();
@@ -471,6 +488,7 @@ export function createProjectStage(container, options = {}) {
       exitWalk();
       floorPicker?.clear();
       scene.add(object);
+      referenceBounds.setFromObject(object);
       referenceCutaway = createWallTransparency(object);
     }
     if (!disposed) render();
@@ -590,6 +608,7 @@ export function createProjectStage(container, options = {}) {
         environment.finishUpdate();
         displayedFixtures = state.reviewFixtures;
         fixtures?.attach(model.root, displayedFixtures);
+        modelBounds.setFromObject(model.root);
         if (floorPicker && !roomId) {
           arrangeFloors(state);
           if (selectedFloor) floorFocus?.focus(selectedFloor, { immediate: true });

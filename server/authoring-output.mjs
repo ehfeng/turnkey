@@ -51,5 +51,8 @@ export async function sourcePreviewOutput(compiled) {
   }
   for (const [id,bytes] of compiled.blobs) files.set('blobs/'+id,bytes);
   const manifest = {files:Object.fromEntries([...files.keys()].sort().map(path=>[path,hash(files.get(path))]))};
-  return {outputId:hash(JSON.stringify(manifest.files)),manifest,files,...(compiled.state.draftPlacementDiagnostics?.length ? {diagnostics:compiled.state.draftPlacementDiagnostics} : {}),roomFingerprints:compiled.roomFingerprints,sharedFingerprint:compiled.sharedFingerprint};
+  return {outputId:hash(JSON.stringify(manifest.files)),manifest,files,
+    ...(compiled.renderWarnings?.length ? {renderWarnings:compiled.renderWarnings} : {}),
+    ...(compiled.state.draftPlacementDiagnostics?.length ? {diagnostics:compiled.state.draftPlacementDiagnostics} : {}),
+    roomFingerprints:compiled.roomFingerprints,sharedFingerprint:compiled.sharedFingerprint};
 }

@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.22.0
+
+The viewer preserves depth precision when the camera pulls back from a house. Local validation and full source builds warn about overlapping opaque surfaces. The [finish guide](docs/surface-finishes.md) explains how to resolve warnings and use `surfaceFinish` for intentional overlays. WebGL tests pan across walls and ceilings and check detail after a distant view.
 
 Furniture and wall checks now look up nearby objects on each level. Source previews batch vertex checks and room reads, and reuse verified geometry when serializing builder inputs and assembling scenes. Existing builders, saved designs and MCP calls keep the same formats.
+
+For hosted projects, update the viewer, project coordinator and source compute runtime. [Pin the same runtime digest on both Workers](templates/hosted-source/README.md) to enable the new builder import and review warnings.
 
 ## 0.21.3
 
