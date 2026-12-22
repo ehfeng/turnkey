@@ -32,17 +32,20 @@ ${content}</body></html>`;
   }});
 }
 
-function signOutButton(path, base) {
-  return path ? `<button type="button" data-sign-out="${escape(localPath(path, base))}">Sign out</button>` : '';
+function accountMenu(path, base) {
+  if (!path) return '';
+  return `<details class="account-menu"><summary><span>Account</span></summary>
+<div><button type="button" data-sign-out="${escape(localPath(path, base))}">Sign out</button>
+<p class="home-error" role="alert"></p></div></details>`;
 }
 
-function projectTitle({title, projectId, homes, canCreate, signOut}) {
-  const create = homes && canCreate ? '<a href="/new">Create project…</a>' : '';
-  const choices = (homes ?? []).map(home => `<button data-home="${escape(home.id)}"${home.id === projectId ? ' aria-current="page"' : ''}>${escape(home.name)}</button>`).join('');
-  if (!choices && !create && !signOut) return `<h1>${escape(title)}</h1>`;
+function projectTitle({title, projectId, homes, canCreate}) {
+  if (!homes || (!homes.length && !canCreate)) return `<h1>${escape(title)}</h1>`;
+  const choices = homes.map(home => `<button data-home="${escape(home.id)}"${home.id === projectId ? ' aria-current="page"' : ''}>${escape(home.name)}</button>`).join('');
   return `<div class="home-switcher">
 <h1><button aria-expanded="false" aria-controls="home-list"><span>${escape(title)}</span></button></h1>
-<nav id="home-list" aria-label="${signOut ? 'Project and account' : 'Projects'}" hidden>${choices}${create}${signOut}
+<nav id="home-list" aria-label="Projects" hidden>${choices}
+${canCreate ? '<a href="/new">Create project…</a>' : ''}
 <p class="home-error" role="alert"></p></nav></div>`;
 }
 
@@ -82,16 +85,18 @@ export function reviewPage(request, {
       ? '<span id="current-main" role="status">✓ Latest main</span>'
       : `<a id="latest-main" href="${escape(localPath(latestMainUrl(base, scope), base))}">Latest main</a>`;
   }
-  const heading = projectTitle({title,projectId,homes,canCreate,signOut:signOutButton(signOutUrl, base)});
-  // These controls mount after the first 3D draw. Optional fixture controls
-  // alone fit next to the title, even if no fixtures turn out to be available.
-  const toolsRow = attrs['rooms-api'] || attrs['layout-api'] || (!member && !homes && attrs['sign-in']);
+  const heading = projectTitle({title,projectId,homes,canCreate});
+  // Sheets already wait for review metadata before drawing their first view.
+  const sheet = scope.startsWith('wall/') || base.searchParams.get('view') === 'plan';
+  // Reserve space for controls that mount after the first 3D draw.
+  const toolsRow = attrs['rooms-api'] || attrs['layout-api'] || (!member && !homes && attrs['sign-in']) ||
+    (signOutUrl && reviewDataUrl && !sheet);
   const requestsLink = designRequests ? `<a href="/design-requests?projectId=${encodeURIComponent(projectId)}">${member?'Design requests':'Fork design'}</a>` : '';
   // Abbreviate UUIDs and digests for display only. Keep readable project IDs intact.
   const revision = String(revisionId).replace(/^(?:sha256:)?([a-f0-9]{8})[a-f0-9-]{24,}$/i, '$1');
   const record = `<div class="house-record" title="${escape(branch)} · ${escape(revisionId)}"><span id="house-counts"></span> Rev ${escape(revision)}${branch === 'main' ? '' : ' / '+escape(branch)}</div>`;
   const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}>${projectBrand}<div class="house-project"><div class="house-title">${heading}${record}</div>${versionsLink}${requestsLink}${mainControl}</div>
-<div id="review-tools" role="group" aria-label="House review controls"></div></header>
+<div id="review-tools" role="group" aria-label="House review controls"></div>${accountMenu(signOutUrl, base)}</header>
 <main id="review-stage" data-drawing-board aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
   // A link preload cannot send the private viewer's cache partition header.
   const fetchPreloads = [!privateViewKey(directory) && directory+'scene.json?render='+RENDER_VERSION, attrs['review-data']].filter(Boolean);
@@ -162,15 +167,12 @@ export function onboardingPage(request, options) {
       break;
     default: throw Error('Unknown onboarding state.');
   }
-  const signOut = signOutButton(signOutUrl, base);
-  const projectHeader = projectId && title;
-  const header = projectHeader
-    ? projectBrand + `<div class="house-project">${projectTitle({title,projectId,homes,canCreate,signOut})}</div>`
+  const header = projectId && title
+    ? projectBrand + `<div class="house-project">${projectTitle({title,projectId,homes,canCreate})}</div>`
     : homeBrand;
   const section = ['create','empty'].includes(state) ? 'Project setup' :
     ['building','failed','unavailable'].includes(state) ? 'Model preview' : 'Account access';
-  const headerAction = !projectHeader && signOut ? signOut : `<span class="house-section">${section}</span>`;
-  const content = `<header class="house-header">${header}${headerAction}</header>
+  const content = `<header class="house-header">${header}<span class="house-section">${section}</span>${accountMenu(signOutUrl, base)}</header>
 <main class="home-content"><h1>${heading}</h1>${controls}<div class="home-error" id="home-error" role="alert"></div></main>`;
   const attrs = {onboarding:state, 'project-id':projectId ?? '', 'project-revision':revisionId ?? ''};
   const status = state === 'missing' ? 404 : state === 'unavailable' ? 503 : 200;

@@ -45,9 +45,23 @@ export async function submitHomeAction(path, payload, button, error) {
 }
 
 export function prepareSignOut() {
-  const button = document.querySelector('[data-sign-out]');
-  if (!button) return;
-  const error = button.closest('#home-list')?.querySelector('[role=alert]') ?? document.querySelector('#home-error');
+  const menu = document.querySelector('.account-menu');
+  if (!menu) return;
+  const summary = menu.querySelector('summary');
+  const button = menu.querySelector('[data-sign-out]');
+  const error = menu.querySelector('[role=alert]');
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && menu.open && menu.contains(event.target)) {
+      menu.open = false;
+      summary.focus();
+      event.preventDefault();
+    }
+  }, true);
+  function closeOutside(event) {
+    if (menu.open && !menu.contains(event.target)) menu.open = false;
+  }
+  document.addEventListener('pointerdown', closeOutside);
+  document.addEventListener('focusin', closeOutside);
   button.addEventListener('click', async () => {
     error.replaceChildren();
     button.disabled = true;

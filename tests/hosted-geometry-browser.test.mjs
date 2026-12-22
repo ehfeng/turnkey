@@ -144,7 +144,7 @@ test('latest main reuses public geometry across outputs and refreshes changed fi
     assert.doesNotMatch(await page.locator('body').innerText(),/geometry is unavailable/i);
   }
   await openShell(page,latest);
-  assert.equal(await page.getByRole('button',{name:'Sign out',includeHidden:true}).count(),0);
+  assert.equal(await page.locator('.account-menu').count(),0);
   hold.resolve();
   await check('first');
   advance();
@@ -232,13 +232,25 @@ test('private reload rechecks the page once, isolates sessions and revisions, an
   assert.equal(checks(),before+1);
   assert.equal(await page.evaluate(()=>localStorage.getItem('turnkey:framing:v1')),null);
 
-  const switcher = page.locator('[aria-controls=home-list]');
-  const signOut = page.getByRole('button',{name:'Sign out',exact:true});
+  await page.getByLabel('Floor',{exact:true}).selectOption('loft');
+  await page.getByLabel('Room',{exact:true}).selectOption('studio');
+  await page.waitForURL(url=>url.searchParams.get('scope')==='room/studio');
+  const account = page.locator('.account-menu > summary');
+  const signOut = page.locator('.account-menu').getByRole('button',{name:'Sign out',exact:true});
+  assert.equal((await account.textContent()).trim(),'Account');
+  const accountBounds = await account.boundingBox();
+  assert.ok(accountBounds.x + accountBounds.width >= page.viewportSize().width - 32);
   assert.equal(await signOut.isVisible(),false);
-  await switcher.focus();
+  await account.focus();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
   assert.equal(await signOut.evaluate(button=>button.matches(':focus-visible')),true);
+  await page.keyboard.press('Escape');
+  assert.equal(await signOut.isVisible(),false);
+  assert.equal(await account.evaluate(summary=>summary.matches(':focus-visible')),true);
+  assert.equal(new URL(page.url()).searchParams.get('scope'),'room/studio');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
   const result = page.waitForResponse(response=>new URL(response.url()).pathname==='/api/editor/sign-out');
   await page.keyboard.press('Space');
   const response = await result;
@@ -250,6 +262,7 @@ test('private reload rechecks the page once, isolates sessions and revisions, an
   assert.equal(active(),false);
   assert.equal((await page.context().cookies()).some(c=>c.name===cookieName),false);
   // Reuse the same fixture cookie so Vary: Cookie cannot hide a failed eviction.
+  privateReads.length = 0;
   await signIn();
   const after = await load('first');
   assert.deepEqual(after.map(r=>r.path).sort(),first.map(r=>r.path).sort());

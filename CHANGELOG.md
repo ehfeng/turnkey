@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.31.4
+
+The hosted viewer and setup pages put **Sign out** in the **Account** menu at the top right. This change applies to the browser UI.
+
 ## 0.31.3
 
 Saved previews now use the same Barlow and IBM Plex Mono typography as the workspace when opened with an updated preview host. The viewer applies the fonts to recognized historical stylesheets at display time. Stored designs, revision identifiers and original downloads remain unchanged.

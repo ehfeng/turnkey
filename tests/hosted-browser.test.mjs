@@ -84,6 +84,7 @@ async function serveFixture(t,renderUrl) {
       const response = reviewPage(new Request(url),url.pathname === '/' ? {...options,workspaceUrl:'/design.html?custom=1'} : {
         ...options, renderUrl, mainRevisionId:mainHead, ...(main ? {revisionId:mainHead, branch:'main'} : {}),
         member:url.pathname!=='/public', homes:url.pathname==='/public'?null:[{id:options.projectId,name:options.title}],
+        signOutUrl:url.pathname==='/public'?undefined:'/auth/sign-out',
         ...(url.pathname==='/arboretum' ? {layoutApi:'', roomsApi:''} : {}),
       });
       res.writeHead(200,Object.fromEntries(response.headers));res.end(await response.text());
@@ -314,7 +315,7 @@ test('late hosted review controls leave the 3D canvas in place and menus usable 
     return route.fulfill({json:fixtures});
   });
   const canvas = page.locator('#review-stage > canvas');
-  for (const width of [1280,390,320]) for (const path of ['/public','/member','/arboretum']) {
+  for (const width of [1280,960,390,320]) for (const path of ['/public','/member','/arboretum']) {
     lights = Promise.withResolvers();
     await page.setViewportSize({width,height:740});
     await page.goto(origin+path+'?branch=main',{waitUntil:'domcontentloaded'});
@@ -330,6 +331,8 @@ test('late hosted review controls leave the 3D canvas in place and menus usable 
     if (path!=='/public') {
       const name = await page.locator('.home-switcher h1 span').boundingBox();
       assert.ok(name.width >= 44, path+' project name at '+width+'px has only '+name.width+'px');
+      const account = await page.locator('.account-menu > summary').boundingBox();
+      assert.ok(account.x > name.x + name.width && account.x + account.width <= width);
     }
     assert.deepEqual(await canvas.boundingBox(),before,path+' at '+width);
     await menu.click();
