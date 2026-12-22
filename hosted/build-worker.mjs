@@ -43,6 +43,10 @@ export function workerConfig(profile, output=resolve(root,'dist/hosted')) {
     }
     vars.REDIRECT_HOME = profile.redirectHome ?? false;
     vars.ALLOW_CREATION = profile.allowCreation ?? false;
+    if (profile.indexNowKey !== undefined)
+      vars.INDEXNOW_KEY = check(profile.indexNowKey, /^[a-f0-9]{32}$/, 'indexNowKey');
+    if (profile.googleVerificationFile !== undefined)
+      vars.GOOGLE_VERIFICATION_FILE = check(profile.googleVerificationFile, /^google[a-f0-9]{16}\.html$/, 'googleVerificationFile');
   }
   if (profile.designRequestProjects!==undefined) {
     if (!profile.homeDirectory || !Array.isArray(profile.designRequestProjects))
@@ -126,5 +130,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const profile=JSON.parse(input);
   if (process.env.TURNKEY_DESIGN_REQUEST_PROJECTS)
     profile.designRequestProjects=JSON.parse(process.env.TURNKEY_DESIGN_REQUEST_PROJECTS);
+  if (process.env.TURNKEY_INDEXNOW_KEY) profile.indexNowKey = process.env.TURNKEY_INDEXNOW_KEY;
+  if (process.env.TURNKEY_GOOGLE_VERIFICATION_FILE) profile.googleVerificationFile = process.env.TURNKEY_GOOGLE_VERIFICATION_FILE;
   console.log('Worker configuration written to '+await buildWorker(profile,values.output));
 }

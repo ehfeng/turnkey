@@ -8,6 +8,15 @@ With `homeDirectory` configured and `redirectHome` enabled, signed-out visitors 
 
 After deployment, check `/robots.txt`, `/sitemap.xml` and `/llms.txt` on the canonical HTTPS origin. The sitemap should list only `/` and `/docs/mcp`. Verify the guide and discovery files are identical with and without a session, and keep private home names, links and IDs out of public examples. Submit the sitemap in Google Search Console and Bing Webmaster Tools.
 
+Two optional settings serve verification files on the HTTPS identity origin. Set them for the production build and deploy before verifying the property. Keep the values out of source control and leave the files available for repeat checks.
+
+- For a [Google Search Console URL-prefix property](https://support.google.com/webmasters/answer/9008080), set the environment variable `TURNKEY_GOOGLE_VERIFICATION_FILE` to the supplied filename (`google`, 16 lowercase hex digits and `.html`). Check the file at the root and select **Verify** in the owner's account.
+- For [IndexNow](https://www.indexnow.org/documentation), generate 16 random bytes as 32 lowercase hex digits. Store them as the production secret `TURNKEY_INDEXNOW_KEY`. Confirm the matching root-level text file serves that key, then submit only changed public URLs. The build embeds the proof in the server-side Worker. Keep the filename out of public links and logs.
+
+### MCP Registry
+
+The hosted [registry manifest](../server.json) describes the account endpoint. Check the guide, icon, OAuth challenge and endpoint before publishing. Registry versions are immutable. Review the name, version and metadata on `main`, then run **Publish to MCP Registry** manually on that branch in the upstream repository. The [publisher](https://modelcontextprotocol.io/registry/github-actions) authenticates with GitHub OIDC. Check the [registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.ehfeng%2Fturnkey/versions/latest) after the run. A viewer release alone does not require a new listing.
+
 ## Enable design requests
 
 1. Upgrade the project coordinator first. Configure its private `DESIGN_REQUEST_OWNERS` JSON binding with one verified account subject per protected project, for example `{"courtyard":"example-owner-subject"}`. Use the same stable subject for browser and MCP authentication. Check membership in the account directory. Main becomes owner-only immediately, including direct writes, merges, restores and furniture saves. Projects omitted from this binding keep their existing permissions.

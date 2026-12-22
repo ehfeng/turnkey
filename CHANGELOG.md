@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.1
+
+The public homepage and MCP guide ask proxies to leave their HTML untouched so injected analytics scripts do not conflict with the site's script policy. Multi-home deployments can serve [search verification files](docs/hosted-worker.md#public-homepage-and-mcp-guide) at their identity origin.
+
 ## 0.23.0
 
 Visitors to the [hosted homepage](docs/hosted-worker.md#public-homepage-and-mcp-guide) can try two furniture layouts in a sample room before signing in. The demo runs in the browser and never opens a real project. Returning members still go straight to their selected home.

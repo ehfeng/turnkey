@@ -129,7 +129,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
     const landing = publicSite && root && isLandingVisit(searchParams);
     if (publicSite && (url.origin === env.IDENTITY_ORIGIN ||
         (url.protocol === 'http:' && 'https://' + url.host === env.IDENTITY_ORIGIN))) {
-      const resource = publicResource(request, url, landing);
+      const resource = publicResource(request, url, landing, env);
       if (resource) return resource;
     }
     if (url.origin !== env.IDENTITY_ORIGIN) return missing();
