@@ -821,7 +821,7 @@ test('a batch-capable source repository receives one validated list and the byte
   assert.deepEqual(seen,[[sourceCommit,paths,16*1024]]);
 });
 
-test('MCP reads a long path returned by search at the same draft version', async t => {
+test('MCP can read, edit and move a long path returned by search', async t => {
   const {call,base,repository}=await fixture(t);
   const path=('x'.repeat(127)+'/').repeat(15)+'p'.repeat(124)+'.mjs';
   assert.equal(path.length,2048);
@@ -835,5 +835,10 @@ test('MCP reads a long path returned by search at the same draft version', async
   assert.equal(file.text,'searchable text');
   const batch=await call('read_working_files',{...version,paths:[path]});
   assert.equal(batch.files[0].text,file.text);
+  const to=path.replace(/p.mjs$/, 'z.mjs');
+  const moved=await call('edit_working_files',{workingCopyId,expectedDraftVersion:draftVersion,operationId:'long-move',
+    edits:[{op:'replace',path,oldText:file.text,newText:'revised text'},{op:'move',from:path,to}]});
+  const updated=await call('read_working_file',{workingCopyId,draftVersion:moved.draftVersion,path:to});
+  assert.equal(updated.text,'revised text');
   await assert.rejects(call('read_working_file',{...version,path:path+'x'}),/invalid_arguments/);
 });
