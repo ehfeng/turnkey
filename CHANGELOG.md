@@ -1,10 +1,14 @@
 # Changelog
 
-## 0.23.4
+## 0.23.5
 
 Design forks keep the floor you were viewing. Selecting a room or object opens the editor and highlights it on the plan. Choose the changes to share, then preview the exact proposal before sending it. Homeowners see the comparison against current main before the merge controls.
 
 These interaction changes are viewer-only. The [design request MCP workflow](docs/project-api.md#design-requests) already provides selective preview, submission, review and owner-only merge. Tool arguments and permissions are unchanged.
+
+## 0.23.4
+
+The source compute Worker now requests a fresh port for each readiness check, so an early connection failure can recover during the same preview request. It still verifies the compiler runtime before sending work. Redeploy the compute Worker to pick up this change. Project formats and MCP calls are unchanged.
 
 ## 0.23.3
 
