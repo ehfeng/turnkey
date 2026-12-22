@@ -79,6 +79,34 @@ function fixture(t,options={}) {
   return {env,staticFiles,release,objects,calls,allowed,instance,Coordinator,request,fetch,send,setup};
 }
 
+test('only authorized source work schedules an optional background startup on the coordinator',async t=>{
+  const tasks=[];
+  let hints=0;
+  const f=fixture(t,{createSourceAuthoring:()=>({
+    repository:{id:'loft',initialCommit:'a'.repeat(40)},build(){},
+    prewarm(){hints++;throw Error('Compute unavailable');}
+  })});
+  const {ctx}=f.instance();
+  ctx.waitUntil=function(task) { assert.equal(this,ctx);tasks.push(task); };
+  const {revisionId}=await f.setup();
+  const open={branch:'main',fromRevisionId:revisionId,operationId:'open'};
+  const endpoint='tools/open_working_copy';
+  assert.equal((await f.fetch('session',{actor:'ash'})).status,200);
+  assert.equal((await f.fetch(endpoint,{method:'POST',actor:'ash',json:open})).status,401);
+  assert.equal(hints,0);
+  const result=await f.send(endpoint,open);
+  assert.equal(result.baseRevisionId,revisionId);
+  assert.equal(tasks.length,1);
+  await Promise.all(tasks);
+  const later=Date.now()+120_000;
+  t.mock.method(Date,'now',()=>later);
+  assert.deepEqual(await f.send(endpoint,open),result);
+  assert.equal(hints,1);
+  await f.send(endpoint,{...open,operationId:'next'});
+  assert.equal(hints,2);
+  await Promise.all(tasks);
+});
+
 test('one project owns its authenticated HTTP, MCP, R2 content and persistent SQLite session',async t=>{
   const f=fixture(t);
   const {asset,revisionId}=await f.setup();

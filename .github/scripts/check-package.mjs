@@ -108,6 +108,8 @@ async function checkPackage(archive) {
     'schemas/project-v1.json', 'hosted/worker.mjs', 'hosted/build-worker.mjs',
     'server/design-request-events.mjs', 'server/design-event-delivery.mjs', 'server/design-event-mcp.mjs',
     'server/mcp-event-webhooks.mjs', 'server/mcp-event-stream.mjs',
+    'server/source-container-os.mjs', 'server/source-checkout.mjs', 'server/authoring-still.mjs',
+    'templates/hosted-source/project.wrangler.jsonc', 'templates/hosted-source/compute.wrangler.jsonc',
     'templates/hosted-source/README.md', 'templates/hosted-source/home-backend.mjs',
     'templates/hosted-source/project-worker.mjs', 'templates/hosted-source/compute-worker.mjs',
     ...Object.values(pkg.bin), ...Object.values(pkg.exports),
@@ -147,10 +149,11 @@ async function checkPackage(archive) {
     // Exercise the installed account Worker and coordinators with synthetic
     // homes, real OAuth and SQLite, and an in-process webhook receiver.
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
-    for (const path of ['design-request-mcp.test.mjs','fixtures/native-home.mjs','fixtures/home-app.mjs']) {
+    const smokeTests=['design-request-mcp.test.mjs','source-os-workflow.test.mjs','source-container-snapshots.test.mjs'];
+    for (const path of [...smokeTests,'fixtures/native-home.mjs','fixtures/home-app.mjs']) {
       await copyFile(join('tests',path),join(installed,'tests',path));
     }
-    execFileSync(process.execPath,['--test','tests/design-request-mcp.test.mjs'],{cwd:installed,stdio:'inherit'});
+    execFileSync(process.execPath,['--test',...smokeTests.map(path=>join('tests',path))],{cwd:installed,stdio:'inherit'});
     const project = join(root, 'starter');
     for (const [kind, target] of Object.entries({
       level: 'house/levels/mezzanine', room: 'rooms/reading-alcove', asset: 'assets/oak-bench',

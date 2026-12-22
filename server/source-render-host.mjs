@@ -5,11 +5,13 @@ import {verifiedInventory} from './source-inventory.mjs';
 export function retainedRenderer({bucket, prefix, runtimeDigest, repositoryId, call, transferBatch, ownerDigest}) {
   return async function renderStill({outputId, cacheOwner, roomId, orbitDeg}) {
     if (typeof outputId !== 'string' || !/^[a-f0-9]{64}$/.test(outputId) || !cacheOwner || !runtimeDigest) return null;
-    const object = await bucket.get(prefix + 'manifests/' + outputId);
+    const [object, owner] = await Promise.all([
+      bucket.get(prefix + 'manifests/' + outputId), ownerDigest(cacheOwner)
+    ]);
     if (!object) return null;
     const {files} = await object.json();
     const entries = await verifiedInventory(outputId, files);
-    const request = {repositoryId, runtimeDigest, outputId, cacheOwner:await ownerDigest(cacheOwner), roomId, orbitDeg};
+    const request = {repositoryId, runtimeDigest, outputId, cacheOwner:owner, roomId, orbitDeg};
     async function render(extra) {
       const response = await call('render', {...request, ...extra});
       if (response.status === 404) return null; // Older private compute service.

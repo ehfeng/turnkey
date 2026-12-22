@@ -3,6 +3,7 @@
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {captureSourceStill} from './authoring-still.mjs';
 import {verifiedInventory} from './source-inventory.mjs';
 
 const validHash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -48,9 +49,11 @@ export function createSceneRenderer({maxBytes = 128 * 1024 * 1024, maxEntries = 
       }
       remember(request, files);
     }
-    const {captureSourceStill} = await import('./authoring-still.mjs');
+    // A cold restore can launch a blank browser while its verified bytes
+    // arrive. A cache hit without a job still gets its own fresh browser.
+    const capture = job?.still?.capture ?? captureSourceStill;
     const start = performance.now();
-    const still = await captureSourceStill(files, roomId, orbitDeg);
+    const still = await capture(files, roomId, orbitDeg);
     return {status:'ready', still, profile:{warm:!!cached, stillMs:Math.round(performance.now() - start)}};
   }
   return {remember, render};
