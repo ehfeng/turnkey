@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.31.2
+
+Open the sample apartment at `/demo/apartment` with or without a session. Visiting `/` while signed in still opens your selected project. The sample is viewer-only.
+
 ## 0.31.1
 
 Use **Sign out** in the hosted viewer’s project menu or in the header on setup pages without a project. This is a browser-only control for the current session.

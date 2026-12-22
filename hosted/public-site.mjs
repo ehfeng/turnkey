@@ -13,8 +13,9 @@ export function isLandingVisit(params) {
 }
 
 const guide = '/docs/mcp';
+const apartment = '/demo/apartment';
 const summary = 'Build a 3D model of your home from floor plans and measurements. Try furniture layouts and compare renovation options with ChatGPT or Claude.';
-const infoPaths = new Set([guide, guide+'/', '/robots.txt', '/sitemap.xml', '/llms.txt']);
+const infoPaths = new Set([guide, guide+'/', apartment, apartment+'/', '/robots.txt', '/sitemap.xml', '/llms.txt']);
 
 function send(request, body, type, headers = {}) {
   return new Response(request.method === 'HEAD' ? null : body, {headers:{
@@ -38,14 +39,16 @@ export function publicResource(request, url, landing, env) {
   if (!landing && !infoPaths.has(pathname) && !proof) return;
   if (!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
   if (proof) return send(request, proof.body, proof.type, {'Cache-Control':'public, max-age=0, no-transform'});
-  if (url.protocol === 'http:' || pathname === guide+'/') {
+  const trailingSlash = pathname === guide+'/' || pathname === apartment+'/';
+  if (url.protocol === 'http:' || trailingSlash) {
     const target = new URL(url);
     target.protocol = 'https:';
-    if (pathname === guide+'/') target.pathname = guide;
+    if (trailingSlash) target.pathname = pathname.slice(0, -1);
     return Response.redirect(target, 308);
   }
   if (landing) return;
-  if (pathname === guide) return page(request, origin, true);
+  if (pathname === guide) return page(request, origin, {docs:true});
+  if (pathname === apartment) return page(request, origin);
   if (pathname === '/robots.txt') return send(request,
     `User-agent: *
 Disallow: /auth/
@@ -66,7 +69,8 @@ Sitemap: ${origin}/sitemap.xml
 
 ## Getting started
 
-- [3D renovation planner and interactive example](${origin}/)
+- [3D renovation planner](${origin}/)
+- [Interactive sample apartment](${origin}${apartment})
 - [Connect ChatGPT or Claude to Turnkey](${origin}${guide})
 
 ## Model Context Protocol
@@ -79,10 +83,10 @@ With the user's authorization, call \`list_homes\` to find accessible homes. Con
 }
 
 export function landingPage(request) {
-  return page(request, new URL(request.url).origin, false);
+  return page(request, new URL(request.url).origin, {landing:true});
 }
 
-function page(request, origin, docs) {
+function page(request, origin, {docs = false, landing = false} = {}) {
   const canonical = origin + (docs ? guide : '/');
   const image = origin + '/app/living-room.jpg';
   const title = docs ? 'MCP setup guide for ChatGPT and Claude · turnkey.place' : '3D Home Design and Renovation Planning with AI · turnkey.place';
@@ -130,7 +134,7 @@ ${docs ? '<a class="sign-in" href="/">Open turnkey.place <span aria-hidden="true
 </body></html>`, 'text/html', {
     'Referrer-Policy':'no-referrer',
     'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'",
-    ...(docs ? {} : {...privateHeaders, 'X-Turnkey-Model':'sign-in'}),
+    ...(landing ? {...privateHeaders, 'X-Turnkey-Model':'sign-in'} : {}),
   });
   // Keep Cloudflare's automatic analytics script out of our self-only script policy.
   // https://developers.cloudflare.com/web-analytics/get-started/
