@@ -115,6 +115,9 @@ figcaption {
 .process h3 { margin-block: 1.1rem .75rem; font-size: clamp(1.6rem, 2.3vw, 2rem); }
 .process p { color: var(--slate); text-wrap: pretty; line-height: 1.5; }
 
+@container (max-width: 40rem) {
+  .sample-viewer:has([aria-label="Room"]) .tk-review-sheets { padding-top: 5.75rem; }
+}
 @container (max-width: 34rem) {
   /* Keep the same canvas framing and reserve space for the native toolbars. */
   .scene { margin-block: 2.5rem; }
@@ -127,9 +130,8 @@ figcaption {
     display: grid;
     grid-template-columns: repeat(2,minmax(0,1fr));
   }
-  .sample-viewer:has([aria-label="Room"]) .tk-review-sheets { padding-top: 5.75rem; }
   /* The wall form can wrap to several rows. Keep its scroll area between the toolbars. */
-  .scene:has([data-review-view="wall"]) { min-height: 24rem; }
+  .scene:has([data-review-view="wall"]) { width: 100%; min-height: 24rem; }
   .sample-viewer[data-review-view="wall"] .tk-review-sheets { inset-block: 3.25rem .75rem; padding-block: 0; }
 }
 @container (max-width: 28rem) {

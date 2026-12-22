@@ -143,8 +143,12 @@ test('the public demo and MCP guide work without accessing a project', {
   const tools = await demo.locator('.tk-review-tools').boundingBox();
   assert.ok(sheet.y + sheet.height <= tools.y, 'The mobile toolbar clears the plan');
   await demo.getByLabel('Wall elevation').selectOption({index:1});
-  for (const width of [390,320]) {
+  for (const width of [390,320,604]) {
     await page.setViewportSize({width,height:844});
+    assert.ok(await demo.evaluate(node => node.scrollWidth <= node.clientWidth), 'The wall form fits at '+width+'px');
+    const nav = await demo.getByRole('navigation').boundingBox();
+    const wall = await demo.getByRole('img',{name:/Inside elevation/}).boundingBox();
+    assert.ok(nav.y + nav.height <= wall.y, 'Wall selector clears the drawing at '+width+'px');
     const dimensions = await demo.locator('.tk-review-reading').boundingBox();
     const fit = await button('Fit view').boundingBox();
     assert.ok(dimensions.y + dimensions.height <= fit.y, 'Wall measurements clear Fit view at '+width+'px');
