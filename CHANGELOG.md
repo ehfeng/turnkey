@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.34.0
+
+Hosted draft previews can reopen a matching scene and still across working copies for the same editor. The coordinator verifies retained files and registered inputs. The compiler reuses eligible geometry on edits, runs validation again, and loads a smaller Three.js math module for compatible isolated builders. Draft-only results cannot authorize publication. Small input transfers are batched when both services support it.
+
+Still captures fit the camera before drawing and reuse the standard reflection texture. Interactive navigation is unchanged. Existing MCP preview tools and arguments continue to work. See `source_authoring` for reuse indicators. Upgrade the project coordinator and source compiler with the same pinned runtime to enable all five changes.
+
 ## 0.33.1
 
 Set a **Display name** in the hosted **Account** menu. Collaborate uses it as the starting name for new and invited reviews, and you can edit it for an individual review. The name is saved to your account. This setting is available in the browser. Upgrade the home directory before the hosted app to enable it.

@@ -16,7 +16,7 @@ const analysisSize=data=>typeof data==='boolean'?1:data instanceof Uint8Array?da
 
 // Worker-side cache. Read only the snapshot from the trusted parent and
 // stage misses inside this job so failure, timeout and DELETE discard them.
-export function openPartCache({directory,entries,analysis=new Map()}) {
+export function openPartCache({directory,entries,analysis=new Map(),draftRoomId,draftScope}) {
   const hits=new Set(),staged=[],reserved=new Set();
   const analysisHits=new Set(),analysisWrites=new Map();
   let bytes=0,analysisBytes=0;
@@ -38,6 +38,7 @@ export function openPartCache({directory,entries,analysis=new Map()}) {
     } catch {} // Optional storage must not fail an otherwise valid build.
   }
   return {
+    draftRoomId,draftPreview:Boolean(draftScope),
     async get(key) {
       const entry=entries.get(key);
       if(entry?.format!=='raw') return null;
@@ -109,18 +110,27 @@ export function createPartCache() {
     bytes-=item.size;
   }
   return {
-    snapshot(scope,directory) {
+    snapshot(scope,directory,draftRoomId,draftPreview=false) {
+      // Drafts may consume strict geometry. Draft-only entries stay separate
+      // across rooms, whole-house previews and every strict/review build.
+      const draftScope=draftRoomId ? JSON.stringify([scope,'room',draftRoomId]) :
+        draftPreview ? JSON.stringify([scope,'house']) : undefined;
       const selected=new Map();
+      if(draftScope) for(const entry of entries.values()) if(entry.scope===draftScope) selected.set(entry.key,entry);
       for(const entry of entries.values()) if(entry.scope===scope) selected.set(entry.key,entry);
       const analysis=new Map();
-      for(const item of analyses.values()) if(item.scope===scope) analysis.set(item.key,item);
-      return {scope,directory,entries:selected,analysis};
+      // Recompute measurements and validation from the current draft.
+      if(!draftScope) for(const item of analyses.values()) if(item.scope===scope) analysis.set(item.key,item);
+      return {scope,directory,entries:selected,analysis,draftRoomId,draftScope};
     },
-    promote(scope,snapshot,updates) {
+    promote(scope,snapshot,updates,strictValidated=false) {
       return enqueue(async()=>{
         if(closed || !updates || snapshot.scope!==scope) return;
+        // A complete, strictly validated house can publish its new writes as
+        // before. Hits never move between scopes.
+        const target=strictValidated && !snapshot.draftRoomId ? scope : snapshot.draftScope || scope;
         for(const key of updates.hits) {
-          const id=JSON.stringify([scope,key]),entry=entries.get(id);
+          const id=JSON.stringify([snapshot.entries.get(key)?.scope,key]),entry=entries.get(id);
           if(entry && entry===snapshot.entries.get(key)) {
             entries.delete(id);
             entries.set(id,entry);
@@ -128,8 +138,8 @@ export function createPartCache() {
         }
         for(const {key,format,size,digest} of updates.staged) {
           if(!validKey(key)||!validKey(digest)||!Number.isSafeInteger(size)||size<1||size>maxItem) continue;
-          if(!['raw','canonical','unchanged'].includes(format)) continue;
-          const id=JSON.stringify([scope,key]);
+          if(!['raw','canonical','unchanged'].includes(format) || (target!==scope && format==='raw')) continue;
+          const id=JSON.stringify([target,key]);
           const source=stagedPath(snapshot.directory,key);
           if((await stat(source)).size!==size) continue;
           root??=await mkdtemp(join(tmpdir(),'turnkey-parts-'));
@@ -139,9 +149,10 @@ export function createPartCache() {
           // replacement through its snapshot. Concurrent eviction is a miss.
           const path=join(root,randomUUID());
           await rename(source,path);
-          entries.set(id,{scope,key,path,format,size,digest});
+          entries.set(id,{scope:target,key,path,format,size,digest});
           bytes+=size;
         }
+        if(target!==scope) return; // Draft-only jobs never publish analyses.
         for(const key of updates.analysisHits??[]) {
           const id=JSON.stringify([scope,key]),item=analyses.get(id);
           if(item && item===snapshot.analysis.get(key)) {

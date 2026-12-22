@@ -15,9 +15,21 @@ import { sourcePreviewOutput } from './authoring-output.mjs';
 import { createSceneRenderer } from './source-render.mjs';
 import { createPartCache } from './source-part-cache.mjs';
 import { createInputAssetCache,writeInputAsset } from './source-asset-cache.mjs';
-import { prepareSourceStill } from './authoring-still.mjs';
+import { decodeAssetPacket,packetByteLimit } from './source-asset-packet.mjs';
+import { prepareSourceStill,prepareStillLighting } from './authoring-still.mjs';
 
 const hash=/^[0-9a-f]{64}$/;
+async function readAssetPacket(req) {
+  const buffer=Buffer.allocUnsafe(packetByteLimit);
+  let offset=0;
+  for await(const chunk of req) {
+    if(offset+chunk.length>packetByteLimit) throw Object.assign(Error('Input asset packet too large.'),{status:413});
+    buffer.set(chunk,offset);
+    offset+=chunk.length;
+  }
+  return decodeAssetPacket(buffer.subarray(0,offset));
+}
+
 async function json(req) {
   let size=0;
   const chunks=[];
@@ -80,7 +92,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
       if(!match) return send(404,{error:'Unknown compute operation.'});
       const [,id,action]=match;
       if(!action&&req.method==='POST') {
-        const {repositoryId,cacheOwner,retainedAssets,renderOutputId,checkoutCommit,runtimeDigest:expected}=await json(req);
+        const {repositoryId,cacheOwner,retainedAssets,assetBatch,renderOutputId,checkoutCommit,runtimeDigest:expected}=await json(req);
         if(typeof repositoryId!=='string' || !Object.hasOwn(remotes,repositoryId)) return send(403,{error:'Unknown source repository.'});
         if(checkoutCommit!==undefined && (!sourceOid(checkoutCommit) || renderOutputId!==undefined ||
             typeof cacheOwner!=='string' || !hash.test(cacheOwner) || !hash.test(runtimeDigest) || runtimeDigest!==expected))
@@ -100,12 +112,15 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           if(retainedAssets && hash.test(runtimeDigest)) {
             job.assetScope=JSON.stringify([repositoryId,runtimeDigest,cacheOwner]);
             job.missing=await assets.restore(job.assetScope,retainedAssets,blobs);
+            job.uploading=new Set();
+            if(assetBatch===1 && checkoutCommit) job.assetBatch=1;
           }
           if(jobs.has(id)) return send(409,{error:'Job already exists.'});
           job.expires=Date.now()+ttlMs;
           jobs.set(id,job);
           if(renderOutputId) job.still=prepareSourceStill();
           return send(201,{id,...(job.missing?{missingAssets:[...job.missing]}:{}),
+            ...(job.assetBatch?{assetBatch:1}:{}),
             ...(checkoutCommit?{checkoutCommit,runtimeDigest}:{})});
         } finally {
           if(jobs.get(id)!==job) await rm(directory,{recursive:true,force:true});
@@ -129,19 +144,37 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           return send(200,{id,commit:job.checkoutCommit,runtimeDigest});
         } catch(error) {return send(200,{...sourceBuildFailure(error),runtimeDigest});}
       }
-      if(action?.startsWith('assets/')&&req.method==='PUT') {
+      if((action==='assets'||action?.startsWith('assets/'))&&req.method==='PUT') {
+        const batch=action==='assets';
+        if(batch && !job.assetBatch) return send(409,{error:'Asset packets were not negotiated.'});
         const sha=action.slice(7);
-        if(!hash.test(sha)) return send(400,{error:'Invalid digest.'});
-        if(job.missing && !job.missing.has(sha)) return send(409,{error:'Unexpected input asset.'});
-        const path=join(directory,'blobs',sha);
+        if(!batch && !hash.test(sha)) return send(400,{error:'Invalid digest.'});
+        if(!batch && job.missing && !job.missing.has(sha)) return send(409,{error:'Unexpected input asset.'});
         try {
-          const size=await writeInputAsset(req,path,sha);
-          if(job.assetScope) {
-            await assets.remember(job.assetScope,sha,path,size);
-            job.missing.delete(sha);
+          const entries=batch ? await readAssetPacket(req) : new Map([[sha,null]]);
+          if(jobs.get(id)!==job || job.building) return send(409,{error:'Inactive asset job.'});
+          // Reserve before the first write. A concurrent packet or single PUT
+          // cannot supply a second copy while a digest is still being verified.
+          if(job.missing) for(const key of entries.keys()) {
+            if(!job.missing.has(key) || job.uploading.has(key))
+              throw Object.assign(Error('Unexpected input asset.'),{status:409});
+            job.uploading.add(key);
+          }
+          const verified=[];
+          for(const [key,bytes] of entries) {
+            const path=join(directory,'blobs',key);
+            const size=await writeInputAsset(batch?[bytes]:req,path,key);
+            verified.push({key,path,size});
+          }
+          // Never seed the cache with a partially verified packet.
+          if(job.assetScope) for(const {key,path,size} of verified) {
+            if(jobs.get(id)!==job) return send(409,{error:'Source job cancelled.'});
+            await assets.remember(job.assetScope,key,path,size);
+            job.missing.delete(key);
+            job.uploading.delete(key);
           }
         } catch(error) {if(jobs.get(id)===job) await clear(id);throw error;}
-        return send(200,{sha});
+        return send(200,batch?{id,assetBatch:1}:{sha});
       }
       if(action==='build'&&req.method==='POST') {
         const input=await json(req);
@@ -159,12 +192,13 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           // A clean build executes the same plan but neither reads nor populates the cache.
           const scope=incrementalPolicy.length && cleanBuild!==true && typeof cacheOwner==='string' &&
             hash.test(cacheOwner) && hash.test(runtimeDigest) ? JSON.stringify([repositoryId,runtimeDigest,cacheOwner]) : null;
-          const partCache=scope ? parts.snapshot(scope,directory) : undefined;
           const roomDraft=draftPreview===true && !cleanBuild && draftRoomId && draftRoomId===view.roomId;
+          const partCache=scope ? parts.snapshot(scope,directory,roomDraft?draftRoomId:undefined,draftPreview===true) : undefined;
           const compiled=await compileSourceInWorker({repositoryPath,sourceCommit:commit,state,blobRoot,draftPreview,
             ...(roomDraft?{draftRoomId,draftDetail}:{}),
             incrementalPolicy,runtimeDigest,partCache});
           const {files,...output}=await sourcePreviewOutput(compiled);
+          if(input.prepareStill===true && draftPreview && !capture && !cleanBuild) void prepareStillLighting(compiled.blobs);
           for(const [path,bytes] of files) {
             const file=join(directory,'output',path);
             await mkdir(dirname(file),{recursive:true});await writeFile(file,bytes,{mode:0o600});
@@ -172,7 +206,12 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           if(!cleanBuild && draftPreview) scenes.remember({repositoryId,cacheOwner,outputId:output.outputId},files);
           job.ready=true;
           const still=await capture?.capture(files,view.roomId,view.orbitDeg);
-          if(partCache && compiled.strictValidated && !output.diagnostics?.length) await parts.promote(scope,partCache,compiled.partCacheUpdates);
+          // Publish prepared geometry only after both output and optional
+          // capture have succeeded. Placement warnings remain draft-only.
+          if(partCache && jobs.get(id)===job && (compiled.strictValidated ||
+              (partCache.draftScope && compiled.draftRoomId===partCache.draftRoomId))) {
+            await parts.promote(scope,partCache,compiled.partCacheUpdates,compiled.strictValidated);
+          }
           const validation=compiled.strictValidated ? {strictValidated:true} : {draftPreview:true,...(compiled.draftRoomId?{draftRoomId:compiled.draftRoomId}:{})};
           return send(200,{status:'ready',...validation,...(still?{still}:{}),...output,runtimeDigest,profile:compiled.profile});
         } catch(error) {return send(200,{...sourceBuildFailure(error),runtimeDigest});}

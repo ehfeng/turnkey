@@ -278,7 +278,7 @@ test('room and house previews share a scene build while stills and strict review
     return draftPreview ? {draftPreview:true} : {};
   },undefined,{shareUnrenderedPreviews:true});
   const docs=await call('get_model_documentation',{topic:'source_authoring'});
-  for(const field of ['view.orbitDeg','updateMatrixWorld(true)','profile.reusedBuildFrom','profile.incremental','profile.geometry','draftRoomId','cleanBuild']) assert.ok(docs.text.includes(field));
+  for(const field of ['view.orbitDeg','updateMatrixWorld(true)','profile.reusedBuildFrom','profile.reusedStill','profile.incremental','profile.geometry','draftRoomId','cleanBuild']) assert.ok(docs.text.includes(field));
   const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
   const {workingCopyId,draftVersion}=draft;
   const preview=(view,user)=>call('preview_working_copy',{workingCopyId,draftVersion,...(view?{view}:{})},user);
@@ -498,6 +498,28 @@ test('the unchanged published scene can be opened only for matching inputs, runt
     assert.equal(rebuilt.profile?.reusedBuildFrom,undefined);
   }
   assert.equal(builds,7);
+});
+
+test('a rejected inventory cannot return through a saved revision with the same manifest',async t=>{
+  const runtimeDigest='c'.repeat(64),sceneFingerprint='a'.repeat(64);
+  let valid=true,checks=0,builds=0;
+  const {call,base,accept}=await fixture(t,()=>{
+    builds++;
+    return {runtimeDigest,sceneFingerprint,strictValidated:true};
+  },runtimeDigest,{shareUnrenderedPreviews:true,retainedSceneFingerprint:async()=>sceneFingerprint,
+    async verifyRetainedPreview(){checks++;return valid;}});
+  const open=(fromRevisionId,operationId)=>call('open_working_copy',{branch:'main',fromRevisionId,operationId});
+  const {revisionId}=await accept(await open(base,'first'),'publish');
+  const preview=async operationId=>{
+    const {workingCopyId,draftVersion}=await open(revisionId,operationId);
+    return call('preview_working_copy',{workingCopyId,draftVersion});
+  };
+  assert.equal((await preview('one')).profile.reusedBuildFrom,'revision');
+  assert.equal((await preview('two')).profile.reusedBuildFrom,'draft');
+  valid=false;
+  assert.equal((await preview('three')).profile?.reusedBuildFrom,undefined);
+  assert.equal(checks,3);
+  assert.equal(builds,2);
 });
 
 test('a restarted local service does not trust a previous session preview for review',async t=>{
@@ -872,6 +894,39 @@ test('MCP can read, edit and move a long path returned by search', async t => {
 });
 
 const cameraJpeg={data:'/9j/2Q==',mimeType:'image/jpeg',width:640,height:480};
+
+test('MCP reopens an unchanged private draft image, revalidates review and recompiles edits',async t=>{
+  const runtimeDigest='e'.repeat(64),sceneFingerprint='d'.repeat(64);
+  let builds=0,renders=0,checks=0;
+  const {call,base}=await fixture(t,()=>{
+    builds++;
+    return {runtimeDigest,sceneFingerprint,strictValidated:true};
+  },runtimeDigest,{
+    shareUnrenderedPreviews:true,async verifyRetainedPreview({outputId,sceneFingerprint:actual}) {
+      checks++;
+      return /^[a-f0-9]{64}$/.test(outputId)&&actual===sceneFingerprint;
+    },
+    async renderStill(){renders++;return cameraJpeg;}
+  });
+  const open=operationId=>call('open_working_copy',{branch:'main',fromRevisionId:base,operationId});
+  const preview=({workingCopyId,draftVersion})=>call('preview_working_copy',{workingCopyId,draftVersion,view:{includeStill:true}});
+  const first=await preview(await open('first'));
+  const next=await open('second');
+  const image=await preview(next);
+  assert.equal(image.profile.reusedBuildFrom,'draft');
+  assert.equal(image.profile.reusedStill,true);
+  assert.notEqual(image.previewId,first.previewId);
+  assert.equal(image.outputId,first.outputId);
+  assert.deepEqual(image.still,first.still);
+  assert.deepEqual({checks,builds,renders},{checks:1,builds:1,renders:1});
+  const {workingCopyId,draftVersion}=next;
+  await call('review_working_copy',{workingCopyId,draftVersion});
+  assert.equal(builds,2);
+  const edited=await call('edit_working_files',{workingCopyId,expectedDraftVersion:draftVersion,operationId:'edit',
+    edits:[{op:'replace',path:'design/vessel.mjs',oldText:'12',newText:'13'}]});
+  assert.notEqual((await preview(edited)).outputId,first.outputId);
+  assert.deepEqual({checks,builds,renders},{checks:1,builds:3,renders:2});
+});
 
 test('each camera gets its own still while only the compiler validates the shared scene',async t=>{
   const builds=[],renders=[],runtimeDigest='f'.repeat(64);

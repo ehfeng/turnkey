@@ -179,7 +179,7 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
         parts.push({...identity,status:'reused'});
         continue;
       }
-      const [built]=await runSourceBuilders({...options,jobs:[job],state:undefined,isolation:{allowedPaths:new Set(plan.allowedPaths)},
+      const [built]=await runSourceBuilders({...options,jobs:[job],state:undefined,isolation:{allowedPaths:new Set(plan.allowedPaths),math:plan.math},
         onProfile:profileFor([index])});
       documents[index]=built;
       cacheWrites.set(index,plan.key);
@@ -206,6 +206,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   const diagnostics = draftPreview ? [] : undefined;
   validateProjectModel(model,preview.records,design,preview.catalog,diagnostics);
   const draftRoom=draftPreview ? draftRoomPlan(state,draftRoomId) : null;
+  if(partCache?.draftPreview && (!draftPreview || partCache.draftRoomId!==draftRoom?.roomId)) partCache=undefined;
   const rooms=draftRoom ? model.rooms.filter(room=>room.id===draftRoomId) : model.rooms;
   const manifest = JSON.parse(read('turnkey.source.json')?.toString('utf8') ?? '{}');
   const geometry={cacheReadMs:0,preparedBytes:0,originalReadMs:0,originalReadBytes:0,originalParseMs:0,originalParseBytes:0,assemblyParseMs:0,
@@ -311,9 +312,15 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   }
   function assemblePart(i,job) {
     // The key pins the verified original bytes, pending items, pose and
-    // builder inputs. Only a successfully validated build can populate it.
+    // builder inputs. Draft-only bytes still undergo the scene checks below.
     const hit=prepared.get(i);
-    if(hit) return hit;
+    if(hit) {
+      if(partCache.draftPreview && job.retained?.pendingPlacements?.length) {
+        const doc=hit.unchanged ? job.retained.document : parse(hit.bytes,'assembly');
+        timed('pendingMs',()=>validatePendingPlacements(job.retained,doc));
+      }
+      return hit;
+    }
     const doc = documents[i];
     if(job.retained?.pendingPlacements?.length) timed('pendingMs',()=>validatePendingPlacements(job.retained,doc));
     validateDocument(doc);
@@ -532,15 +539,6 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
       },deadlineAt);
     })) ?? [{kind:'surface_check_incomplete',message:'Could not inspect the assembled surfaces. Check the full preview for flicker.'}];
   }
-  const start=performance.now();
-  if(!draftRoom && !diagnostics?.length && partCache) {
-    for(const [i,key] of cacheWrites) {
-      if(partCache.putPrepared) await partCache.putPrepared(key,prepared.get(i));
-      else await partCache.put(key,documents[i]);
-    }
-    for(const [key,value] of computed) partCache.putAnalysis(key,value);
-  }
-  geometry.cacheWriteMs=performance.now()-start;
   // Match the viewer's cold asset selection, including scoped surfaces,
   // catalog aliases and presentation substitutions. Sizes are uncompressed.
   function sizes(hashes) {
@@ -603,8 +601,20 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   const views=rooms.slice(0,128).map(room=>[room.id,viewHashes(room.id)]);
   geometry.rooms=Object.fromEntries(views.map(([id,hashes])=>[id,sizes(hashes)]));
   geometry.viewFingerprints=Object.fromEntries(views.map(([id,hashes])=>[id,digest(encode([...hashes].sort()))]));
+  const strictValidated=!draftRoom && !diagnostics?.length;
+  const start=performance.now();
+  // Only completed drafts with an explicit private scope may stage isolated
+  // geometry despite warnings. Never retain draft diagnostics or analyses.
+  if(partCache && (strictValidated || (partCache.draftPreview && partCache.putPrepared))) {
+    for(const [i,key] of cacheWrites) {
+      if(partCache.putPrepared) await partCache.putPrepared(key,prepared.get(i));
+      else await partCache.put(key,documents[i]);
+    }
+    if(strictValidated) for(const [key,value] of computed) partCache.putAnalysis(key,value);
+  }
+  geometry.cacheWriteMs=performance.now()-start;
   for(const key of Object.keys(geometry)) if(key.endsWith('Ms')) geometry[key]=Math.round(geometry[key]*10)/10;
   onProfile({type:'geometry',summary:geometry});
   return {state:preview,blobs,roomFingerprints,sharedFingerprint,...(renderWarnings?.length?{renderWarnings}:{}),
-    ...(draftRoom?{draftRoomId}:{}),strictValidated:!draftRoom && !diagnostics?.length};
+    ...(draftRoom?{draftRoomId}:{}),strictValidated};
 }

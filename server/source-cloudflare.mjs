@@ -3,6 +3,8 @@
 // by the project HTTP API.
 import {createArtifactsSourceRepository} from './source-artifacts.mjs';
 import {projectError} from '../shared/project.mjs';
+import {objectSizes} from './project-object-sizes.mjs';
+import {transferBatch,uploadInputs} from './source-transfer.mjs';
 import {verifiedInventory} from './source-inventory.mjs';
 import {historicalPreviewStyle,previewStylesResponse} from '../shared/preview-typography.mjs';
 import {retainedRenderer} from './source-render-host.mjs';
@@ -24,14 +26,6 @@ function tokenBody(value) {
 async function signingKey(secret) {
   if(typeof secret!=='string'||secret.length<32) throw new Error('Configure a dedicated preview signing key of at least 32 characters.');
   return crypto.subtle.importKey('raw',encode.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
-}
-async function transferBatch(items,transfer) {
-  const values=[...items];
-  for(let index=0;index<values.length;index+=4) {
-    const results=await Promise.allSettled(values.slice(index,index+4).map(transfer));
-    const failure=results.find(row=>row.status==='rejected');
-    if(failure) throw failure.reason;
-  }
 }
 function assetInputs(state) {
   const hashes=new Set();
@@ -106,7 +100,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const negotiate=reusable && inputs.length>0;
     const offer=cacheOwner && inputs.length>0 && sourceOid(commit) && sha.test(runtimeDigest);
     const start=await call('jobs/'+job,{repositoryId:id,...(negotiate?{cacheOwner,retainedAssets:inputs}:{}),
-      ...(offer?{cacheOwner,checkoutCommit:commit,runtimeDigest}:{})});
+      ...(offer?{cacheOwner,checkoutCommit:commit,runtimeDigest,...(negotiate?{assetBatch:1}:{})}:{})});
     const reply=(negotiate || offer) && start.body ? await start.json() : null;
     if(!negotiate && !offer) await start.body?.cancel();
     let missing;
@@ -120,14 +114,21 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     // separate endpoint unless this job confirmed the exact runtime and pin.
     if(reply?.checkoutCommit!==undefined && (!offer || reply.id!==job || reply.runtimeDigest!==runtimeDigest || reply.checkoutCommit!==commit))
       throw Error('The source builder returned an invalid checkout binding.');
-    const upload=()=>transferBatch(inputs,async hash=>{
-      const hit=missing && !missing.has(hash);
-      // Still check that storage has the registered object at its expected size.
-      const asset=await retained.get(hash,hit?{headOnly:true}:undefined);
-      if(missing && !asset) throw Error('A requested input is no longer retained by this project.');
-      if(asset && !hit) await (await call('jobs/'+job+'/assets/'+hash,asset.body,'PUT')).body?.cancel();
+    const upload=()=>uploadInputs({retained,inputs,missing,
+      batch:missing && reply.checkoutCommit!==undefined && reply.assetBatch===1,
+      put:async(suffix,body)=>{await (await call('jobs/'+job+'/assets'+suffix,body,'PUT')).body?.cancel();}
     });
     return {upload,parallel:reply?.checkoutCommit!==undefined && (!missing || missing.size>0)};
+  }
+  const inputsFor=(state,roomId)=>draftRoomInputs(state,roomId)??assetInputs(state);
+  function previewInputScope({state,draftRoomId}) {
+    if(typeof retained.info!=='function') return null;
+    const registered=[];
+    for(const hash of inputsFor(state,draftRoomId)) {
+      const record=retained.info(hash);
+      if(record) registered.push([hash,record.byteLength]);
+    }
+    return registered;
   }
   async function build(input) {
     const job=crypto.randomUUID();
@@ -137,7 +138,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       if(info.id!==id || input.projectId!==projectId) throw new Error('Project source identity mismatch.');
       const draftRoomId=roomDrafts && input.draftPreview===true && !input.cleanBuild ? input.view?.roomId : undefined;
       const source={repositoryId:id,remote:info.remote,commit:input.sourceCommit,cacheOwner,cleanBuild:input.cleanBuild===true};
-      const {upload,parallel}=await prepareInputs(job,draftRoomInputs(input.state,draftRoomId)??assetInputs(input.state),
+      const {upload,parallel}=await prepareInputs(job,inputsFor(input.state,draftRoomId),
         cacheOwner,source.cleanBuild,source.commit);
       const post=async(action,fields)=>(await call('jobs/'+job+'/'+action,{...source,...fields})).json();
       async function withReadToken(action,fields) {
@@ -146,7 +147,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
         finally {await repo.revokeToken(credential.id);}
       }
       const buildInput={state:input.state,draftPreview:input.draftPreview===true,view:input.view??{},
-        ...(draftRoomId?{draftRoomId,draftDetail}:{})};
+        ...(input.prepareStill?{prepareStill:true}:{}),...(draftRoomId?{draftRoomId,draftDetail}:{})};
       let result;
       if(parallel) {
         // Drain both operations (including revocation) before DELETE, even if
@@ -168,9 +169,10 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       if(result.draftRoomId!==draftRoomId || (draftRoomId && (!result.draftPreview || result.strictValidated)))
         throw Error('The build did not match the requested draft scope.');
       const entries=await verifiedInventory(result.outputId,result.manifest?.files);
+      const sizes=await objectSizes(bucket,prefix+'files/',entries.map(([,hash])=>hash));
       await transferBatch(entries,async ([name,hash])=>{
         const key=prefix+'files/'+hash;
-        if(await bucket.head(key)) return;
+        if(sizes ? sizes.get(hash)>0 : await bucket.head(key)) return;
         const file=await call('jobs/'+job+'/output/'+name,null,'GET');
         const length=Number(file.headers.get('content-length'));
         if(!Number.isSafeInteger(length)||length<=0) throw new Error('The output must have a known length.');
@@ -207,12 +209,30 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     try {await verifiedInventory(outputId,files);return files['scene.json'];}
     catch {return null;}
   }
+  async function verifyRetainedPreview({outputId,sceneFingerprint}) {
+    if(!sha.test(outputId) || !sha.test(sceneFingerprint)) return false;
+    const object=await bucket.get(prefix+'manifests/'+outputId);
+    if(!object) return false;
+    const {files}=await object.json();
+    if(files?.['scene.json']!==sceneFingerprint) return false;
+    try {await verifiedInventory(outputId,files);}
+    catch {return false;}
+    const hashes=new Set(Object.values(files));
+    const sizes=await objectSizes(bucket,prefix+'files/',hashes);
+    if(sizes) return [...hashes].every(hash=>sizes.get(hash)>0);
+    let complete=true;
+    await transferBatch(hashes,async hash=>{
+      const head=await bucket.head(prefix+'files/'+hash);
+      if(!head || head.size===0) complete=false;
+    });
+    return complete;
+  }
   const renderStill=runtimeDigest && retainedRenderer({bucket,prefix,runtimeDigest,repositoryId:id,call,transferBatch,ownerDigest});
   async function prewarm() {
     const response=await call('prewarm');
     await response.body?.cancel();
   }
-  return {repository,build,renderStill,...(prewarmEnabled?{prewarm}:{}),runtimeDigest,previewRoute,retainedSceneFingerprint,shareUnrenderedPreviews:true,roomDrafts,draftDetail};
+  return {repository,build,renderStill,...(prewarmEnabled?{prewarm}:{}),runtimeDigest,previewRoute,retainedSceneFingerprint,verifyRetainedPreview,previewInputScope,shareUnrenderedPreviews:true,roomDrafts,draftDetail};
 }
 
 export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin,previewTypography}) {

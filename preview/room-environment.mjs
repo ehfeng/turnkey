@@ -1,5 +1,6 @@
 import { PMREMGenerator } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {lightingBlur,preparedLighting} from './still-lighting.mjs';
 import {validateRoomEnvironment} from '../shared/room-environment.mjs';
 
 // Frozen source snapshots can describe a room's reflection rig as data.
@@ -44,6 +45,10 @@ export function roomEnvironmentTextures(renderer) {
   const targets=new Map();
   const active=new Set();
   return {
+    async prepare() {
+      const target = await preparedLighting(renderer);
+      if (target) targets.set(lightingBlur,target);
+    },
     get(sigma) {
       if(!targets.has(sigma)) {
         const environment=new RoomEnvironment(), generator=new PMREMGenerator(renderer);

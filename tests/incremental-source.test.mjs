@@ -66,13 +66,84 @@ async function preparedFixture(t) {
   const directory=await mkdtemp(join(tmpdir(),'turnkey-prepared-'));
   t.after(async()=>{await cache.close();await rm(directory,{recursive:true,force:true});});
   async function build(options={}) {
-    const snapshot=cache.snapshot(scope,directory),partCache=openPartCache(structuredClone(snapshot));
+    const snapshot=cache.snapshot(scope,directory,options.draftRoomId,options.draftPreview),partCache=openPartCache(structuredClone(snapshot));
     const built=await data.compile({...options,partCache});
-    if(built.result.strictValidated) await cache.promote(scope,snapshot,partCache.updates());
+    if(built.result.strictValidated || snapshot.draftScope) await cache.promote(scope,snapshot,partCache.updates(),built.result.strictValidated);
     return built;
   }
   return {...data,build};
 }
+
+test('room drafts reuse unchanged geometry across edits without populating strict builds or bypassing integrity',async t=>{
+  const {build,compile,state,files,assets}=await preparedFixture(t);
+  const options={draftPreview:true,draftRoomId:'kiln'};
+  const first=await build(options);
+  assert.equal(first.profile.reused,0);
+  files.set(local,builder('cherry'));
+  state.source.commit='3'.repeat(40);
+  const edited=await build(options);
+  assert.equal(edited.result.strictValidated,false);
+  assert.deepEqual(edited.executed,['bench']);
+  assert.equal(edited.geometry.preparedHits,2);
+  assert.deepEqual(edited.result,(await compile({...options,partCache:undefined})).result);
+  assert.equal((await build(options)).profile.reused,3);
+  files.set(shared,"export const finish='paint';");
+  assert.equal((await build(options)).profile.reused,0);
+  const revision=state.model.meshes[0].assetRevision,original=assets.get(revision);
+  assets.delete(revision);
+  await assert.rejects(build(options),/Missing original geometry/);
+  assets.set(revision,original);
+  assert.equal((await build()).profile.reused,0);
+});
+
+test('room and whole-house warnings keep only isolated geometry, rechecking placement on every build',async t=>{
+  const {build,state,files,compile,assets}=await preparedFixture(t);
+  files.set(local,builder('oak',true));
+  state.model.meshes[0].positionMm[2]=800;
+  const house={draftPreview:true},room={...house,draftRoomId:'kiln'};
+  for(const options of [house,room]) {
+    const first=await build(options);
+    assert.equal(first.geometry.preparedHits,0,'a different draft scope cannot seed this one');
+    const repeat=await build(options);
+    assert.equal(repeat.geometry.preparedHits,3);
+    assert.equal(repeat.geometry.analysisHits,0);
+    assert.ok(repeat.geometry.analysisMisses>0);
+    assert.equal(repeat.result.strictValidated,false);
+    assert.equal(repeat.result.state.draftPlacementDiagnostics[0].kind,'floor_contact');
+    assert.deepEqual(repeat.result,(await compile({...options,partCache:undefined})).result);
+  }
+  await assert.rejects(build(),error=>error.details.kind==='floor_contact');
+  const original=state.model.meshes[0].assetRevision,verified=assets.get(original);
+  assets.set(original,Buffer.from('damaged'));
+  await assert.rejects(build(house),/Missing original geometry/);
+  assets.set(original,verified);
+  files.set(local,builder('pine',true));
+  state.source.commit='3'.repeat(40);
+  const edited=await build(house);
+  assert.equal(edited.geometry.preparedHits,2);
+  assert.deepEqual(edited.executed,['bench']);
+  assert.equal(edited.result.state.draftPlacementDiagnostics[0].kind,'floor_contact');
+  state.model.meshes[0].positionMm[2]=200;
+  const fixed=await build(house);
+  assert.equal(fixed.geometry.preparedHits,2);
+  assert.equal(fixed.result.strictValidated,true);
+  assert.equal(fixed.result.state.draftPlacementDiagnostics,undefined);
+  assert.deepEqual(fixed.result,(await compile({partCache:undefined})).result);
+  // Once fixed, only the newly built bench was published as a strict entry.
+  const strict=await build();
+  assert.equal(strict.geometry.preparedHits,1);
+  assert.deepEqual(strict.executed,['cabinets','cabinets']);
+  assert.deepEqual(strict.result,fixed.result);
+});
+
+test('failed whole-house drafts do not publish isolated results',async t=>{
+  const {build,files}=await preparedFixture(t);
+  const options={draftPreview:true};
+  files.set(level,"export function editRetainedPart(){throw Error('failed builder')}");
+  await assert.rejects(build(options),/failed builder/);
+  files.set(level,builder('birch'));
+  assert.equal((await build(options)).geometry.preparedHits,0);
+});
 
 test('promoted geometry skips decoding and normalization while preserving original and rebuilt assets',async t=>{
   const {build,compile,state,files,assets}=await preparedFixture(t);
@@ -197,7 +268,7 @@ test('an ordinary neighboring wall invalidates dependent parts only when its gra
   assert.equal((await compile({read})).profile.reused,0);
 });
 
-test('mixed builds never promote isolated misses after a failed placement or shared builder',async()=>{
+test('unscoped raw caches receive no geometry after a placement diagnostic or failed shared builder',async()=>{
   const {state,files,compile,writes}=fixture();
   files.set(local,builder('oak',true));
   files.set(level,'export function editRetainedPart({document}) {return document;}');
@@ -245,7 +316,7 @@ test('isolated part reuse matches full output after local and transitive source 
   assert.deepEqual(updated.result,(await compile({partCache:undefined})).result);
 });
 
-test('placement diagnostics and strict rejection never promote failed draft geometry',async()=>{
+test('placement warnings and strict rejection never populate an unscoped raw cache',async()=>{
   const {state,files,compile,writes}=fixture();
   files.set(local,builder('oak',true));
   const good=await compile();

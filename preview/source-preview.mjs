@@ -30,7 +30,8 @@ try {
   const state = await (await fetch('./scene.json')).json();
   const issues = state.draftPlacementDiagnostics ?? [];
   const host = document.querySelector('main'), revisionId = params.get('revision');
-  const stage = createProjectStage(host,{assetBase:'./blobs/',authored:true,
+  const still = params.get('still') === '1' && !revisionId && !params.has('compareCamera');
+  const stage = createProjectStage(host,{still,assetBase:'./blobs/',authored:true,
     draftPreview:issues.length > 0,floorNavigation:params.get('floorNavigation') !== 'off'});
   const [kind, id] = (params.get('scope')??'house').split('/');
   const roomId = kind === 'room' || kind === 'wall' ? id : null;
@@ -50,6 +51,7 @@ try {
     if (!stage.status().complete) throw Error('The retained preview has unavailable geometry.');
     stage.fit(roomId);
     if (roomId && !params.has('compareCamera')) roomCamera(host, stage, roomId, params);
+    if (still) stage.finishStill();
   }
   notice.hidden = true;
   if (issues.length) {

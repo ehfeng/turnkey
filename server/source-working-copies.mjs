@@ -9,6 +9,7 @@ import { searchSourceFiles } from './source-search.mjs';
 import { editorIdentity } from './project-api.mjs';
 import { readSourceText, sourceOid, sourcePath } from './source-paths.mjs';
 import { sourceReadBatchSize } from './source-tools.mjs';
+import { createPreviewReuse, previewVerifier } from './source-preview-reuse.mjs';
 
 const error = (status,code,message,details={}) => { throw projectError(status,code,message,details); };
 const notFound = () => error(404,'working_copy_not_found','The working copy or version is unavailable.');
@@ -46,7 +47,7 @@ async function readSourceBatch(repository,commit,paths,limit) {
   return files;
 }
 
-export function createSourceWorkingCopies({store, sql, transaction, repository, build, renderStill, prewarm, waitUntil, runtimeDigest, retainedSceneFingerprint,
+export function createSourceWorkingCopies({store, sql, transaction, repository, build, renderStill, prewarm, waitUntil, runtimeDigest, retainedSceneFingerprint, verifyRetainedPreview, previewInputScope,
   shareUnrenderedPreviews=false,roomDrafts=false,draftDetail,makeId=()=>crypto.randomUUID()}) {
   const projectId=store.projectId;
   if (!repository?.id || !sourceOid(repository.initialCommit) || typeof build !== 'function') throw new TypeError('A project-scoped Git repository and verified build provider are required.');
@@ -272,19 +273,24 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     return searchSourceFiles(repository,v.commit,input);
   }
   const building=new Map();
+  const reuseDraft=shareUnrenderedPreviews && createPreviewReuse({
+    sql,projectId,repositoryId:repository.id,runtimeDigest,verifyRetainedPreview,previewInputScope,makeId
+  });
   // Local builds have no deployment digest. Only reuse a published output
   // without one if this very builder has already validated it.
   const localOutputs=new Set();
   const buildRuntime=runtimeDigest ? {runtimeDigest} : {session:crypto.randomUUID()};
-  async function publishedPreview(row,state) {
+  async function publishedPreview(row,state,verify) {
     const base=store.getRevision(row.base).state;
     const saved=base.source?.build;
-    if(!saved?.outputId || !saved.viewerUrl || !saved.sceneFingerprint || !retainedSceneFingerprint ||
+    if(!saved?.outputId || !saved.viewerUrl || !saved.sceneFingerprint || (!verify && !retainedSceneFingerprint) ||
        saved.runtimeDigest!==runtimeDigest || (!runtimeDigest && !localOutputs.has(saved.outputId))) return;
     // A reconcile can create version zero with new inputs or a different tree.
     if(!equal(base,{...state,source:{...state.source,build:saved}})) return;
     try {
-      if(await retainedSceneFingerprint(saved.outputId)!==saved.sceneFingerprint) return;
+      if(verify) {
+        if(await verify(saved)!==true) return;
+      } else if(await retainedSceneFingerprint(saved.outputId)!==saved.sceneFingerprint) return;
     } catch {return;} // A missing or unreadable manifest requires a fresh build.
     return {...saved,status:'ready',draftPreview:true,profile:{reusedBuildFrom:'revision'}};
   }
@@ -380,12 +386,14 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       building.set(key,task);
       try{return await task;} finally{building.delete(key);}
     }
+    const verify=previewVerifier(verifyRetainedPreview);
     async function compile(viewKey,options) {
       state??=workingState(row,v);
       const share=draftPreview && shareUnrenderedPreviews && !cleanBuild && !draftRoomId;
-      const published=share && !options.includeStill && input.draftVersion===0 ? await publishedPreview(row,state) : null;
+      const published=share && !options.includeStill && input.draftVersion===0 ? await publishedPreview(row,state,verify) : null;
       if(!published) warmCompute();
       const {strictValidated,...raw}=published ?? await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,
+        ...(separateStill && !options.includeStill?{prepareStill:true}:{}),
         draftVersion:input.draftVersion,view:draftRoomId?{...options,roomId:draftRoomId}:options,cacheOwner,cleanBuild});
       if(!['ready','failed','pending'].includes(raw?.status)) throw new Error('The source builder returned an invalid build result.');
       if(raw.status==='ready' && (raw.draftRoomId!==draftRoomId || (draftRoomId && (raw.draftPreview!==true || strictValidated)))) {
@@ -413,23 +421,30 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     }
     // Older providers and clean builds retain the combined build path. Only
     // camera settings may differ between requests for the same scene.
-    const separateStill=draftPreview && !cleanBuild && shareUnrenderedPreviews && typeof renderStill==='function' &&
-      requestedView.includeStill===true && Object.keys(requestedView).every(key=>['includeStill','roomId','orbitDeg'].includes(key));
-    if(!separateStill) return reply(await cachedOrRun(view,()=>compile(view,buildView)));
+    const previewOnly=draftPreview && !cleanBuild && shareUnrenderedPreviews &&
+      Object.keys(requestedView).every(key=>['includeStill','roomId','orbitDeg'].includes(key));
+    const separateStill=previewOnly && typeof renderStill==='function' && requestedView.includeStill===true;
+    const reuse=previewOnly && reuseDraft && (!requestedView.includeStill||separateStill)
+      ? reuseDraft({owner:cacheOwner,draft:row.id,version:input.draftVersion,commit:v.commit,draftRoomId,verify,
+          state:()=>state??=workingState(row,v)})
+      : (_,run)=>run();
+    if(!separateStill) return reply(await cachedOrRun(view,()=>reuse(view,()=>compile(view,buildView))));
     return cachedOrRun(view,async()=>{
       const sceneView=buildViewKey(true,{},false,draftRoomId);
       let compiled=false;
       const scene=await cachedOrRun(sceneView,()=>{
         compiled=true;
-        return compile(sceneView,{});
+        return reuse(sceneView,()=>compile(sceneView,{}));
       });
       if(scene.status!=='ready') return scene;
 
-      const result=await renderPreview(scene,requestedView,cacheOwner,!compiled);
-      if(result===null) return compile(view,buildView);
-      if(result.status==='ready')
-        sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,view,canonical(result));
-      return result;
+      return reuse(view,async()=>{
+        const result=await renderPreview(scene,requestedView,cacheOwner,!compiled);
+        if(result===null) return compile(view,buildView);
+        if(result.status==='ready')
+          sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,view,canonical(result));
+        return result;
+      },scene);
     });
   }
   async function reviewed(input,ctx) {
