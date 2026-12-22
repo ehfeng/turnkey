@@ -13,7 +13,7 @@ const preview = '/api/public/'+project+'/preview/';
 const geometry = preview+'geometry/v6/';
 const browserTest = {skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000};
 
-async function fixture(t,{outlying=false}={}) {
+async function fixture(t,{outlying=false,archive}={}) {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const bundle = await build({root, configFile:false, envFile:false, publicDir:false, logLevel:'silent',
     build:{write:false, lib:{entry:root+'hosted/browser.mjs', formats:['es'], fileName:()=>'house-review.js'}}});
@@ -24,7 +24,8 @@ async function fixture(t,{outlying=false}={}) {
   for (const icon of ['icon-light','icon-dark','lockup']) {
     app.set('/app/brand/'+icon+'.svg', await readFile(root+'preview/brand/'+icon+'.svg'));
   }
-  const worker = createHostedWorker(null, {fetch(request) {
+  if (archive) app.set('/app/private-view.js', await readFile(root+'hosted/private-view.js'));
+  const worker = createHostedWorker(archive, {fetch(request) {
     const path = new URL(request.url).pathname;
     return new Response(app.get(path), {status:app.has(path)?200:404,
       headers:{'Content-Type':path.endsWith('.svg')?'image/svg+xml':path.endsWith('.css')?'text/css':'text/javascript'}});
@@ -80,7 +81,8 @@ async function fixture(t,{outlying=false}={}) {
     if (url.pathname.startsWith(geometry)) await hold.promise;
     const reply = await worker.fetch(new Request(url,{method:req.method,headers:req.headers}), env);
     if (url.pathname.includes('/review-model/')) {
-      privateReads.push({path:req.url,validator:req.headers['if-none-match'],status:reply.status,etag:reply.headers.get('ETag')});
+      privateReads.push({path:req.url,view:req.headers['x-turnkey-view'],validator:req.headers['if-none-match'],
+        status:reply.status,etag:reply.headers.get('ETag')});
     }
     res.writeHead(reply.status, Object.fromEntries(reply.headers)).end(Buffer.from(await reply.arrayBuffer()));
   });
@@ -157,17 +159,20 @@ test('latest main reuses public geometry across outputs and refreshes changed fi
   ].sort());
 });
 
-test('private reload revalidates scene and meshes, sign-out evicts them and revoked access blocks reuse', browserTest, async t=>{
-  const {page, latest, env, coordinator, privateReads, outputs, fixed} = await fixture(t);
-  const token = 'b'.repeat(64), hash = await digest(Buffer.from(token));
+async function privateFixture(t, archive) {
+  const model = await fixture(t,{archive});
+  const {page, latest, env, coordinator} = model;
   const cookieName = '__Host-turnkey-editor';
-  const signIn = () => page.context().addCookies([{name:cookieName,value:token,
-    domain:new URL(latest).hostname,path:'/',secure:true,httpOnly:true}]);
-  let active = true;
+  let hash, checks = 0;
+  async function signIn(token = 'b'.repeat(64)) {
+    hash = await digest(Buffer.from(token));
+    await page.context().addCookies([{name:cookieName,value:token,
+      domain:new URL(latest).hostname,path:'/',secure:true,httpOnly:true}]);
+  }
   const sessions = {
-    getEditorSession(key) { return active && key === hash ? {subject:'orchard-editor'} : null; },
+    getEditorSession(key) { checks++; return key === hash ? {subject:'orchard-editor'} : null; },
     fetch() {
-      active = false;
+      hash = null;
       return new Response(null, {status:303,headers:{Location:'/',
         'Set-Cookie':cookieName+'=; Secure; HttpOnly; Path=/; Max-Age=0'}});
     },
@@ -175,44 +180,139 @@ test('private reload revalidates scene and meshes, sign-out evicts them and revo
   env.IDENTITY_ORIGIN = new URL(latest).origin;
   env.SESSION_DIRECTORY = {idFromName:id=>id,get:()=>sessions};
   coordinator.publicBrowserOutput = () => false;
-  async function load(reload) {
-    if (reload) await page.reload();
-    else await page.goto(latest);
-    await waitForFrame(page,'first');
+  await signIn();
+  return {...model,signIn,cookieName,checks:()=>checks,active:()=>Boolean(hash),revoke:()=>{ hash = null; }};
+}
+
+test('ordinary private API calls still revalidate scene and geometry before reuse', browserTest, async t=>{
+  const {page,latest,privateReads,outputs,fixed,revoke} = await privateFixture(t);
+  await page.goto(new URL('/app/house.css',latest).href);
+  const output = outputs.get('first');
+  const paths = ['/api/review-model/first/'+output+'/scene.json?render=6',
+    '/api/projects/'+project+'/review-model/geometry/v6/'+fixed+'/'+fixed];
+  async function read() {
+    await page.evaluate(({paths,output})=>Promise.all(paths.map(path=>{
+      const headers = {'X-Turnkey-Revision':'first','X-Turnkey-Output':output};
+      return fetch(path,{headers}).then(r=>r.arrayBuffer());
+    })),{paths,output});
     return privateReads.splice(0);
   }
-  await signIn();
-  const first = await load(false);
+  const first = await read();
+  assert.equal(first.length,2);
+  assert.ok(first.every(r=>r.status === 200 && r.etag && !r.validator && !r.view));
+  const tags = new Map(first.map(r=>[r.path,r.etag]));
+  const warm = await read();
+  assert.equal(warm.length,2);
+  assert.ok(warm.every(r=>r.status === 304 && r.validator === tags.get(r.path)));
+  revoke();
+  const denied = await read();
+  assert.equal(denied.length,2);
+  assert.ok(denied.every(r=>r.status === 403 && r.validator === tags.get(r.path)));
+});
+
+test('private reload rechecks the page once, isolates sessions and revisions, and evicts on sign-out', browserTest, async t=>{
+  const {page,latest,privateReads,outputs,fixed,signIn,cookieName,checks,revoke} = await privateFixture(t);
+  async function load(revision, reload = false) {
+    const response = reload ? await page.reload() : await page.goto(latest+'&revision='+revision);
+    assert.equal(response.status(),200);
+    assert.match(response.headers()['cache-control'],/no-store/);
+    await waitForFrame(page,revision);
+    return privateReads.splice(0);
+  }
+  const first = await load('first');
   assert.equal(first.length,3);
   assert.equal(first.filter(r=>r.path.includes('/scene.json')).length,1);
-  assert.ok(first.every(r=>r.status === 200 && r.etag && !r.validator));
-  const tags = new Map(first.map(r=>[r.path,r.etag]));
-  const warm = await load(true);
-  assert.equal(warm.length,3);
-  assert.ok(warm.every(r=>r.status === 304 && r.validator === tags.get(r.path)));
+  assert.equal(first.filter(r=>r.path.includes('/geometry/v6/')).length,2);
+  assert.ok(first.every(r=>r.status === 200 && r.view && r.etag && !r.validator));
+  const before = checks();
+  assert.deepEqual(await load('first',true),[]);
+  assert.equal(checks(),before+1);
   assert.equal(await page.evaluate(()=>localStorage.getItem('turnkey:framing:v1')),null);
 
   await page.evaluate(()=>fetch('/api/editor/sign-out',{method:'POST',redirect:'manual'}).then(r=>r.type));
-  assert.equal(active,false);
   assert.equal((await page.context().cookies()).some(c=>c.name===cookieName),false);
   // Reuse the same fixture cookie so Vary: Cookie cannot hide a failed eviction.
-  active = true;
   await signIn();
-  const after = await load(true);
-  assert.equal(after.length,3);
-  assert.ok(after.every(r=>r.status === 200 && !r.validator));
+  const after = await load('first',true);
+  assert.deepEqual(after.map(r=>r.path).sort(),first.map(r=>r.path).sort());
+  assert.ok(after.every(r=>r.status === 200 && !r.validator && r.view === first[0].view));
 
+  // Each new session or revision must reach the Worker for every file. The
+  // browser can send a validator for a shared mesh whose URL hasn't changed.
+  function checkSelection(reads, previous) {
+    assert.equal(reads.length,3);
+    const scene = reads.find(r=>r.path.includes('/scene.json'));
+    assert.equal(scene.status,200);
+    assert.ok(scene.view && scene.view !== previous[0].view);
+    for (const read of reads) {
+      assert.equal(read.view,scene.view);
+      const shared = previous.find(r=>r.path === read.path);
+      if (read.status === 304) {
+        assert.ok(shared?.etag);
+        assert.equal(read.validator,shared.etag);
+        assert.equal(read.etag,shared.etag);
+      } else assert.equal(read.status,200);
+    }
+  }
+  await signIn('c'.repeat(64));
+  const rotated = await load('first',true);
+  checkSelection(rotated,after);
+  const second = await load('second');
+  checkSelection(second,rotated);
+  assert.deepEqual(await load('second',true),[]);
+
+  // An ordinary API call without the document's header cannot hit a viewer response.
+  const output = outputs.get('second');
+  const paths = [second.find(r=>r.path.includes('/scene.json')).path, second.find(r=>r.path.endsWith('/'+fixed)).path];
   // A server-side revocation leaves the cookie and cached bytes in place.
-  active = false;
-  const output = outputs.get('first');
-  const paths = [first.find(r=>r.path.includes('/scene.json')).path, first.find(r=>r.path.endsWith('/'+fixed)).path];
+  revoke();
   const statuses = await page.evaluate(({paths,output})=>Promise.all(paths.map(async path=>{
-    const headers = {'X-Turnkey-Revision':'first','X-Turnkey-Output':output};
+    const headers = {'X-Turnkey-Revision':'second','X-Turnkey-Output':output};
     return (await fetch(path,{headers})).status;
   })),{paths,output});
   assert.deepEqual(statuses,[403,403]);
   assert.equal(privateReads.length,2);
-  assert.ok(privateReads.every(r=>r.validator === tags.get(r.path)));
+  assert.equal((await page.reload()).status(),404);
+  assert.equal(await page.locator('body[data-output],canvas').count(),0);
+  assert.equal(privateReads.length,2);
+});
+
+test('private archive reload reuses the scene and direct blobs with the original module', browserTest, async t=>{
+  const script = '/api/house-review-assets/'+'a'.repeat(64)+'/house-review.js';
+  function archive(request) {
+    const path = new URL(request.url).pathname;
+    if (path === script) return new Response(`
+      const {output} = document.body.dataset;
+      const scene = await fetch(output+'scene.json').then(r=>r.json());
+      const details = await Promise.all(scene.model.meshes.map(m=>fetch(output+'blobs/'+m.assetRevision).then(r=>r.json())));
+      if (details.length === 2 && details.every(m=>m.object)) document.body.dataset.ready = 'true';
+    `,{headers:{'Content-Type':'text/javascript'}});
+    if (path !== '/' || !active()) return new Response(null,{status:404});
+    const output = '/api/review-model/first/'+outputs.get('first')+'/';
+    return new Response(`<!doctype html><html><head><script type="module" src="${script}"></script></head><body data-project-revision="first" data-branch="main" data-output="${output}" data-editor-key="editor" data-member="true"></body></html>`,
+      {headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store',Vary:'Cookie'}});
+  }
+  const {page,latest,outputs,privateReads,checks,active,revoke} = await privateFixture(t,archive);
+  await page.goto(latest+'&revision=first');
+  await page.locator('body[data-ready]').waitFor({state:'attached'});
+  const first = privateReads.splice(0);
+  assert.equal(first.length,3);
+  assert.equal(first.filter(r=>r.path.includes('/blobs/')).length,2);
+  assert.ok(first.every(r=>r.status === 200 && r.view));
+  const before = checks();
+  await page.reload();
+  await page.locator('body[data-ready]').waitFor({state:'attached'});
+  assert.equal(checks(),before+1);
+  assert.deepEqual(privateReads,[]);
+  // The compatibility adapter only opts in for the first GET of each file.
+  revoke();
+  const statuses = await page.evaluate(paths=>Promise.all(paths.map(async path=>(await fetch(path)).status)),
+    first.map(r=>r.path));
+  assert.deepEqual(statuses,[403,403,403]);
+  assert.equal(privateReads.length,3);
+  assert.ok(privateReads.every(r=>!r.view));
+  assert.equal((await page.reload()).status(),404);
+  assert.equal(privateReads.length,3);
 });
 
 test('a missing retained asset leaves the other details visible and replaces the loading status with a warning', browserTest, async t=>{

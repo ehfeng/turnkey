@@ -1,7 +1,7 @@
 import {mountHouseReview, reviewLocation} from '../preview/house-review.mjs';
 import {mountFallbackReview} from './browser-fallback.mjs';
 import {createFramingCache} from './browser-framing.mjs';
-import {geometryFetcher, RENDER_VERSION} from './browser-geometry.mjs';
+import {geometryFetcher, privateViewKey, privateViewOptions, RENDER_VERSION} from './browser-geometry.mjs';
 import {projectReview, savedLayoutLocation} from './browser-review.mjs';
 import {prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
 import {watchMain} from '../preview/watch-main.mjs';
@@ -130,7 +130,7 @@ async function start() {
     reviewWarning('Review information unavailable.', error);
     return {};
   });
-  const state = await json(new URL('scene.json?render='+RENDER_VERSION, output));
+  const state = await json(new URL('scene.json?render='+RENDER_VERSION, output), privateViewOptions(privateViewKey(output.pathname)));
   const reviewReady = metadata && metadata.then(descriptor => {
     projectReview(state, descriptor);
     if (!settings.directory && typeof descriptor.title === 'string' && descriptor.title.trim()) {

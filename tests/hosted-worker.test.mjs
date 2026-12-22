@@ -194,6 +194,49 @@ test('v6 compacts projected attributes without changing old tabs, retained files
   assert.deepEqual(await (await get(url('v6'),{headers})).json(),ordinary);
 });
 
+test('a private page selects a cache partition but cannot grant access to another session or output',async()=>{
+  const {get,output,testToken,env}=await fixture();
+  const coordinator=env.PROJECTS.get();
+  coordinator.publicBrowserOutput=()=>false;
+  const Cookie='__Host-turnkey-editor='+testToken;
+  const page=await get('/?branch=draft',{headers:{Cookie}});
+  assert.equal(page.headers.get('Cache-Control'),'private, no-store');
+  const html=await page.text();
+  assert.doesNotMatch(html,/rel="preload"[^>]*scene\.json/);
+  const base='/api/review-model/option-private/'+output+'/';
+  const directory=/data-output="([^"]+)"/.exec(html)[1];
+  assert.ok(directory.startsWith(base));
+  const key=directory.slice(base.length,-1);
+  assert.match(key,/^cache-v6-[0-9a-f]{64}$/);
+  const headers={Cookie,'X-Turnkey-View':key};
+  const scene=directory+'scene.json?render=6';
+  const {model}=await (await get(scene,{headers})).json();
+  const hash=model.meshes[0].assetRevision;
+  const compact='/api/projects/courtyard/review-model/geometry/v6/'+hash+'/'+hash;
+  const special={...headers,'X-Turnkey-Output':output,'X-Turnkey-Revision':'option-private'};
+  for (const [path,opts] of [[scene,headers],[directory+'blobs/'+hash,headers],[compact,special]]) {
+    const res=await get(path,{headers:opts});
+    assert.equal(res.status,200);
+    assert.equal(res.headers.get('Cache-Control'),'private, max-age=0');
+    assert.match(res.headers.get('Vary'),/^Cookie, X-Turnkey-View,/);
+    const cached={...opts,'If-None-Match':res.headers.get('ETag')};
+    assert.equal((await get(path,{headers:cached})).status,304);
+    assert.equal((await get(path,{headers:{...cached,Cookie:''}})).status,403);
+    const wrong=await get(path,{headers:{...cached,'X-Turnkey-View':key+'0'}});
+    assert.equal(wrong.status,404);
+    assert.match(wrong.headers.get('Cache-Control'),/no-store/);
+  }
+  // A different revision of the same project points at identical bytes.
+  assert.equal((await get(scene.replace('option-private','first'),{headers})).status,404);
+  assert.equal((await get(compact,{headers:{...special,'X-Turnkey-Revision':'first'}})).status,404);
+  assert.equal((await get(scene.replace(output,'a'.repeat(64)),{headers})).status,404);
+  assert.equal((await get(base+'scene.json',{headers})).status,404);
+  assert.match((await get(scene,{headers:{Cookie}})).headers.get('Cache-Control'),/must-revalidate/);
+  assert.match((await get('/?branch=draft',{headers:{Cookie}})).headers.get('Cache-Control'),/no-store/);
+  env.SOURCE_OUTPUTS.files.delete('turnkey-source/courtyard/files/'+hash);
+  assert.match((await get(directory+'blobs/'+hash,{headers})).headers.get('Cache-Control'),/no-store/);
+});
+
 test('private scenes and direct geometry revalidate the selected output and session on every reuse',async()=>{
   const {get,output,testToken,env}=await fixture();
   const headers={Cookie:'__Host-turnkey-editor='+testToken};

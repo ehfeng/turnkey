@@ -110,6 +110,7 @@ export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
   await cp(resolve(root,'preview/brand'),resolve(app,'brand'),{recursive:true});
   await copyFile(resolve(root,'preview/brand.css'),resolve(app,'brand.css'));
   await copyFile(resolve(root,'hosted/browser.css'),resolve(app,'house.css'));
+  await copyFile(resolve(root,'hosted/private-view.js'),resolve(app,'private-view.js'));
   // Keep the original icon URL valid for cached public pages and bookmarks.
   await copyFile(resolve(app,'brand/icon-light.svg'),resolve(app,'turnkey.svg'));
   for (const file of ['public.css','public-guide.css','living-room.jpg','living-room-b.jpg']) {

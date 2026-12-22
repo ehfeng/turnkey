@@ -6,6 +6,10 @@ The public homepage, MCP guide, viewer, Versions, design requests and account pa
 
 This is a viewer-only release. Project models, permissions, MCP tools and schemas are unchanged. Account consent pages and newly generated standalone previews pick up the new templates when their respective services upgrade. Saved previews retain their original appearance.
 
+## 0.23.2
+
+Private 3D views [reuse cached models](docs/hosted-worker.md#browser-caching) after the server authorizes the page for the selected revision. A warm reload can skip the separate scene and mesh requests. Signing out still clears the HTTP cache in supporting browsers. This viewer-only update includes compatible archived views. Saved designs, MCP tools, project coordinators and the preview compiler are unchanged.
+
 ## 0.23.1
 
 The source compute Worker now allows 33 seconds between its first and last readiness probes. It still checks the runtime digest before forwarding requests. Full-house stills capture the rendered canvas without waiting for additional animation frames.

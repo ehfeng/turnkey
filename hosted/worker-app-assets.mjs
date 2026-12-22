@@ -15,7 +15,8 @@ export function createAppAssets(assets) {
   // build, just like the content-hashed chunks imported by the entry point.
   const versioned = path => assets[path] && path+'?v='+assets[path].etag;
   return {
-    viewerFiles:{scriptUrl:versioned('/app/house-review.js'),styleUrl:versioned('/app/house.css')},
+    viewerFiles:{scriptUrl:versioned('/app/house-review.js'),styleUrl:versioned('/app/house.css'),
+      privateViewUrl:versioned('/app/private-view.js')},
     fetch(request) {
       const {pathname,searchParams}=new URL(request.url);
       const asset=assets[pathname];
