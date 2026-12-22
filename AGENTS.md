@@ -7,6 +7,12 @@ Work in this repository for the reusable viewer, build and project-loading code,
 - Check a change against an independent fixture with its own room and level IDs. The package must be testable and buildable with no particular customer's project on disk. For UI work, also review the relevant behavior in a local preview.
 - Ship reusable changes in a versioned package. Check the packed file list for application code and templates before release, and test installation from that archive. A project upgrade pins one release and its lockfile. Changes to a particular project or deployment belong in that project repository.
 
+## Verify MCP availability for each release
+
+- For every new feature or changed behavior, check how an MCP client can discover and use it. Keep the tool schemas, model documentation, validation and implementation in sync. If a feature is intentionally viewer-only, say so in the release notes.
+- Test the packaged MCP tools with an independent fixture. Check which deployed services supply the tool catalog, handle edits and build previews. Verify their versions separately from the viewer deployment.
+- Before reporting a feature as live, use the authenticated production MCP for the affected project to check the advertised tools, arguments and documentation. Exercise the feature safely on a disposable fixture or draft where possible. Preserve the user's design and report any unverified path, stale deployment or client refresh needed.
+
 ## External APIs and deployment changes
 
 - When deployment code branches on a provider response, verify the response schema for the exact endpoint, API version, and HTTP method. Check field types, optional fields, and defaults. Link the source beside the test fixture. Treat extra fields observed in a single environment as optional.

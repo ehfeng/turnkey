@@ -10,7 +10,7 @@ import {digest} from '../hosted/worker-storage.mjs';
 
 const project = 'orchard';
 const preview = '/api/public/'+project+'/preview/';
-const geometry = preview+'geometry/v6/';
+const geometry = preview+'geometry/v7/';
 const browserTest = {skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000};
 
 async function fixture(t,{outlying=false,archive}={}) {
@@ -149,7 +149,7 @@ test('latest main reuses public geometry across outputs and refreshes changed fi
   await check('second');
   const first = outputs.get('first'), second = outputs.get('second');
   assert.deepEqual(requests.map(([url])=>url).filter(url=>url.includes('/scene.json')),
-    [preview+first+'/scene.json?render=6',preview+second+'/scene.json?render=6']);
+    [preview+first+'/scene.json?render=7',preview+second+'/scene.json?render=7']);
   await page.reload();
   await check('second');
   await page.goBack();
@@ -188,8 +188,8 @@ test('ordinary private API calls still revalidate scene and geometry before reus
   const {page,latest,privateReads,outputs,fixed,revoke} = await privateFixture(t);
   await page.goto(new URL('/app/house.css',latest).href);
   const output = outputs.get('first');
-  const paths = ['/api/review-model/first/'+output+'/scene.json?render=6',
-    '/api/projects/'+project+'/review-model/geometry/v6/'+fixed+'/'+fixed];
+  const paths = ['/api/review-model/first/'+output+'/scene.json?render=7',
+    '/api/projects/'+project+'/review-model/geometry/v7/'+fixed+'/'+fixed];
   async function read() {
     await page.evaluate(({paths,output})=>Promise.all(paths.map(path=>{
       const headers = {'X-Turnkey-Revision':'first','X-Turnkey-Output':output};
@@ -222,7 +222,7 @@ test('private reload rechecks the page once, isolates sessions and revisions, an
   const first = await load('first');
   assert.equal(first.length,3);
   assert.equal(first.filter(r=>r.path.includes('/scene.json')).length,1);
-  assert.equal(first.filter(r=>r.path.includes('/geometry/v6/')).length,2);
+  assert.equal(first.filter(r=>r.path.includes('/geometry/v7/')).length,2);
   assert.ok(first.every(r=>r.status === 200 && r.view && r.etag && !r.validator));
   const before = checks();
   assert.deepEqual(await load('first',true),[]);

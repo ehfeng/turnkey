@@ -1,6 +1,6 @@
 import { createAuthoredStage, sourcePreviewUrl } from './authored-stage.mjs';
 import { sourceEditReview } from './source-edit-review.mjs';
-import { createProjectComparison, showBranchTree, showRevisionNeighbors } from './project-comparison.mjs';
+import { comparisonBranchList, createProjectComparison, showBranchTree, showRevisionNeighbors } from './project-comparison.mjs';
 import { reviewDesignChanges } from '../shared/revision-annotation.mjs';
 import packageInfo from '../package.json' with { type: 'json' };
 import { createHouseModelDraft } from '../lib/house-model.mjs';
@@ -348,8 +348,10 @@ function showBranches(branchList) {
   mainHead = branches.find((item) => item.name === 'main')?.headRevisionId;
   updateLatestMain();
   defaultBranch = branchList.defaultBranch ?? 'main';
-  el('compare-options').hidden = branches.length < 2;
-  const items = branches.map((b) => [b.name, b.name]);
+  el('compare-options').hidden = !historical && branches.length < 2;
+  const items = branches.slice().sort((a,b) =>
+    Number(a.completeness === 'source-only') - Number(b.completeness === 'source-only')
+  ).map((b) => [b.name + (b.completeness === 'source-only' ? ' (history only)' : ''), b.name]);
   selectOptions(
     el('branches'),
     historical ? [['Saved version', ''], ...items] : items,
@@ -408,9 +410,10 @@ const comparison = createProjectComparison({
   },
 });
 action('compare-options', async () => {
-  await refreshLists();
+  const list = await comparisonBranchList(request);
+  showBranches(list);
   comparison.open({
-    heads:branches, defaultBranch, target:historical ? null : branch, targetHead:revision.id,
+    heads:branches, defaultBranch, target:historical ? null : branch, targetHead:revision.id, completeness:revision.completeness,
     canEdit:auth.canEdit, room:roomId, rooms:[...el('room').options].map(o => ({id:o.value,name:o.text})),
   });
 });

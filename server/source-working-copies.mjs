@@ -7,6 +7,7 @@ import { applyModelOperations, modelRelationships } from '../shared/project-mode
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
 import { editorIdentity } from './project-api.mjs';
 import { readSourceText, sourceOid, sourcePath } from './source-paths.mjs';
+import { sourceReadBatchSize } from './source-tools.mjs';
 
 const error = (status,code,message,details={}) => { throw projectError(status,code,message,details); };
 const notFound = () => error(404,'working_copy_not_found','The working copy or version is unavailable.');
@@ -24,6 +25,24 @@ function builtState(state,ready) {
   const {outputId,viewerUrl,roomFingerprints,sharedFingerprint,spatial,runtimeDigest,sceneFingerprint}=ready;
   if(typeof outputId!=='string' || !outputId || typeof viewerUrl!=='string' || !viewerUrl) throw new Error('A verified source build must return its output ID and viewer URL.');
   return {...state,source:{...state.source,build:{outputId,viewerUrl,...(roomFingerprints?{roomFingerprints}:{}),...(sharedFingerprint?{sharedFingerprint}:{}),...(spatial?{spatial}:{}),...(runtimeDigest?{runtimeDigest}:{}),...(sceneFingerprint?{sceneFingerprint}:{})}}};
+}
+
+// Adapters may read multiple paths in a single repository session, omitting
+// bytes over the limit. Limit simultaneous reads on older single-file adapters.
+async function readSourceBatch(repository,commit,paths,limit) {
+  if (typeof repository.readFiles==='function') return repository.readFiles(commit,paths,limit);
+  const files=[];
+  for(let i=0;i<paths.length;i+=4) {
+    const batch=await Promise.allSettled(paths.slice(i,i+4).map(async path=>{
+      const bytes=await repository.read(commit,path);
+      return {byteLength:bytes.byteLength,bytes:bytes.byteLength<=limit?bytes:undefined};
+    }));
+    for(const result of batch) {
+      if(result.status==='rejected') throw result.reason;
+      files.push(result.value);
+    }
+  }
+  return files;
 }
 
 export function createSourceWorkingCopies({store, sql, transaction, repository, build, runtimeDigest, retainedSceneFingerprint,
@@ -211,6 +230,28 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(value===null) return {path,binary:true,byteLength:bytes.length};
     const lines=value.split('\n'), slice=lines.slice(start-1,start-1+limit);
     return {path,sourceCommit:v.commit,startLine:start,text:slice.join('\n'),totalLines:lines.length};
+  }
+  async function readBatch(input,ctx) {
+    const row=draft(input.workingCopyId,ownerOf(ctx)),v=version(row,input.draftVersion);
+    if (!Array.isArray(input.paths) || !input.paths.length || input.paths.length>sourceReadBatchSize ||
+        new Set(input.paths).size!==input.paths.length) {
+      error(400,'invalid_source_batch','Supply up to 16 distinct source file paths.');
+    }
+    const paths=input.paths.map(path=>sourcePath(path));
+    const encoder=new TextEncoder(),limit=16*1024;
+    const contents=await readSourceBatch(repository,v.commit,paths,limit);
+    const files=contents.map(({byteLength,bytes},i)=>{
+      const metadata={path:paths[i],byteLength};
+      if (bytes && byteLength<=limit) {
+        const text=readSourceText(bytes);
+        if(text===null) return {...metadata,binary:true};
+        const file={...metadata,text};
+        // Escapes and path metadata count against the same per-file budget.
+        if(encoder.encode(JSON.stringify(file)).length<=limit) return file;
+      }
+      return {...metadata,readIndividually:true};
+    });
+    return {sourceCommit:v.commit,files};
   }
   const building=new Map();
   // Local builds have no deployment digest. Only reuse a published output
@@ -508,5 +549,5 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(first("SELECT 1 FROM source_builds b JOIN source_drafts d ON b.project=d.project AND b.draft=d.id WHERE b.project=? AND d.owner=? AND json_extract(b.result,'$.outputId')=? LIMIT 1",owner,outputId)) return true;
     return Boolean(first("SELECT 1 FROM source_merge_builds b JOIN project_merge_plans p ON b.project=p.project AND b.plan=p.id WHERE b.project=? AND json_extract(b.candidate,'$.source.build.outputId')=? AND json_extract(p.document,'$.actor')=? LIMIT 1",outputId,typeof ctx.actor==='string'?ctx.actor:canonical(ctx.actor)));
   }
-  return {projectId,guard,open,get,list,read,edit,readInput,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,canView};
+  return {projectId,guard,open,get,list,read,readBatch,edit,readInput,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,canView};
 }

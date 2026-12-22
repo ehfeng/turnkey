@@ -83,6 +83,43 @@ test('a surface advisory survives preview reuse and review without blocking publ
   await accept(draft,'publish');
 });
 
+test('MCP documents and applies inline sliding doors in a private source draft',async t=>{
+  const runtimeDigest='a'.repeat(64);
+  const {call,base:initial,store,accept}=await fixture(t,()=>({runtimeDigest}),runtimeDigest);
+  assert.equal((await call('get_model_documentation',{revisionId:initial})).editPath,'typed');
+  const draft=await call('open_working_copy',{branch:'main',fromRevisionId:initial,operationId:'setup'});
+  const {revisionId:base}=await accept(draft,'publish');
+  const docs=await call('get_model_documentation',{topic:'wall_openings',revisionId:base});
+  assert.equal(docs.revisionId,base);
+  assert.equal(docs.editPath,'working_copy');
+  assert.equal(docs.savedRuntimeDigest,runtimeDigest);
+  assert.match(docs.text,/edit_working_model/);
+  const {inputSchema}=await call('get_model_documentation',{topic:'tool/edit_working_model'});
+  const schema=inputSchema.properties.edits.items.oneOf.find(op=>op.properties.type.const==='add_door');
+  assert.equal(schema.properties.doorType.const,'inline-sliding');
+  assert.deepEqual(schema.properties.faceSide.enum,['left','right']);
+  assert.ok(docs.tools.some(tool=>tool.name==='add_door'));
+  const {workingCopyId}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const edit=(expectedDraftVersion,operationId,...edits)=>call('edit_working_model',{workingCopyId,expectedDraftVersion,operationId,edits});
+  const read=async draftVersion=>(await call('read_working_input',{workingCopyId,draftVersion,component:'model',group:'openings'})).value;
+  const wall={type:'add_wall',id:'south',roomIds:['observatory'],startMm:[0,0],endMm:[4000,0],heightMm:2500,thicknessMm:120};
+  const door={id:'closet',wallId:'south',offsetMm:200,widthMm:1600,heightMm:2100,sillMm:0,doorType:'inline-sliding'};
+  const {type,...fields}=wall;
+  await assert.rejects(call(type,{branch:'main',baseRevisionId:base,operationId:'rejected',...fields}),error=>{
+    assert.equal(error.details.code,'source_build_required');
+    assert.equal(error.details.documentationTopic,'source_authoring');
+    assert.match(error.details.message,/open_working_copy.*edit_working_model.*review_working_copy/);
+    return true;
+  });
+  const added=await edit(0,'add',wall,{type:'add_door',...door});
+  const change={type:'edit_opening',id:door.id};
+  const flipped=await edit(added.draftVersion,'flip',{...change,faceSide:'left'});
+  await assert.rejects(edit(flipped.draftVersion,'invalid',{...change,faceSide:'up'}),/left or right/);
+  assert.deepEqual(await read(added.draftVersion),[{kind:'door',...door}]);
+  assert.deepEqual(await read(flipped.draftVersion),[{kind:'door',...door,faceSide:'left'}]);
+  assert.equal(store.listBranches()[0].headRevisionId,base);
+});
+
 test('a runtime upgrade rebuilds a saved draft and replaces its earlier strict report',async t=>{
   const current='e'.repeat(64),older='d'.repeat(64);
   let builds=0;
@@ -596,4 +633,46 @@ test('MCP revision, event and branch sync retain the reviewed room ID for source
     edits:[{op:'write',path:'helpers.mjs',text:'export {};\n'}]});
   const saved=await accept(refactor,'publish-refactor');
   assert.deepEqual((await call('get_project_revision',{revisionId:saved.revisionId})).affectedObjectIds,[]);
+});
+
+test('batch file reads pin a private draft version and bound each encoded entry',async t=>{
+  const {call,base}=await fixture(t);
+  const {inputSchema}=await call('get_model_documentation',{topic:'tool/read_working_files'});
+  assert.deepEqual(inputSchema.required,['projectId','workingCopyId','draftVersion','paths']);
+  assert.equal(inputSchema.properties.paths.maxItems,16);
+  assert.match((await call('get_model_documentation',{topic:'source_authoring'})).text,/read_working_files/);
+  const {workingCopyId}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'batch'});
+  const paths=['design/vessel.mjs','note.txt','empty.txt','escaped.txt','large.txt'];
+  const texts=['é','batch note','','\n'.repeat(8300),'x'.repeat(17000)];
+  const {draftVersion,sourceCommit}=await call('edit_working_files',{workingCopyId,expectedDraftVersion:0,operationId:'seed',
+    edits:paths.map((path,i)=>({op:'write',path,text:texts[i]}))});
+  await call('edit_working_files',{workingCopyId,expectedDraftVersion:draftVersion,operationId:'advance',
+    edits:[{op:'write',path:paths[0],text:'different'}]});
+  const read=(list,user)=>call('read_working_files',{workingCopyId,draftVersion,paths:list},user);
+  assert.deepEqual(await read(paths),{sourceCommit,files:paths.map((path,i)=>({
+    path,byteLength:Buffer.byteLength(texts[i]),...i<3?{text:texts[i]}:{readIndividually:true}
+  }))});
+  await assert.rejects(read(paths,'another'),/working_copy_not_found/);
+  await assert.rejects(read(['note.txt','note.txt']),/invalid_source_batch/);
+  await assert.rejects(read(['note.txt','../outside']),/invalid_source_path/);
+  await assert.rejects(read(['note.txt','absent']),/source_not_found/);
+  await assert.rejects(read([]),/Too few items/);
+  await assert.rejects(read(Array.from({length:17},(_,i)=>'p'+i)),/Too many items/);
+});
+
+test('a batch-capable source repository receives one validated list and the byte limit',async t=>{
+  const {call,base,repository}=await fixture(t);
+  const {workingCopyId,draftVersion,sourceCommit}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const paths=['image.bin','long.txt'];
+  const seen=[];
+  repository.readFiles=async (...args)=>{
+    seen.push(args);
+    return [{byteLength:2,bytes:Uint8Array.of(0,1)},{byteLength:20000}];
+  };
+  const read=(paths)=>call('read_working_files',{workingCopyId,draftVersion,paths});
+  await assert.rejects(read(['ok','./bad']),/invalid_source_path/);
+  assert.deepEqual(await read(paths),{sourceCommit,files:[
+    {path:'image.bin',byteLength:2,binary:true},{path:'long.txt',byteLength:20000,readIndividually:true}
+  ]});
+  assert.deepEqual(seen,[[sourceCommit,paths,16*1024]]);
 });

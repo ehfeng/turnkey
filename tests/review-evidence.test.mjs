@@ -53,7 +53,9 @@ async function reviewEvidencePreview(t, pageOptions) {
     ['/'+pic,['image/png',fixtureImage]],['/'+study,['image/png',fixtureImage]]]);
   const pose={position:[7,6,5],target:[1,2,3],zoom:1.8};
   data.set('/api/projects/fixture/branches',['application/json',JSON.stringify({branches:[
-    {name:'main',headRevisionId:'current-point'},{name:'Blue wood',headRevisionId:'blue-point'}]})]);
+    {name:'main',headRevisionId:'new-main',comparison:{createdAt:'2026-05-03',roomIds:['loft']}},
+    {name:'Archive',headRevisionId:'archive',completeness:'source-only',comparison:{createdAt:'2026-05-02',roomIds:['workshop']}},
+    {name:'Blue wood',headRevisionId:'blue-point',comparison:{createdAt:'2026-05-01',roomIds:['workshop']}}]})]);
   data.set('/api/projects/fixture/history',['application/json',JSON.stringify({revisions:[
     {id:'blue-point',message:'Changed workshop desk',summaries:[{roomId:'workshop',text:'Desk'}]},
     {id:'git:checked',message:'Reviewed workshop roof',summaries:[{roomId:'workshop'}]},
@@ -101,6 +103,9 @@ test('room evidence and plans select exact historical assets without replacing t
   await page.getByRole('button',{name:'Exit comparison'}).click();
   await page.waitForFunction(()=>window.reference===0);
   await page.getByRole('button',{name:'Compare side by side'}).click();
+  await expectProjectLink('Open revision current-poin','current-point');
+  assert.equal(await page.getByLabel('Option 2').inputValue(),'Blue wood');
+  assert.equal(await page.locator('select optgroup[label="History only"] option[value="Archive"]').count(),2);
   const candidate=page.frameLocator('iframe[title="Design preview for Blue wood"]');
   await candidate.locator('body[data-received]').waitFor();
   await expectProjectLink('Open revision blue-point','blue-point');

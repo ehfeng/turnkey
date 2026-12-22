@@ -174,16 +174,16 @@ export async function modelFile(request, env, outputId, path, isPublic, {expecte
     const body = JSON.stringify(compact ? packGeometryBuffers(document) : document);
     return new Response(body,{headers});
   }
-  // Projection v4 preserves serialized hinge controls. Never reuse a v3
-  // projection when the retained source is available to regenerate it.
+  // Projection v5 preserves sliding panels. Rebuild from retained source
+  // when a precomputed projection predates this version.
   const bucket = env.SOURCE_OUTPUTS;
   const read = key => reuseDirect && bucket.head ? bucket.head(key) : bucket.get(key);
-  const cachedObject = sourceHash === hash && await read('turnkey-public/render-v4/geometry/'+hash);
+  const cachedObject = sourceHash === hash && await read('turnkey-public/render-v5/geometry/'+hash);
   if (cachedObject) {
     if (reuseDirect) return new Response(null,{status:304,headers});
     if (request.method==='HEAD') return new Response(null,{headers});
     // Avoid materializing unusually large precomputed files in a Worker.
-    // The v6 client also accepts plain attributes streamed from storage.
+    // Clients also accept plain attributes streamed from storage.
     if (compact && cachedObject.size <= 24*1024*1024) return projectedResponse(await cachedObject.json());
     return new Response(cachedObject.body,{headers});
   }
@@ -195,7 +195,8 @@ export async function modelFile(request, env, outputId, path, isPublic, {expecte
       headers['Cache-Control'] = 'private, no-store';
       delete headers.ETag;
     }
-    const legacy = (sourceHash !== hash ? await env.SOURCE_OUTPUTS.get('turnkey-public/render-v4/geometry/'+hash) : null)
+    const legacy = (sourceHash !== hash ? await env.SOURCE_OUTPUTS.get('turnkey-public/render-v5/geometry/'+hash) : null)
+      ?? await env.SOURCE_OUTPUTS.get('turnkey-public/render-v4/geometry/'+hash)
       ?? await env.SOURCE_OUTPUTS.get('turnkey-public/render-v3/geometry/'+hash)
       ?? await env.SOURCE_OUTPUTS.get('turnkey-public/render-v2/geometry/'+hash);
     return legacy ? new Response(request.method==='HEAD'?null:legacy.body,{headers}) : missing();

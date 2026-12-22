@@ -1,9 +1,17 @@
 import { ColorRgb8, Draw, Line, MemoryImage, Point, encodePng } from 'image-in-browser';
 import { roomToLevel } from '../shared/project-model.mjs';
 import { DesignError } from '../shared/design.mjs';
+import {roomSourceObjects} from './room-source-objects.mjs';
 
 // A revision-pinned top-down drawing for agents that do not have an open viewer.
-export function renderRoomPlan({revision,roomId}) {
+export function renderRoomPlan({revision,roomId,geometryAssets}) {
+  // Workflow previews without a retained geometry store stay synchronous.
+  if (!geometryAssets) return drawRoomPlan(revision,roomId);
+  return roomSourceObjects(revision.state,roomId,geometryAssets,{locators:false})
+    .then(inventory=>drawRoomPlan(revision,roomId,inventory));
+}
+
+function drawRoomPlan(revision,roomId,{sourceObjects=[],sourceObjectStatus}={}) {
   const model = revision.state.model;
   const room = model?.rooms.find(item => item.id === roomId);
   if (!room?.polygonMm?.length) throw new DesignError(404,'room_plan_unavailable','No typed floor polygon is available for this room at the selected revision.');
@@ -24,6 +32,21 @@ export function renderRoomPlan({revision,roomId}) {
     Draw.drawLine({image,line:new Line(a.x,a.y,b.x,b.y),color,thickness});
   };
   Draw.fillPolygon({image,vertices:room.polygonMm.map(project),color:new ColorRgb8(231,230,220)});
+  let sourceFootprintCount=0;
+  const sourceColor = new ColorRgb8(22,125,111);
+  for (const {footprintMm} of sourceObjects) {
+    if (!footprintMm) continue;
+    const [a,,b]=footprintMm.map(project);
+    // Clip large or off-room assemblies before rasterization.
+    if (a.x>=width || b.y>=height || b.x<0 || a.y<0) continue;
+    const x=Math.max(0,a.x), y=Math.max(0,b.y);
+    const endX=Math.min(width-1,b.x), endY=Math.min(height-1,a.y);
+    for (const col of [a.x,b.x]) if (col>=0 && col<width)
+      Draw.drawLine({image,line:new Line(col,y,col,endY),color:sourceColor,thickness:2});
+    for (const row of [a.y,b.y]) if (row>=0 && row<height)
+      Draw.drawLine({image,line:new Line(x,row,endX,row),color:sourceColor,thickness:2});
+    sourceFootprintCount++;
+  }
   const boundaries = new Map(walls.map(wall => [wall.id,wall]));
   for (const wall of walls) {
     stroke(wall.startMm,wall.endMm,new ColorRgb8(50,58,60), Math.min(24,Math.max(2,wall.thicknessMm*scale)));
@@ -49,5 +72,9 @@ export function renderRoomPlan({revision,roomId}) {
   let data = '';
   for (let offset=0;offset<bytes.length;offset+=8192) data += String.fromCharCode(...bytes.subarray(offset,offset+8192));
   return {view:'floor-plan',width,height,mimeType:'image/png',data:btoa(data),
-    legend:'Walls are charcoal, windows blue, doors ochre. Purple markers show furniture centers and orientation.'};
+    ...(sourceObjectStatus?{sourceObjectStatus,sourceFootprintCount}:{}),
+    legend:'Walls are charcoal, windows blue, doors ochre. Purple markers show furniture centers and orientation.'+
+      (sourceFootprintCount?' Teal rectangles enclose source objects in level coordinates.':'')+
+      (sourceObjectStatus==='partial'?' Some source geometry could not be outlined.':'')+
+      (sourceObjectStatus==='unavailable'?' Source geometry is unavailable at this revision.':'')};
 }

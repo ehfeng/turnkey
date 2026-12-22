@@ -35,6 +35,33 @@ function selectedChanges(base, after, ids, allowEmpty = false) {
   return {state, changes:designChanges(base, state)};
 }
 
+// Receipts refer to an immutable public snapshot. The returned change list
+// already contains every changed row and the original human-readable details.
+// Save an explicit order only when removing and re-adding an ID moved it.
+const designTables = [['model','rooms'], ['model','walls'], ['model','openings'], ['design','instances']];
+function changedRows(rows, changes, group) {
+  const byId = new Map(rows.map(row => [row.id,row]));
+  for (const {group:key, objectId, after} of changes) {
+    if (key !== group) continue;
+    if (after === null) byId.delete(objectId);
+    else byId.set(objectId, after);
+  }
+  return byId;
+}
+
+function compactReceipt({state, base, ...result}, publicationId) {
+  if (!state) return result;
+  const order = {};
+  if (base) {
+    for (const [component,group] of designTables) {
+      const rows = changedRows(base[component][group], result.changes, group);
+      const actual = state[component][group];
+      if ([...rows.keys()].some((id,i) => id !== actual[i].id)) order[group] = actual.map(row => row.id);
+    }
+  }
+  return {format:'public-design-v1', publicationId, result, order};
+}
+
 export function createDesignRequests({sql, transaction, store, sourceAuthoring, makeId = () => crypto.randomUUID(), now = Date.now}) {
   const project = store.projectId;
   const rows = (query, ...args) => [...sql.exec(query, project, ...args)];
@@ -102,9 +129,9 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     return {...request, base, state, changes:designChanges(base, state)};
   }
 
-  function saveRequest(row, request) {
+  function saveRequest(row, request, operation) {
     sql.exec('UPDATE design_requests SET document=? WHERE project=? AND id=?', canonical(request), project, row.id);
-    return requestView({...row, request});
+    return operation.save(requestView({...row, request}), row.publication);
   }
 
   function createOperation(name, args, actorId) {
@@ -115,10 +142,21 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
         const previous = first('SELECT input,result FROM design_request_receipts WHERE project=? AND id=?', id);
         if (!previous) return null;
         if (previous.input !== input) conflict('operation_reused', 'This operation ID identifies a different request or actor.');
-        return JSON.parse(previous.result);
+        const receipt = JSON.parse(previous.result);
+        if (receipt.format !== 'public-design-v1') return receipt; // Legacy full responses and unpublish.
+        const {result, publicationId, order} = receipt;
+        const base = JSON.parse(publication(publicationId).state);
+        if (!result.changes) return {...result, state:base};
+        const state = structuredClone(base);
+        for (const [component,group] of designTables) {
+          const rows = changedRows(state[component][group], result.changes, group);
+          state[component][group] = order[group] ? order[group].map(id => rows.get(id)) : [...rows.values()];
+        }
+        return {...result, base, state};
       },
-      save(result) {
-        sql.exec('INSERT INTO design_request_receipts VALUES(?,?,?,?)', project, id, input, canonical(result));
+      save(result, publicationId = result.publicationId) {
+        const receipt = compactReceipt(result, publicationId);
+        sql.exec('INSERT INTO design_request_receipts VALUES(?,?,?,?)', project, id, input, canonical(receipt));
         return result;
       },
     };
@@ -135,7 +173,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
       ON CONFLICT(project,actor,action) DO UPDATE SET day=excluded.day,uses=excluded.uses`, project, actorId, name, day, uses);
   }
 
-  function submit(args, actorId) {
+  function submit(args, actorId, operation) {
     const fork = forkView(forkRow(args.forkId, actorId));
     expectVersion(fork.version, args.expectedVersion);
     const {state} = selectedChanges(fork.base, fork.state, args.changeIds);
@@ -147,15 +185,15 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
       if (prior.forkId !== fork.forkId) fail(400, 'design_fork_mismatch', 'Submit the new version from the original fork.');
       expectVersion(prior.version, args.expectedRequestVersion);
       expectEditable(prior);
-      return saveRequest(row, {...prior, ...fields, version:prior.version + 1});
+      return saveRequest(row, {...prior, ...fields, version:prior.version + 1}, operation);
     }
     if (args.expectedRequestVersion !== undefined) fail(400, 'invalid_design_request', 'Include a request ID to submit a new version.');
     const request = {...fields, requestId:makeId(), version:1, comments:[]};
     sql.exec('INSERT INTO design_requests VALUES(?,?,?,?,?)', project, request.requestId, actorId, fork.publicationId, canonical(request));
-    return requestView({publication:fork.publicationId, request});
+    return operation.save(requestView({publication:fork.publicationId, request}), fork.publicationId);
   }
 
-  function review(args, actorId, owner) {
+  function review(args, actorId, owner, operation) {
     if (!['comment', 'request_changes', 'close'].includes(args.action)) fail(400, 'invalid_design_review', 'Choose a review action.');
     const row = requestRow(args.requestId, actorId, owner), {request} = row;
     expectVersion(request.version, args.expectedRequestVersion);
@@ -164,7 +202,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     const blankClose = args.action === 'close' && typeof args.message === 'string' && !args.message.trim() && args.message.length <= 2048;
     const message = blankClose ? '' : text(args.message, 2048, 'Message');
     const comments = message ? [...request.comments, {message, author:owner ? 'Owner' : 'Contributor'}] : request.comments;
-    return saveRequest(row, {...request, status, comments});
+    return saveRequest(row, {...request, status, comments}, operation);
   }
 
   function openRequest(args, actorId) {
@@ -235,7 +273,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     }
     function finish(receipt) {
       const row = requestRow(args.requestId, context.actor.id, true);
-      return operation.save(saveRequest(row, {...row.request, status:'merged', mergedRevisionId:receipt.revisionId}));
+      return saveRequest(row, {...row.request, status:'merged', mergedRevisionId:receipt.revisionId}, operation);
     }
     const operationId = `design-request.merge:${args.operationId}`;
     if (plan.source) {
@@ -324,8 +362,8 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
           sql.exec('UPDATE design_forks SET state=?,version=? WHERE project=? AND id=?', state, version, project, row.id);
           return operation.save(forkView({...row, state, version}));
         }
-        case 'submit_design_request': return operation.save(submit(args, actorId));
-        case 'review_design_request': return operation.save(review(args, actorId, owner));
+        case 'submit_design_request': return submit(args, actorId, operation);
+        case 'review_design_request': return review(args, actorId, owner, operation);
         default: fail(404, 'unknown_design_request_action', 'This design request action is unavailable.');
       }
     });

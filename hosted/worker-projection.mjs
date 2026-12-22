@@ -1,3 +1,4 @@
+import {sourceFootprint} from '../shared/source-objects.mjs';
 import {isSeatLabel, isWalkSeat} from '../shared/walk-seat.mjs';
 
 // Public render data deliberately uses its own schema. House records and editable
@@ -11,6 +12,10 @@ const fields = {
 const digest = value => /^(?:sha256:)?([a-f0-9]{64})$/.exec(value)?.[1];
 function modelRow(group,row) {
   const result = pick(row,fields[group]);
+  if(group==='openings' && row.kind==='door' && row.doorType==='inline-sliding') {
+    result.doorType=row.doorType;
+    if(row.faceSide==='left' || row.faceSide==='right') result.faceSide=row.faceSide;
+  }
   if(group==='walls' && row.boundaryAttachments) result.boundaryAttachments = row.boundaryAttachments.map(a=>({
     ...pick(a,'id roomId edgeIndex fromMm toMm toleranceMm'), sourceRef:'published geometry'
   }));
@@ -67,7 +72,7 @@ export function publicProjection(state) {
   return {scene:{model,design,catalog,records:{},roomContext,roomViewOptions,presentationAssets},hashes};
 }
 
-// Only Three's rendering fields and the Turnkey cutaway and lighting hints
+// Only Three's rendering fields and the Turnkey interaction, cutaway and lighting hints
 // needed by this viewer may cross from private object metadata to the public site.
 function renderHints(data) {
   const out={};
@@ -80,6 +85,12 @@ function renderHints(data) {
     if(Array.isArray(footprint) && footprint.every(p=>vector(p,2))) out.roomRegion.footprint=footprint;
   }
   if(data.wallPlane && vector(data.wallPlane.point,3) && vector(data.wallPlane.normal,3)) out.wallPlane=pick(data.wallPlane,'point normal');
+  if(data.inlineSlidingLeaf===-1 || data.inlineSlidingLeaf===1) out.inlineSlidingLeaf=data.inlineSlidingLeaf;
+  const door=data.inlineSlidingDoor;
+  if(Number.isFinite(door?.position) && Math.abs(door.position)<=1 &&
+      [door.widthMm,door.heightMm,door.thicknessMm,door.clearanceMm].every(n=>Number.isFinite(n) && n>0)) {
+    out.inlineSlidingDoor=pick(door,'widthMm heightMm thicknessMm clearanceMm position');
+  }
   const hinge=data.hingedDoor;
   if(hinge && Number.isFinite(hinge.position) && hinge.position>=0 && hinge.position<=1 &&
     Number.isFinite(hinge.angleRad) && Math.abs(hinge.angleRad)>0 && Math.abs(hinge.angleRad)<=Math.PI &&
@@ -97,8 +108,18 @@ export function publicGeometry(document) {
       if(value.length && typeof value[0]==='object') for(const v of value) clean(v);
       return;
     }
-    const seat = value.matrix && isWalkSeat({name:value.name,userData:value.userData ?? {}});
-    if(Object.hasOwn(value,'userData')) value.userData=renderHints(value.userData ?? {});
+    const footprint = value.matrix && sourceFootprint(value);
+    const data = value.userData ?? {};
+    const seat = value.matrix && isWalkSeat({name:value.name,userData:data});
+    if(Object.hasOwn(value,'userData')) value.userData=renderHints(data);
+    if(footprint) {
+      (value.userData ??= {}).sourceFootprint=true;
+      // Preserve the room selected by inspectSourceObjects before discarding
+      // private declarations. Subsequent projections keep the resolved room.
+      const roomId=[data.turnkeyObject?.roomId,data.turnkeyPlacement?.roomId,data.roomId]
+        .find(id=>typeof id==='string' && id.trim());
+      if(roomId) value.userData.roomId=roomId;
+    }
     if(seat) (value.userData ??= {}).walkSeat=true;
     delete value.name;
     for(const [k,v] of Object.entries(value)) if(k!=='userData') clean(v);

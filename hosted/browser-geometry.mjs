@@ -1,6 +1,6 @@
 // Bump this when the browser's geometry projection changes. A cache hit must
 // describe exactly the bytes that a fresh request for this scene would use.
-export const RENDER_VERSION = 6;
+export const RENDER_VERSION = 7;
 export const geometryPath = 'geometry/v'+RENDER_VERSION+'/';
 const digest = /^[a-f0-9]{64}$/;
 const viewPath = /^\/api\/(?:projects\/[\w-]+\/)?review-model\/[^/]+\/[a-f0-9]{64}\/(cache-v\d+-[a-f0-9]{64})\/$/;

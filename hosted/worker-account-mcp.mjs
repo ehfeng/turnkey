@@ -17,6 +17,7 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
     // The original home may have source authoring tools. All other homes run
     // the same self-service coordinator, so only one catalog is needed for them.
     toolGroup:id => id === env.PROJECT_ID ? 'original' : 'homes',
+    publicDesignEnabled:id=>env.DESIGN_REQUEST_PROJECTS?.includes(id),
     publicDesign:env.DESIGN_REQUEST_PROJECTS?.length ? async (name,args,identity)=>{
       if (!env.DESIGN_REQUEST_PROJECTS.includes(args.projectId) || !await directory.projectById(args.projectId))
         return {status:404,error:{code:'unavailable',message:'Design requests are unavailable.'}};
@@ -55,8 +56,8 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
           if (env.BROWSER && name === 'render_view') {
             return renderViewImage(id, args, (revisionId, options) => render(env, projectId, coordinator, revisionId, options));
           }
-          if (env.BROWSER && name === 'get_model_documentation' && (!args.topic || ['rooms','render_view'].includes(args.topic))) {
-            const query = args.topic === 'render_view' ? {...args,topic:'images'} : args;
+          if (env.BROWSER && name === 'get_model_documentation' && (!args.topic || ['rooms','render_view','tool/render_view'].includes(args.topic))) {
+            const query = args.topic && args.topic !== 'rooms' ? {...args,topic:'images'} : args;
             return viewDocumentation(await rpc('tools/call', {name,arguments:query}, id), args.topic);
           }
           return rpc('tools/call', {name, arguments:args}, id);

@@ -42,9 +42,9 @@ All paths below follow `/api/projects/{projectId}`. Responses are JSON and `Cach
 
 | Method/path | Input | Result |
 | --- | --- | --- |
-| GET `/documentation?topic=...` | Optional topic | Documentation index or topic |
+| GET `/documentation?topic=...` | Optional `topic` and `revisionId` | Documentation index or topic with the edit path for the specified revision |
 | GET `/schemas/project-v1.json` | None | Versioned JSON Schema |
-| GET `/branches` | None | `{schemaVersion, projectId, branches:[{name,headRevisionId}]}` |
+| GET `/branches` | Optional `includeComparison=true` | Branch names, head revision IDs and completeness. Like `list_branches`, the optional comparison adds `comparison.createdAt` and `comparison.roomIds` for each head. |
 | POST `/branches` | `name, fromRevisionId, operationId` | Branch and head |
 | GET `/revisions/{id}` | None | Revision metadata and resolved `state` |
 | GET `/history?head=...&cursor=...&limit=...` | Explicit head; opaque cursor, limit 1–200 | Revisions and `nextCursor` |
@@ -86,7 +86,45 @@ The endpoint implements stateless Streamable HTTP. Send POST with `Content-Type:
 
 Supported JSON-RPC methods are `initialize`, `ping`, `tools/list` and `tools/call`. Notifications return 202 and never mutate projects. No session ID is issued. GET/DELETE return 405 because unsolicited event streams and sessions are not implemented; durable project events are read through the explicit event tool. JSON-RPC batches are rejected. MCP errors preserve project error codes and details in `structuredContent.error` with `isError:true`; authentication failures retain HTTP 401/403.
 
-After selecting a home on a shared host, start with `get_model_documentation`. Tool discovery exposes only implemented capabilities. Optional `roomContext` receives `{revision,roomId}` and authenticated context; it must resolve records from that exact revision. Additional adapters can be registered with `{name,description,inputSchema,annotations,mutates,execute}`. They must include an explicit `projectId` argument and validate domain changes through the same store; never use an adapter to bypass publication validation. Unsupported geometry tools are not advertised.
+## Check the installed tools
+
+On the account connector, call `list_homes` and choose the requested home by name or URL. Its `projectId` is required for each project call. The account catalog combines tools across homes. Read `get_model_documentation({projectId})` to check availability for the selected home. A design link can also identify a published project. Its `design_requests` topic is available to signed-in visitors while the publication is active. The app and selected coordinator must both enable design requests.
+
+1. Resolve the branch head with `list_branches`. Pass the immutable `revisionId` to `get_model_documentation` to check `editPath`. Write access, branch protection and revision completeness still apply.
+2. Use `topic: "tool/add_door"` for an installed tool’s `inputSchema`. Substitute the desired name after `tool/`. Topic `wall_openings` includes the installed opening schemas together.
+3. If a documented tool or argument is missing in the client, refresh tools or reconnect to the same endpoint. Compare the authenticated `tools/list` result with the client’s tools. Verify the selected home, coordinator and app before retrying a change.
+
+`initialize.serverInfo.version` reports the Turnkey package serving initialization. On `tools/list`, `result._meta["turnkey.place/catalog"]` identifies the final catalog’s `producer` (app or coordinator), package `version`, connector `scope` (account or project), `toolCount` and SHA-256 `fingerprint`. The fingerprint covers the final descriptors including schemas, descriptions and OAuth scopes, sorted by tool name and object keys. Compare the same endpoint and access scope. Account membership and host capabilities can change the catalog independently of package upgrades.
+
+The documentation index reports `coordinatorVersion` and, when the app augments it, `appVersion`. On a revision with a saved source build, `savedRuntimeDigest` identifies the recorded build runtime when known. Check the active preview service and viewer deployments independently. Older services may omit these fields.
+
+Optional `roomContext` receives `{revision,roomId}` and authenticated context. It must resolve records from that exact revision. Additional adapters can be registered with `{name,description,inputSchema,annotations,mutates,execute}`. They must include an explicit `projectId` argument and validate domain changes through the same store.
+
+## Choose the edit path
+
+| `editPath` | Agent workflow |
+| --- | --- |
+| `typed` | For native model changes call the listed semantic tool with `branch`, `baseRevisionId`, `operationId` and its fields, or batch operations in `apply_project_edits`. |
+| `working_copy` | Open a private draft with `open_working_copy` using `branch`, `fromRevisionId` and `operationId`. Pass `workingCopyId`, `expectedDraftVersion`, a fresh `operationId` and `edits` to `edit_working_model`. For Three.js source changes use `edit_working_files`. Preview the new version and review the full design before publishing with `commit_working_copy`. |
+| `unavailable` | Check the selected revision and the host’s installed editing or source build service. Do not bypass validation with a replacement state. |
+
+For example, a sliding closet door in a working copy uses this entry in `edit_working_model.edits`. Use a wall ID and measurements from the project.
+
+```json
+{"type":"add_door","id":"closet","wallId":"south","offsetMm":200,"widthMm":1600,"sillMm":0,"heightMm":2100,"doorType":"inline-sliding","faceSide":"left"}
+```
+
+For a native `add_door` call omit `type` and add the project and edit context. A direct edit rejected with `source_build_required` leaves the head in place. Read the `source_authoring` topic before starting a private draft.
+
+For a group of source files, call `read_working_files` with `workingCopyId`, `draftVersion` and `paths` (1–16 distinct relative paths). The response includes the exact `sourceCommit` and `files` in request order. Each entry includes its path and byte length. Small files include UTF-8 text or a `binary` flag. For entries marked `readIndividually`, use `read_working_file` with line ranges. Each batch entry has a 16 KiB budget including JSON escaping and metadata.
+
+## Inspect objects in a saved room
+
+Use `get_room_context` with an exact revision and room ID. `furniture` holds the room’s `design.instances` placements. Use these IDs for typed furniture edits. When a room has pinned static mesh evidence, the response can also include `sourceObjects` and `sourceObjectStatus`. Check for `available`, `partial` or `unavailable` before interpreting an empty list. Missing evidence or inspection limits can leave objects unreported.
+
+Each source row has an ID, room and mesh IDs, label, kind, node path, `identity` and `editMode`. Optional `sourceId`, `nodeId`, `sourcePath` and `furniturePath` help locate the original item. A builder can mark a group with `node.userData.turnkeyObject = {id, label, kind, roomId}`, with only `id` required. Existing item metadata and furniture names can supply inferred identities. `footprintMm` and `zRangeMm` are optional axis-aligned bounds in level-local millimeters. They do not specify a precise pose or clearance.
+
+Never pass a source row ID to `move_furniture`. For `editMode: "source"`, open a working copy, read the indicated path with `read_working_file`, and edit the source in that draft. Inspect the preview and review before publishing. Treat `read-only` rows as references. The native `render_room` floor plan can also show available source footprints and report `sourceFootprintCount` and `sourceObjectStatus`.
 
 ## Review a saved 3D view without WebGL
 
@@ -147,7 +185,7 @@ All of these project-relative HTTP operations also appear in MCP discovery when 
 | GET `/branches/{branch}/changes?cursor=...&limit=100` | `get_branch_changes` | Read ordered accepted changes since this project and branch's cursor. Pass includePatch=true for the revision manifest and field changes. Keep paging from nextCursor while hasMore. Conditional polling with the returned ETag and If-None-Match returns 304 for an unchanged page after checking membership. |
 | GET `/rooms/{roomId}/preview?revisionId=...` | `render_room` | Read the revision-pinned room image. The built-in renderer draws a 640 × 480 floor plan with windows, doors and furniture positions. MCP returns an image content block. |
 
-Read `get_model_documentation` with topic `edits` for the installed typed operations, or use the individual semantic tools directly. For example, `add_window` takes the normal edit context plus the wall ID, a stable new opening ID, offset along the wall, width, sill height and opening height in millimeters. The receipt identifies the immutable revision to pass to `render_room`. A host can supply a server-side `renderRoom({revision,roomId},context)` that returns base64 image data and its MIME type.
+Read `get_model_documentation` with topic `edits` for the installed typed operations. Use individual semantic tools directly on native revisions. For example, `add_window` takes the normal edit context plus the wall ID, a stable new opening ID, offset along the wall, width, sill height and opening height in millimeters. The receipt identifies the immutable revision to pass to `render_room`. A host can supply a server-side `renderRoom({revision,roomId},context)` that returns base64 image data and its MIME type.
 
 Persist the branch cursor with the snapshot it represents. On `cursor_expired` (HTTP 410), fetch a fresh snapshot and reconcile pending edits. History and event pagination cursors have different scopes. A checkpoint link always resolves the same revision. On a lost acknowledgement, replay the same operation ID and arguments. On `edit_conflict`, retain the local change and submit the chosen resolution with a new base revision and operation ID.
 

@@ -1,3 +1,5 @@
+import pkg from '../package.json' with {type:'json'};
+import {catalogMetadata} from '../server/mcp-catalog.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {serveAccountMcp} from '../hosted/worker-account-mcp.mjs';
@@ -56,13 +58,24 @@ test('render_view is opt-in and available with read access on account and projec
   const account = await connectRpc(withRenderer,cookie,'/mcp','turnkey:read');
   const project = await connectRpc(withRenderer,cookie,scoped,'turnkey:read');
   for (const rpc of [account,project]) {
-    const tools = (await (await rpc('tools/list')).json()).result.tools;
+    const {tools,_meta} = (await (await rpc('tools/list')).json()).result;
+    assert.deepEqual(_meta,await catalogMetadata(tools,rpc===account?'account':'project','app'));
     const tool = tools.find(t=>t.name==='render_view');
     assert.deepEqual(tool.securitySchemes,[{type:'oauth2',scopes:['turnkey:read']}]);
     assert.equal(tool.inputSchema.properties.projectId.const,rpc===project?projectId:undefined);
     assert.deepEqual(tool.inputSchema.required,['projectId','revisionId']);
     assert.equal(tool.inputSchema.additionalProperties,false);
-    const index = (await call(rpc,'get_model_documentation',{projectId})).structuredContent;
+    const index = (await call(rpc,'get_model_documentation',args)).structuredContent;
+    assert.equal(index.appVersion,pkg.version);
+    assert.equal(index.coordinatorVersion,pkg.version);
+    assert.equal(index.editPath,'typed');
+    for (const name of ['render_view','add_door','get_model_documentation','list_branches']) {
+      const doc = (await call(rpc,'get_model_documentation',{...args,topic:'tool/'+name})).structuredContent;
+      assert.equal(doc.editPath,'typed');
+      assert.deepEqual(doc.inputSchema,tools.find(t=>t.name===name).inputSchema);
+    }
+    const openings = (await call(rpc,'get_model_documentation',{...args,topic:'wall_openings'})).structuredContent;
+    assert.deepEqual(openings.tools.find(t=>t.name==='add_door').inputSchema,tools.find(t=>t.name==='add_door').inputSchema);
     assert.ok(index.capabilities.renderView && index.topics.includes('render_view'));
     assert.ok(index.tools.some(t=>t.name==='render_view'));
     const topic = (await call(rpc,'get_model_documentation',{projectId,topic:'render_view'})).structuredContent;

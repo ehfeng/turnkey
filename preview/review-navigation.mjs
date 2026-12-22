@@ -1,4 +1,6 @@
 import {clearSpan,faceLength,fixturesOnFace,footprint,footprintDimensions,reviewLengths,levelWallData,roomFaces,wallPoint} from './review-geometry.mjs';
+import {roomSourceMeshes} from '../shared/source-objects.mjs';
+import {sourceFootprints} from '../shared/source-footprints.mjs';
 import {reviewNavigationStyles} from './review-navigation-styles.mjs';
 
 const ns='http://www.w3.org/2000/svg';
@@ -55,7 +57,7 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit}) {
+export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit}) {
   let {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
   function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
@@ -206,6 +208,35 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
     }));
     if(mode==='plan')host.dispatchEvent(new CustomEvent('turnkey:plan-render'));
   }
+  // Keep only the bounds across sheet redraws. A new design may change
+  // which objects already have independently movable furniture instances.
+  const planBounds=new Map();
+  function drawSourceObjects(sheet,roomId,coords) {
+    if(!loadPlanAsset)return;
+    const design=state.design;
+    const meshes=roomSourceMeshes(state,roomId).filter(row=>row.hash);
+    if(!meshes.length)return;
+    const layer=svg('g',{fill:'#51776d','fill-opacity':.18,stroke:'#40695f','stroke-width':10,'stroke-dasharray':'40 18'},sheet);
+    for(const {mesh,hash} of meshes){
+      const key=JSON.stringify([roomId,mesh.id,hash]);
+      let entry=planBounds.get(key);
+      if(!entry || entry.design!==design){
+        const bounds=loadPlanAsset(hash).then(asset=>asset &&
+          sourceFootprints(asset.root,mesh,roomId,design,asset.resources)).catch(()=>null);
+        entry={design,bounds};
+        planBounds.set(key,entry);
+      }
+      entry.bounds.then(rows=>{
+        if(!rows && planBounds.get(key)===entry)planBounds.delete(key);
+        if(!rows || disposed || !sheets.contains(layer))return;
+        for(const {footprintMm} of rows){
+          const obj=svg('polygon',{points:coords(footprintMm),'data-source-footprint':'','data-room':roomId},layer);
+          const [a,b,c]=footprintMm;
+          svg('title',{},obj).textContent='Model object · Read-only bounds · '+lengthLabel(a,b)+' × '+lengthLabel(b,c);
+        }
+      });
+    }
+  }
   function drawPlans() {
     const row=element('div');row.className='tk-review-plans';sheets.append(row);
     for(const l of level?[level]:levels){
@@ -227,6 +258,7 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
         if(!r.polygonMm)continue;
         const area=svg('polygon',{points:coords(r.polygonMm),fill:'var(--parchment, #F3EDE1)',stroke:'var(--slate, #5C554C)','stroke-width':12,tabindex:0,role:'button','aria-label':r.name},sheet);
         area.dataset.room=r.id;area.addEventListener('keydown',e=>{if(e.key==='Enter')go('room/'+r.id,'plan');});
+        drawSourceObjects(sheet,r.id,coords);
         for(const item of state.design?.instances??[]){
           if(item.roomId!==r.id)continue;
           const shape=footprint(state,r,item);if(!shape)continue;

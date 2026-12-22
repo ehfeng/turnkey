@@ -24,10 +24,12 @@ test('compare three pinned room options, inspect fork history, accept one and de
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64');
   const asset = await (await fetch(api+'/assets',{method:'POST',body:png,headers:{'Content-Type':'image/png'}})).json();
   const room = {id:'reading',name:'Reading room',levelId:'raised',polygonMm:[[0,0],[4500,0],[4500,3300],[0,3300]]};
+  const gallery = {id:'gallery',name:'Gallery',levelId:'raised',polygonMm:[[4500,0],[7800,0],[7800,3300],[4500,3300]]};
   const state = {viewer:{version:'fixture'},design:{schemaVersion:1,geometryRevision:'court-frame',instances:[]},
-    model:{schemaVersion:1,levels:[{id:'raised',name:'Raised floor',elevationMm:0}],rooms:[room],walls:[{
+    model:{schemaVersion:1,levels:[{id:'raised',name:'Raised floor',elevationMm:0}],rooms:[room,gallery],walls:[{
+      id:'side',roomIds:[gallery.id],startMm:[4500,0],endMm:[7800,0],thicknessMm:150,heightMm:2800},{
       id:'face',roomIds:[room.id],startMm:[0,0],endMm:[4500,0],thicknessMm:150,heightMm:2800}], openings:[]}};
-  const base = await call('/setup',{branch:'main',state,floorPlan:{id:'drawing',assetId:asset.id,rooms:[{id:room.id,name:room.name,polygon:[[0,0],[1,0],[1,1],[0,1]]}]}});
+  const base = await call('/setup',{branch:'main',state,floorPlan:{id:'drawing',assetId:asset.id,rooms:[room,gallery].map(({id,name},i)=>({id,name,polygon:[[i/2,0],[(i+1)/2,0],[(i+1)/2,1],[i/2,1]]}))}});
   const db=new DatabaseSync(join(directory,'project.sqlite'));
   try {
     const store=createProjectStore({projectId:'courtyard',sql:{exec:(query,...args)=>db.prepare(query).all(...args)},transaction:fn=>fn()});
@@ -36,10 +38,11 @@ test('compare three pinned room options, inspect fork history, accept one and de
       branches:[{name:'archived-source',headRevisionId:'original-source'}]});
   } finally {db.close();}
   const tips = {};
-  for (const [name, width] of [['oak',600],['ash',1200],['maple',1800]]) {
+  for (const [name, width, wallId = 'face'] of [['oak',600],['ash',1200],['maple',1800],
+      ['acceptance-one',800,'side'],['acceptance-two',1300,'side']]) {
     await call('/branches',{name,fromRevisionId:base.revisionId});
     const edited = await call('/edits',{branch:name,baseRevisionId:base.revisionId,message:name+' window',
-      edits:[{type:'add_window',id:'pane',wallId:'face',heightMm:800,widthMm:width,sillMm:1000,offsetMm:600}]});
+      edits:[{type:'add_window',id:'pane',wallId,heightMm:800,widthMm:width,sillMm:1000,offsetMm:600}]});
     tips[name] = edited.revisionId;
   }
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -54,11 +57,20 @@ test('compare three pinned room options, inspect fork history, accept one and de
   assert.equal(await latestMain.count(),0);
   const cards=page.locator('.comparison-card');
   await page.locator('.comparison-card canvas').nth(2).waitFor();
-  const first=cards.first();
-  await first.locator('select').selectOption('archived-source');
-  await first.getByRole('link',{name:'Open revision original-sou'}).waitFor();
-  assert.equal(await first.getByRole('button',{name:'Accept into main'}).count(),0);
-  await first.locator('select').selectOption('ash');
+  const values=()=>cards.locator('select').evaluateAll(nodes=>nodes.map(node=>node.value));
+  assert.deepEqual(await values(),['main','maple','ash']);
+  await page.locator('#compare-room').selectOption('gallery');
+  assert.deepEqual(await values(),['main','acceptance-two','acceptance-one']);
+  await page.locator('#compare-room').selectOption('reading');
+  const right=cards.last();
+  await right.locator('select').selectOption('archived-source');
+  await right.getByRole('link',{name:'Open revision original-sou'}).waitFor();
+  assert.equal(await right.getByRole('button',{name:'Accept into main'}).count(),0);
+  assert.match(await right.innerText(),/History only/);
+  await right.locator('select').selectOption('ash');
+  await page.locator('#compare-room').selectOption('');
+  assert.deepEqual(await values(),['main','maple','ash'],'explicit choices survive a room change');
+  await page.locator('#compare-room').selectOption('reading');
   await page.locator('.comparison-card canvas').nth(2).waitFor();
   const bounds=await Promise.all([0,1,2].map(n=>cards.nth(n).boundingBox()));
   assert.ok(bounds.every(b=>b.y===bounds[0].y));
@@ -75,14 +87,20 @@ test('compare three pinned room options, inspect fork history, accept one and de
   assert.equal(latest.state.model.openings[0].widthMm,1200);
   await page.getByRole('button',{name:'Compare options'}).click();
   page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#compare-room').selectOption('reading');
   await page.getByRole('button',{name:'Delete maple'}).click();
   await page.getByText('Deleted maple.',{exact:false}).waitFor();
-  assert.equal((await call('/branches')).branches.length,4);
+  assert.equal((await call('/branches')).branches.length,6);
   await page.goto(app.url+'/design.html?projectId=courtyard&revision='+tips.maple+'&pane=versions');
   await page.getByRole('navigation',{name:'Branch tree'}).waitFor();
   assert.ok(await page.locator('#revision-neighbors a').first().getAttribute('href'));
   assert.equal((await call('/revisions/'+tips.maple)).state.model.openings[0].widthMm,1800);
   await page.locator('#room').selectOption('reading');
+  await page.getByRole('button',{name:'Compare options'}).click();
+  await cards.first().getByRole('link',{name:'Open revision '+tips.maple.slice(0,12)}).waitFor();
+  assert.equal(await cards.first().getByRole('button').count(),0);
+  assert.equal(await cards.getByRole('button',{name:/Accept into/}).count(),0);
+  await page.getByRole('button',{name:'Close comparison'}).click();
   await latestMain.click();
   await page.waitForURL(app.url+'/design.html?projectId=courtyard&branch=main&room=reading');
   await page.locator('#workspace').waitFor();

@@ -1,3 +1,5 @@
+import pkg from '../package.json' with {type:'json'};
+import {catalogMetadata} from '../server/mcp-catalog.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createProjectService, handleProjectRequest } from '../server/project-api.mjs';
@@ -28,11 +30,22 @@ test('real stateless MCP handshake, notifications, tool discovery and documentat
   const initialized = await handleProjectMcpRequest(rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test-agent', version: '1' } }), service);
   assert.equal(initialized.status, 200);
   const handshake = await initialized.json();
+  assert.equal(handshake.result.serverInfo.version,pkg.version);
   assert.equal(handshake.result.protocolVersion, '2025-06-18');
   assert.deepEqual(handshake.result.capabilities, { tools: {} });
   assert.equal(initialized.headers.get('Mcp-Session-Id'), null);
   assert.equal((await handleProjectMcpRequest(rpc('notifications/initialized', {}, { id: false }), service)).status, 202);
   const list = await (await handleProjectMcpRequest(rpc('tools/list'), service)).json();
+  const meta = list.result._meta['turnkey.place/catalog'];
+  assert.equal(meta.version,pkg.version);
+  assert.equal(meta.producer,'coordinator');
+  assert.equal(meta.scope,'project');
+  assert.equal(meta.toolCount,list.result.tools.length);
+  assert.match(meta.fingerprint,/^sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(await catalogMetadata([...list.result.tools].reverse()),list.result._meta);
+  const changed = structuredClone(list.result.tools);
+  changed[0].inputSchema.properties.newArgument = {type:'boolean'};
+  assert.notEqual((await catalogMetadata(changed))['turnkey.place/catalog'].fingerprint,meta.fingerprint);
   const names = list.result.tools.map(tool => tool.name);
   const documentationTool = list.result.tools.find(tool=>tool.name==='get_model_documentation');
   const discoveredProject = documentationTool.inputSchema.properties.projectId.const;
@@ -40,6 +53,15 @@ test('real stateless MCP handshake, notifications, tool discovery and documentat
   for (const name of ['get_model_documentation', 'list_branches', 'get_project_revision', 'prepare_merge', 'resolve_merge_conflicts', 'commit_merge', 'revert_revision']) assert.ok(names.includes(name));
   assert.ok(!names.includes('import_history'));
   assert.ok(!names.includes('add_window'));
+  const callDocs = async topic => (await (await handleProjectMcpRequest(rpc('tools/call', {
+    name:'get_model_documentation',arguments:{projectId:discoveredProject,topic}
+  }),service)).json()).result.structuredContent;
+  const index = await callDocs();
+  assert.equal(index.coordinatorVersion,pkg.version);
+  assert.match(index.discovery,/refresh/);
+  for (const name of ['jobs','webhooks','source_authoring','design_requests']) assert.ok(!index.topics.includes(name));
+  assert.equal((await callDocs('tool/add_window')).error.code,'unknown_topic');
+  assert.deepEqual((await callDocs('wall_openings')).tools,[]);
   const documentation = await (await handleProjectMcpRequest(rpc('tools/call', { name: 'get_model_documentation', arguments: { projectId: discoveredProject, topic: 'coordinates' } }), service)).json();
   assert.equal(documentation.result.isError, false);
   assert.match(documentation.result.structuredContent.text, /millimeters/);
@@ -140,5 +162,47 @@ test('agent discovers, branches, edits, resolves a real SQLite merge and retries
     const events = await call('list_project_events', { cursor: 0, limit: 200 });
     assert.equal(events.events.filter(event => event.type === 'project.merged').length, 1);
     assert.ok(Number.isInteger(events.nextCursor));
+  } finally { db.close(); }
+});
+
+test('MCP advertises and applies the inline sliding door fields documented by the coordinator', async () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const store = createProjectStore({projectId:'cabin', sql:{exec:(query,...args)=>db.prepare(query).all(...args)},
+      transaction(fn) { db.exec('BEGIN'); try { const result=fn(); db.exec('COMMIT'); return result; }
+        catch(error) { db.exec('ROLLBACK'); throw error; } }});
+    const state = {boards:{schemaVersion:1,floorPlans:[],pins:[],memberships:[]},viewer:{version:'fixture'}, design:{schemaVersion:1,geometryRevision:'studio',instances:[]},
+      model:{schemaVersion:1,levels:[{id:'loft',name:'Loft',elevationMm:0}],
+        rooms:[{id:'study',name:'Study',levelId:'loft',polygonMm:[[0,0],[3600,0],[3600,3000],[0,3000]]}],
+        walls:[{id:'back',roomIds:['study'],startMm:[0,3000],endMm:[3600,3000],heightMm:2500,thicknessMm:120}],openings:[]}};
+    store.importHistory({operationId:'seed',actor:'importer',revisions:[{id:'root',parentRevisionIds:[],
+      createdAt:'2026-01-01T00:00:00Z',actor:null,state,completeness:'complete'}],branches:[{name:'main',headRevisionId:'root'}]});
+    const service=createProjectService({store,authorize:()=>({actor:'editor'})});
+    async function call(name,args) {
+      const response=await handleProjectMcpRequest(rpc('tools/call',{name,arguments:{projectId:'cabin',...args}}),service);
+      const {result}=await response.json();
+      assert.equal(result.isError,false,JSON.stringify(result));
+      return result.structuredContent;
+    }
+    const {result:{tools}}=await (await handleProjectMcpRequest(rpc('tools/list'),service)).json();
+    const docs=await call('get_model_documentation',{topic:'wall_openings',revisionId:'root'});
+    assert.equal(docs.editPath,'typed');
+    const response = await handleProjectRequest(new Request('https://cabin.example/api/projects/cabin/documentation?topic=wall_openings&revisionId=root'),service);
+    assert.deepEqual(await response.json(),docs);
+    for(const name of ['add_door','edit_opening']) {
+      const schema=tools.find(tool=>tool.name===name).inputSchema;
+      assert.deepEqual((await call('get_model_documentation',{topic:'tool/'+name})).inputSchema,schema);
+      assert.deepEqual(docs.tools.find(tool=>tool.name===name).inputSchema,schema);
+      assert.deepEqual(schema.properties.faceSide.enum,['left','right']);
+      if(name==='add_door') assert.equal(schema.properties.doorType.const,'inline-sliding');
+      else assert.deepEqual(schema.properties.doorType.enum,['inline-sliding',null]);
+    }
+    const door={branch:'main',id:'wardrobe'};
+    const added=await call('add_door',{...door,baseRevisionId:'root',operationId:'add',wallId:'back',
+      offsetMm:300,widthMm:1800,heightMm:2100,sillMm:0,doorType:'inline-sliding'});
+    const edited=await call('edit_opening',{...door,baseRevisionId:added.revisionId,operationId:'flip',faceSide:'left'});
+    const revision=await call('get_project_revision',{revisionId:edited.revisionId});
+    assert.equal(revision.state.model.openings[0].doorType,'inline-sliding');
+    assert.equal(revision.state.model.openings[0].faceSide,'left');
   } finally { db.close(); }
 });

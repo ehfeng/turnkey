@@ -1,7 +1,8 @@
+import {hasProjectSource} from '../shared/project.mjs';
 import { DesignError } from '../shared/design.mjs';
 import { sourceWorkingTools } from './source-tools.mjs';
 import { projectBoardTools } from './project-board-tools.mjs';
-import { projectTools, roomContextTool, semanticEditTools, workflowTools, storeToolMethods, getProjectDocumentation, projectSchema } from './project-docs.mjs';
+import { projectTools, roomContextTool, semanticEditTools, workflowTools, workingEditSchema, storeToolMethods, getProjectDocumentation, projectSchema } from './project-docs.mjs';
 
 const fail = (status, code, message, details = {}) => { throw new DesignError(status, code, message, details); };
 export function privateCacheHeaders(etag) {
@@ -57,6 +58,7 @@ export const projectErrorHeaders = error => [401,403].includes(error?.status) &&
 
 function topicForError(code) {
   if (code === 'branch_conflict' || code === 'operation_reused') return 'branches';
+  if (code === 'source_build_required') return 'source_authoring';
   if (code.includes('cursor')) return 'branch_sync';
   if (code.includes('opening') || code.includes('window')) return 'wall_openings';
   if (code.includes('edit') || code.includes('dependency')) return 'edits';
@@ -68,7 +70,9 @@ function topicForError(code) {
 export function projectError(error) {
   const known = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599;
   const code = known && typeof error.code === 'string' ? error.code : 'internal_error';
-  return { status: known ? error.status : 500, error: { code, message: known ? error.message : 'The project operation failed.',
+  return { status: known ? error.status : 500, error: { code, message: code === 'source_build_required'
+      ? error.message+' Read get_model_documentation with revisionId to check editPath. If supported, use open_working_copy, edit_working_model or edit_working_files, preview_working_copy and review_working_copy before commit_working_copy.'
+      : known ? error.message : 'The project operation failed.',
     details: known ? error.details ?? {} : {}, schemaVersion: 1,
     documentationTopic: known && typeof error.details?.documentationTopic === 'string' && error.details.documentationTopic !== 'project-history'
       ? error.details.documentationTopic : topicForError(code) } };
@@ -122,7 +126,7 @@ export function editorIdentity(actor) {
   return typeof subject === 'string' ? JSON.stringify([actor?.issuer ?? actor?.iss ?? null,subject]) : null;
 }
 
-export function createProjectService({ store, authorize, roomContext, renderRoom, boardTools = {}, workflows, sourceAuthoring, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
+export function createProjectService({ store, authorize, roomContext, renderRoom, geometryAssets, boardTools = {}, workflows, sourceAuthoring, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
   const editTypes = store.supportedEditTypes ?? [];
   const nativeModel = editTypes.includes('add_window');
@@ -131,7 +135,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
   const optional = semanticEditTools(store);
   if (sourceAuthoring) {
     if (sourceAuthoring.projectId!==store.projectId) throw new TypeError('Source authoring belongs to another project.');
-    optional.push(...sourceWorkingTools(sourceAuthoring));
+    optional.push(...sourceWorkingTools(sourceAuthoring,workingEditSchema));
   }
   if (workflows) optional.push(...workflowTools(workflows));
   if (typeof store.updateBoards === 'function') optional.push(...projectBoardTools(store,boardTools));
@@ -187,13 +191,24 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
         return {projectId:store.projectId,editorId:editorIdentity(actor),canEdit:Boolean(writeIdentity)};
       }
       case 'get_model_documentation': {
-        const result = getProjectDocumentation({ projectId: store.projectId, topic: args.topic, capabilities:{...capabilities,editTypes,sourceAuthoring:Boolean(sourceAuthoring)}, tools: descriptors });
-        if (!result) fail(404, 'unknown_topic', 'Documentation topic was not found.');
+        const result = getProjectDocumentation({ projectId: store.projectId, topic: args.topic, capabilities:{...capabilities,editTypes,sourceAuthoring:Boolean(sourceAuthoring)}, tools: publicTools() });
+        if (!result) fail(404, 'unknown_topic', 'Read get_model_documentation without a topic for this project’s available topics and tools.');
+        if (input.revisionId !== undefined) {
+          const revision = store.getRevision(input.revisionId,{includeState:true});
+          result.revisionId = revision.id;
+          result.editPath = 'unavailable';
+          if (revision.state && (!revision.completeness || revision.completeness==='complete')) {
+            if (hasProjectSource(revision.state)) {
+              if (sourceAuthoring) result.editPath = 'working_copy';
+            } else if (names.has('apply_project_edits')) result.editPath = 'typed';
+          }
+          if (revision.state?.source?.build?.runtimeDigest) result.savedRuntimeDigest = revision.state.source.build.runtimeDigest;
+        }
         return result;
       }
       case 'get_project_revision': return documented(store.getRevision(input.revisionId, { includeState: true }), 'ProjectRevision');
       case 'list_project_history': return store.history(input);
-      case 'list_branches': return { schemaVersion: 1, projectId: store.projectId, branches: store.listBranches({includeCompleteness:true}), defaultBranch:store.defaultBranch?.() ?? 'main' };
+      case 'list_branches': return { schemaVersion: 1, projectId: store.projectId, branches: store.listBranches({includeCompleteness:true,...(input.includeComparison?{includeComparison:true}:{})}), defaultBranch:store.defaultBranch?.() ?? 'main' };
       case 'get_branch_tree': return store.branchTree(input);
       case 'get_revision_neighbors': return store.revisionNeighbors(input);
       case 'delete_branch': return store.deleteBranch(input);
@@ -217,13 +232,17 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
         const revision = store.getRevision(input.revisionId, {includeState:true});
         if (roomContext) return roomContext({revision,roomId:input.roomId},context);
         const {getModelRoomContext} = await import('../shared/project-model.mjs');
-        return documented({...getModelRoomContext(revision.state,input.roomId),schemaVersion:1,projectId:store.projectId,revisionId:revision.id,roomId:input.roomId},'RoomContext');
+        const {roomSourceObjects} = await import('./room-source-objects.mjs');
+        return documented({...getModelRoomContext(revision.state,input.roomId),
+          ...await roomSourceObjects(revision.state,input.roomId,geometryAssets,{
+            revisionId:revision.id,canAuthor:Boolean(sourceAuthoring) && revision.completeness!=='source-only'}),
+          schemaVersion:1,projectId:store.projectId,revisionId:revision.id,roomId:input.roomId},'RoomContext');
       }
       case 'render_room': {
         if (descriptor.execute) return descriptor.execute(input,context);
         const revision = store.getRevision(input.revisionId, {includeState:true});
         const render = renderRoom ?? (await import('./room-preview.mjs')).renderRoomPlan;
-        const result = await render({revision,roomId:input.roomId},context);
+        const result = await render({revision,roomId:input.roomId,geometryAssets},context);
         return documented({...result,schemaVersion:1,projectId:store.projectId,revisionId:revision.id,roomId:input.roomId},'RoomPreview');
       }
       case 'get_project_job': return documented(await descriptor.execute(input,context),'ProjectJob');
@@ -292,7 +311,10 @@ export async function handleProjectRequest(request, service) {
     if (key === 'GET ' || key === 'GET documentation') tool = 'get_model_documentation';
     else if (key === 'GET schemas/project-v1.json') { await service.authenticate(request); return jsonResponse(service.schema); }
     else if (key === 'GET session') tool = 'get_project_session';
-    else if (key === 'GET branches') tool = 'list_branches';
+    else if (key === 'GET branches') {
+      tool = 'list_branches';
+      if (query.includeComparison === 'true' || query.includeComparison === 'false') query.includeComparison = query.includeComparison === 'true';
+    }
     else if (key === 'GET branch-tree') tool = 'get_branch_tree';
     else if (key === 'POST branches/delete') tool = 'delete_branch';
     else if (request.method === 'GET' && route.length === 3 && route[0] === 'revisions' && route[2] === 'neighbors') { tool = 'get_revision_neighbors'; pathArgs.revisionId = route[1]; }

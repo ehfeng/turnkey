@@ -1,3 +1,5 @@
+import {mcpVersion} from './mcp-catalog.mjs';
+import {mapMcpDocumentation} from './project-mcp.mjs';
 import {DesignError} from '../shared/design.mjs';
 import {homePath} from '../shared/project-links.mjs';
 import {validateToolArguments} from './project-api.mjs';
@@ -14,19 +16,22 @@ const listHomes = {
 const projectId = {type:'string', minLength:1, description:'Exact projectId returned by list_homes for the intended home.'};
 
 function accountTool(tool) {
+  const design = designRequestTool(tool.name);
+  if (design) return {...tool,inputSchema:design.inputSchema};
   // Clients can retain tool definitions across changes to account membership.
   // Keep IDs out of discovery and require an explicit selection on every call.
   const {inputSchema} = tool;
   const title = tool.title ?? (tool.name[0].toUpperCase()+tool.name.slice(1)).replaceAll('_', ' ');
   return {...tool, title, inputSchema:{...inputSchema,
-    properties:{...inputSchema.properties, projectId},
+    properties:{...inputSchema.properties, projectId:tool.name==='get_model_documentation'
+      ? {...projectId,description:'Project ID from list_homes or an enabled shared design link.'} : projectId},
     required:[...new Set(['projectId', ...(inputSchema.required ?? [])])],
   }};
 }
 
 // The transport passes a fresh grant down the call stack. No selected home,
 // token or membership information is stored on the service between requests.
-export function createAccountMcpService({authenticate:authorize, projectService, publicDesign, toolGroup=id=>id}) {
+export function createAccountMcpService({authenticate:authorize, projectService, publicDesign, publicDesignEnabled=()=>true, toolGroup=id=>id}) {
   async function authenticate(request, action='read') {
     const origin = request.headers.get('Origin');
     if (origin !== null && origin !== new URL(request.url).origin)
@@ -56,7 +61,9 @@ export function createAccountMcpService({authenticate:authorize, projectService,
       for (const {mutates,...tool} of designRequestTools) tools.set(tool.name,tool);
     }
     for (const tool of catalogs.flat()) {
-      if (tool.name === listHomes.name) continue;
+      // Public tools are advertised by this app, never by a representative
+      // home whose feature binding can differ from a sibling's.
+      if (tool.name === listHomes.name || designRequestTool(tool.name)) continue;
       const existing = tools.get(tool.name);
       // If two backends disagree, advertise the write-capable variant.
       if (!existing || (existing.annotations?.readOnlyHint && !tool.annotations?.readOnlyHint))
@@ -75,13 +82,22 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     if (!Object.hasOwn(args,'projectId') || typeof args.projectId !== 'string' || !args.projectId.trim())
       throw new DesignError(400,'invalid_arguments','Supply the projectId from list_homes.', {path:'/projectId'});
     const member=grant.homes.some(home => home.id === args.projectId);
-    if (publicDesign && name==='get_model_documentation' && (args.topic==='design_requests' || !member)) {
+    const designEnabled = publicDesign && publicDesignEnabled(args.projectId);
+    const docs = name === 'get_model_documentation';
+    const schemaTopic = docs && typeof args.topic==='string' && args.topic.startsWith('tool/') && args.topic.slice(5);
+    const designTopic = docs && (args.topic==='design_requests' || designRequestTool(schemaTopic));
+    if (!member && docs && designEnabled && (!args.topic || designTopic) && args.revisionId===undefined) {
       validateToolArguments(args,projectTools.find(tool=>tool.name===name).inputSchema);
-      if (args.topic && args.topic!=='design_requests')
-        throw new DesignError(404,'project_not_found','Use the design_requests topic for public designs.');
-      return getProjectDocumentation({projectId:args.projectId,topic:'design_requests',tools:designRequestTools});
+      const current = await publicDesign('get_public_design',{projectId:args.projectId},{subject:grant.actor.id,member});
+      if (current.status===200 && current.value?.publicationId) {
+        return {appVersion:mcpVersion,...getProjectDocumentation({
+          projectId:args.projectId,topic:args.topic || 'design_requests',tools:designRequestTools,
+        })};
+      }
     }
-    const tool=publicDesign && designRequestTool(name);
+    const tool=designRequestTool(name);
+    if (!designEnabled && (designTopic || tool))
+      throw new DesignError(404,'unavailable','Design requests are unavailable.');
     if (tool) {
       validateToolArguments(args,tool.inputSchema);
       if (tool.mutates && !grant.canWrite)
@@ -98,11 +114,26 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     // The coordinator enforces write access from grant.canWrite using its
     // current tool implementation, independent of client-visible annotations.
     const service = await projectService(args.projectId, grant, request);
-    return service.execute(name, args, request, id);
+    const result = await service.execute(name, args, request, id);
+    if (!docs) return result;
+    return mapMcpDocumentation(result, doc => {
+      // Use the selected coordinator's capabilities. Apply account routing and
+      // schemas only after it has authenticated the exact home and revision.
+      doc.appVersion = mcpVersion;
+      if (doc.inputSchema) doc.inputSchema = accountTool(doc).inputSchema;
+      if (Array.isArray(doc.tools)) doc.tools = doc.tools
+        .filter(t=>designEnabled || !designRequestTool(t.name))
+        .map(t=>t.inputSchema ? {...t,inputSchema:accountTool(t).inputSchema} : t);
+      if (!designEnabled) {
+        if (Array.isArray(doc.topics)) doc.topics = doc.topics.filter(t=>t!=='design_requests');
+        if (doc.capabilities) delete doc.capabilities.designRequests;
+      }
+      return doc;
+    });
   }
 
-  return {authenticate, listTools, execute,
+  return {authenticate, listTools, execute, catalogScope:'account',
     instructions:(publicDesign?'For a shared design URL, take its projectId and read get_model_documentation with topic design_requests, even without membership. For your own homes, ':'')+
-      'Start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. Pass its projectId to get_model_documentation and every project tool. Available tools may differ by home. Read exact revisions and specify the branch. Typed edits require the base revision. Check the expected heads before committing or merging.',
+      'Start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. Pass its projectId to get_model_documentation and every project tool. Available tools may differ by home. Pass revisionId to get_model_documentation to check editPath. Specify the branch. Check the expected heads before committing or merging.',
   };
 }

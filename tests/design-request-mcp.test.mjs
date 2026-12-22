@@ -34,7 +34,7 @@ async function fixture(t) {
   const {revisionId}=await owner.call('initialize_project',setup);
   await settle();
   const published=await owner.call('publish_design',{expectedHeadRevisionId:revisionId,operationId:'publish'});
-  return {owner,connect,published,revisionId,request,settle,directory};
+  return {owner,connect,published,revisionId,request,settle,directory,env};
 }
 
 test('account MCP signs in an outsider, selects a subset, requests revisions and accepts exactly what was reviewed',async t=>{
@@ -123,4 +123,43 @@ test('web access and MCP share publications and forks, including authorization a
   assert.equal((await post('unpublish_design',{...args,operationId:'withdraw'},owner.cookie)).status,200);
   assert.equal((await request(page)).status,404);
   assert.equal((await post('fork_design',{...args,operationId:'again'},visitor.cookie)).status,404);
+});
+
+test('account documentation and calls respect both app and selected home design bindings',async t=>{
+  const {owner,connect,directory,env}=await fixture(t);
+  const visitor=await connect('visitor');
+  const other=(await directory.changeHome('primary','create',{name:'Annex',slug:'annex',requestId:'new'})).project.id;
+  const catalog=async()=> (await (await owner.rpc('tools/list')).json()).result.tools;
+  const forkSchema=(await catalog()).find(tool=>tool.name==='fork_design').inputSchema;
+  const denied=async(client,name,args)=>{
+    const rpc=await (await client.send(name,args)).json();
+    assert.equal(rpc.result.isError,true);
+    assert.deepEqual(JSON.parse(rpc.result.content[0].text),rpc.result.structuredContent);
+  };
+  for (const client of [owner,visitor]) {
+    const schema=await client.call('get_model_documentation',{topic:'tool/fork_design'});
+    assert.deepEqual(schema.inputSchema,forkSchema);
+    await denied(client,'get_model_documentation',{projectId:other,topic:'design_requests'});
+    await denied(client,'get_public_design',{projectId:other});
+  }
+  await denied(visitor,'get_model_documentation',{topic:'tool/get_project_revision'});
+  const checkHidden=async id=>{
+    const response=await (await owner.send('get_model_documentation',{projectId:id})).json();
+    const doc=response.result.structuredContent;
+    assert.deepEqual(JSON.parse(response.result.content[0].text),doc);
+    assert.ok(!doc.tools.some(tool=>tool.name==='fork_design'));
+    assert.ok(!doc.topics.includes('design_requests'));
+    assert.ok(!doc.capabilities.designRequests);
+    await denied(owner,'get_model_documentation',{projectId:id,topic:'tool/fork_design'});
+    await denied(owner,'get_model_documentation',{projectId:id,topic:'design_requests'});
+  };
+  await checkHidden(other);
+  env.DESIGN_REQUEST_PROJECTS=[other];
+  await checkHidden(other);
+  await checkHidden(projectId);
+  env.DESIGN_REQUEST_PROJECTS=[];
+  assert.ok(!(await catalog()).some(t=>t.name==='fork_design'));
+  await denied(owner,'get_public_design',{projectId});
+  const project=await connect('primary',scoped);
+  assert.ok((await project.call('get_model_documentation')).capabilities.designRequests);
 });

@@ -7,13 +7,16 @@ const encoder = new TextEncoder();
 
 // Only derive this namespace after checking membership and resolving the output.
 // It separates cached responses. A request reaching the Worker still needs authorization.
-export async function privateViewSegment(request, projectId, revisionId, outputId, viewer) {
+export async function privateViewSegment(request, projectId, revisionId, outputId, viewer, requested) {
   if (!viewer?.subject || !projectId || !revisionId || !digestPattern.test(outputId)) return '';
   const [account, editor] = await Promise.all([accountSessionDigest(request), legacyEditorSessionDigest(request)]);
   if (!account && !editor) return '';
-  const key = JSON.stringify(['turnkey:private-view', RENDER_VERSION, projectId, revisionId, outputId,
+  // Allow already-open v6 tabs to finish loading, with all the same checks.
+  // Newly served pages always request the latest partition.
+  const version = requested?.startsWith('cache-v6-') ? 6 : RENDER_VERSION;
+  const key = JSON.stringify(['turnkey:private-view', version, projectId, revisionId, outputId,
     viewer.subject, account, editor]);
-  return prefix + await digest(encoder.encode(key));
+  return 'cache-v'+version+'-' + await digest(encoder.encode(key));
 }
 
 const archiveEntry = /<script type="module" src="\/api\/house-review-assets\/[a-f0-9]{64}\/house-review\.js"><\/script>\s*<\/head>\s*(<body(?:\s+data-[a-z-]+="[^"<>]*")+>)/;

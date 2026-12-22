@@ -6,6 +6,31 @@ const object = v => v && v !== absent && typeof v === 'object' && !Array.isArray
 const idList = v => Array.isArray(v) && v.every(x => object(x) && typeof x.id === 'string');
 const pointer = parts => '/' + parts.map(x => x.replaceAll('~','~0').replaceAll('/','~1')).join('/');
 
+// With the same relative order on shared survivors, the ordering graph is
+// just two chains with shared anchors. Between anchors the existing FIFO
+// traversal alternates independent insertions, starting with the target.
+function alignedOrder(target, source, merged) {
+  const left = [...target.keys()].filter(id => merged.has(id));
+  const right = [...source.keys()].filter(id => merged.has(id));
+  const order = [];
+  let i = 0, j = 0;
+  while (i < left.length || j < right.length) {
+    const x = left[i], y = right[j];
+    if (x === y) {
+      order.push(x);
+      i++;
+      j++;
+    } else {
+      const takeLeft = x !== undefined && !source.has(x);
+      const takeRight = y !== undefined && !target.has(y);
+      if (!takeLeft && !takeRight) return null;
+      if (takeLeft) order.push(left[i++]);
+      if (takeRight) order.push(right[j++]);
+    }
+  }
+  return order;
+}
+
 export function mergeProjectStates(base, target, source, resolutions = {}, {checkRelationships = true} = {}) {
   const conflicts = [], used = new Set();
   function merge(b,t,s,path) {
@@ -28,6 +53,10 @@ export function mergeProjectStates(base, target, source, resolutions = {}, {chec
       const maps = [b,t,s].map(rows => new Map(rows.map(row => [row.id,row])));
       const fallback = [...new Set([...t.map(x=>x.id), ...s.map(x=>x.id)])];
       const merged = new Map(fallback.map(id => [id,merge(...maps.map(m => m.has(id)?m.get(id):absent),[...path,'@'+id])]).filter(([,v])=>v!==absent));
+      if (maps[1].size === t.length && maps[2].size === s.length) {
+        const order = alignedOrder(maps[1], maps[2], merged);
+        if (order) return order.map(id => merged.get(id));
+      }
       const ids = [...merged.keys()], positions=[b,t,s].map(list=>new Map(list.map((row,i)=>[row.id,i])));
       const edges=new Map(ids.map(id=>[id,new Set()])), incoming=new Map(ids.map(id=>[id,0]));
       let incompatible=false;

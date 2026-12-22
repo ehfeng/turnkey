@@ -23,7 +23,8 @@ function pickable(hit) {
 function seatRoot(object) {
   let seat;
   for (let node = object; node; node = node.parent) {
-    const { kind, itemId, turnkeyPlacement, roomId, levelId } = node.userData;
+    const { kind, itemId, turnkeyPlacement, roomId, levelId, sourceFootprint, walkSeat } = node.userData;
+    if (roomId && sourceFootprint === true && walkSeat === true) return node;
     if (roomId || levelId || node.userData.roomSurface || node.name.startsWith('mesh:source-room:')) break;
     if (isWalkSeat(node)) seat = node;
     if (itemId || turnkeyPlacement || kind) break;
