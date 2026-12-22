@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.22.2
+
+The source compute Worker now gives a cold compiler up to 33 seconds between the first and last readiness probes. It still requires the expected runtime digest before forwarding requests. Redeploy the compute Worker to pick up the change. Existing MCP tools and project formats are unchanged.
+
 ## 0.22.1
 
 The viewer preserves depth precision when the camera pulls back from a house. Local validation and full source builds warn about overlapping opaque surfaces. The [finish guide](docs/surface-finishes.md) explains how to resolve warnings and use `surfaceFinish` for intentional overlays. WebGL tests pan across walls and ceilings and check detail after a distant view.
