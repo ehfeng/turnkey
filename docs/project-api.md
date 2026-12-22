@@ -98,6 +98,14 @@ For an enabled host, add `https://<project-domain>/mcp` as a custom connector, c
 
 The server binds each authorization code to its registered client, resource, redirect and S256 PKCE challenge. Access tokens expire in one hour. Refresh tokens rotate, expire after 30 days, and are subject to a 90-day grant lifetime. Reusing a consumed refresh credential revokes that grant. Each MCP request checks current project membership and the required read or write scope.
 
+### Disconnect an MCP client
+
+Use the `revocation_endpoint` advertised by the authorization server that issued the grant. On a shared host the account endpoint is `/oauth/account/revoke`. A project issuer uses `/oauth/projects/<id>/revoke`. The root `/oauth/revoke` belongs to the original connector. For [Claude Code](https://code.claude.com/docs/en/mcp#managing-your-servers), run `claude mcp logout <name>` before removing the server.
+
+Send the current refresh token and the original client authentication in a form-encoded POST. Turnkey revokes the entire matching grant, including its access tokens. If the HTTP client queues requests behind an open event stream, close the stream first or use an independent connection. Treat a timeout as unconfirmed and retain the credentials for a retry.
+
+To verify with a disposable grant, confirm an authenticated MCP `ping` succeeds before logout. After logout the same ping must return HTTP 401 and a refresh attempt must return HTTP 400 with `invalid_grant`. [RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.2) allows HTTP 200 even for an unknown token. Keep tokens out of logs.
+
 ## MCP transport
 
 The endpoint implements stateless Streamable HTTP. Send POST with `Content-Type: application/json`, `Accept: application/json, text/event-stream` and normal host authentication. Clients using `2025-06-18` or `2025-03-26` negotiate through `initialize`. Include the negotiated `MCP-Protocol-Version` on subsequent requests. The compatibility default is `2025-03-26`.
