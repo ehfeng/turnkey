@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // Exercise the built URLs. A broken <img> can still display its alt text.
 export async function checkBrandHeader(page, compact = false) {
   assert.match(await page.title(), / · turnkey\.place$/);
-  const selector = 'header img[alt="turnkey.place"]';
+  const selector = 'header img[alt="turnkey"]';
   // A resize can finish layout while <picture> still displays the previous source.
   await page.waitForFunction(({ selector, compact }) => {
     const image = document.querySelector(selector);
@@ -35,7 +35,16 @@ export async function checkBrandHeader(page, compact = false) {
   if (!compact) assert.ok(size.letters > 100, 'the full name is visible against parchment');
   assert.ok(size.height >= 24);
   assert.ok(Math.abs(size.width / size.height - size.ratio) < .01);
-  assert.ok(compact ? size.ratio === 1 : size.ratio > 1);
+  assert.equal(size.ratio, compact ? 1 : 132/32);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
+// Check the DOM, including any hidden controls that could leave a blank column or a focus stop.
+export async function checkUnbrandedHeader(page) {
+  assert.equal(await page.locator(
+    '.tk-brand, .home-brand, .wordmark, header img[alt="turnkey"], header img[alt="turnkey.place"], '+
+    'header img[src$="/brand/lockup.svg"], header img[src$="/brand/mark.svg"]'
+  ).count(), 0);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 

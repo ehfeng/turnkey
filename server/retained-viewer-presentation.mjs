@@ -3,6 +3,14 @@
 export const previewStylesheet = '/app/preview-typography.css';
 const stylesheet = '<link rel="stylesheet" href="'+previewStylesheet+'" referrerpolicy="no-referrer">';
 
+// Match only the inline Turnkey headers shipped with the saved editor.
+// Earlier builds wrapped the wordmark in strong and used a plain heading.
+const inlineSvg = String.raw`data:image/svg\+xml;base64,[A-Za-z0-9+/=]+`;
+const picture = String.raw`<picture class="tk-brand">\s*<source media="\(max-width: 820px\)" srcset="${inlineSvg}">\s*`+
+  String.raw`<img src="${inlineSvg}" alt="turnkey\.place">\s*</picture>`;
+const earlyHeader = new RegExp(String.raw`(<header>\s*)<strong>\s*(?:Turnkey|${picture})\s*</strong>\s*(?=<h1 id="title">Project design</h1>)`);
+const titledHeader = new RegExp(String.raw`(<header>\s*)${picture}\s*<div class="project-title">`);
+
 export async function presentRetainedViewer(request, response, projectId) {
   const {pathname, searchParams:query} = new URL(request.url);
   const {headers} = response;
@@ -27,7 +35,10 @@ export async function presentRetainedViewer(request, response, projectId) {
       !/<link rel="stylesheet" (?:crossorigin )?href="\.\/bundle\/[\w.-]+\.css">/.test(html) ||
       !html.includes('<main id="workspace"')) return response;
   await response.body.cancel();
-  const page = new Response(html.replace('</head>', stylesheet+'</head>'), response);
+  const presentation = html.replace('</head>', stylesheet+'</head>')
+    .replace(earlyHeader,'$1')
+    .replace(titledHeader,'$1<div class="project-title" style="padding-inline-start:0;border-inline-start:0">');
+  const page = new Response(presentation, response);
   page.headers.set('Cache-Control', 'private, no-store');
   for (const name of ['Content-Length','ETag','Last-Modified','Digest','Content-Digest','Repr-Digest','Content-MD5','Accept-Ranges'])
     page.headers.delete(name);

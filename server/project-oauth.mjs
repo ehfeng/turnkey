@@ -1,7 +1,7 @@
 // Account and project OAuth authorization servers. The host supplies its
 // canonical origin, allowed local callback port and existing membership system.
 import {readOAuthBody} from './oauth-body.mjs';
-import {accountBrand, browserBrand} from '../shared/browser-brand.mjs';
+import {browserBrand} from '../shared/browser-brand.mjs';
 import {createBearerProjectAuthorizer, createProjectResourceMetadata} from './project-api.mjs';
 
 const hostedClients = new Map([
@@ -185,7 +185,7 @@ function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='
 <title>Connect ${c.name} · turnkey.place</title>
 ${issuerPath ? browserBrand : ''}
 <link rel="stylesheet" href="${issuerPath ? '/app/house.css' : '/google-login.css'}">
-${issuerPath ? '<body data-onboarding="consent">' + accountBrand + '<main class="home-content">' : '<main><span class="brand">turnkey.place</span>'}
+${issuerPath ? '<body data-onboarding="consent"><main class="home-content">' : '<main>'}
 <h1>Connect ${c.name}</h1>
 <p>Allow ${c.name} to ${account?'list your homes and ':''}${rights} in ${escape(consentName)}?</p>
 <p>This connection can stay active for up to 90 days.</p>

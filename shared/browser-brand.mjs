@@ -10,8 +10,8 @@ export function browserIcons(image = name => '/app/brand/'+name) {
 export const browserBrand = `${browserIcons()}
 <link rel="stylesheet" href="/app/brand.css">`;
 
-const lockup = '<img src="/app/brand/lockup.svg" alt="turnkey.place">';
-export const homeBrand = `<a class="home-brand" href="/">${lockup}</a>`;
+export const wordmark = '<img src="/app/brand/lockup.svg" width="132" height="32" alt="turnkey">';
+export const homeBrand = `<a class="home-brand" href="/">${wordmark}</a>`;
 export const projectBrand = `<a class="home-brand" href="/">
-<picture><source media="(max-width: 72rem)" srcset="/app/brand/mark.svg">${lockup}</picture></a>`;
-export const accountBrand = `<header class="house-header"><span class="home-brand">${lockup}</span></header>`;
+<picture><source media="(max-width: 72rem)" srcset="/app/brand/mark.svg">${wordmark}</picture></a>`;
+export const accountBrand = `<header class="house-header"><span class="home-brand">${wordmark}</span></header>`;
