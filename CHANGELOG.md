@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.37.0
+
+The [ChatGPT directory package](docs/chatgpt-plugin.md) uses the hosted account MCP with OAuth. CI prepares a versioned ZIP for review. The public guide explains directory installation and custom connections. The app Worker can serve an optional OpenAI domain challenge.
+
+MCP annotations now flag public sharing, contributor messages and destructive edits, and distinguish additive changes. Roll out the updated project coordinators and account app, then check the published tool scan. Existing permissions are unchanged. The viewer and preview compiler need no update for these descriptors.
+
 ## 0.36.0
 
 Home owners can use the account MCP to rename a home, change its URL, archive it or restore it. Call `list_homes` with `includeArchived: true` to see roles and recover archived homes. An archive suspends access while keeping revisions and files.

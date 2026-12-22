@@ -20,14 +20,20 @@ const detail = {
   roomId:{...id,maxLength:1024,description:'Include the geometry and furniture of one public room.'},
 };
 
+// Public snapshots are available outside the home. Proposals and comments
+// can reach contributors or owners who do not share a private workspace.
+// https://developers.openai.com/plugins/plugin-guidelines#63-correct-annotation
+const openWorld = new Set(['get_public_design','publish_design','unpublish_design','fork_design',
+  'submit_design_request','review_design_request']);
+
 function tool(name, description, fields, mutates=false, optional={}) {
   const projectId={...id,description:'Project ID from the shared Turnkey design URL.'};
   return {
     name, title:name.split('_').map(word=>word[0].toUpperCase()+word.slice(1)).join(' '), description, mutates,
     inputSchema:{type:'object',properties:{projectId,...fields,...optional},
       required:['projectId',...Object.keys(fields)],additionalProperties:false},
-    annotations:{readOnlyHint:!mutates,destructiveHint:['merge_design_request','publish_design','unpublish_design','review_design_request'].includes(name),
-      idempotentHint:name!=='prepare_design_merge',openWorldHint:false},
+    annotations:{readOnlyHint:!mutates,destructiveHint:mutates && !['fork_design','prepare_design_merge'].includes(name),
+      idempotentHint:name!=='prepare_design_merge',openWorldHint:openWorld.has(name)},
   };
 }
 

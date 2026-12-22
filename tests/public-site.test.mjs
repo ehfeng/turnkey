@@ -9,10 +9,12 @@ const paths = ['/', ...resources];
 
 test('ownership checks serve only configured files on the HTTPS account host', async t => {
   const {env, request} = homeApp(t);
-  const key = '1a'.repeat(16), file = 'google'+'b2'.repeat(8)+'.html';
+  const key = '1a'.repeat(16), file = 'google'+'b2'.repeat(8)+'.html', challenge = 'example-challenge_v2=';
   for (const [name, value, path, type, body] of [
     ['INDEXNOW_KEY', key, '/'+key+'.txt', 'text/plain', key],
     ['GOOGLE_VERIFICATION_FILE', file, '/'+file, 'text/html', 'google-site-verification: '+file],
+    // https://developers.openai.com/plugins/deploy/submission#domain-verification-details
+    ['OPENAI_APPS_CHALLENGE', challenge, '/.well-known/openai-apps-challenge', 'text/plain', challenge],
   ]) {
     assert.equal((await request(path)).status, 404);
     env[name] = value;
@@ -25,9 +27,10 @@ test('ownership checks serve only configured files on the HTTPS account host', a
     assert.equal((await request(path, {method:'POST'})).status, 405);
     assert.equal((await request('https://other.example'+path)).status, 404);
     assert.equal((await request(origin.replace('https:', 'http:')+path)).status, 404);
-    assert.equal((await request(path.replace(/[12]/, '9'))).status, 404);
+    const fixedPath = name === 'OPENAI_APPS_CHALLENGE';
+    assert.equal((await request(fixedPath ? path+'/' : path.replace(/[12]/, '9'))).status, 404);
     for (const page of paths) assert.ok(!(await (await request(page)).text()).includes(value), page);
-    env[name] = value.replace(/[12]/, 'X');
+    env[name] = fixedPath ? value+'\nsecond' : value.replace(/[12]/, 'X');
     assert.equal((await request(path.replace(value, env[name]))).status, 404);
     delete env[name];
   }

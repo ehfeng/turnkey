@@ -14,7 +14,7 @@ Open the [interactive sample apartment](https://turnkey.place/demo/apartment) to
 
 Open a working copy on a named design branch. A connected assistant can read and edit individual Three.js files, build an exact preview, review the rooms that changed, and commit the result with an intent and a TL;DR for each affected room. In the browser, **Versions** lets you compare three pinned options, accept one into a branch, browse its parents, or delete an alternative.
 
-For a local filesystem checkout, point the CLI at the project's MCP endpoint. A loopback editor supplies local authorization. For a hosted editor, set `TURNKEY_MCP_URL` to `https://<project-domain>/mcp` and supply its access token in `TURNKEY_MCP_TOKEN`. On a shared host, sign in once and use `list_homes` to find the project ID for each home. Pass that ID to the CLI or project tool. [Connect Claude or ChatGPT](docs/project-api.md#connect-a-chat-client)
+For a local filesystem checkout, point the CLI at the project's MCP endpoint. A loopback editor supplies local authorization. For a hosted editor, set `TURNKEY_MCP_URL` to `https://<project-domain>/mcp` and supply its access token in `TURNKEY_MCP_TOKEN`. On a shared host, sign in once and use `list_homes` to find the project ID for each home. Pass that ID to the CLI or project tool. [Connect Claude or ChatGPT](docs/project-api.md#connect-a-chat-client) · [Package and publish the ChatGPT plugin](docs/chatgpt-plugin.md)
 
 ```sh
 export TURNKEY_MCP_URL=http://127.0.0.1:4173/mcp

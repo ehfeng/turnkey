@@ -52,6 +52,8 @@ export function workerConfig(profile, output=resolve(root,'dist/hosted')) {
       vars.INDEXNOW_KEY = check(profile.indexNowKey, /^[a-f0-9]{32}$/, 'indexNowKey');
     if (profile.googleVerificationFile !== undefined)
       vars.GOOGLE_VERIFICATION_FILE = check(profile.googleVerificationFile, /^google[a-f0-9]{16}\.html$/, 'googleVerificationFile');
+    if (profile.openaiAppsChallenge !== undefined)
+      vars.OPENAI_APPS_CHALLENGE = check(profile.openaiAppsChallenge, /^[^\s\p{Cc}]+$/u, 'openaiAppsChallenge');
   }
   if (profile.designRequestProjects!==undefined) {
     if (!profile.homeDirectory || !Array.isArray(profile.designRequestProjects))
@@ -151,5 +153,6 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     profile.mcpEventWebhookOrigins=JSON.parse(process.env.TURNKEY_MCP_EVENT_WEBHOOK_ORIGINS);
   if (process.env.TURNKEY_INDEXNOW_KEY) profile.indexNowKey = process.env.TURNKEY_INDEXNOW_KEY;
   if (process.env.TURNKEY_GOOGLE_VERIFICATION_FILE) profile.googleVerificationFile = process.env.TURNKEY_GOOGLE_VERIFICATION_FILE;
+  if (process.env.TURNKEY_OPENAI_APPS_CHALLENGE) profile.openaiAppsChallenge = process.env.TURNKEY_OPENAI_APPS_CHALLENGE;
   console.log('Worker configuration written to '+await buildWorker(profile,values.output));
 }

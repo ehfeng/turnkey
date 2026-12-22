@@ -10,10 +10,11 @@ The homepage uses the project viewer to show two layouts of a synthetic apartmen
 
 After deployment, check `/robots.txt`, `/sitemap.xml` and `/llms.txt` on the canonical HTTPS origin. The sitemap should list only `/` and `/docs/mcp`. Verify the sample apartment, guide and discovery files are identical with and without a session, and keep private home names, links and IDs out of public examples. Submit the sitemap in Google Search Console and Bing Webmaster Tools.
 
-Two optional settings serve verification files on the HTTPS identity origin. Set them for the production build and deploy before verifying the property. Keep the values out of source control and leave the files available for repeat checks.
+These optional settings serve verification files on the HTTPS identity origin. Set them for the production build and deploy before verifying the property. Keep the values out of source control and leave the files available for repeat checks.
 
 - For a [Google Search Console URL-prefix property](https://support.google.com/webmasters/answer/9008080), set the environment variable `TURNKEY_GOOGLE_VERIFICATION_FILE` to the supplied filename (`google`, 16 lowercase hex digits and `.html`). Check the file at the root and select **Verify** in the owner's account.
 - For [IndexNow](https://www.indexnow.org/documentation), generate 16 random bytes as 32 lowercase hex digits. Store them as the production secret `TURNKEY_INDEXNOW_KEY`. Confirm the matching root-level text file serves that key, then submit only changed public URLs. The build embeds the proof in the server-side Worker. Keep the filename out of public links and logs.
+- For [OpenAI plugin domain verification](https://developers.openai.com/plugins/deploy/submission#domain-verification-details), set the production GitHub Actions variable `TURNKEY_OPENAI_APPS_CHALLENGE` to the exact token supplied by the portal. After deployment, check that `/.well-known/openai-apps-challenge` returns only that token as plain text on the verified host. If another plugin already uses this path, keep its token and select a different eligible origin in the portal.
 
 ### MCP Registry
 

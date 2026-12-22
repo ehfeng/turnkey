@@ -23,7 +23,8 @@ export function guideContent(origin) {
           <button type="button" data-copy="mcp-url">Copy URL</button>
         </div>
         <h3 id="chatgpt">ChatGPT</h3>
-        <p>On the web, open <a href="https://chatgpt.com/plugins">Plugins</a> and choose <strong>+ → Add custom MCP server</strong>. Name it Turnkey, paste the URL and select OAuth. Use automatic registration if prompted. Review the warning and choose <strong>Create as a plugin</strong>. Install it, then type <strong>@Turnkey</strong> in a new chat.</p>
+        <p>Search <a href="https://chatgpt.com/plugins">Plugins</a> for <strong>Turnkey</strong>. If the listing for this server is available, install it and sign in. Select it in each agent that uses Turnkey. A custom connection stays separate.</p>
+        <p>If you can’t find the listing, open Plugins on the web and choose <strong>+ → Add custom MCP server</strong>. Name it Turnkey, paste the URL and select OAuth. Use automatic registration if prompted. Review the warning and choose <strong>Create as a plugin</strong>. Install it, then type <strong>@Turnkey</strong> in a new chat.</p>
         <h3 id="claude">Claude</h3>
         <p>In <a href="https://claude.ai/customize/connectors">Connectors</a>, choose <strong>+ Add → Add custom connector</strong>. Paste the URL and continue. Confirm the name Turnkey, choose <strong>OAuth</strong> and <strong>Automatic registration (DCR)</strong>, then add the connector. Select <strong>Connect</strong> and enable Turnkey in your chat.</p>
         <h3 id="codex">Codex</h3>

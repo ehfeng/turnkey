@@ -212,6 +212,10 @@ test('the public demo and MCP guide work without accessing a project', {
   await page.locator('header').getByText('MCP guide').click();
   await checkBrandHeader(page);
   await checkTypography(page,{'h1':'Barlow Semi Condensed','.guide-intro':'Barlow','.guide-server code':'IBM Plex Mono'});
+  const setup = page.locator('#chatgpt + p');
+  assert.equal(await setup.getByRole('link', {name:'Plugins'}).getAttribute('href'), 'https://chatgpt.com/plugins');
+  assert.match(await setup.textContent(), /Turnkey.*install it.*custom connection stays separate/);
+  assert.match(await page.locator('#chatgpt + p + p').textContent(), /Add custom MCP server/);
   await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:{
     writeText:async text => { window.copied = text; },
   }}));

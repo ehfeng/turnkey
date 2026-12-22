@@ -155,7 +155,7 @@ async function checkPackage(archive) {
     // Exercise the installed account Worker and coordinators with synthetic
     // homes, real OAuth and SQLite, and an in-process webhook receiver.
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
-    const smokeTests=['account-connector.test.mjs','account-home-management.test.mjs','home-purge.test.mjs',
+    const smokeTests=['chatgpt-review.test.mjs','account-connector.test.mjs','account-home-management.test.mjs','home-purge.test.mjs',
       'archived-home-revocation.test.mjs','design-request-mcp.test.mjs','source-os-workflow.test.mjs','source-container-snapshots.test.mjs'];
     for (const path of [...smokeTests,'fixtures/native-home.mjs','fixtures/home-app.mjs']) {
       await copyFile(join('tests',path),join(installed,'tests',path));

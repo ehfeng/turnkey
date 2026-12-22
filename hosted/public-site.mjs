@@ -25,7 +25,9 @@ function send(request, body, type, headers = {}) {
 }
 
 // A verification file proves control of this origin. Never derive its contents from the request.
-function verificationFile(pathname, {INDEXNOW_KEY:key, GOOGLE_VERIFICATION_FILE:file}) {
+function verificationFile(pathname, {INDEXNOW_KEY:key, GOOGLE_VERIFICATION_FILE:file, OPENAI_APPS_CHALLENGE:challenge}) {
+  if (pathname === '/.well-known/openai-apps-challenge' && typeof challenge === 'string' && /^[^\s\p{Cc}]+$/u.test(challenge))
+    return {type:'text/plain', body:challenge};
   if (typeof key === 'string' && /^[0-9a-f]{32}$/.test(key) && pathname === '/'+key+'.txt')
     return {type:'text/plain', body:key};
   if (typeof file === 'string' && /^google[0-9a-f]{16}\.html$/.test(file) && pathname === '/'+file)

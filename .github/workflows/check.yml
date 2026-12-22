@@ -69,6 +69,14 @@ jobs:
         env:
           ARCHIVE: ${{ steps.package.outputs.archive }}
         run: node .github/scripts/check-package.mjs "$ARCHIVE"
+      - name: Build the ChatGPT directory ZIP
+        run: npm run pack:chatgpt -- --output "$RUNNER_TEMP/chatgpt"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: turnkey-chatgpt
+          path: ${{ runner.temp }}/chatgpt/*.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:
@@ -152,6 +160,7 @@ jobs:
           TURNKEY_MCP_EVENT_WEBHOOK_ORIGINS: ${{ vars.TURNKEY_MCP_EVENT_WEBHOOK_ORIGINS }}
           TURNKEY_INDEXNOW_KEY: ${{ secrets.TURNKEY_INDEXNOW_KEY }}
           TURNKEY_GOOGLE_VERIFICATION_FILE: ${{ vars.TURNKEY_GOOGLE_VERIFICATION_FILE }}
+          TURNKEY_OPENAI_APPS_CHALLENGE: ${{ vars.TURNKEY_OPENAI_APPS_CHALLENGE }}
         run: |
           cd "$RUNNER_TEMP/turnkey-compatibility"
           node "$GITHUB_WORKSPACE/hosted/build-worker.mjs" \

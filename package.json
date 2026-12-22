@@ -1,6 +1,6 @@
 {
   "name": "turnkey",
-  "version": "0.36.0",
+  "version": "0.37.0",
   "private": true,
   "description": "Renovation design app, hosted Worker, and tools for versioned house projects",
   "type": "module",
@@ -85,6 +85,7 @@
     "dev": "node bin/turnkey.mjs dev",
     "build": "node bin/turnkey.mjs build",
     "build:worker": "node hosted/build-worker.mjs",
+    "pack:chatgpt": "python3 .github/scripts/pack-chatgpt.py",
     "test": "node --test tests/*.mjs",
     "deploy:worker": "node hosted/deploy-worker.mjs"
   },

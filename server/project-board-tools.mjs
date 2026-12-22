@@ -115,10 +115,12 @@ function updateFloorPlan(boards, floorPlan, resolveAsset) {
   requireProjectFloorPlan(boards);
 }
 
+const additiveWrites = new Set(['save_pins','assign_pin_room','upload_floor_plan']);
+
 export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,initialViewer,viewerLink,uploadFloorPlan,uploadProjectImage,imageFileOrigins,preparePinSave} = {}) {
   const tools = [];
   const add = (name,description,inputSchema,mutates,execute) => tools.push({name,description,inputSchema,mutates,execute,
-    annotations:{readOnlyHint:!mutates,destructiveHint:mutates,idempotentHint:true,openWorldHint:false}});
+    annotations:{readOnlyHint:!mutates,destructiveHint:mutates && !additiveWrites.has(name),idempotentHint:true,openWorldHint:false}});
   const boards = id => store.getRevision(id).state.boards ?? blank();
   function save(tool,input,change) {
     const {branch,operationId,actor,baseRevisionId,expectedHeadRevisionId,...args} = input;

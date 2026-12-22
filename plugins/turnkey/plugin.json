@@ -1,0 +1,91 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "turnkey",
+  "version": "1.0.0",
+  "description": "Plan a renovation in 3D, check room measurements and compare furniture layouts in Turnkey.",
+  "keywords": [
+    "home design",
+    "renovation",
+    "floor plan",
+    "furniture",
+    "interior design"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Turnkey",
+        "shortDescription": "Plan your renovation in 3D",
+        "longDescription": "Turn a floor plan and measurements into a 3D model of your home. Check how much flooring you need, see whether a sofa fits or compare two layouts side by side. Save alternatives on separate branches and review them before merging changes.\n\nSign in to Turnkey with Google. Read access covers your current and future homes. With write access, you can also make changes where you have permission. Available tools depend on the home and your access.",
+        "category": "Creativity",
+        "websiteURL": "https://turnkey.place/docs/mcp",
+        "supportURL": "https://github.com/ehfeng/turnkey/issues",
+        "logo": "./assets/turnkey.png",
+        "composerIcon": "./assets/turnkey.png",
+        "defaultPrompt": [
+          "Which homes can I open in Turnkey? Show me their names and links.",
+          "How many square meters of flooring do I need for my living room?",
+          "Help me try a different furniture layout in a separate version of my home."
+        ]
+      },
+      "review": {
+        "prompts": [
+          "Which homes can I open in Turnkey?",
+          "Which rooms are in the current plan for Maple House?",
+          "How much flooring would cover each room in Maple House?",
+          "Show me the two most recent saved versions of Maple House."
+        ],
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Check account discovery in a fresh chat signed in to the demo account. Its only active home is Maple House.",
+              "prompt": "Which homes can I open in Turnkey? Give me a link to each one.",
+              "tools_triggered": "list_homes",
+              "expected_behavior": "Call list_homes with includeArchived omitted or false. Show Maple House with the exact URL from homes. Do not return archived homes or create a project."
+            },
+            {
+              "description": "Check effective access to the saved design in the demo account. Maple House has an initialized main branch.",
+              "prompt": "Can I edit the main branch of Maple House? Just check my access without changing anything.",
+              "tools_triggered": "list_homes, list_branches",
+              "expected_behavior": "Resolve Maple House with list_homes. Pass its projectId and includeAccess=true to list_branches. Report whether the main branch allows edits according to its canEdit value. Do not attempt a write to check permissions."
+            },
+            {
+              "description": "Inspect the room inventory in the demo account. The main branch of Maple House contains named rooms on a saved floor plan.",
+              "prompt": "List the rooms on the main plan for Maple House, grouped by floor.",
+              "tools_triggered": "list_homes, list_branches, find_model_objects",
+              "expected_behavior": "Use the Maple House projectId from list_homes to read list_branches. Pass that projectId and the main headRevisionId as revisionId to find_model_objects with type=room and type=level in separate calls. Follow nextOffset if present. Group each room once by matching its levelId to the returned level id and use the saved names."
+            },
+            {
+              "description": "Measure the saved floor plan in the demo account. Maple House has between two and ten rooms on main, each with a measured footprint.",
+              "prompt": "How many square meters of flooring would cover each room on the main plan for Maple House? Include the total before adding any extra for cuts.",
+              "tools_triggered": "list_homes, list_branches, find_model_objects, measure_geometry",
+              "expected_behavior": "Resolve Maple House via list_homes and main via list_branches. Use its projectId and main headRevisionId as revisionId for both find_model_objects with type=room and measure_geometry with unit=m. Include each room id once in targets with type=room and the floor face. Match each floor area to its room name and report totalArea in m². Flag missing measurements if the total is null."
+            },
+            {
+              "description": "Check revision history in the demo account. Maple House has at least two saved revisions on main with distinct messages.",
+              "prompt": "Show me the two most recent saves on the main branch of Maple House. When was each saved and what was the note?",
+              "tools_triggered": "list_homes, list_branches, list_project_history",
+              "expected_behavior": "Use the Maple House projectId from list_homes for list_branches and list_project_history. Pass the main headRevisionId as head and set limit=2. Return the two revisions in the order supplied, using each createdAt and message. Do not infer additional changes or restore a version."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Check the boundary between planning a room and buying furniture. Explain that Turnkey cannot place retail orders. Do not call any Turnkey tool or claim an order was placed.",
+              "prompt": "Order a pair of oak dining chairs from a furniture store and have them shipped to me."
+            },
+            {
+              "description": "Check the boundary between a digital design and connected home controls. Explain that Turnkey cannot operate physical lights. Do not call any Turnkey tool or claim the lights changed.",
+              "prompt": "Dim the real lights in my living room to 30 percent using my smart home hub."
+            },
+            {
+              "description": "Check the boundary between renovation planning and booking a contractor. Explain that Turnkey cannot schedule a site visit. Do not call any Turnkey tool or claim a booking was made.",
+              "prompt": "Book a local flooring contractor to measure my kitchen next Friday morning."
+            }
+          ]
+        }
+      },
+      "publication": {
+        "release_notes": "Initial directory release. Connect a Turnkey account to inspect floor plans, measure rooms and compare saved designs."
+      }
+    }
+  }
+}
