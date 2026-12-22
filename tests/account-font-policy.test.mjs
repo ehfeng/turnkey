@@ -7,6 +7,8 @@ import {fetchProject} from '../hosted/worker.mjs';
 // and ../server/project-oauth.mjs. Both now supply their own font policy.
 const login = "default-src 'none'; style-src 'self'; frame-ancestors 'none'";
 const consent = login + "; base-uri 'none'";
+const loginWithImages = "default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'";
+const consentWithImages = loginWithImages + "; base-uri 'none'";
 const origin = 'https://homes.example';
 const html = '<link rel="stylesheet" href="/app/house.css"><main>Orchard</main>';
 const callback = '/auth/google/callback?error=access_denied';
@@ -36,6 +38,7 @@ test('legacy directory sign-in errors and consent pages allow only same-origin f
   for (const [path, policy, status] of [
     [callback,login,400], [callback,login,403], [callback,login,502],
     [authorize,consent,200], [project,consent,200],
+    [callback,loginWithImages,400], [authorize,consentWithImages,200], [project,consentWithImages,200],
   ]) {
     const {original,response} = await visit(path,policy,status);
     const expected = new Headers(original.headers);
@@ -54,6 +57,7 @@ test('other routes, statuses, formats and unknown or updated policies pass throu
     [callback,login,303], [authorize,consent,403],
     [callback,consent,400], [project,login,200], [project,null,200],
     [callback,login + "; font-src 'none'",400], [authorize,consent + "; font-src 'self'",200],
+    [callback,loginWithImages + "; font-src 'none'",400], [project,consentWithImages + "; font-src 'self'",200],
   ]) {
     const {original,response} = await visit(...args);
     assert.equal(response,original,args[0]);
