@@ -1,5 +1,7 @@
 import { DesignError } from '../shared/design.mjs';
 import { sourceWorkingTools } from './source-tools.mjs';
+import { measureGeometryTool } from './measure-geometry.mjs';
+import { findModelObjectsTool } from './model-object-tools.mjs';
 import { projectBoardTools } from './project-board-tools.mjs';
 import { projectTools, roomContextTool, semanticEditTools, workflowTools, storeToolMethods, getProjectDocumentation, projectSchema } from './project-docs.mjs';
 
@@ -122,13 +124,14 @@ export function editorIdentity(actor) {
   return typeof subject === 'string' ? JSON.stringify([actor?.issuer ?? actor?.iss ?? null,subject]) : null;
 }
 
-export function createProjectService({ store, authorize, roomContext, renderRoom, boardTools = {}, workflows, sourceAuthoring, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
+export function createProjectService({ store, authorize, roomContext, renderRoom, geometryAssets, boardTools = {}, workflows, sourceAuthoring, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
   const editTypes = store.supportedEditTypes ?? [];
   const nativeModel = editTypes.includes('add_window');
   const enabled = projectTools.filter(tool => !storeToolMethods[tool.name] || typeof store[storeToolMethods[tool.name]] === 'function');
   if (workflows && workflows.projectId !== store.projectId) throw new TypeError('Workflow store belongs to a different project.');
   const optional = semanticEditTools(store);
+  if (typeof store.getRevision === 'function') optional.push(findModelObjectsTool(store, geometryAssets), measureGeometryTool(store, geometryAssets));
   if (sourceAuthoring) {
     if (sourceAuthoring.projectId!==store.projectId) throw new TypeError('Source authoring belongs to another project.');
     optional.push(...sourceWorkingTools(sourceAuthoring));
