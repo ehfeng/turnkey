@@ -7,7 +7,7 @@ const ready=()=>Response.json({runtimeDigest});
 const job=()=>new Request('http://private-compute/jobs/loom',{method:'POST',body:'start'});
 
 function fixture(t,health,serverOutput=new Promise(()=>{})) {
-  const state={elapsed:0,probes:0,starts:0,commands:[],forwarded:[],waits:[]};
+  const state={elapsed:0,probes:0,starts:0,ports:0,commands:[],forwarded:[],waits:[]};
   t.mock.method(globalThis,'setTimeout',(callback,delay)=>{
     state.elapsed+=delay;
     state.waits.push(delay);
@@ -22,11 +22,13 @@ function fixture(t,health,serverOutput=new Promise(()=>{})) {
     async setInactivityTimeout(){},
     getTcpPort(port) {
       assert.equal(port,8080);
+      const handle=++state.ports;
       return {async fetch(input) {
         if(input==='http://compute/health') {
           state.probes++;
-          return health(state);
+          return health(state,handle);
         }
+        state.forwardedPort=handle;
         state.forwarded.push([input.method,input.url,await input.text()]);
         return new Response('done');
       }};
@@ -74,4 +76,18 @@ test('an exited process ends the readiness wait early',async t=>{
   await assert.rejects(actor.fetch(job()),/stopped during startup: exit 1/);
   assert.ok(state.probes<3);
   assert.deepEqual(state.forwarded,[]);
+});
+
+// A failed tunnel can stay failed until the next getTcpPort lookup.
+// https://github.com/cloudflare/workerd/blob/main/src/workerd/api/container.c%2B%2B#L1372-L1375
+test('a refused connection is replaced before forwarding the job',async t=>{
+  const {actor,state}=fixture(t,(_,handle)=>{
+    if(handle===1) throw Error('Connection refused');
+    return ready();
+  });
+  assert.equal(await (await actor.fetch(job())).text(),'done');
+  assert.equal(state.probes,2);
+  assert.equal(state.forwardedPort,2);
+  assert.equal(state.forwarded.length,1);
+  assert.equal(state.starts,1);
 });

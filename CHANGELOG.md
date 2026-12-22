@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.3
+
+The source compute Worker now requests a fresh port for each readiness check, so an early connection failure can recover during the same preview request. It still verifies the compiler runtime before sending work. Redeploy the compute Worker to pick up this change. Project formats and MCP calls are unchanged.
+
 ## 0.23.2
 
 Private 3D views [reuse cached models](docs/hosted-worker.md#browser-caching) after the server authorizes the page for the selected revision. A warm reload can skip the separate scene and mesh requests. Signing out still clears the HTTP cache in supporting browsers. This viewer-only update includes compatible archived views. Saved designs, MCP tools, project coordinators and the preview compiler are unchanged.
