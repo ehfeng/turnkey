@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.32.0
+
+The viewer shows keyboard hints beside the controls they operate. The first successful use fades that action’s hint away. Hover or focus the control for a reminder, or choose **Show hints** to bring them all back. Touch-first devices start with hints hidden until keyboard use.
+
+This viewer-only release adds no global shortcuts and leaves MCP tools, permissions and project formats unchanged.
+
 ## 0.31.4
 
 The hosted viewer and setup pages put **Sign out** in the **Account** menu at the top right. This change applies to the browser UI.

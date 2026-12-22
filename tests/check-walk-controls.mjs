@@ -131,9 +131,27 @@ test('touch, cancelled and modified gestures, misses and lost steering', () => {
   assert.equal(controls.entered, true);
 });
 
+test('only an unclaimed Escape exits a walkthrough', () => {
+  const { controls, doc, key, state } = fixture();
+  controls.start({ entered: true });
+  for (const fields of [{ defaultPrevented: true }, { repeat: true }, { isComposing: true },
+    { shiftKey: true }, { target: { closest: () => true } }]) {
+    key('keydown', 'Escape', fields);
+    assert.ok(controls.active);
+  }
+  doc.fullscreenElement = {};
+  assert.equal(key('keydown', 'Escape').defaultPrevented, undefined);
+  doc.fullscreenElement = null;
+  state.steer = false;
+  assert.equal(key('keydown', 'Escape').defaultPrevented, undefined);
+  state.steer = true;
+  assert.equal(key('keydown', 'Escape').defaultPrevented, true);
+  assert.equal(controls.active, false);
+});
+
 test('steering admits look gestures and quick taps, and exiting drops an outstanding destination', () => {
   const pending = [];
-  const { controls, fire, camera, doc, click } = fixture({ runAction: fn => pending.push(fn) });
+  const { controls, fire, camera, key, click } = fixture({ runAction: fn => pending.push(fn) });
   controls.start();
   fire('pointerdown', {}, false); fire('pointerup');
   assert.equal(controls.entered, false);
@@ -144,7 +162,7 @@ test('steering admits look gestures and quick taps, and exiting drops an outstan
   assert.ok(camera.quaternion.equals(start));
   fire('pointerdown', { clientX: 65, isTrusted: false }); fire('pointermove', { clientX: 85 }); fire('pointerup');
   assert.ok(camera.quaternion.angleTo(start) > 0.05);
-  click(); doc.fire('keydown', { key: 'Escape' });
+  click(); key('keydown', 'Escape');
   assert.equal(controls.active, false);
   controls.start(); pending.shift()();
   assert.equal(controls.entered, false);

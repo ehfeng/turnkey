@@ -1,4 +1,5 @@
 import { createAuthoredStage, sourcePreviewUrl } from './authored-stage.mjs';
+import { addDialogShortcut, createShowHintsButton } from './keyboard-hints.mjs';
 import { sourceEditReview } from './source-edit-review.mjs';
 import { comparisonBranchList, createProjectComparison, showBranchTree, showRevisionNeighbors } from './project-comparison.mjs';
 import { reviewDesignChanges } from '../shared/revision-annotation.mjs';
@@ -15,6 +16,7 @@ import { createBranchSession } from './branch-session.mjs';
 
 const el = (id) => document.getElementById(id);
 const authoredStage = createAuthoredStage(el('authored-stage'));
+el('model-info').after(createShowHintsButton());
 const page = new URL(location.href);
 const projectId = page.searchParams.get('projectId');
 const hostedReadOnly = document.querySelector('meta[name="turnkey-workspace-mode"]')?.content === 'read-only';
@@ -682,6 +684,7 @@ action('resume-source-save', () => {
   }
   return openSourceReview();
 });
+addDialogShortcut(el('source-review'), el('close-source-review'), 'workspace.review-close');
 action('close-source-review', () => el('source-review').close());
 action('submit-source-save', async button => {
   button.disabled = true;

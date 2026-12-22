@@ -1,3 +1,5 @@
+import { keyHint, learnShortcut, shortcutHelp, shortcutKeys } from './keyboard-hints.mjs';
+
 // The library contains image URLs. Setting the active image's src fetches its bytes.
 export function createPreviewGallery(document, { preference, onToggle }) {
   const el = id => document.querySelector('#' + id);
@@ -5,6 +7,23 @@ export function createPreviewGallery(document, { preference, onToggle }) {
   const image = el('gallery-image'), original = el('gallery-original');
   const previous = el('gallery-prev'), next = el('gallery-next'), expand = el('gallery-expand');
   const collection = el('gallery-collection'), jump = el('gallery-jump');
+  const closeButton = el('gallery-close');
+  const browse = keyHint('gallery.browse'), dismiss = keyHint('gallery.close');
+  el('gallery-shortcuts').append(browse, dismiss);
+  const [left, right] = shortcutKeys('gallery.browse').split(' ');
+  const escape = shortcutKeys('gallery.close');
+  previous.setAttribute('aria-keyshortcuts', left);
+  next.setAttribute('aria-keyshortcuts', right);
+  shortcutHelp(previous, ['gallery.browse']);
+  shortcutHelp(next, ['gallery.browse']);
+  function syncCloseShortcut() {
+    dismiss.hidden = Boolean(document.fullscreenElement);
+    if (dismiss.hidden) closeButton.removeAttribute('aria-keyshortcuts');
+    else closeButton.setAttribute('aria-keyshortcuts', escape);
+    shortcutHelp(closeButton, dismiss.hidden ? [] : ['gallery.close']);
+  }
+  document.addEventListener('fullscreenchange', syncCloseShortcut);
+  syncCloseShortcut();
   let library = [], matches = [], scopeId = '', generation = 0;
   let open = Boolean(preference), choice = preference;
   const positions = { view: 0, all: 0 };
@@ -33,6 +52,7 @@ export function createPreviewGallery(document, { preference, onToggle }) {
     el('preview-control').title = toggle.disabled ? 'No photo previews available' : 'Show or hide photo previews';
     if (panel.hidden) return;
     previous.disabled = next.disabled = entries.length < 2;
+    browse.hidden = previous.disabled;
     el('gallery-position').textContent = item ? (index + 1) + ' / ' + entries.length : '';
     el('gallery-picker').hidden = mode !== 'all' || entries.length < 2;
     el('gallery-figure').hidden = !item;
@@ -59,9 +79,10 @@ export function createPreviewGallery(document, { preference, onToggle }) {
   function choose(delta) {
     const mode = source();
     const total = (mode === 'all' ? library : matches).length;
-    if (total < 2) return;
+    if (total < 2) return false;
     positions[mode] = (positions[mode] + delta + total) % total;
     display();
+    return true;
   }
 
   function close() {
@@ -83,17 +104,20 @@ export function createPreviewGallery(document, { preference, onToggle }) {
     positions.all = Number(jump.value);
     display();
   });
-  el('gallery-close').addEventListener('click', close);
+  closeButton.addEventListener('click', close);
   previous.addEventListener('click', () => choose(-1));
   next.addEventListener('click', () => choose(1));
   expand.addEventListener('click', () => setExpanded(!panel.classList.contains('expanded')));
   panel.addEventListener('keydown', event => {
-    if (event.target === collection || event.target === jump) return;
+    if (panel.hidden || event.defaultPrevented || event.isComposing || event.target === collection || event.target === jump) return;
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.key === 'ArrowLeft') choose(-1);
-    else if (event.key === 'ArrowRight') choose(1);
-    else if (event.key === 'Escape') close();
-    else return;
+    if (event.key === left || event.key === right) {
+      if (!choose(event.key === left ? -1 : 1)) return;
+      learnShortcut('gallery.browse');
+    } else if (event.key === escape && !event.repeat && !dismiss.hidden) {
+      learnShortcut('gallery.close');
+      close();
+    } else return;
     event.preventDefault();
   });
   image.addEventListener('error', () => {

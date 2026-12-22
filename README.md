@@ -79,6 +79,8 @@ The viewer discovers model entries and schedules under the selected root. A proj
 
 In the 3D whole-house view, click a floor to isolate it, then click the floor surface to start a walkthrough. With the 3D view focused, use W and S or Up and Down to walk, A and D to strafe, and Left and Right to turn. Click another spot to move, drag to look around, or press Escape to exit the walkthrough. The viewer recognizes a level’s `<levelId>-slab` mesh, room floors marked with `userData.roomSurface = true`, and visible level shell surfaces within 50 mm of the finished-floor datum. Builders can mark additional floor surfaces with `userData.walkable = true` or exclude a surface with `userData.walkable = false`.
 
+Keyboard hints fade after you use each shortcut. Hover or focus the control for a reminder. Choose **Show hints** to restore all hints in this browser. On touch-first devices, hints appear after keyboard use. When adding a control, follow the [shortcut guide](docs/keyboard-shortcuts.md).
+
 The walkthrough places your eyes 75 cm above a cushion or mattress. The viewer recognizes beds and couches from furniture names, item IDs, placement IDs and Three.js object names. For a custom builder, name the whole furniture group something like `guest-bed` or `corner-sofa` so a click on the frame or back can find the sitting surface.
 
 Interior walls remain visible during 3D cutaways. Structured models use their level-local room footprints; older builders use room regions or surfaces when available. Mark a wall group with `userData.interiorWall = true` alongside its existing wall ID to preserve a partition whose adjacent rooms are not modeled. The exterior cutaway remains optional in the standalone viewer.

@@ -45,6 +45,7 @@ async function reviewEvidencePreview(t, pageOptions) {
       {scope,kind:'original',title:'Original workshop',caption:'Workshop before the desk and roof were changed.',file:pic},
       {scope,kind:'study',title:'Workshop lighting study',caption:'An archived study of light over the workbench.',file:study},
     ],
+    panoramas:[{scope,title:'Workshop panorama',views:[{title:'Study',file:pic}]}],
     models:[{scope,id:'before',title:'Before renovation',file,plan:pic,bounds:[50,60,200,300]}],
     history:[{title:'Workshop enlarged',scopes:[scope],date:'2026-11-11',revision:'git:'+revision}]};
   const fixtureImage=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cHZsAAAAASUVORK5CYII=','base64');
@@ -79,7 +80,8 @@ async function reviewEvidencePreview(t, pageOptions) {
   });
   t.after(()=>server.close());
   await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
-  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,args:['--no-sandbox']});
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE,headless:true,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
   t.after(()=>browser.close());
   const page=await browser.newPage(pageOptions);
   page.setDefaultTimeout(10000);
@@ -160,15 +162,34 @@ test('visual review fits a phone and preserves keyboard focus through evidence i
   await picker.selectOption({label:'Workshop lighting study'});
   await page.getByAltText('Workshop lighting study').waitFor();
   assert.equal(await picker.and(focused).count(),1);
+  await picker.press('Escape');
+  assert.equal(await panel.locator('summary kbd').isVisible(),true,'Escape in a native selector leaves the panel alone');
 
   const enlarge=page.getByRole('button',{name:'Enlarge photo'});
   await enlarge.focus();
   await enlarge.press('Enter');
   const photoDialog=page.getByRole('dialog',{name:'Workshop lighting study'});
-  await photoDialog.getByRole('button',{name:'Close',exact:true}).waitFor();
+  const close=photoDialog.getByRole('button',{name:'Close',exact:true});
+  await close.locator('kbd').waitFor();
+  assert.equal(await panel.locator('summary kbd').isVisible(),false,'the modal owns Escape');
   await page.keyboard.press('Escape');
   await photoDialog.waitFor({state:'hidden'});
   assert.equal(await enlarge.and(focused).count(),1);
+  await enlarge.press('Enter');
+  await close.waitFor();
+  assert.equal(await close.locator('kbd').isVisible(),false,'the photo close command was learned');
+  await close.click();
+  assert.equal(await panel.locator('summary kbd').isVisible(),true,'Escape in the photo does not teach closing the panel');
+
+  await page.getByRole('button',{name:'Workshop panorama'}).click();
+  const panorama=page.locator('.tk-panorama-view');
+  await panorama.locator('kbd').waitFor();
+  await page.locator('.tk-evidence-panorama output').waitFor({state:'hidden'});
+  await panorama.locator('canvas').press('Shift+ArrowRight');
+  assert.equal(await panorama.locator('kbd').isVisible(),true,'modified arrows leave the panorama alone');
+  await panorama.locator('canvas').press('ArrowRight');
+  await panorama.locator('kbd').waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'Back to photos'}).click();
 
   await compare.click();
   const comparison=page.getByLabel('Compare design');
@@ -204,4 +225,10 @@ test('visual review fits a phone and preserves keyboard focus through evidence i
   await page.getByRole('link',{name:'Changed workshop desk'}).waitFor();
   assert.equal(await archive.isVisible(),true);
   assert.equal(requests,2);
+  const toggle=panel.locator('summary');
+  await toggle.press('Escape');
+  await archive.waitFor({state:'hidden'});
+  await toggle.click();
+  await archive.waitFor();
+  assert.equal(await toggle.locator('kbd').isVisible(),false);
 });

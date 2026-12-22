@@ -37,6 +37,7 @@ export const reviewEvidenceStyles = `
     list-style: none;
   }
   .tk-review-evidence summary::-webkit-details-marker { display: none; }
+  .tk-review-evidence:not([open]) > summary .tk-key-hint { display: none; }
   .tk-review-evidence summary::after {
     content: '';
     inline-size: .45rem;
@@ -121,7 +122,12 @@ export const reviewEvidenceStyles = `
   .tk-evidence-figure figcaption strong { font-size: .9375rem; }
   .tk-evidence-section > button { justify-self: start; }
   .tk-evidence-panorama { display: grid; gap: .6rem; }
-  .tk-evidence-panorama canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; touch-action: none; border-radius: .45rem; }
+  .tk-panorama-view { position: relative; }
+  .tk-panorama-view canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; touch-action: none; border-radius: .45rem; }
+  .tk-panorama-view > .tk-key-hint {
+    position: absolute; bottom: .65rem; left: 50%; transform: translateX(-50%);
+    padding: .3rem .5rem; border-radius: .35rem; background: var(--evidence-paper);
+  }
   .tk-evidence-empty { color: var(--evidence-muted); }
   .tk-evidence-figure { grid-template-columns: minmax(0, 1fr) auto; }
   .tk-evidence-image-frame { grid-column: 1 / -1; }

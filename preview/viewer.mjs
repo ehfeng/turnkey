@@ -12,6 +12,7 @@ import { createFloorCover, createFloorFocus } from './floor-focus.mjs';
 import { createWalkView } from './walk-view.mjs';
 import { createDoorControls } from './door-controls.mjs';
 import { createPreviewGallery } from './gallery.mjs';
+import { addDialogShortcut, addShortcut, keyHint, learnShortcut, setShortcutActive, shortcutHelp, shortcutKeys } from './keyboard-hints.mjs';
 import { createRemoteCameraMotion } from './remote-camera.mjs';
 import { setupCollaboration } from './collaboration-ui.mjs';
 import { createWallPanel } from './wall-panel.mjs';
@@ -50,6 +51,9 @@ const warningList = document.querySelector('#warnings');
 const showNotes = document.querySelector('#show-notes');
 const notice = document.querySelector('#notice');
 const navigation = document.querySelector('#navigation');
+addShortcut(exitWalkButton, 'walk.exit');
+addDialogShortcut(document.querySelector('#design-history'), document.querySelector('#close-history'), 'history.close');
+
 function previewPreference() {
   const value = new URL(location.href).searchParams.get('previews');
   return ['on', 'view', 'all'].includes(value) ? value : null;
@@ -267,10 +271,21 @@ function initializeRenderer() {
   });
   controls = new OrbitControls(camera, canvas);
   controls.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
+  // OrbitControls emits change synchronously. Learn only when an arrow key
+  // actually changed the camera, including an admitted shared-view replay.
+  let cameraShortcut;
+  canvas.addEventListener('keydown', event => {
+    if (!controls.enabled || (event.shiftKey && !controls.enableRotate) ||
+        event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+        !Object.values(controls.keys).includes(event.code)) return;
+    cameraShortcut = event.shiftKey ? 'camera.orbit' : 'camera.pan';
+  });
   controls.listenToKeyEvents(canvas);
+  canvas.addEventListener('keydown', () => { cameraShortcut = undefined; });
   if (comparing) controls.addEventListener('change', () => sendComparisonPose());
   controls.enabled = canSteer;
   controls.addEventListener('change', () => {
+    if (cameraShortcut) learnShortcut(cameraShortcut);
     floorPicker.clear();
     walkView?.clearMarker();
     updateClipping();
@@ -279,7 +294,7 @@ function initializeRenderer() {
   });
   walkView = createWalkView({
     canvas, scene, controls, camera: perspectiveCamera, canSteer: () => canSteer, canEnter: canEnterWalk,
-    runAction: action => collaboration.runAction(action), onExit: exitWalk, invalidate,
+    runAction: action => collaboration.runAction(action), onExit: () => exitWalk(true), invalidate,
     onChange(fromKeyboard) {
       if (exitWalkButton.hidden) syncWalkMode();
       updateClipping();
@@ -748,14 +763,16 @@ function setWalkStage(stage) {
   syncWalkMode();
 }
 
-function exitWalk() {
+function exitWalk(fromKeyboard) {
   return collaboration.runAction(() => {
+    if (!walkView.stage) return;
+    if (fromKeyboard) learnShortcut('walk.exit');
     setWalkStage(null);
     renderer.domElement.focus({ preventScroll: true });
   });
 }
 
-exitWalkButton.addEventListener('click', exitWalk);
+exitWalkButton.addEventListener('click', () => exitWalk(false));
 
 function showFloorHover(id, event) {
   floorFocus?.hover(id);
@@ -780,11 +797,24 @@ function updateFloorNavigation() {
   if (renovation.condition === 'design' && (floorFocus?.focusedId || displayedScope?.startsWith('level/') || (displayedScope === 'house' && plan))) {
     hint += ' · Click a room name for wall references';
   }
-  navigation.textContent = walking ? 'WASD to move faster · ↑ ↓ to walk · ← → to turn · Click to move or sit · Drag to look around · Esc to exit' : hint;
-  if (doors?.available && !plan && !canPickFloor() && !editing) navigation.textContent += ' · Click a closet panel to open or close it';
-  const cameraLabel = plan ? 'Floor plan. Use arrow keys to pan.' : '3D design. Use arrow keys to pan.';
+  if (walking) hint = 'Click to move or sit · Drag to look around';
+  if (doors?.available && !plan && !canPickFloor() && !editing) hint += ' · Click a closet panel to open or close it';
+  const shortcuts = !canSteer ? [] : walking ? ['walk.move', 'walk.strafe', 'walk.turn']
+    : plan ? ['camera.pan'] : ['camera.pan', 'camera.orbit'];
+  const keys = document.createElement('span');
+  keys.className = 'tk-hint-group';
+  keys.append(...shortcuts.map(id => keyHint(id)));
+  navigation.replaceChildren(hint, keys);
+  const canvas = renderer?.domElement;
+  if (canvas) {
+    shortcutHelp(canvas, shortcuts);
+    if (shortcuts.length) canvas.setAttribute('aria-keyshortcuts', shortcuts.map(id => shortcutKeys(id)).join(' '));
+    else canvas.removeAttribute('aria-keyshortcuts');
+  }
+  const cameraLabel = plan ? 'Floor plan. Use arrow keys to pan.' : '3D design. Use arrow keys to pan and Shift with arrow keys to orbit.';
   const walkLabel = 'Walkthrough. Use W and S or Up and Down to walk, A and D to strafe, and Left and Right to turn. WASD moves twice as fast. Click the floor to move or a bed or couch to sit. Drag to look around. Press Escape to exit.';
-  renderer?.domElement.setAttribute('aria-label', walking ? walkLabel : cameraLabel + ' ' + navigation.textContent);
+  const viewLabel = walking ? 'Walkthrough' : plan ? 'Floor plan' : '3D design';
+  canvas?.setAttribute('aria-label', !canSteer ? viewLabel : walking ? walkLabel : cameraLabel + ' ' + hint);
   exitWalkButton.hidden = !walking;
   exitWalkButton.disabled = !canSteer;
   floorHint.hidden = !canPickFloor();
@@ -947,14 +977,31 @@ assemblySelect.addEventListener('change', () => {
   });
 });
 fitButton.addEventListener('click', () => collaboration.runAction(() => fitView()));
+addShortcut(fullscreenButton, 'fullscreen.exit');
+const fullscreenKey = shortcutKeys('fullscreen.exit');
+// Browsers can reserve Esc entirely. Never infer the shortcut from a
+// fullscreen change alone, which also fires when the user clicks the icon.
+let fullscreenEscape = false;
+window.addEventListener('keydown', event => {
+  fullscreenEscape = document.fullscreenElement === fullscreenTarget && event.isTrusted &&
+    !event.defaultPrevented && !event.isComposing && event.key === fullscreenKey;
+});
+window.addEventListener('keyup', () => { fullscreenEscape = false; });
 function syncFullscreenButton() {
   const active = document.fullscreenElement === fullscreenTarget;
+  if (!active && fullscreenEscape) learnShortcut('fullscreen.exit');
+  fullscreenEscape = false;
   fullscreenButton.hidden = !document.fullscreenEnabled;
   fullscreenButton.setAttribute('aria-label', active ? 'Exit full screen' : 'Enter full screen');
-  fullscreenButton.title = active ? 'Exit full screen (Esc)' : 'Enter full screen';
+  fullscreenButton.title = active ? 'Exit full screen' : 'Enter full screen';
+  // While fullscreen the browser owns Escape, even if a walkthrough is active.
+  setShortcutActive(fullscreenButton, active);
+  setShortcutActive(exitWalkButton, !active);
+  setShortcutActive(document.querySelector('#cancel-placement'), !active);
   fullscreenButton.setAttribute('aria-pressed', String(active));
 }
 fullscreenButton.addEventListener('click', async () => {
+  fullscreenEscape = false;
   try {
     if (document.fullscreenElement === fullscreenTarget) await document.exitFullscreen();
     else await fullscreenTarget.requestFullscreen();

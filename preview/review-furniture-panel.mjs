@@ -1,5 +1,7 @@
 import {footprintDimensions,reviewLengths} from './review-geometry.mjs';
 import {createReviewImport} from './review-import.mjs';
+import {addShortcut,keyHint,setShortcutActive,shortcutHelp,shortcutKeys} from './keyboard-hints.mjs';
+import {shortcuts} from './keyboard-shortcuts.mjs';
 
 function node(tag,text,cls) {
   const el=document.createElement(tag);
@@ -76,8 +78,8 @@ export function createFurniturePanel({host,tools,state,lengthUnit,onImport,act})
   add.append(node('summary','Import product'),createReviewImport({onImport}));
   const placed=node('div',null,'layout-placed'),items=node('select');
   items.onchange=()=>act('select',items.value);
-  const commands=node('div',null,'layout-row');
-  for(const text of ['Move','Duplicate','Remove'])commands.append(button(text,()=>act(text.toLowerCase())));
+  const commands=node('div',null,'layout-row'),move=button('Move',()=>act('move'));
+  commands.append(move,button('Duplicate',()=>act('duplicate')),button('Remove',()=>act('remove')));
   placed.append(label('Placed item',items),commands);
 
   const options=node('details'),alternative=node('input'),sharing=node('input');
@@ -98,11 +100,39 @@ export function createFurniturePanel({host,tools,state,lengthUnit,onImport,act})
   content.append(destination,libraryTitle,search,library,add,placed,options,agent);
   const status=node('output');
   status.setAttribute('aria-live','polite');
+  const keys=node('div',null,'layout-keys tk-hint-group');
+  keys.setAttribute('role','note');
   const actions=node('div',null,'layout-row layout-actions');
   const undo=button('Undo',()=>act('undo')), redo=button('Redo',()=>act('redo'));
+  addShortcut(undo,'furniture.undo');
+  addShortcut(redo,'furniture.redo');
   const save=button('Save layout',()=>act('save'),'layout-save');
   actions.append(undo,redo,save);
-  panel.append(top,content,decisions,status,actions);
+  panel.append(top,content,decisions,status,actions,keys);
+
+  function showHints(mode) {
+    const hints=[];
+    // The history shortcuts pause until placement ends.
+    for(const button of [undo,redo])setShortcutActive(button,!mode||mode==='selection');
+    if(mode==='selection') {
+      hints.push('furniture.nudge','furniture.fine','furniture.rotate','furniture.reverse');
+    } else if(mode) {
+      if(mode==='place'||mode==='rotate')hints.push('furniture.snap');
+      hints.push('furniture.cancel');
+    }
+    if(hints.length) {
+      keys.setAttribute('aria-label',hints.map(id=>shortcuts[id].label+' with '+shortcuts[id].keys).join('. '));
+      panel.setAttribute('aria-keyshortcuts',hints.map(id=>shortcutKeys(id)).join(' '));
+    } else {
+      keys.removeAttribute('aria-label');
+      panel.removeAttribute('aria-keyshortcuts');
+    }
+    keys.replaceChildren(...hints.map(id=>keyHint(id)));
+    // The native Placed item select uses its arrows for choosing a piece.
+    shortcutHelp(move,hints);
+    shortcutHelp(status,hints);
+    shortcutHelp(toggle,hints);
+  }
 
   function refresh(room,selectedId) {
     const assets=state.catalog.assets;
@@ -145,8 +175,8 @@ export function createFurniturePanel({host,tools,state,lengthUnit,onImport,act})
     undo.disabled=!previous;
     redo.disabled=!next;
     save.disabled=!changes;
-    undo.title=previous?.source==='agent'?'Undo agent edits':'Undo last change';
-    redo.title=next?.source==='agent'?'Redo agent edits':'Redo last change';
+    undo.setAttribute('aria-description',previous?.source==='agent'?'Undo agent edits':'Undo last change');
+    redo.setAttribute('aria-description',next?.source==='agent'?'Redo agent edits':'Redo last change');
   }
-  return {panel,toggle,status,refresh,select,items,update,alternative,sharing,agent,add,search,decisions};
+  return {panel,toggle,status,showHints,refresh,select,items,update,alternative,sharing,agent,add,search,decisions};
 }

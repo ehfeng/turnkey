@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {build} from 'vite';
 import {reviewNavigationStyles} from '../preview/review-navigation-styles.mjs';
+import {keyboardHintStyles} from '../preview/keyboard-hint-styles.mjs';
 import {inlineIcons} from './viewer-brand.mjs';
 import {previewBrand} from './preview-typography-node.mjs';
 
@@ -25,6 +26,7 @@ body{background:var(--parchment);color:var(--espresso);font:16px/1.5 var(--sans)
 .room-camera button:active,.stage-floor-navigation:active{background:var(--terracotta);color:var(--parchment)}
 @media(max-width:410px){.room-camera button{padding:.35rem .4rem;font-size:13px}}
 ${reviewNavigationStyles}
+${keyboardHintStyles}
 `;
 let bundle;
 // A copied draft URL can lose its query string. Restore the only valid

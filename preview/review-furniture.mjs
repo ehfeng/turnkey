@@ -3,6 +3,7 @@ import {createFurniturePanel} from './review-furniture-panel.mjs';
 import {mountFurnitureGestures} from './review-furniture-gestures.mjs';
 import {registerReviewFurnitureTools,validateReviewFurnitureEdits} from './review-furniture-tools.mjs';
 import {readFurnitureHistory,furnitureBase,furnitureSnapshot,furnitureChanges} from './review-furniture-draft.mjs';
+import {learnShortcut} from './keyboard-hints.mjs';
 
 const copy=value=>structuredClone(value);
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -20,10 +21,14 @@ export function mountReviewFurniture({host,tools,stage,state,revisionId,branch,p
   const oldKey='turnkey:layout:'+JSON.stringify(scope);
   let base, draft, history={undo:[],redo:[]}, changes=[], revision, operationId, reviewed;
   let busy=false, disposed=false, pickingWall=false, connection, incoming, followed, dismissed, activeScope;
+  // Redrawing the plan can move focus back to the document body.
+  const ownsKey=e=>!e.defaultPrevented&&!e.isComposing&&!e.altKey&&
+    (e.target===document.body||e.target===ui.toggle||host.contains(e.target))&&
+    !e.target.closest?.('input,textarea,select,[contenteditable],dialog[open],details[open]');
   const gestures=mountFurnitureGestures({
-    host,state,room,currentItem,status,visible:()=>!panel.hidden,
+    host,state,room,currentItem,status,ownsKey,showHints:ui.showHints,visible:()=>!panel.hidden,
     enabled:()=>!panel.hidden && !!base && !busy && !disposed,
-    select:ui.select,commit:(next,pose)=>run(()=>place(next,pose)),onCancel:considerIncoming,
+    select:ui.select,commit:(next,pose,shortcut)=>run(()=>place(next,pose),shortcut),onCancel:considerIncoming,
   });
 
   function update() {
@@ -66,8 +71,11 @@ export function mountReviewFurniture({host,tools,stage,state,revisionId,branch,p
     try {return await fn();}
     finally {busy=false;update();considerIncoming();}
   }
-  function run(fn) {
-    return exclusive(fn).catch(error=>{
+  function run(fn,shortcut) {
+    return exclusive(fn).then(result=>{
+      if(shortcut)learnShortcut(shortcut);
+      return result;
+    }).catch(error=>{
       if(fn===open && panel.hidden && !disposed) {
         loadError.textContent=error.message+' Click Furniture to retry.';
         ui.toggle.after(loadError);
@@ -179,7 +187,7 @@ export function mountReviewFurniture({host,tools,stage,state,revisionId,branch,p
     const selectedId=last.instance?.id??last.id;
     const step={source,edits,before:items.value,after:selectedId};
     await project({undo:[...history.undo,step],redo:[]},selectedId,
-      source==='agent'?'Agent edited the draft. Undo reverts the whole batch.':'Drag to move · Corners rotate · Shift snaps to 15°',options);
+      source==='agent'?'Agent edited the draft. Undo reverts the whole batch.':'Drag to move or grab a corner to rotate.',options);
   }
   function travel(direction,options) {
     const back=direction==='undo',other=back?'redo':'undo';
@@ -220,13 +228,14 @@ export function mountReviewFurniture({host,tools,stage,state,revisionId,branch,p
     await navigate(params);
     if(disposed||panel.hidden||room()?.id!==destination)return;
     if(!wall)return gestures.begin(next);
-    status.textContent='Pick a wall face to mount this item. Esc cancels.';
+    status.textContent='Pick a wall face to mount this item.';
+    ui.showHints('wall');
     pickingWall=true;update();
     try {
       const hit=await stage.pickSurface();
       if(room()?.id!==destination)throw Error('The destination room changed.');
       await place(next,poseOnSurface(state,hit,destination,asset.id,next.angle));
-    } finally {pickingWall=false;}
+    } finally {pickingWall=false;ui.showHints(null);}
   }
 
   async function save() {
@@ -278,10 +287,12 @@ export function mountReviewFurniture({host,tools,stage,state,revisionId,branch,p
     if(['place','move','duplicate'].includes(action))return run(()=>begin(action,value));
   }
   function shortcuts(e) {
-    if(panel.hidden||busy||gestures.pending||e.defaultPrevented||!(e.ctrlKey||e.metaKey)||e.altKey||
-      e.key.toLowerCase()!=='z'||e.target.closest?.('input,textarea,select,[contenteditable],dialog[open]'))return;
+    if(panel.hidden||busy||gestures.pending||e.repeat||e.ctrlKey===e.metaKey||
+      e.key.toLowerCase()!=='z'||!ownsKey(e))return;
+    const direction=e.shiftKey?'redo':'undo';
+    if(!history[direction].length)return;
     e.preventDefault();
-    act(e.shiftKey?'redo':'undo');
+    run(()=>travel(direction),'furniture.'+direction);
   }
   window.addEventListener('keydown',shortcuts);
   alternative.oninput=invalidate;

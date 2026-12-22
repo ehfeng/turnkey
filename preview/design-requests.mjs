@@ -1,10 +1,12 @@
 import {drawRequestPlan,wallsOnLevel} from './design-request-plan.mjs';
+import {createShowHintsButton,keyHint,shortcutHelp,shortcutKeys} from './keyboard-hints.mjs';
 import {floorAnchorZ,footprintDimensions,levelToRoom} from './review-geometry.mjs';
 
 const statuses = {open:'Open',changes_requested:'Changes requested',closed:'Closed',merged:'Merged'};
 const kinds = {added:'Added',removed:'Removed',modified:'Changed'};
 const count = (n,word) => n+' '+word+(n===1?'':'s');
 const makeId = () => crypto.randomUUID();
+const schematicShortcuts=['schematic.rotate','schematic.zoom','schematic.reset'];
 
 function element(tag, text, props = {}, children = []) {
   const node=document.createElement(tag);
@@ -565,9 +567,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
       },{pressed:spatial}));
       card.append(display);
     }
-    if (spatial&&!editable&&!baseline) {
-      card.append(element('p','Existing walls cut away · Drag to rotate · Scroll to zoom',{class:'dr-view-hint'}));
-    }
+    const useSpatial=spatial&&!editable&&!baseline;
     if (editable) {
       const hint=mode==='before'?'Switch to After to edit on the plan.':
         mode==='changes'?'Choose After to see the full plan and unsaved edits.':
@@ -596,7 +596,6 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
       if (caption) frame.prepend(element('figcaption',caption));
       grid.append(frame);
       let planReference;
-      const useSpatial=spatial&&!editable&&!baseline;
       if (canEdit && !pickTarget) canvas.addEventListener('pointermove',event=>{
         const shape=planReference?.hitTest([event.offsetX,event.offsetY]);
         canvas.style.cursor=shape?'pointer':'';
@@ -642,7 +641,15 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
             onCameraChange:()=>{for (const item of scenes) item.resize();},
           });
           scenes.push(scene);
-          scene.resize();
+          if (!scene.interactive) return;
+          canvas.setAttribute('aria-keyshortcuts',schematicShortcuts.map(id=>shortcutKeys(id)).join(' '));
+          shortcutHelp(canvas,schematicShortcuts);
+          if (!grid.querySelector('.dr-view-hint')) {
+            grid.before(element('p','Existing walls cut away · Drag to rotate · Scroll to zoom',{class:'dr-view-controls'}));
+            grid.append(element('div',null,{class:'dr-view-hint tk-hint-group'},
+              schematicShortcuts.map(id=>keyHint(id))));
+            card.append(createShowHintsButton());
+          }
         }).catch(error=>{if (card.isConnected) feedback(error.message,true);});
       }
     }

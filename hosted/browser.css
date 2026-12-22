@@ -111,6 +111,9 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 #review-tools output { overflow-wrap: anywhere; }
 #review-tools > output { max-height: var(--control-height); overflow: auto; max-width: 12rem; }
 #review-tools output:empty { display: none; }
+#home-list > .tk-key-hint, .house-menu-panel > .tk-key-hint, .account-menu .tk-key-hint {
+  margin: .4rem 0 .15rem; color: var(--slate);
+}
 
 @media (54rem < width <= 64rem) {
   /* Allow both project links and the full set of editing tools to coexist. */
@@ -282,6 +285,20 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 .review-layout output, .review-layout .layout-agent { font-size: .8rem; color: var(--slate); }
 .review-layout .layout-actions .layout-save { margin-left: auto; color: var(--parchment); background: var(--terracotta); border-color: var(--terracotta); font-weight: 500; }
 .review-layout .layout-actions .layout-save:not(:disabled):hover { background: var(--espresso); }
+[data-tk-keyboard] .review-layout .layout-actions {
+  display: grid; grid-template-columns: 3fr 5fr 4fr; align-items: stretch; padding-top: .95rem;
+}
+[data-tk-keyboard] .review-layout .layout-actions button {
+  min-width: 0; min-height: 2.5rem; padding-inline: .25rem; margin-left: 0;
+}
+.review-layout .layout-actions .tk-key-owner > .tk-key-hint {
+  right: auto; left: 50%; transform: translate(-50%, -55%);
+}
+.review-layout .layout-keys {
+  display: flex; flex-wrap: wrap; gap: .45rem .7rem; padding: 0 .8rem .65rem; color: var(--slate);
+}
+.review-layout :is(.layout-keys, .layout-actions) .tk-key-hint { margin: 0; gap: .12rem; }
+.review-layout :is(.layout-keys, .layout-actions) kbd { font-size: 11px; padding-inline: .18em; }
 @media (min-width: 52rem) {
   #review-stage:has(.review-layout:not([hidden])) .tk-review-sheets { padding-right: 20.35rem; }
   #review-stage:has(.review-layout:not([hidden])) .tk-review-nav { max-width: calc(100% - 20.5rem - var(--house-gutter)); }
@@ -289,6 +306,8 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 @media (max-width: 51.99rem) {
   .review-layout { inset: auto .65rem 4rem .65rem; width: auto; max-height: 40%; }
   .review-layout > .layout-row, .review-layout .layout-content { padding: .35rem .65rem; }
+  .review-layout > .layout-actions { order: 1; }
+  .review-layout > .layout-keys.tk-hint-group { padding-block: .5rem 0; }
   .review-layout .layout-content { min-height: 3.5rem; gap: .35rem; }
   .review-layout .layout-library { display: flex; overflow-x: auto; }
   .review-layout .layout-product { flex: 0 0 12rem; padding-inline: .55rem; border: 0; border-right: 1px solid var(--rule); }

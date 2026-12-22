@@ -137,6 +137,12 @@ export const reviewNavigationStyles = `
   .tk-review-form textarea { width: 100%; }
   .tk-review-sheets svg [tabindex] { cursor: pointer; }
   main:has(> .tk-review-nav) > .stage-floor-navigation { position: absolute; top: auto; left: auto; right: .65rem; bottom: .65rem; z-index: 3; }
+  [data-review-view]:not([data-review-view="3d"]) > .stage-floor-navigation { display: none; }
+  main[data-review-view="3d"]:has(> .stage-floor-navigation:not([hidden])) > .tk-review-tools { max-width: calc(100% - 10.5rem); }
+  .tk-review-nav .tk-show-hints { font-size: .85rem; color: var(--slate, #5C554C); }
+  .tk-review-sheet h3 .tk-key-hint { margin-left: .65rem; }
+  .tk-review-sheet:not(:has([data-room]:focus-visible)) h3 .tk-key-hint,
+  .tk-review-sheets:not(:has(g[role=button]:focus-visible)) .tk-review-form > .tk-key-hint { display: none; }
   @media (max-width: 640px) {
     .tk-review-plans { flex-direction: column; }
     .tk-review-sheets { padding-block: 5.75rem; }

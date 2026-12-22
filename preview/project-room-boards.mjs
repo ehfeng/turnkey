@@ -1,3 +1,5 @@
+import {addDialogShortcut,keyHint,learnShortcut,matchesPlainKey,shortcutHelp,shortcutKeys} from './keyboard-hints.mjs';
+
 const statuses = ['Idea','Shortlist','Chosen'];
 const roles = ['current_photo','inspiration','model_render','generated_concept'];
 const svgNS = 'http://www.w3.org/2000/svg';
@@ -95,6 +97,8 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
 .turnkey-room-board .pin-grid article img { width:100%; height:auto; max-height:13rem; object-fit:contain }
 .turnkey-room-board .pin-tools { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; margin:.4rem 0 }
 .turnkey-room-board .board-plan { position:relative; max-width:36rem; width:100%; overflow:hidden }
+.turnkey-room-board .board-plan > .tk-key-hint { position:absolute; bottom:.5rem; left:.5rem; background:var(--parchment, #F3EDE1); color:var(--espresso, #231F1B); padding:.3rem .5rem; border-radius:.3rem }
+.turnkey-room-board .board-plan:not(:has(polygon:focus-visible)) > .tk-key-hint { display:none }
 .turnkey-room-board .board-plan img, .turnkey-room-board .board-plan svg { display:block; width:100%; height:100%; position:absolute; inset:0 }
 .turnkey-room-board polygon { fill:var(--slate, #5C554C); fill-opacity:.12; stroke:var(--slate, #5C554C); stroke-width:2; vector-effect:non-scaling-stroke; cursor:pointer }
 .turnkey-room-board .current-region { fill:var(--terracotta, #B34420); stroke:var(--terracotta, #B34420); fill-opacity:.35 }
@@ -188,7 +192,9 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
     if (image) dialog.append(el('img',null,{src:image,alt:pin.title,referrerPolicy:'no-referrer'}));
     for (const text of [byline(pin),pin.notes,pin.rationale,pin.dateChecked&&'Checked '+pin.dateChecked]) if (text) dialog.append(el('p',text));
     if (source) dialog.append(el('a','Original page',{href:source,target:'_blank',rel:'noopener noreferrer'}));
-    dialog.append(button('Close',()=>dialog.close()));
+    const close=button('Close',()=>dialog.close());
+    addDialogShortcut(dialog,close,'boards.image-close');
+    dialog.append(close);
     dialog.addEventListener('close',()=>{if(openImage===dialog){openImage=null;presence(null);}dialog.remove();},{once:true});
     panel.append(dialog);openImage=dialog;dialog.showModal();presence(pin.id);
   }
@@ -202,12 +208,19 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
         const polygon=doc.createElementNS(svgNS,'polygon');
         polygon.setAttribute('points',room.polygon.map(point=>point.join(',')).join(' '));
         polygon.setAttribute('tabindex','0');polygon.setAttribute('role','button');polygon.setAttribute('aria-label',room.name);
+        polygon.setAttribute('aria-keyshortcuts',shortcutKeys('boards.open-room'));
         polygon.classList.toggle('current-region',room.id===currentRoom());
         polygon.addEventListener('click',()=>showRoom(room.id));
-        polygon.addEventListener('keydown',event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();showRoom(room.id);}});
+        polygon.addEventListener('keydown',event=>{
+          if(!matchesPlainKey(event,'Enter') && !matchesPlainKey(event,' '))return;
+          event.preventDefault();
+          learnShortcut('boards.open-room');
+          showRoom(room.id);
+        });
+        shortcutHelp(polygon,['boards.open-room']);
         svg.append(polygon);
       }
-      wrap.append(svg);main.append(wrap);
+      wrap.append(svg,keyHint('boards.open-room'));main.append(wrap);
     }
   }
   function addForm(roomId) {

@@ -121,6 +121,18 @@ figcaption small { margin-left: auto; white-space: nowrap; }
 .sample-viewer:not([data-review-view="3d"][data-review-scope="house"]) .dimensions,
 .sample-viewer:is([data-review-measuring],[data-review-walk-pick]) .dimensions { display: none; }
 .sample-viewer canvas:focus-visible { outline-offset: -3px; }
+.sample-viewer > [data-tk-shortcut="demo.orbit"] {
+  position: absolute; bottom: 4.1rem; left: .65rem; background: var(--paper); padding: .3rem;
+}
+.sample-viewer:is([data-review-walking],:not([data-review-view="3d"])) > [data-tk-shortcut="demo.orbit"],
+.sample-viewer canvas:not(:focus-visible) + [data-tk-shortcut="demo.orbit"] { display: none; }
+figcaption .tk-show-hints {
+  margin-left: auto; color: var(--slate); font: 500 .85rem var(--sans);
+  padding: .4rem; background: var(--paper); border: 1px solid var(--rule); cursor: pointer;
+}
+@container (max-width: 30rem) {
+  [data-tk-keyboard][data-tk-learned] figcaption:has(.tk-show-hints) small { display: none; }
+}
 .sample-viewer .stage-floor-navigation { position: absolute; bottom: .65rem; right: .65rem; z-index: 1; }
 .sample-viewer:not([data-review-view="3d"]) > :is(canvas,.stage-floor-navigation) { visibility: hidden; }
 .sample-viewer .tk-review-sheets { padding-block: 3.65rem; }

@@ -1,4 +1,5 @@
 import {poseOnSurface} from './surface-placement.mjs';
+import {addShortcut,learnShortcut,matchesPlainKey,shortcutKeys} from './keyboard-hints.mjs';
 
 // All controls edit the same private trial used by the stage and site tools.
 // The outer editor owns permissions, frame acknowledgement, undo and publication.
@@ -101,25 +102,43 @@ export function mountModelControls({container,getState,getRoomId,apply,onError,o
 
   if (pickSurface) {
     const cancel=element('button','Cancel placement');cancel.type='button';cancel.hidden=true;
+    addShortcut(cancel,'furniture.cancel');
     cancel.onclick=()=>cancelPick?.();furnitureSection.append(cancel);
+    // The authored preview may be in an iframe while the workspace still has focus.
+    function cancelOnEscape(event) {
+      if(!cancelPick||!matchesPlainKey(event,shortcutKeys('furniture.cancel'))||doc.fullscreenElement||
+          event.target.closest?.('dialog[open], input, textarea, select, [contenteditable]'))return;
+      event.preventDefault();
+      cancelPick();
+      learnShortcut('furniture.cancel');
+    }
+    async function pick() {
+      cancel.hidden=false;
+      doc.addEventListener('keydown',cancelOnEscape);
+      try {return await pickSurface();}
+      finally {
+        doc.removeEventListener('keydown',cancelOnEscape);
+        cancel.hidden=true;
+      }
+    }
     for(const [form,isMove] of [[place,false],[move,true]]) {
       const button=element('button',isMove?'Move to a point in 3D':'Place on a surface in 3D');
       button.type='button';form.room.parentNode.after(button);
       button.onclick=async()=>{
         if(busy)return;
-        busy=true;cancel.hidden=false;
+        busy=true;
         const state=getState(),roomId=form.room.value;
         const item=isMove && state.design.instances.find(row=>row.id===form.target.value);
         const assetId=isMove?item?.assetRevision:form.target.value;
         const surface=state.catalog.assets.find(row=>row.id===assetId)?.placementEnvelope?.support==='wall'?'wall face':'floor';
         feedback.textContent='Click the '+surface+' in the 3D preview.';(onStatus??noop)(feedback.textContent);
         try {
-          const hit=await pickSurface();
+          const hit=await pick();
           if(getState()!==state) throw Error('The design changed. Select the placement again.');
           const pose=poseOnSurface(state,hit,roomId,assetId,item?.yawDeg??0);
           await apply([isMove?{type:'move_furniture',id:item.id,pose}:{type:'place_furniture',instance:{id:'furniture-'+crypto.randomUUID(),assetRevision:assetId,...pose}}]);
           feedback.textContent='Placement previewed. Save edits to keep it.';(onStatus??noop)(feedback.textContent);refresh();
-        } catch(error){report(error);} finally {busy=false;cancel.hidden=true;}
+        } catch(error){report(error);} finally {busy=false;}
       };
     }
     const rotate=element('button','Rotate 5°');rotate.type='button';move.f.append(rotate);

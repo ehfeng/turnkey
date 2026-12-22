@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {build} from 'vite';
@@ -7,7 +8,7 @@ import {BoxGeometry,Mesh,MeshStandardMaterial} from 'three';
 import {createHash} from 'node:crypto';
 
 const browserTest={skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000};
-async function openStudio(t,{webMCP=false,offset=0,envelopeOnly=false}={}){
+async function openStudio(t,{webMCP=false,offset=0,envelopeOnly=false,panorama=false}={}){
   const mesh=new Mesh(new BoxGeometry(.8,.5,.35).translate(offset/1000,0,0),new MeshStandardMaterial());
   const bytes=JSON.stringify(mesh.toJSON()), hash=createHash('sha256').update(bytes).digest('hex');
   const state={model:{schemaVersion:1,levels:[{id:'wharf',name:'Wharf floor',elevationMm:0}],
@@ -46,6 +47,7 @@ async function openStudio(t,{webMCP=false,offset=0,envelopeOnly=false}={}){
     const integrated=${webMCP};
     const app=window.app=await mountHouseReview({host:document.querySelector('main'),tools:document.querySelector('nav'),
       furnitureService:integrated?service:undefined,projectId:'harbour',
+      evidenceUrl:${panorama}?'/evidence.json':undefined,
       state,assetBase:'/blobs/',revisionId:'version-a',branch:'main',params:new URLSearchParams('scope=room/studio&view=plan')});
     if(!integrated)window.furniture=mountReviewFurniture({host:document.querySelector('main'),tools:document.querySelector('nav'),state,
       stage:app.stage,revisionId:'version-a',branch:'main',service,getParams:()=>app.navigation.getParams(),
@@ -55,9 +57,20 @@ async function openStudio(t,{webMCP=false,offset=0,envelopeOnly=false}={}){
     lib:{entry:fileURLToPath(new URL('../preview/review-furniture.mjs',import.meta.url)),formats:['es'],fileName:'furniture'},
     rolldownOptions:{output:{codeSplitting:false}}}});
   const furnitureJS=furnitureBuild[0].output.find(x=>x.type==='chunk').code;
+  const finish='a'.repeat(64)+'.svg';
   const server=createServer((req,res)=>{
     const scripts={'/runtime.js':bundle,'/furniture.js':furnitureJS};
     if(scripts[req.url]){res.setHeader('Content-Type','application/javascript');res.end(scripts[req.url]);}
+    else if(req.url==='/brand.css'||/^\/brand\/[\w-]+\.woff2\?inline$/.test(req.url)) {
+      res.setHeader('Content-Type',req.url==='/brand.css'?'text/css':'font/woff2');
+      res.end(readFileSync(new URL('../preview'+req.url,import.meta.url)));
+    }
+    else if(req.url==='/evidence.json')res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
+      schemaVersion:1,sourceRevision:'version-a',images:[],models:[],panoramas:[
+        {scope:'room/studio',title:'Studio panorama',views:[{title:'Lime',file:finish}]}],
+    }));
+    else if(req.url==='/'+finish)res.writeHead(200,{'Content-Type':'image/svg+xml'}).end(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"><rect width="16" height="8" fill="lime"/></svg>');
     else if(req.url==='/blobs/'+hash){res.setHeader('Content-Type','application/json');res.end(bytes);}
     else{res.setHeader('Content-Type','text/html');res.end(html);}
   });
@@ -138,6 +151,87 @@ test('place, turn, duplicate, undo, recover and reconcile a hand-placed layout',
   assert.deepEqual(errors,[]);
 });
 
+test('furniture hints retire separately after successful shortcuts and stay available on hover',browserTest,async t=>{
+  const {page,btn,idle,call,errors}=await openStudio(t,{webMCP:true});
+  await page.addStyleTag({path:fileURLToPath(new URL('../hosted/browser.css',import.meta.url))});
+  await page.evaluate(()=>document.fonts.ready);
+  const keys=page.locator('.layout-keys'), placed=page.getByLabel('Placed item');
+  const undo=btn('Undo').locator('.tk-key-hint'), redo=btn('Redo').locator('.tk-key-hint');
+  const mod=await page.evaluate(()=>/Mac|iPhone|iPad|iPod/.test(navigator.platform)?'Meta':'Control');
+  async function press(key){await page.keyboard.press(key);await idle();}
+  assert.ok(await undo.isHidden() && await redo.isHidden(),'disabled actions have no keycaps');
+  await press(mod+'+z');
+
+  // The bench starts 15 mm from the boundary of a rotated room.
+  const instance={id:'bench',roomId:'studio',assetRevision:'bench-v1',xMm:415,yMm:1300,zMm:0,yawDeg:0};
+  const {revision}=await call('state');
+  const placedState=await call('apply',{expectedRevision:revision,operations:[{type:'place',instance}]});
+  assert.ok(await undo.isVisible(),'an empty history cannot teach Undo');
+  await call('apply',{expectedRevision:placedState.revision,operations:[{type:'move',id:'bench',pose:{xMm:600,yMm:1300}}]});
+  await btn('Undo').click();await idle();
+  await btn('Redo').click();await idle();
+  await btn('Undo').click();await idle();
+  assert.ok(await undo.isVisible() && await redo.isVisible(),'clicking buttons leaves the keyboard hints intact');
+  for(const width of [336,1200]){
+    await page.setViewportSize({width,height:800});
+    const left=await undo.boundingBox(),right=await redo.boundingBox();
+    assert.ok(left.x+left.width<=right.x,'history keycaps do not overlap at '+width+' px');
+  }
+  await page.getByText('Layout options',{exact:true}).click();
+  const alternative=page.getByLabel('Save as alternative');
+  await alternative.press('r');
+  await alternative.press(mod+'+z');
+  assert.ok(await undo.isVisible(),'typing retains the native undo shortcut');
+  await btn('Move').click();await idle();
+  assert.ok(await undo.isHidden());
+  assert.equal(await btn('Undo').getAttribute('aria-keyshortcuts'),null);
+  await alternative.press('Escape');
+  assert.ok(await keys.getByText('Cancel').isVisible(),'Escape stays with the text field');
+  await btn('Move').press('Escape');
+  assert.equal(await page.locator('main[data-review-placing]').count(),0);
+  assert.ok(await undo.isVisible());
+  await placed.press('ArrowUp');
+  await placed.press('Escape');await idle();
+  assert.deepEqual((await call('state')).design.instances,[instance],'select arrows leave the piece in place');
+  await placed.selectOption('');
+  assert.ok(await keys.isHidden());
+  await placed.selectOption('bench');
+  await btn('Move').focus();
+  await press('ArrowDown');
+  assert.deepEqual((await call('state')).design.instances,[instance]);
+  assert.equal(await keys.locator('.tk-key-hint:visible').count(),4,'typing and rejected edits do not retire hints');
+
+  await press('ArrowUp');
+  assert.ok(await keys.getByText('Nudge',{exact:true}).isHidden());
+  assert.ok(await keys.getByText('Fine nudge').isVisible());
+  const before=await btn('Undo').boundingBox();
+  await press('Shift+ArrowUp');
+  await press('r');
+  assert.ok(await keys.getByText('Reverse').isVisible());
+  await press('Shift+r');
+  assert.ok(await keys.isHidden());
+  assert.deepEqual(await btn('Undo').boundingBox(),before,'the collapsing hint group leaves button targets in place');
+  await page.mouse.move(0,0);
+  await btn('Move').hover();
+  await page.getByRole('tooltip').filter({hasText:'Fine nudge'}).waitFor({timeout:3000});
+  await page.mouse.move(0,0);
+  await press(mod+'+z');
+  assert.ok(await undo.isHidden() && await redo.isVisible());
+  await press(mod+'+Shift+z');
+  assert.ok(await redo.isHidden());
+  await btn('Undo').hover();
+  await page.getByRole('tooltip').filter({hasText:/Undo.*Z/}).waitFor({timeout:3000});
+  await page.mouse.move(0,0);
+  await placed.focus();
+  await press('Tab');
+  await page.getByRole('tooltip').filter({hasText:'Fine nudge'}).waitFor({timeout:3000});
+  await btn('Show hints').click();
+  assert.equal(await keys.locator('.tk-key-hint:visible').count(),4);
+  await btn('Undo').click();await idle();
+  assert.ok(await undo.isVisible() && await redo.isVisible());
+  assert.deepEqual(errors,[]);
+});
+
 test('plan gestures and WebMCP share a local furniture draft, undo history and one explicit save',browserTest,async t=>{
   // The bench's model origin is off-centre and the room itself is rotated 90°.
   const {page,btn,at,idle,call,errors}=await openStudio(t,{webMCP:true,offset:125,envelopeOnly:true});
@@ -148,6 +242,13 @@ test('plan gestures and WebMCP share a local furniture draft, undo history and o
   const initial=await read();
   assert.equal(initial.baseRevisionId,'version-a');
   assert.equal(initial.dirty,false);
+  const hints=page.locator('.layout-keys');
+  assert.equal(await hints.textContent(),'');
+  for(const [name,chord] of [['Undo','Z'],['Redo','Shift+Z']]){
+    const button=btn(name), modifier=await page.evaluate(()=>/Mac|iPhone|iPad|iPod/.test(navigator.platform)?'Meta':'Control');
+    assert.equal(await button.getAttribute('aria-keyshortcuts'),modifier+'+'+chord);
+    assert.ok(await button.locator('.tk-key-hint').isHidden());
+  }
   const plan=page.locator('svg[data-level-id="wharf"]');
   const viewport=await plan.getAttribute('viewBox');
   const center=async target=>{
@@ -158,15 +259,20 @@ test('plan gestures and WebMCP share a local furniture draft, undo history and o
     });
   };
   const near=(a,b)=>assert.ok(Math.hypot(a.x-b.x,a.y-b.y)<2,JSON.stringify({actual:a,expected:b}));
+  let cancelled=false;
   const drag=async (from,to,cancel=false)=>{
     await page.mouse.move(from.x,from.y);await page.mouse.down();
+    const mode=await page.locator('main').getAttribute('data-furniture-drag');
+    assert.equal(await hints.getByText('Cancel').isVisible(),!cancelled);
+    assert.equal(await hints.getByText('Snap 15°').isVisible(),mode!=='move');
     await page.mouse.move(to.x,to.y,{steps:6});
-    if(cancel)await page.keyboard.press('Escape');
+    if(cancel){await page.keyboard.press('Escape');cancelled=true;}
     await page.mouse.up();await idle();
   };
 
   await btn('Place Window bench').click();
   await page.waitForSelector('main[data-review-placing]');
+  assert.match(await hints.innerText(),/Snap 15°.*Cancel/s);
   const start=await at(-500,4000);
   await page.mouse.move(start.x,start.y);
   near(await center(plan.locator('[data-furniture-ghost]')),start);
@@ -175,6 +281,7 @@ test('plan gestures and WebMCP share a local furniture draft, undo history and o
   const piece=plan.locator('[data-instance-id]');
   near(await center(piece),start);
   const placed=await read(), [bench]=placed.design.instances;
+  assert.match(await hints.innerText(),/Nudge.*Fine nudge.*Turn 15°.*Reverse/s);
   assert.equal(placed.selectedId,bench.id);
   assert.equal(bench.roomId,'studio');
   assert.ok(Math.abs(bench.yawDeg-90)<1);
@@ -196,6 +303,9 @@ test('plan gestures and WebMCP share a local furniture draft, undo history and o
   const from={x:start.x+12,y:start.y},to={x:from.x+30,y:from.y-35};
   await drag(from,to,true);
   near(await center(piece),start);
+  await btn('Move').click();await idle();
+  assert.ok(await hints.isHidden(),'successful snapping and Escape retire both placement hints');
+  await page.keyboard.press('Escape');
   const beforeMove=await read();
   await drag(from,to);
   near(await center(piece),{x:start.x+30,y:start.y-35});
@@ -250,10 +360,11 @@ test('plan gestures and WebMCP share a local furniture draft, undo history and o
 });
 
 test('3D reloads the actual local design after editing a plan, including moves between rooms',browserTest,async t=>{
-  const {page,btn,idle,call,errors}=await openStudio(t,{webMCP:true});
+  const {page,btn,idle,call,errors}=await openStudio(t,{webMCP:true,panorama:true});
   const showRoom=async id=>{
     await btn('3D').click();
     await page.waitForFunction(id=>app.stage.isDisplaying(state,id),id);
+    assert.equal(await page.locator('.layout-keys').textContent(),'');
     assert.equal(await page.evaluate(()=>app.stage.status().complete),true);
     await btn('Plan').click();
   };
@@ -261,6 +372,14 @@ test('3D reloads the actual local design after editing a plan, including moves b
   const instance={id:'bench',roomId:'studio',assetRevision:'bench-v1',xMm:1800,yMm:1300,zMm:0,yawDeg:0};
   const {revision}=await call('state');
   await call('apply',{expectedRevision:revision,operations:[{type:'place',instance}]});
+  assert.match(await page.locator('.layout-keys').innerText(),/Nudge/);
+  await page.locator('.tk-review-evidence > summary').click();
+  await btn('Studio panorama').click();
+  const panorama=page.locator('.tk-evidence-panorama canvas');
+  await panorama.press('ArrowRight');
+  await idle();
+  assert.deepEqual((await call('state')).design.instances,[instance],'panorama arrows leave the selected piece in place');
+  await panorama.press('Escape');
   await showRoom('studio');
   await page.getByLabel('Room',{exact:true}).selectOption('gallery');
   assert.equal(await page.locator('[data-instance-id]').count(),0);

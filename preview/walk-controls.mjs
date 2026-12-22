@@ -1,4 +1,5 @@
 import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
+import { learnShortcut, matchesPlainKey, shortcutKeys } from './keyboard-hints.mjs';
 
 const ENTRY_PITCH = MathUtils.degToRad(-15);
 const PITCH_LIMIT = MathUtils.degToRad(85);
@@ -9,7 +10,10 @@ const WALK_SPEED = 1.2; // metres per second
 const WASD_SPEED = WALK_SPEED * 2;
 const MAX_KEY_FRAME_SECONDS = 0.05;
 const TURN_SPEED = Math.PI / 2; // radians per second
-const WALK_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
+const EXIT_KEY = shortcutKeys('walk.exit');
+const WALK_KEYS = new Set(['walk.move','walk.strafe','walk.turn']
+  .flatMap(id => shortcutKeys(id).split(' '))
+  .map(key => key.length === 1 ? 'Key'+key : key));
 
 function walkKey({ key, code }) {
   if (key.startsWith('Arrow')) return key;
@@ -126,7 +130,10 @@ export function createWalkControls(canvas, {
     if (!seconds || (!yaw && !forward && !strafe)) return;
     const camera = getCamera();
     const focusDistance = camera.position.distanceTo(target);
-    if (yaw) rotate(camera, yaw * TURN_SPEED * seconds);
+    if (yaw) {
+      rotate(camera, yaw * TURN_SPEED * seconds);
+      learnShortcut('walk.turn');
+    }
     if (forward || strafe) {
       const { x, z } = camera.getWorldDirection(direction);
       direction.set(x * forward - z * strafe, 0, z * forward + x * strafe).normalize();
@@ -140,11 +147,13 @@ export function createWalkControls(canvas, {
       for (let i = 0; i < steps; i++) {
         proposed.copy(camera.position).addScaledVector(direction, stride);
         const position = advance?.(camera.position, proposed);
-        if (!position) break;
+        if (!position || camera.position.equals(position)) break;
         camera.position.copy(position);
         moved = true;
       }
       if (!moved && !yaw) return;
+      if (moved && forward) learnShortcut('walk.move');
+      if (moved && strafe) learnShortcut('walk.strafe');
     }
     updatePose(camera, focusDistance, true);
   }
@@ -224,7 +233,10 @@ export function createWalkControls(canvas, {
     if (gesture?.id === event.pointerId) clearGesture();
   }
   function keydown(event) {
-    if (active && event.key === 'Escape' && canSteer() && !event.defaultPrevented) onExit();
+    if (!active || doc.fullscreenElement || !matchesPlainKey(event, EXIT_KEY) ||
+        event.target?.closest?.('dialog[open], details[open], input, textarea, select, [contenteditable]') || !canSteer()) return;
+    event.preventDefault();
+    onExit();
   }
   async function onWalkKeyDown(event) {
     if (!entered || event.target !== canvas || event.defaultPrevented || event.isComposing) return;

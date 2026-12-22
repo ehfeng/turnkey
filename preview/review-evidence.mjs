@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {addShortcut, learnShortcut, matchesPlainKey, shortcutKeys} from './keyboard-hints.mjs';
 import {createReviewVersions} from './review-versions.mjs';
 import {historicalReviewLocation} from './review-location.mjs';
 import {reviewEvidenceStyles} from './review-evidence-styles.mjs';
@@ -72,6 +73,7 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
   const panel = el('details');
   panel.className = 'tk-review-evidence';
   const toggle = el('summary', 'Visual review');
+  addShortcut(toggle, 'review.close');
   const body = el('div');
   body.className = 'tk-review-evidence-panel';
   const loading = el('output', 'Loading visual review…');
@@ -80,11 +82,12 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
   panel.append(toggle, body);
   panel.open = params.has('history') || params.has('previews') || Boolean(modeFrom(params));
   panel.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && panel.open) {
-      event.preventDefault();
-      panel.open = false;
-      toggle.focus();
-    }
+    if (!panel.open || !matchesPlainKey(event, shortcutKeys('review.close')) || document.fullscreenElement ||
+        event.target.closest('select, input, textarea, [contenteditable]')) return;
+    event.preventDefault();
+    learnShortcut('review.close');
+    panel.open = false;
+    toggle.focus();
   });
   const style = el('style');
   style.textContent = reviewEvidenceStyles;
