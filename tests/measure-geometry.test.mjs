@@ -156,3 +156,70 @@ test('missing retained geometry reports the issue without discarding valid room 
   assert.match(result.items[0].issue,/unavailable/);
   assert.equal(result.items[1].surfaces[0].area,6);
 });
+
+test('the verified file digest can differ from the presentation asset ID', async()=>{
+  const original=hash(cabinet()),logicalId=hash(cabinet(false,1.25));
+  const display=cabinet(false,1.3),fileHash=hash(display);
+  const scene=encode({model:{meshes:[{id:'casework',assetRevision:original}]},presentationAssets:{[original]:logicalId}});
+  const files={'scene.json':hash(scene),['blobs/'+logicalId]:fileHash};
+  const outputId=hash(encode(files));
+  const paths=new Map([['manifest.json',encode({files})],['scene.json',scene],['blobs/'+logicalId,display]]);
+  const call=project({source:{build:{outputId}}},{async readBuildFile(output,path,expected) {
+    assert.equal(output,outputId);
+    assert.equal(expected,files[path]??null);
+    const body=paths.get(path);
+    return {body,size:body.length};
+  }});
+  const result=await call([mesh('casework')]);
+  assert.ok(Math.abs(result.totalArea-1.3)<1e-8);
+  assert.equal(result.items[0].assetSha256,fileHash);
+  assert.equal(result.items[0].logicalAssetId,logicalId);
+  paths.set('blobs/'+logicalId,cabinet(false,1.4));
+  assert.equal((await call([mesh('casework')])).totalArea,null);
+});
+
+test('catalog IDs that carry the digest can be measured on assets and their instances', async()=>{
+  const bytes=cabinet(),sha=hash(bytes),id='sha256:'+sha;
+  const call=project({catalog:{assets:[{id}]},design:{instances:[{id:'installed',assetRevision:id}]}},{retained:{
+    info:digest=>digest===sha?{mimeType:'application/json',byteLength:bytes.length}:null,
+    get:async digest=>digest===sha?{body:bytes}:null,
+  }});
+  for (const target of [{type:'catalog_asset',id},{type:'furniture',id:'installed'}]) {
+    const result=await call([{...mesh('panel'),...target}]);
+    assert.equal(result.items[0].assetSha256,sha);
+    assert.ok(Math.abs(result.totalArea-.8)<1e-7);
+  }
+});
+
+test('failed mesh verification consumes the request byte budget',async()=>{
+  const bytes=Buffer.alloc(1024*1024);
+  for (const assetRevision of [hash(bytes),'a'.repeat(64)]) {
+    let reads=0;
+    const call=project({model:{meshes:[{id:'panel',assetRevision}]}},{retained:{
+      info:()=>({mimeType:'application/json',byteLength:bytes.length}),
+      get:async()=>{reads++;return {body:bytes};},
+    }});
+    const result=await call(Array.from({length:12},()=>mesh('panel')));
+    assert.equal(result.totalArea,null);
+    assert.ok(reads<=8,'read '+reads+' MiB despite the 8 MiB request limit');
+    assert.match(result.items.at(-1).issue,/byte limit/);
+  }
+});
+
+test('a longer-than-declared geometry stream is cancelled before reading the rest',async()=>{
+  const bytes=cabinet(),assetRevision=hash(bytes);
+  let pulls=0,cancelled=false;
+  const call=project({model:{meshes:[{id:'panel',assetRevision}]}},{retained:{
+    info:()=>({mimeType:'application/json',byteLength:bytes.length}),
+    get:async()=>({body:new ReadableStream({
+      pull(controller) {
+        if (++pulls>5) controller.close();
+        else controller.enqueue(bytes);
+      },
+      cancel() {cancelled=true;}
+    })})
+  }});
+  const result=await call([mesh('panel')]);
+  assert.equal(result.totalArea,null);
+  assert.ok(cancelled && pulls<=3);
+});

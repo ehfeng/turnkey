@@ -12,11 +12,11 @@ export function measurementGeometryAssets(state, assets) {
   const output=state.source?.build?.outputId;
   let remaining=maxGeometryBytes, built, previousHash, previousNodes;
   const budget={nodes:maxNodes,triangles:maxTriangles};
-  async function read(blob,hash) {
-    const data=await readGeometryDocument(blob,hash,remaining);
-    if (!data) gap('The pinned geometry is unavailable, exceeds the byte limit, or differs from its digest.');
-    remaining-=data.byteLength;
-    return data.document;
+  // Reserve the entire declared size before consuming the body. Corrupt or
+  // missing files must not reset the budget for subsequent selections.
+  function reserve(size) {
+    if (!Number.isSafeInteger(size) || size<1 || size>remaining) gap('The geometry exceeds the per-request byte limit.');
+    remaining-=size;
   }
   async function readBuild() {
     const result=await readPinnedBuildScene(output,assets);
@@ -34,28 +34,36 @@ export function measurementGeometryAssets(state, assets) {
       const catalog=scene.catalog?.assets?.find(row=>row.id===catalogId);
       if (target.type==='mesh'?!mesh:!catalog) gap('The selected object has no geometry record at this revision.');
       if (mesh?.replaces) gap('This imported mesh may be superseded by a typed surface. Measure the '+mesh.replaces.group+' record '+mesh.replaces.id+' instead.');
-      const sourceHash=hashOf(catalog?.sha256??mesh?.assetRevision);
+      const sourceHash=hashOf(catalog?.sha256??catalogId);
+      if (!sourceHash) gap('The selected object has no retained geometry digest.');
       const hash=scene.presentationAssets && Object.hasOwn(scene.presentationAssets,sourceHash)
         ? hashOf(scene.presentationAssets[sourceHash]) : sourceHash;
       if (!hash) gap('The selected object has no retained geometry digest.');
-      if (hash!==previousHash) {
-        let doc;
+      // The displayed asset key and the bytes retained for it may differ.
+      const fileHash=output ? files['blobs/'+hash] : hash;
+      if (!fileHash || fileHash!==hashOf(fileHash)) gap('The saved source build is missing this geometry.');
+      if (fileHash!==previousHash) {
+        let blob, size;
         if (output) {
-          const fileHash=files['blobs/'+hash];
-          if (!hashOf(fileHash) || fileHash!==hashOf(fileHash)) gap('The saved source build is missing this geometry.');
-          const blob=await assets.readBuildFile(output,'blobs/'+hash,fileHash,remaining);
-          doc=await read(blob,fileHash);
+          if (!remaining) gap('The geometry exceeds the per-request byte limit.');
+          blob=await assets.readBuildFile(output,'blobs/'+hash,fileHash,remaining);
+          if (!blob) gap('The pinned geometry is unavailable.');
+          size=blob.size??blob.byteLength;
+          reserve(size);
         } else {
           const info=assets?.retained?.info(hash);
           if (info?.mimeType!=='application/json' && info?.mimeType!=='application/json; charset=utf-8') gap('The retained static mesh is unavailable.');
-          if (info.byteLength>remaining) gap('The geometry exceeds the per-request byte limit.');
-          const blob=await assets.retained.get(hash);
-          doc=await read(blob && {body:blob.body,size:info.byteLength},hash);
+          size=info.byteLength;
+          reserve(size);
+          blob=await assets.retained.get(hash);
         }
-        previousNodes=meshNodes(doc,budget);
-        previousHash=hash;
+        const data=await readGeometryDocument({body:blob?.body,size},fileHash,size);
+        if (!data) gap('The pinned geometry is unavailable, exceeds the byte limit, or differs from its digest.');
+        previousNodes=meshNodes(data.document,budget);
+        previousHash=fileHash;
       }
-      const provenance={assetSha256:hash,geometryScope:'whole-project',...(output?{outputId:output}:{})};
+      const provenance={assetSha256:fileHash,...(fileHash!==hash?{logicalAssetId:hash}:{}),
+        geometryScope:'whole-project',...(output?{outputId:output}:{})};
       if (!target.nodeId) {
         const query=(target.nodeQuery??'').toLowerCase();
         const offset=target.nodeOffset??0;

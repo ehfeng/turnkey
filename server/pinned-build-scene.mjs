@@ -6,12 +6,36 @@ async function digest(bytes) {
 const sha256=/^[0-9a-f]{64}$/;
 export const maxGeometryBytes=8*1024*1024;
 
+// Do not buffer an arbitrary response if storage returns more than declared.
+async function readExactBytes(body, size) {
+  if (body instanceof Uint8Array) return body.byteLength===size ? body : null;
+  if (body instanceof ArrayBuffer) return body.byteLength===size ? new Uint8Array(body) : null;
+  const reader=body?.getReader?.();
+  if (!reader) return null;
+  const bytes=new Uint8Array(size);
+  let offset=0;
+  try {
+    for (;;) {
+      const {value,done}=await reader.read();
+      if (done) return offset===size ? bytes : null;
+      if (!(value instanceof Uint8Array) || value.byteLength>size-offset) {
+        await reader.cancel();
+        return null;
+      }
+      bytes.set(value,offset);
+      offset+=value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 // Storage hooks return a known-size body. Only verified JSON reaches callers.
 export async function readGeometryDocument(blob, hash, limit) {
   const size=blob?.size??blob?.byteLength;
   if (!sha256.test(hash) || !Number.isSafeInteger(size) || size<1 || size>limit) return null;
-  const bytes=await new Response(blob.body).arrayBuffer();
-  if (bytes.byteLength!==size || await digest(bytes)!==hash) return null;
+  const bytes=await readExactBytes(blob.body,size);
+  if (!bytes || await digest(bytes)!==hash) return null;
   let document;
   try { document=JSON.parse(new TextDecoder().decode(bytes)); }
   catch {return null;}
@@ -26,8 +50,8 @@ export async function readPinnedBuildScene(outputId, geometryAssets) {
   const manifestLimit=512*1024;
   const manifest=await geometryAssets.readBuildFile(outputId,'manifest.json',null,manifestLimit);
   if (!Number.isSafeInteger(manifest?.size) || manifest.size<1 || manifest.size>manifestLimit) return null;
-  const bytes=await new Response(manifest.body).arrayBuffer();
-  if (bytes.byteLength!==manifest.size) return null;
+  const bytes=await readExactBytes(manifest.body,manifest.size);
+  if (!bytes) return null;
   let files;
   try { ({files}=JSON.parse(new TextDecoder().decode(bytes))); }
   catch {return null;}

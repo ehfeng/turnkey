@@ -741,3 +741,18 @@ test('MCP revision, event and branch sync retain the reviewed room ID for source
   const saved=await accept(refactor,'publish-refactor');
   assert.deepEqual((await call('get_project_revision',{revisionId:saved.revisionId})).affectedObjectIds,[]);
 });
+
+test('MCP reads a long path returned by search at the same draft version', async t => {
+  const {call,base,repository}=await fixture(t);
+  const path=('x'.repeat(127)+'/').repeat(15)+'p'.repeat(124)+'.mjs';
+  assert.equal(path.length,2048);
+  const baselineCommit=await repository.edit(repository.initialCommit,[{op:'write',path,text:'searchable text'}]);
+  repository.bindingForRevision=()=>({baselineCommit});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'long-path'});
+  const version={workingCopyId,draftVersion};
+  const {matches}=await call('search_working_files',{...version,query:'searchable',directory:path.slice(0,path.lastIndexOf('/'))});
+  assert.equal(matches[0].path,path);
+  const file=await call('read_working_file',{...version,path:matches[0].path,startLine:matches[0].line});
+  assert.equal(file.text,'searchable text');
+  await assert.rejects(call('read_working_file',{...version,path:path+'x'}),/invalid_arguments/);
+});
