@@ -6,6 +6,8 @@ Owners can publish an editable plan snapshot and accept [design requests](docs/p
 
 The account MCP connector supports publication, forks, editing, selective submission, discussion, revision, preview and acceptance. Open `get_model_documentation` with the shared project ID and topic `design_requests`. Camera and display controls are viewer-only. [Host configuration](docs/hosted-worker.md#enable-design-requests)
 
+Furniture and wall checks now look up nearby objects on each level. Source previews batch vertex checks and room reads, and reuse verified geometry when serializing builder inputs and assembling scenes. Existing builders, saved designs and MCP calls keep the same formats.
+
 ## 0.21.3
 
 The hosted viewer can [reuse private scenes and geometry](docs/hosted-worker.md#browser-caching) after checking access on each reload. Signing out asks the browser to clear the site's HTTP cache. This viewer-only change leaves saved designs and MCP tools unchanged.
