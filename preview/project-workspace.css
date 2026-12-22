@@ -10,7 +10,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 [hidden] { display: none !important; }
-h1, h2, h3 { font-weight: 700; letter-spacing: -.025em; line-height: 1.2; }
+h1, h2, h3 { line-height: 1.2; }
 h1 { font-size: 1.35rem; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 h2 { font-size: 1.28rem; margin: 0 0 .85rem; }
 h3 { font-size: 1rem; margin: .55rem 0 .2rem; }
@@ -166,7 +166,7 @@ input, select, textarea, button {
   min-height: 2.35rem;
   font: .9rem/1.35 var(--sans);
 }
-button { cursor: pointer; justify-self: start; font-weight: 550; }
+button { cursor: pointer; justify-self: start; font-weight: 600; }
 input, textarea, select { border-color: var(--field-border); }
 input[type="number"], #footprint textarea, #setup-form [name=rooms], #revision, time { font-family: var(--mono); }
 button:enabled:hover, select:enabled:hover, input:enabled:hover, textarea:enabled:hover { border-color: var(--espresso); }

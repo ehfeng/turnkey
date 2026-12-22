@@ -674,12 +674,15 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
       for (const scene of scenes) scene.resize();
     };
     const resize=new ResizeObserver(redraw);
+    // A webfont swap can change label metrics without resizing the drawing.
+    document.fonts?.addEventListener('loadingdone',redraw);
     requestAnimationFrame(()=>{
       if (!card.isConnected) return;
       resize.observe(card);
       redraw();
     });
     cleanResize=()=>{
+      document.fonts?.removeEventListener('loadingdone',redraw);
       resize.disconnect();
       for (const scene of scenes) scene.destroy();
     };

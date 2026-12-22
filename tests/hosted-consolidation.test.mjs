@@ -1,3 +1,4 @@
+import {brandFonts} from './fixtures/brand.mjs';
 import assert from 'node:assert/strict';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -101,6 +102,11 @@ test('the Worker build embeds app assets while retaining existing archive storag
   assert.equal(onboardingBundle.status,200);
   assert.match(onboardingBundle.headers.get('Content-Type'),/javascript/);
   assert.match(await (await get('/app/brand.css')).text(), /--parchment: #F3EDE1/);
+  for (const name of brandFonts) {
+    const font = await get('/app/brand/'+name+'?inline');
+    assert.equal(font.headers.get('Content-Type'),'font/woff2');
+    assert.deepEqual(Buffer.from(await font.arrayBuffer()),await readFile(new URL('../preview/brand/'+name,import.meta.url)));
+  }
   for (const name of ['lockup.svg','mark.svg','icon-light.svg','icon-dark.svg','favicon.ico','favicon-16.png','favicon-32.png','apple-touch-icon.png']) {
     const icon = await get('/app/brand/'+name);
     const type = {svg:'image/svg+xml',ico:'image/x-icon',png:'image/png'}[name.split('.').at(-1)];
@@ -118,6 +124,15 @@ test('the Worker build embeds app assets while retaining existing archive storag
   assert.match(html,/<!doctype html>/i);
   assert.match(html, /<img src="data:image\/svg\+xml;base64,[^"]+" alt="turnkey.place"/);
   assert.doesNotMatch(html,/\/@turnkey\/|\/app\/brand\//);
+  const stylesheet = html.match(/href="(\/app\/workspace\/bundle\/[^"]+\.css)"/)?.[1];
+  assert.ok(stylesheet, 'the workspace links to its bundled stylesheet');
+  const styles = await get(stylesheet, {headers:{Cookie:'__Host-turnkey-editor='+'a'.repeat(64)}});
+  assert.equal(styles.status, 200);
+  const css = await styles.text();
+  for (const name of brandFonts) {
+    const font = await readFile(new URL('../preview/brand/'+name,import.meta.url));
+    assert.ok(css.includes(font.toString('base64')), 'embedded workspace font '+name);
+  }
 
   const combined={...profile,
     homeDirectory:{script:'orchard-accounts',className:'HomeDirectory',objectName:'accounts'},

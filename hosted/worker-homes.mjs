@@ -1,4 +1,5 @@
 import {serveWorkspaceAsset} from './worker-workspace.mjs';
+import {fetchAccountPage} from './worker-account-page.mjs';
 import {onboardingPage,designRequestsPage} from './browser-page.mjs';
 import {landingPage, publicResource, isLandingVisit} from './public-site.mjs';
 import {connectorPath, homePath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
@@ -137,7 +138,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       return designRequests(request,env,directory,await user());
     if (legacyConnector && scopedConnectorRoute(pathname, originalId)) return missing();
     if (/^\/(?:auth\/|oauth\/projects\/|\.well-known\/oauth-(?:protected-resource\/api\/projects\/|authorization-server\/oauth\/projects\/))/.test(pathname))
-      return directory.fetch(request);
+      return fetchAccountPage(directory, request, pathname);
     if (pathname === '/api/homes' || pathname.startsWith('/api/homes/'))
       return changeHome(request, env, directory, await user());
     if (pathname === '/new' || landing) {

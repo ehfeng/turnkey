@@ -121,7 +121,7 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
       const origin = 'http://'+req.headers.host;
       res.writeHead(200,{'Content-Type':media.get(name) ?? 'application/json','Cache-Control':'no-store',
         'Referrer-Policy':'no-referrer','Access-Control-Allow-Origin':'*','X-Content-Type-Options':'nosniff',
-        'Content-Security-Policy':"default-src 'none'; script-src "+origin+"; style-src "+origin+"; connect-src "+origin+"; img-src data: blob:; base-uri 'none'; form-action 'none'"});
+        'Content-Security-Policy':"default-src 'none'; script-src "+origin+"; style-src "+origin+"; connect-src "+origin+"; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'"});
       res.end(req.method==='HEAD'?undefined:data);
     } catch { deny(); }
   });

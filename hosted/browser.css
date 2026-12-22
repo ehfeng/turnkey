@@ -45,10 +45,10 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 }
 .house-project { min-width: 0; gap: 1rem; }
 .house-header:where(:has(#review-tools)) .house-project { min-height: var(--control-height); }
-.house-project h1 { margin: 0; font: 700 1.25rem/1.15 var(--sans); letter-spacing: -.025em; }
+.house-project h1 { margin: 0; font-size: 1.375rem; line-height: 1.15; }
 .house-title { min-width: 0; flex: 1; }
 .house-record, .house-section {
-  font: 500 .75rem/1.25 var(--mono); letter-spacing: .045em;
+  font: .75rem/1.25 var(--mono); letter-spacing: .045em;
   color: var(--slate); white-space: nowrap;
 }
 .house-record { overflow: hidden; text-overflow: ellipsis; margin-top: .2rem; }
@@ -155,7 +155,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   }
 }
 @media (max-width: 35rem) {
-  .house-project h1 { font-size: 1rem; }
+  .house-project h1 { font-size: 1.125rem; }
   .house-project:has(a[href^="/design-requests"]) {
     display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 0 .5rem;
   }
@@ -212,7 +212,8 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 .review-layout:not([hidden]) { display: flex; flex-direction: column; }
 .review-layout .layout-row { display: flex; align-items: center; gap: .35rem; }
 .review-layout > .layout-row { flex: none; padding: .65rem .8rem; }
-.review-layout > .layout-row:first-child { border-bottom: 1px solid var(--rule); font-size: 1rem; }
+.review-layout > .layout-row:first-child { border-bottom: 1px solid var(--rule); }
+.review-layout > .layout-row:first-child strong { font: 700 1.25rem/1.2 var(--display); letter-spacing: -.02em; }
 .review-layout .layout-count { margin-left: auto; font: .75rem/1.25 var(--mono); color: var(--slate); }
 .review-layout .layout-close { padding: 0; border: 0; width: 1.9rem; font: 1.3rem/1 var(--sans); }
 .review-layout .layout-content {
@@ -226,13 +227,14 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   width: 100%; padding: .42rem .5rem; border-radius: 2px; border: 1px solid var(--field-border);
   min-width: 0; background: var(--paper); color: inherit; font: 400 .875rem/1.4 var(--sans);
 }
+.review-layout input[type=number] { font-family: var(--mono); }
 .review-layout .layout-library { display: grid; }
 .review-layout .layout-product {
   display: grid; grid-template-columns: 2.6rem 1fr; gap: .65rem; align-items: center;
   text-align: left; font-weight: 500; overflow-wrap: anywhere;
   border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; padding-inline: .2rem;
 }
-.layout-product small { display: block; font-size: .78rem; color: var(--slate); font-weight: 400; }
+.layout-product small { display: block; font: .78rem/1.4 var(--mono); color: var(--slate); text-wrap: balance; }
 .layout-footprint {
   height: 2.6rem; display: grid; padding: .27rem; place-items: center;
   background-color: var(--parchment); background-image: var(--draft-grid); background-size: 10px 10px;
@@ -335,13 +337,13 @@ body[data-onboarding] .house-header { margin-bottom: 2rem; }
   .house-header:has(.house-section):not(:has(.house-project)) .home-brand img { height: 1.5rem; }
   .house-header:has(.house-section):not(:has(.house-project)) { grid-template-columns: auto auto; gap: .5rem; justify-content: space-between; }
 }
-.home-content h1 { margin: 0; font-size: clamp(1.75rem, 5vw, 2.25rem); line-height: 1.12; font-weight: 700; letter-spacing: -.035em; text-wrap: balance; }
+.home-content h1 { margin: 0; font-size: clamp(2rem, 5vw, 2.5rem); line-height: 1.12; text-wrap: balance; }
 .home-content p { margin: .75rem 0 0; color: var(--slate); text-wrap: pretty; }
 .home-content :focus-visible { outline: 2px solid var(--terracotta); outline-offset: 3px; }
 .home-content form { display: grid; gap: 1.15rem; min-width: 0; margin-top: 1.75rem; }
 .home-content label {
   display: grid; gap: .45rem; min-width: 0;
-  font: 600 .8125rem/1.35 var(--mono); text-transform: uppercase; letter-spacing: .055em;
+  font: .8125rem/1.35 var(--mono); text-transform: uppercase; letter-spacing: .055em;
 }
 .home-content input, .home-url {
   width: 100%; min-width: 0; background: var(--paper); border: 1px solid var(--field-border); border-radius: 2px;

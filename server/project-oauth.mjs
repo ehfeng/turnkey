@@ -195,7 +195,7 @@ ${issuerPath ? '<body data-onboarding="consent">' + accountBrand + '<main class=
         // no-referrer makes browsers send Origin: null on a form POST.
         // Keep the origin for the CSRF check without disclosing the OAuth query.
         return new Response(page,{headers:{...properties,'Referrer-Policy':'strict-origin','Content-Type':'text/html; charset=utf-8',
-          'Content-Security-Policy':"default-src 'none'; style-src 'self'; " + (issuerPath ? "img-src 'self'; " : "") + "frame-ancestors 'none'; base-uri 'none'"}});
+          'Content-Security-Policy':"default-src 'none'; style-src 'self'; " + (issuerPath ? "font-src 'self'; img-src 'self'; " : "") + "frame-ancestors 'none'; base-uri 'none'"}});
       }
       if(single(fields,'decision')!=='allow') return callback({error:'access_denied'});
       const grant=rand(),code=rand(),digest=await sha(code);

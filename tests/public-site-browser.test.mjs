@@ -6,7 +6,7 @@ import {build} from 'vite';
 import {sampleApartment} from '../hosted/public-model.mjs';
 import {createAppAssets} from '../hosted/worker-app-assets.mjs';
 import {reviewNavigationStyles} from '../preview/review-navigation-styles.mjs';
-import {checkBrandHeader} from './fixtures/brand.mjs';
+import {brandFonts, checkBrandHeader, checkTypography} from './fixtures/brand.mjs';
 import {homeApp, origin} from './fixtures/home-app.mjs';
 
 test('the public demo and MCP guide work without accessing a project', {
@@ -25,7 +25,7 @@ test('the public demo and MCP guide work without accessing a project', {
   add('review-navigation.css', Buffer.from(reviewNavigationStyles));
   for (const file of ['public.css','public-guide.css','living-room.jpg','living-room-b.jpg'])
     add(file, await readFile(root+file));
-  for (const file of ['brand.css','brand/lockup.svg','brand/mark.svg','brand/icon-light.svg','brand/icon-dark.svg','brand/favicon.ico','brand/apple-touch-icon.png'])
+  for (const file of ['brand.css',...brandFonts.map(name=>'brand/'+name),'brand/lockup.svg','brand/mark.svg','brand/icon-light.svg','brand/icon-dark.svg','brand/favicon.ico','brand/apple-touch-icon.png'])
     add(file, await readFile(root+'../preview/'+file));
   const {env, request} = homeApp(t);
   env.APP_ASSETS = createAppAssets(assets);
@@ -47,6 +47,7 @@ test('the public demo and MCP guide work without accessing a project', {
 
   await page.goto(origin);
   await checkBrandHeader(page);
+  await checkTypography(page,{'h1':'Barlow Semi Condensed', '.intro p':'Barlow', '.layout-heading':'IBM Plex Mono'});
   // Some browsers propagate a dark system preference to embedded SVGs even
   // when the page keeps its light background.
   await page.emulateMedia({colorScheme:'dark'});
@@ -196,6 +197,7 @@ test('the public demo and MCP guide work without accessing a project', {
   await page.setViewportSize({width:320,height:660});
   await page.locator('header').getByText('MCP guide').click();
   await checkBrandHeader(page, true);
+  await checkTypography(page,{'h1':'Barlow Semi Condensed','.guide-intro':'Barlow','.guide-server code':'IBM Plex Mono'});
   await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:{
     writeText:async text => { window.copied = text; },
   }}));

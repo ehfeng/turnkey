@@ -37,8 +37,8 @@ export const reviewVersionsStyle = `
   margin: 0;
   font-size: clamp(1.125rem, 2vw, 1.5rem);
   line-height: 1.2;
+  font-family: var(--display, var(--sans, system-ui, sans-serif));
   font-weight: 700;
-  letter-spacing: -.02em;
 }
 .tk-review-versions-content { padding: var(--review-space); }
 .tk-review-versions-controls {
@@ -92,6 +92,8 @@ export const reviewVersionsStyle = `
 .tk-review-versions :is(#comparison-status, .comparison-card > p, .comparison-card > .actions):empty { display: none; }
 .tk-review-versions .comparison-card > a {
   display: inline-flex;
+  flex-wrap: wrap;
+  gap: .25em;
   align-items: center;
   min-height: 2.5rem;
   margin-block-start: .35rem;

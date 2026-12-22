@@ -7,7 +7,7 @@ import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
 import {BoxGeometry, Group, Mesh, MeshBasicMaterial, PointLight} from 'three';
 import {reviewPage} from '../hosted/browser-page.mjs';
-import {checkBrandHeader} from './fixtures/brand.mjs';
+import {brandFonts, checkBrandHeader, checkTypography} from './fixtures/brand.mjs';
 import {projectReview,savedLayoutLocation} from '../hosted/browser-review.mjs';
 
 const options = {
@@ -64,6 +64,9 @@ async function serveFixture(t,renderUrl) {
   const assets = new Map([
     ...scripts.map(file=>['/app/'+file.fileName,['text/javascript', file.code]]),
     ['/app/house.css',['text/css',await readFile(new URL('../hosted/browser.css',import.meta.url))]],
+    ...await Promise.all(brandFonts.map(async name=>[
+      '/app/brand/'+name,['font/woff2',await readFile(root+'preview/brand/'+name)],
+    ])),
     ['/app/brand.css',['text/css',await readFile(new URL('../preview/brand.css',import.meta.url))]],
     ...await Promise.all(['mark','icon-light','icon-dark','lockup'].map(async name=>[
       '/app/brand/'+name+'.svg',['image/svg+xml',await readFile(new URL('../preview/brand/'+name+'.svg',import.meta.url))],
@@ -114,6 +117,8 @@ test('the hosted browser loads a different project with no house checkout and re
   await page.getByLabel('From left (in)').waitFor({timeout:10000}).catch(async err => { throw Error(await page.locator('body').innerText(),{cause:err}); });
   assert.equal(await page.getByRole('heading',{name:'Glass <House>'}).isVisible(),true);
   await checkBrandHeader(page);
+  await checkTypography(page,{'h1':'Barlow Semi Condensed', '.tk-review-nav select':'Barlow',
+    '.house-record':'IBM Plex Mono', '.tk-dimensions text':'IBM Plex Mono'});
   assert.match(await page.locator('#house-counts').textContent(),/1 room . 1 level/i);
   assert.match(await page.locator('.house-record').textContent(),/Rev receipt-v3 . conservatory/);
   assert.deepEqual(await page.locator('.tk-dimensions text').allTextContents(),[dimension(4000),dimension(2400)]);

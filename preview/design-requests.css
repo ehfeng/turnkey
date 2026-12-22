@@ -33,7 +33,7 @@ body:has(.dr-workspace) { margin: 0; }
 .dr-workspace :where(button,input,textarea,select,a):focus-visible { outline: 2px solid var(--terracotta); outline-offset: 2px; }
 .dr-workspace :where(textarea) { resize: vertical; }
 .dr-workspace :where(input[type='checkbox']) { accent-color: var(--terracotta); margin: 0; width: 1.06rem; height: 1.06rem; }
-.dr-workspace :where(h2) { font-size: 1.16rem; line-height: 1.3; letter-spacing: -.02em; font-weight: 700; }
+.dr-workspace :where(h2) { font-size: 1.16rem; line-height: 1.3; }
 .dr-workspace :where(h3) { font: 500 .75rem/1.35 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--slate); }
 
 .dr-page, .dr-feedback {
@@ -85,7 +85,7 @@ body:has(.dr-workspace) { margin: 0; }
 }
 .dr-title-row { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .85rem 1.6rem; }
 .dr-page-title { min-width: 0; }
-.dr-page-title h1 { font: 700 clamp(1.9rem, 3.3vw, 2.6rem)/1.1 var(--sans); letter-spacing: -.035em; }
+.dr-page-title h1 { font-size: clamp(1.9rem, 3.3vw, 2.6rem); line-height: 1.1; }
 .dr-page-title p { max-width: 68ch; margin-top: .55rem; color: var(--slate); white-space: pre-wrap; }
 .dr-page-title .dr-status { display: inline-block; margin-top: .65rem; }
 .dr-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .47rem; }
@@ -310,7 +310,7 @@ body:has(.dr-workspace) { margin: 0; }
 .dr-edit-guide, .dr-editor-heading { display: flex; align-items: center; gap: .45rem; }
 .dr-edit-guide { margin-top: .65rem; color: var(--slate); font-size: .83rem; justify-content: space-between; }
 .dr-edit-guide button { flex: none; }
-.dr-picking .dr-edit-guide, .dr-edit-status { color: #205fa7; font-weight: 620; }
+.dr-picking .dr-edit-guide, .dr-edit-status { color: #205fa7; font-weight: 600; }
 .dr-picking .dr-plan-grid { outline-color: #205fa7; }
 .dr-editor-heading { flex-wrap: wrap; border-bottom: 1px solid var(--rule); padding-bottom: .8rem; }
 .dr-editor-heading h2 { margin-inline-end: auto; }

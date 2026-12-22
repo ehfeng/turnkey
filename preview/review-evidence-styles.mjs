@@ -130,7 +130,7 @@ export const reviewEvidenceStyles = `
   .tk-evidence-history { margin: 0; padding: 0; list-style: none; }
   .tk-evidence-history li { display: grid; gap: .15rem; padding: .55rem 0; border-top: 1px solid var(--evidence-line); overflow-wrap: anywhere; }
   .tk-evidence-history a { color: var(--evidence-accent); font-weight: 500; text-underline-offset: .16em; }
-  .tk-evidence-history time { font: 400 .8125rem/1.5 var(--mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
+  .tk-evidence-reference small, .tk-evidence-section > small, .tk-evidence-history small { font: 400 .8125rem/1.5 var(--mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
   .tk-review-photo-dialog {
     width: min(68rem, calc(100% - 1.5rem));
     max-height: min(90vh, 90dvh);
@@ -143,7 +143,7 @@ export const reviewEvidenceStyles = `
   }
   .tk-review-photo-dialog::backdrop { background: #231F1BB8; }
   .tk-review-photo-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
-  .tk-review-photo-dialog h2 { margin: 0; font-size: 1.125rem; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
+  .tk-review-photo-dialog h2 { margin: 0; font: 700 1.125rem/1.25 var(--display, var(--sans, system-ui, sans-serif)); overflow-wrap: anywhere; }
   .tk-review-photo-dialog img { max-height: 66vh; max-height: 66dvh; border-radius: .45rem; background: var(--evidence-tint); }
   [data-review-reference-sheet] > :not(.tk-reference-image) { visibility: hidden; }
   .tk-reference-image { pointer-events: none; }

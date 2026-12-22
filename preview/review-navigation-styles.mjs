@@ -52,7 +52,7 @@ export const reviewNavigationStyles = `
   .tk-dimensions {
     color: var(--slate, #5C554C);
     font-family: var(--mono, ui-monospace, monospace);
-    font-weight: 500;
+    font-weight: 400;
     font-variant-numeric: tabular-nums;
   }
   @media (max-width: 34rem) {
@@ -117,7 +117,7 @@ export const reviewNavigationStyles = `
   .tk-review-sheet h3 {
     margin: 0; padding: .4rem .6rem;
     border: 1px solid var(--rule, #ABA191); border-bottom: 0;
-    font: 500 .8rem/1.4 var(--mono, ui-monospace, monospace);
+    font: 400 .8rem/1.4 var(--mono, ui-monospace, monospace);
   }
   .tk-review-sheets svg {
     display: block;

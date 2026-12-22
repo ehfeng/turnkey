@@ -39,7 +39,6 @@ header .tk-brand { grid-area: brand; }
   text-transform: uppercase;
   letter-spacing: .07em;
 }
-h1, h2, h3, h4 { font-weight: 700; letter-spacing: -.02em; }
 h1 {
   grid-area: title;
   margin: 0;
@@ -69,7 +68,7 @@ h1 {
   border-radius: 2px;
   background: var(--parchment);
   font-size: .9rem;
-  font-weight: 550;
+  font-weight: 600;
 }
 .menu[open] > summary, #collaboration[open] > summary {
   border-color: var(--espresso);
@@ -233,7 +232,7 @@ footer {
   justify-content: flex-start;
   gap: .5rem 1.1rem;
 }
-#current-scope { color: var(--espresso); font-weight: 600; overflow-wrap: anywhere; }
+#current-scope { color: var(--espresso); overflow-wrap: anywhere; }
 footer a { color: inherit; text-underline-offset: .2em; }
 footer a:last-child { margin-left: auto; }
 #navigation { border-inline-start: 1px solid var(--rule); padding-left: 1.1rem; }
@@ -375,7 +374,7 @@ footer a:last-child { margin-left: auto; }
   #fullscreen { right: 1.75rem; bottom: 1.75rem; }
   #condition-legend { bottom: 4.3rem; }
 }
-#preview-count { font-variant-numeric: tabular-nums; color: var(--slate); }
+#preview-count { font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--slate); }
 #preview-count:not(:empty) {
   padding: .04rem .35rem;
   border-radius: 2px;
@@ -442,7 +441,7 @@ footer a:last-child { margin-left: auto; }
 .gallery-meta { justify-content: space-between; }
 #gallery-expand { min-height: 1.9rem; padding: .15rem .55rem; font-size: .78rem; }
 #gallery-owner { color: var(--slate); }
-#gallery-title { margin: .25rem 0; font: 700 clamp(1.2rem, 2vw, 1.65rem)/1.15 var(--sans); }
+#gallery-title { margin: .25rem 0; font-size: clamp(1.2rem, 2vw, 1.65rem); line-height: 1.15; }
 #gallery-caption { margin: 0; color: var(--slate); font-size: .85rem; line-height: 1.5; }
 #preview-gallery.expanded { flex: 1; }
 body:has(#preview-gallery.expanded:not([hidden])) #navigation { display: none; }
@@ -476,7 +475,7 @@ body:has(#preview-gallery.expanded:not([hidden])) #navigation { display: none; }
 .wall-badge {
   pointer-events: auto; min-width: 2.3rem; min-height: 1.9rem; padding: .2rem .44rem;
   border: 1px solid var(--slate); border-radius: 2px; color: var(--espresso); background: var(--paper);
-  font: 600 .8rem/1 var(--mono);
+  font: .8rem/1 var(--mono);
 }
 .wall-badge:hover, .wall-badge[aria-pressed="true"] { background: var(--terracotta); color: var(--paper); }
 .wall-badge[aria-pressed="true"] { z-index: 1; }
@@ -490,7 +489,7 @@ body:has(#preview-gallery.expanded:not([hidden])) #navigation { display: none; }
   padding: 1rem; border-left: 1px solid var(--rule);
   background: var(--paper);
 }
-#wall-panel h2 { font: 700 1.5rem/1.15 var(--sans); margin: 0; }
+#wall-panel h2 { font-size: 1.5rem; line-height: 1.15; margin: 0; }
 .wall-eyebrow { color: var(--slate); }
 .wall-panel-top, .wall-actions, .wall-fields { display: flex; align-items: center; gap: .55rem; }
 .wall-panel-top { justify-content: space-between; border-bottom: 1px solid var(--rule); padding-bottom: .45rem; }
@@ -508,7 +507,7 @@ body:has(#preview-gallery.expanded:not([hidden])) #navigation { display: none; }
   width: 100%; min-height: 2rem; border-radius: 2px;
   padding: .3rem .45rem; font-size: .84rem;
 }
-#wall-reading, #wall-copy-fallback { font-family: var(--mono); }
+#wall-choice, #wall-reading, #wall-copy-fallback { font-family: var(--mono); }
 #wall-reading { font-size: .78rem; color: var(--espresso); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .wall-actions { flex-wrap: wrap; }
 .wall-actions button { min-height: 2rem; font-size: .8rem; }
@@ -594,6 +593,7 @@ header select, header button, .menu > summary, #collaboration > summary {
 #design-feedback:empty { display: none; }
 #layout-versions summary { cursor: pointer; }
 #layout-versions a { font-size: .82rem; width: fit-content; }
+#design-head, #design-branch-name, #design-branch, #design-version { font-family: var(--mono); }
 #design-branch-name { width: 100%; min-width: 0; padding: .3rem; }
 
 body.comparison-viewport .canvas-area { position: fixed; inset: 0; z-index: 10; }

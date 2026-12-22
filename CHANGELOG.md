@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.31.0
+
+The homepage, guide, project viewer and design workspace now use Barlow Semi Condensed for headings, Barlow for text and controls, and IBM Plex Mono for dimensions and drawing annotations. The wordmark retains its original lettering. Turnkey serves the [fonts](docs/fonts/README.md) from its own domain. Newly built standalone viewers and source previews carry the fonts in their stylesheets.
+
+This viewer-only change leaves MCP tools, arguments, project formats and permissions unchanged. Existing saved previews retain their original styles.
+
 ## 0.30.0
 
 Hosted MCP clients can follow design request submissions, revisions, comments, decisions and merges through a live push stream or a signed webhook. Owners can follow all requests and contributors can follow their own. Use `events/list` to discover delivery modes and `get_design_request` to read the proposal. Both paths share durable event IDs and replay cursors.

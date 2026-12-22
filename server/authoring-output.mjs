@@ -11,7 +11,12 @@ const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta n
 ${inlineIcons}
 <link rel="stylesheet" id="tk-preview-styles" href="./viewer.css"></head><body><main aria-label="3D design preview"></main><p id="status" role="status">Loading design…</p><script defer src="./viewer.js"></script></body></html>`;
 // Source previews serve a single, self-contained stylesheet under a strict CSP.
-const css = `${readFileSync(new URL('../preview/brand.css',import.meta.url),'utf8')}
+const brand = readFileSync(new URL('../preview/brand.css',import.meta.url),'utf8')
+  .replace(/url\("\.\/brand\/([a-z0-9-]+\.woff2)\?inline"\)/g, (_,name) => {
+    const font=readFileSync(new URL('../preview/brand/'+name,import.meta.url));
+    return 'url("data:font/woff2;base64,'+font.toString('base64')+'")';
+  });
+const css = `${brand}
 html,body,main,canvas{width:100%;height:100%;margin:0;display:block}
 body{background:var(--parchment);color:var(--espresso);font:16px/1.5 var(--sans)}
 #status{position:fixed;inset:45% auto auto 50%;transform:translateX(-50%);padding:.65em 1em;border-radius:.5em;background:var(--paper)}

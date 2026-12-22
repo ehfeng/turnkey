@@ -65,7 +65,8 @@ function labelLines(name,width,height,context) {
 function decorate(sheet,state,scale,context) {
   const items = new Map(state.design.instances.map(i=>[i.id,i]));
   const assets = new Map(state.catalog.assets.map(a=>[a.id,a]));
-  context.font = '500 12px system-ui';
+  const family=getComputedStyle(sheet).getPropertyValue('--mono').trim() || 'ui-monospace, monospace';
+  context.font = '12px '+family;
   for (const shape of sheet.querySelectorAll('polygon[data-instance-id]')) {
     const item = items.get(shape.dataset.instanceId);
     if (!item) continue;
@@ -90,7 +91,7 @@ function decorate(sheet,state,scale,context) {
     const lines = labelLines(item.name || asset?.name || asset?.label,w,h,context);
     lines.forEach((line,i)=>{
       svg(group,'text',{y:(i-(lines.length-1)/2)*14,fill:'var(--espresso, #231F1B)','text-anchor':'middle',
-        'dominant-baseline':'central','font-size':12,'font-family':'system-ui','font-weight':500,
+        'dominant-baseline':'central','font-size':12,'font-family':family,'font-weight':400,
         transform:`translate(${cx} ${cy}) rotate(${angle}) scale(${scale})`}).textContent=line;
     });
   }
@@ -355,6 +356,12 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
   }
 
   const ctrl = new AbortController();
+  // Refit labels if the plan was first measured with a fallback typeface.
+  document.fonts?.addEventListener('loadingdone',()=>{
+    if (labelScale===undefined) return;
+    clearLabels();
+    draw();
+  },{signal:ctrl.signal});
   const options = {signal:ctrl.signal,capture:true,passive:false};
   for (const [type,listener] of Object.entries({
     pointerdown:down,pointermove:move,pointerup:up,wheel,

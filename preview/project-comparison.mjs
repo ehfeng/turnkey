@@ -20,8 +20,10 @@ export function showRevisionNeighbors(host, revision, neighbors, href, heads) {
     const list = element('ul');
     for (const entry of versions) {
       const item = element('li');
-      const label = [entry.intent || entry.message, ...names(entry.id), shortId(entry.id)].filter(Boolean).join(' · ');
+      const label = [entry.intent || entry.message, ...names(entry.id)].filter(Boolean).join(' · ');
       const link = element('a', label);
+      if (label) link.append(' · ');
+      link.append(element('code', shortId(entry.id)));
       link.href = href({revision:entry.id, pane:'versions'});
       if (entry.id === revision.id) link.setAttribute('aria-current', 'page');
       item.append(link);
@@ -220,7 +222,8 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
     try {
       const revision = await request('/revisions/' + encodeURIComponent(head.headRevisionId));
       if (generation !== version) return;
-      const link = element('a', 'Open revision ' + shortId(revision.id));
+      const link = element('a', 'Open revision ');
+      link.append(element('code', shortId(revision.id)));
       link.href = href({revision:revision.id, room});
       const summary = element('p', revisionSummary(revision, room));
       status.replaceChildren();
