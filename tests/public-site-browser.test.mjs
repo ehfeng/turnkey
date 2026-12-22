@@ -118,6 +118,9 @@ test('the public demo and MCP guide work without accessing a project', {
   await canvas.focus();
   const beforeStep = await pixels();
   await canvas.press('w');
+  // Walking schedules a frame. Keyup can arrive before that frame is drawn.
+  await page.waitForFunction(([node, before]) => node.toDataURL() !== before,
+    [await canvas.elementHandle(), beforeStep]);
   assert.ok(beforeStep !== await pixels(), 'Walking moves the camera in the furnished demo');
   await outside.press('Escape');
   assert.ok(await button('Exit walkthrough').isVisible(), 'Escape on a page link leaves the walkthrough alone');
