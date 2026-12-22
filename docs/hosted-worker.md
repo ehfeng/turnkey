@@ -12,7 +12,11 @@ The viewer keeps the default center, radius and faded wall IDs for up to 32 rece
 
 A new output or unavailable storage starts with the measured walls and floors. When the detailed geometry needs a different fit, the viewer shows the details immediately and eases the camera into place over 200 ms. Reduced motion skips the animation. Orbiting or zooming during loading takes precedence over automatic framing.
 
-Private geometry has separate URLs and varies by cookie. Every reuse requires server validation of membership, revision, output and asset. An authorized browser with a matching ETag can reuse the local body after a 304 response. Unpublished drafts, source files and evidence do not use the geometry cache. Older scenes without file digests use the existing output URLs. The consolidated Worker also gives content-versioned viewer scripts and styles a 90-day lifetime.
+The browser can store private `scene.json` and geometry files under separate URLs that vary by cookie. On each reload the Worker checks membership, the selected revision and output, and each requested asset before accepting a matching ETag. A 304 response lets the viewer reuse the file without downloading it again. The browser still builds the 3D scene on each page load. Older direct geometry URLs can use the same policy when the manifest identifies the retained file. Unverified archive fallbacks, unpublished drafts, source files and evidence stay out of this cache.
+
+Successful account and editor sign-outs send [`Clear-Site-Data: "cache"`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Clear-Site-Data#cache). On HTTPS, supporting browsers clear the origin's HTTP cache, including public models, scripts and styles. This leaves local drafts and the other session's cookies alone. An already open tab can still display what it loaded. The server requires fresh authorization even if a browser ignores the header.
+
+The consolidated Worker gives content-versioned viewer scripts and styles a 90-day lifetime.
 
 The v6 browser projection packs large floating-point mesh attributes as base64-encoded Float32 buffers. The viewer unpacks them before constructing the Three.js scene. The v5 route remains available to open tabs. Direct blob reads, stored projections and project files retain ordinary Three.js arrays. The browser can decode compatible texture images as bitmaps and falls back to the Three.js image loader when needed.
 

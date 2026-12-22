@@ -194,6 +194,54 @@ test('v6 compacts projected attributes without changing old tabs, retained files
   assert.deepEqual(await (await get(url('v6'),{headers})).json(),ordinary);
 });
 
+test('private scenes and direct geometry revalidate the selected output and session on every reuse',async()=>{
+  const {get,output,testToken,env}=await fixture();
+  const headers={Cookie:'__Host-turnkey-editor='+testToken};
+  const base='/api/review-model/option-private/'+output+'/';
+  const scene=await get(base+'scene.json?render=6',{headers});
+  const {model,records}=await scene.clone().json();
+  assert.deepEqual(records,{});
+  const hash=model.meshes[0].assetRevision;
+  const blob=base+'blobs/'+hash;
+  const geometry=await get(blob,{headers});
+  assert.equal((await geometry.json()).object.name,undefined);
+  assert.notEqual(scene.headers.get('ETag'),geometry.headers.get('ETag'));
+  for (const [path,initial] of [[base+'scene.json?render=6',scene],[blob,geometry]]) {
+    const tag=initial.headers.get('ETag');
+    assert.ok(tag);
+    const validators={...headers,'If-None-Match':'"old", W/'+tag};
+    for (const method of ['GET','HEAD']) {
+      const cached=await get(path,{method,headers:validators});
+      assert.equal(cached.status,304);
+      assert.equal(cached.body,null);
+      for (const reply of [initial,cached]) {
+        assert.equal(reply.headers.get('ETag'),tag);
+        assert.equal(reply.headers.get('Cache-Control'),'private, no-cache, must-revalidate');
+        assert.equal(reply.headers.get('Vary'),'Cookie');
+      }
+    }
+    const changed=await get(path,{headers:{...headers,'If-None-Match':'"old"'}});
+    assert.equal(changed.status,200);
+    assert.ok(changed.body);
+    for (const [url,cookie,status] of [
+      [path,'',403], [path.replace('option-private','unknown'),headers.Cookie,404],
+      [path.replace(output,'2'.repeat(64)),headers.Cookie,404],
+    ]) {
+      const reply=await get(url,{headers:{...validators,Cookie:cookie}});
+      assert.equal(reply.status,status);
+      assert.match(reply.headers.get('Cache-Control'),/no-store/);
+      assert.equal(reply.headers.get('ETag'),null);
+    }
+  }
+  const validators={...headers,'If-None-Match':geometry.headers.get('ETag')};
+  assert.equal((await get(blob.replace(hash,'a'.repeat(64)),{headers:{...headers,'If-None-Match':'*'}})).status,404);
+  env.SOURCE_OUTPUTS.files.delete('turnkey-source/courtyard/files/'+hash);
+  const fallback=await get(blob,{headers:validators});
+  assert.deepEqual(await fallback.json(),{object:{}});
+  assert.equal(fallback.headers.get('Cache-Control'),'private, no-store');
+  assert.equal(fallback.headers.get('ETag'),null);
+});
+
 test('private projected geometry revalidates membership and selected revision before returning 304',async()=>{
   const {get,output,testToken,env}=await fixture();
   const headers={Cookie:'__Host-turnkey-editor='+testToken,'X-Turnkey-Output':output,'X-Turnkey-Revision':'option-private'};

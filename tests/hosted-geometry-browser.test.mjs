@@ -68,13 +68,16 @@ async function fixture(t,{outlying=false}={}) {
     productionBrowserRead() { return Response.json({state:{records:{evidence:[]}}}); },
   };
   const env = {PROJECT_ID:project, PROJECTS:{idFromName:id=>id,get:()=>coordinator}, SOURCE_OUTPUTS:bucket};
-  const hold = Promise.withResolvers(), requests = [];
+  const hold = Promise.withResolvers(), requests = [], privateReads = [];
   // Use a real HTTP server. Playwright request interception disables Chromium's HTTP cache.
   const server = createServer(async (req,res) => {
     const url = new URL(req.url, 'http://'+req.headers.host);
     if (url.pathname.startsWith(preview)) requests.push([req.url, req.headers['x-turnkey-output']]);
     if (url.pathname.startsWith(geometry)) await hold.promise;
-    const reply = await worker.fetch(new Request(url,{headers:req.headers}), env);
+    const reply = await worker.fetch(new Request(url,{method:req.method,headers:req.headers}), env);
+    if (url.pathname.includes('/review-model/')) {
+      privateReads.push({path:req.url,validator:req.headers['if-none-match'],status:reply.status,etag:reply.headers.get('ETag')});
+    }
     res.writeHead(reply.status, Object.fromEntries(reply.headers)).end(Buffer.from(await reply.arrayBuffer()));
   });
   await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
@@ -87,7 +90,8 @@ async function fixture(t,{outlying=false}={}) {
   page.setDefaultTimeout(10000);
   const latest = 'http://127.0.0.1:'+server.address().port+'/?branch=main';
   const removeAsset = hash=>objects.delete(prefix+'files/'+hash);
-  return {page,latest,requests,hold,advance:()=>{head='second';},removeAsset,fixed,retained,red,blue,outputs};
+  return {page,latest,requests,hold,advance:()=>{head='second';},removeAsset,fixed,retained,red,blue,outputs,
+    env,coordinator,privateReads};
 }
 
 // Sample actual WebGL pixels. A mounted canvas or hidden loading notice alone
@@ -147,6 +151,64 @@ test('latest main reuses public geometry across outputs and refreshes changed fi
   assert.deepEqual(requests.filter(([url])=>!url.includes('/scene.json')).sort(),[
     [geometry+fixed+'/'+fixed,first], [geometry+retained+'/'+red,first], [geometry+retained+'/'+blue,second],
   ].sort());
+});
+
+test('private reload revalidates scene and meshes, sign-out evicts them and revoked access blocks reuse', browserTest, async t=>{
+  const {page, latest, env, coordinator, privateReads, outputs, fixed} = await fixture(t);
+  const token = 'b'.repeat(64), hash = await digest(Buffer.from(token));
+  const cookieName = '__Host-turnkey-editor';
+  const signIn = () => page.context().addCookies([{name:cookieName,value:token,
+    domain:new URL(latest).hostname,path:'/',secure:true,httpOnly:true}]);
+  let active = true;
+  const sessions = {
+    getEditorSession(key) { return active && key === hash ? {subject:'orchard-editor'} : null; },
+    fetch() {
+      active = false;
+      return new Response(null, {status:303,headers:{Location:'/',
+        'Set-Cookie':cookieName+'=; Secure; HttpOnly; Path=/; Max-Age=0'}});
+    },
+  };
+  env.IDENTITY_ORIGIN = new URL(latest).origin;
+  env.SESSION_DIRECTORY = {idFromName:id=>id,get:()=>sessions};
+  coordinator.publicBrowserOutput = () => false;
+  async function load(reload) {
+    if (reload) await page.reload();
+    else await page.goto(latest);
+    await waitForFrame(page,'first');
+    return privateReads.splice(0);
+  }
+  await signIn();
+  const first = await load(false);
+  assert.equal(first.length,3);
+  assert.equal(first.filter(r=>r.path.includes('/scene.json')).length,1);
+  assert.ok(first.every(r=>r.status === 200 && r.etag && !r.validator));
+  const tags = new Map(first.map(r=>[r.path,r.etag]));
+  const warm = await load(true);
+  assert.equal(warm.length,3);
+  assert.ok(warm.every(r=>r.status === 304 && r.validator === tags.get(r.path)));
+  assert.equal(await page.evaluate(()=>localStorage.getItem('turnkey:framing:v1')),null);
+
+  await page.evaluate(()=>fetch('/api/editor/sign-out',{method:'POST',redirect:'manual'}).then(r=>r.type));
+  assert.equal(active,false);
+  assert.equal((await page.context().cookies()).some(c=>c.name===cookieName),false);
+  // Reuse the same fixture cookie so Vary: Cookie cannot hide a failed eviction.
+  active = true;
+  await signIn();
+  const after = await load(true);
+  assert.equal(after.length,3);
+  assert.ok(after.every(r=>r.status === 200 && !r.validator));
+
+  // A server-side revocation leaves the cookie and cached bytes in place.
+  active = false;
+  const output = outputs.get('first');
+  const paths = [first.find(r=>r.path.includes('/scene.json')).path, first.find(r=>r.path.endsWith('/'+fixed)).path];
+  const statuses = await page.evaluate(({paths,output})=>Promise.all(paths.map(async path=>{
+    const headers = {'X-Turnkey-Revision':'first','X-Turnkey-Output':output};
+    return (await fetch(path,{headers})).status;
+  })),{paths,output});
+  assert.deepEqual(statuses,[403,403]);
+  assert.equal(privateReads.length,2);
+  assert.ok(privateReads.every(r=>r.validator === tags.get(r.path)));
 });
 
 test('a missing retained asset leaves the other details visible and replaces the loading status with a warning', browserTest, async t=>{
