@@ -43,18 +43,20 @@ export function createGitSourceRepository({directory,id,initialCommit,entrypoint
     await git(['update-ref','refs/turnkey/snapshots/'+oid,oid]);
     return oid;
   };
+  async function read(commitId,path,maxBytes=Infinity) {
+    const ref=assertCommit(commitId)+':'+sourcePath(path);
+    const metadata=await git(['cat-file','--batch-check=%(objecttype) %(objectsize)'],{input:ref+'\n'});
+    const [type,size]=textResult(metadata).split(' ');
+    if (type!=='blob') throw projectError(404,'source_not_found','File was not found.');
+    return Number(size)>maxBytes ? null : (await git(['cat-file','blob',ref])).bytes;
+  }
   return {
-    id,initialCommit:assertCommit(initialCommit),entrypoints,
+    id,initialCommit:assertCommit(initialCommit),entrypoints,read,readLimited:read,
     async list(commitId,directoryPath='') {
       sourcePath(directoryPath,true);
       const ref=assertCommit(commitId)+(directoryPath?':'+directoryPath: '^{tree}');
       if (textResult(await git(['cat-file','-t',ref],{allowFailure:true}))!=='tree') throw projectError(404,'source_not_found','Directory was not found.');
       return entries((await git(['ls-tree','-z',ref])).bytes).map(({path,type,oid,mode})=>({name:path,type,oid,mode}));
-    },
-    async read(commitId,path) {
-      const ref=assertCommit(commitId)+':'+sourcePath(path);
-      if (textResult(await git(['cat-file','-t',ref],{allowFailure:true}))!=='blob') throw projectError(404,'source_not_found','File was not found.');
-      return (await git(['cat-file','blob',ref])).bytes;
     },
     async changes(base,tip) {
       return (await git(['diff','--name-only','-z','--no-renames',assertCommit(base),assertCommit(tip),'--'])).bytes.toString().split('\0').filter(Boolean);
