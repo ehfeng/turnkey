@@ -119,6 +119,10 @@ Only `projectId` and `revisionId` are required. The tool returns a JPEG image bl
 
 If a saved revision lacks retained geometry, try `render_room` for a measured floor plan where available. For a private source draft, use `preview_working_copy` with `view.includeStill` set to `true` on hosts with browser-enabled source builds.
 
+## Finding source in private drafts
+
+`search_working_files` searches a case-sensitive literal at an exact `workingCopyId` and `draftVersion`. Each matching line identifies its path and line number for `read_working_file`. Continue while `nextCursor` is present, including on a page with zero matches. Each page reports skipped files.
+
 ## Reviewed merge example
 
 1. `list_branches` → read `main` at `revision-a`.
