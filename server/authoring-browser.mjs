@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright-core';
-import { builderTimeLimit,builderTimeout,evaluateBuilders,profileBuilders } from './authoring-evaluate.mjs';
+import { builderEvaluatorSource,builderTimeLimit,builderTimeout,profileBuilders } from './authoring-evaluate.mjs';
 import { sourcePath } from './source-paths.mjs';
 
 const origin = 'https://turnkey-source.invalid';
@@ -46,7 +46,7 @@ export async function runBrowserBuilders({jobs,read,state,imports={},deadlineAt,
         const path=decodeURIComponent(url.pathname);
         const csp="default-src 'none'; script-src 'self' 'nonce-source'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
         if (path==='/') return await route.fulfill({contentType:'text/html',headers:{'Content-Security-Policy':csp},body:document});
-        if (path==='/evaluate.mjs') return await route.fulfill({contentType:'text/javascript',body:'export default '+evaluateBuilders.toString()});
+        if (path==='/evaluate.mjs') return await route.fulfill({contentType:'text/javascript',body:'export default '+builderEvaluatorSource()});
         const [,tree,...parts]=path.split('/');
         const name=sourcePath(parts.join('/'));
         let body;

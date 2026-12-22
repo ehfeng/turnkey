@@ -10,7 +10,7 @@ import { compileSourceScene, digest } from '../server/authoring-scene.mjs';
 import { sourcePreviewOutput } from '../server/authoring-output.mjs';
 import { reviewSurfaces } from '../server/surface-review.mjs';
 
-test('project validation checks the assembled default room against the level shell', async t => {
+test('validation and the viewer assemble the same default room against the level shell', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'turnkey-surfaces-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   execFileSync('git', ['init', '-q'], { cwd: dir });
@@ -29,7 +29,7 @@ test('project validation checks the assembled default room against the level she
     }`);
   await builder('rooms/studio', `
     export const levelId = 'attic', placement = { xMm: 3000, yMm: 2000 };
-    export const options = ['pine', 'birch'], DEFAULT_OPTION = 'birch';
+    export const options = ['', 'pine', 'birch'], DEFAULT_OPTION = 'birch';
     export function buildRoom({ THREE, option, withLevelShell }) {
       const face = new THREE.Mesh(new THREE.PlaneGeometry());
       face.name = withLevelShell ? option + ' veneer' : 'provisional shell';
@@ -42,6 +42,21 @@ test('project validation checks the assembled default room against the level she
   assert.equal(conflicts.length, 1);
   assert.match(conflicts[0], /attic partition.*birch veneer/);
   assert.match(conflicts[0], /house.*1 m²/);
+
+  // A declared blank option is distinct from an omitted selection.
+  const { createServer } = await import('vite');
+  const { createProjectConfig } = await import('turnkey/vite');
+  const config = await createProjectConfig(dir);
+  const server = await createServer({ ...config, optimizeDeps: { noDiscovery: true },
+    server: { ...config.server, middlewareMode: true, ws: false } });
+  t.after(() => server.close());
+  const THREE = await import('three');
+  const { loadCatalog } = await server.ssrLoadModule('/@turnkey/designs.mjs');
+  const catalog = await loadCatalog();
+  for (const [selection, expected] of [[{}, 'birch'], [{ option: '' }, ''], [{ option: 'pine' }, 'pine']]) {
+    const house = await catalog.build('house', THREE, selection);
+    assert.equal(house.getObjectByName('studio').userData.designOption, expected);
+  }
 });
 
 test('full source builds check placed objects, cache by pose and accept an intentional finish', async () => {

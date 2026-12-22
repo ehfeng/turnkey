@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { getQuickJS, Scope } from 'quickjs-emscripten';
-import { builderTimeLimit,builderTimeout,evaluateBuilders,profileBuilders } from './authoring-evaluate.mjs';
+import { builderEvaluatorSource,builderTimeLimit,builderTimeout,profileBuilders } from './authoring-evaluate.mjs';
 import { sourcePath } from './source-paths.mjs';
 
 const library = new URL('../lib/', import.meta.url);
@@ -234,7 +234,7 @@ export async function runSourceBuilders({jobs, read, state, imports={}, runtime:
       isolation?'const state = undefined;':'const state = takeState();',
       'const jobs = takeJobs();',
       isolation?'const builders = [isolatedModule(b0)];':'const builders = [' + jobs.map((_,i) => 'b' + i).join(',') + '];',
-      'const evaluate = ' + evaluateBuilders.toString() + ';',
+      'const evaluate = ' + builderEvaluatorSource() + ';',
       'globalThis.buildResult = finish(evaluate(THREE,jobs,state,(_,i)=>builders[i],report));'
     ].join('\n');
     endStage({stateBytes:Buffer.byteLength(stateJson),jobBytes,programBytes:Buffer.byteLength(program)});

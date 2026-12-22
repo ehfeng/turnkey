@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.26.2
+
+Source builds now pass the same option to a room builder and its furniture schedule. A supported `turnkey.source.json` room option wins. If it is missing or unavailable, the builder’s selectable `DEFAULT_OPTION` applies, followed by the base schedule. Builders without declared options or schedule choices still receive explicit source options.
+
+MCP clients can check `get_model_documentation` with topic `source_authoring`, then run `preview_working_copy` with `view.cleanBuild` or `review_working_copy` with `cleanBuild` to regenerate a preview. Upgrade the source compiler and project coordinator together for the new build behavior and documentation. Upgrade the viewer for matching defaults when an empty option is also selectable.
+
 ## 0.26.1
 
 The homepage opens a furnished one-bedroom apartment in Turnkey’s project viewer. Switch between two furniture layouts, measure clearances in 3D or Plan, and walk through the apartment. Browsers without WebGL show both layouts as stills captured from the same viewer.
