@@ -31,7 +31,14 @@ export function takeState() {
 export function takeJobs() {
   const jobs = inputs.jobs;
   inputs.jobs = undefined;
-  for(let i=0;i<jobs.length;i++) jobs[i]=parse(jobs[i]);
+  for(let i=0;i<jobs.length;i++) {
+    const entry=jobs[i];
+    if(typeof entry==='string') jobs[i]=parse(entry);
+    else {
+      jobs[i]=parse(entry[0]);
+      jobs[i].retained.document=parse(entry[1]);
+    }
+  }
   return jobs;
 }
 const BuildPromise = Promise;
@@ -181,12 +188,39 @@ export async function runSourceBuilders({jobs, read, state, imports={}, runtime:
       const inputs=scope.manage(vm.newObject()),jobData=scope.manage(vm.newArray());
       vm.setProp(inputs,'report',progress);
       vm.setProp(inputs,'state',scope.manage(vm.newString(stateJson)));
+      // Several retained parts can reference the same verified geometry.
+      // Share the input string only. Each job still parses its own writable
+      // document, with the original key order and logical input byte count.
+      const seen=new WeakSet(),shared=new WeakMap();
+      if(jobs.length>1) for(const job of jobs) {
+        checkDeadline();
+        const doc=job.retained?.document;
+        if(!doc || typeof doc!=='object') continue;
+        if(seen.has(doc)) shared.set(doc,null);
+        else seen.add(doc);
+      }
       for(const [index,job] of jobs.entries()) {
         checkDeadline();
-        const json=JSON.stringify(job);
-        profile.inputBytes[index]=Buffer.byteLength(json);
+        const doc=job.retained?.document;
+        if(shared.has(doc)) {
+          let data=shared.get(doc);
+          if(!data) {
+            const json=JSON.stringify(doc);
+            data={text:scope.manage(vm.newString(json)),size:Buffer.byteLength(json)};
+            shared.set(doc,data);
+          }
+          const header=JSON.stringify({...job,retained:{...job.retained,document:null}});
+          const entry=scope.manage(vm.newArray());
+          vm.setProp(entry,0,scope.manage(vm.newString(header)));
+          vm.setProp(entry,1,data.text);
+          vm.setProp(jobData,index,entry);
+          profile.inputBytes[index]=Buffer.byteLength(header)-4+data.size; // replace null
+        } else {
+          const json=JSON.stringify(job);
+          vm.setProp(jobData,index,scope.manage(vm.newString(json)));
+          profile.inputBytes[index]=Buffer.byteLength(json);
+        }
         jobBytes+=profile.inputBytes[index];
-        vm.setProp(jobData,index,scope.manage(vm.newString(json)));
       }
       vm.setProp(inputs,'jobs',jobData);
       vm.setProp(vm.global,'__turnkeyBuildInputs',inputs);

@@ -70,10 +70,12 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
     assert.equal(geometry.house.bytes,geometry.output.bytes);
     assert.equal(geometry.rooms.gallery.blobs,1);
     assert.equal(geometry.rooms.gallery.bytes+geometry.rooms.annex.bytes,geometry.house.bytes);
-    assert.equal(geometry.originalParseBytes,bytes.length*(2-incremental.reused));
+    // Both source entries use the same verified input. Even a clean build
+    // decodes it once, and the ordinary builder always runs.
+    assert.equal(geometry.originalParseBytes,bytes.length);
+    assert.equal(geometry.assemblyParseBytes,0);
     if(incremental.reused) {
       assert.ok(geometry.preparedBytes>0);
-      assert.equal(geometry.assemblyParseBytes,0);
       assert.ok(geometry.analysisHits>0);
     } else assert.equal(geometry.analysisHits,0);
     return [result.outputId,incremental.reused];

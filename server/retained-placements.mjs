@@ -4,7 +4,9 @@ import { ObjectLoader, Vector3 } from 'three';
 // Migration can retain the exact accepted shape of a legacy fixture whose
 // support has not been established. A later edit must establish that support
 // before moving or reshaping it. Material edits do not affect the measurement.
-function measurements(document, pending) {
+function measurements(document, pending, batch) {
+  const view = new DataView(batch.buffer);
+  const point = new Vector3();
   const object = structuredClone(document.object);
   function strip(node) {
     for (const field of ['material','background','environment','animations']) delete node[field];
@@ -31,17 +33,28 @@ function measurements(document, pending) {
       if (!positions) throw Error('Missing vertices for retained placement ' + id);
       const indices = child.geometry.getIndex();
       const count = indices?.count ?? positions.count;
-      const point = new Vector3();
-      const bytes = Buffer.alloc(24);
+      const packed = positions.itemSize===3 && !positions.normalized && !positions.isInterleavedBufferAttribute &&
+        positions.array instanceof Float32Array ? positions.array : null;
       signature.update(JSON.stringify([child.visible,count]));
+      // Keep index order, including repeated vertices, and the original
+      // little-endian doubles. Flush the tail before the next mesh header.
+      let offset=0;
       for (let i=0; i<count; i++) {
-        point.fromBufferAttribute(positions, indices ? indices.getX(i) : i).applyMatrix4(child.matrixWorld);
-        for (const [axis,value] of point.toArray().entries()) {
-          if (!Number.isFinite(value)) throw Error('Invalid vertex for retained placement ' + id);
-          bytes.writeDoubleLE(Math.round(value * 1e6) || 0, axis*8);
+        const index = indices ? indices.getX(i) : i;
+        if (packed) point.fromArray(packed,index*3);
+        else point.fromBufferAttribute(positions,index);
+        const {x,y,z} = point.applyMatrix4(child.matrixWorld);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) throw Error('Invalid vertex for retained placement ' + id);
+        view.setFloat64(offset, Math.round(x*1e6) || 0, true);
+        view.setFloat64(offset+8, Math.round(y*1e6) || 0, true);
+        view.setFloat64(offset+16, Math.round(z*1e6) || 0, true);
+        offset+=24;
+        if (offset===batch.length) {
+          signature.update(batch);
+          offset=0;
         }
-        signature.update(bytes);
       }
+      if (offset) signature.update(batch.subarray(0,offset));
     });
     if(meshes && node.userData.turnkeyRemovedPlacement===id) throw Error('Remove all geometry before marking retained placement '+id+' as removed.');
     result.set(id,{signature:signature.digest('hex'),tag:node.userData.turnkeyPlacement,
@@ -52,8 +65,9 @@ function measurements(document, pending) {
 
 export function validatePendingPlacements(retained, document) {
   const pending = new Map(retained.pendingPlacements.map(row => [row.itemId,row]));
-  const prior = measurements(retained.document,pending);
-  const next = measurements(document,pending);
+  const batch = new Uint8Array(1024 * 24);
+  const prior = measurements(retained.document,pending,batch);
+  const next = measurements(document,pending,batch);
   for (const [id,row] of pending) {
     const before = prior.get(id), after = next.get(id);
     if (!before || !after) throw Error('Keep the mapped identity of retained placement ' + id + ' when editing its captured part.');

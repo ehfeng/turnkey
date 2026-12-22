@@ -49,6 +49,69 @@ function range(box,axis) {
 }
 const overlap=(a,b) => Math.min(a[1]-b[0],b[1]-a[0]);
 
+// Index the enclosing level-space box of each placement and each solid
+// section of wall. The exact solid test below still decides contact and depth.
+function worldBounds(boxes) {
+  let minX=Infinity,minY=Infinity,bottom=Infinity,maxX=-Infinity,maxY=-Infinity,top=-Infinity;
+  for (const {center,half,axes,bottom:lo,top:hi} of boxes) {
+    const dx=half[0]*Math.abs(axes[0][0])+half[1]*Math.abs(axes[1][0]);
+    const dy=half[0]*Math.abs(axes[0][1])+half[1]*Math.abs(axes[1][1]);
+    minX=Math.min(minX,center[0]-dx); maxX=Math.max(maxX,center[0]+dx);
+    minY=Math.min(minY,center[1]-dy); maxY=Math.max(maxY,center[1]+dy);
+    bottom=Math.min(bottom,lo); top=Math.max(top,hi);
+  }
+  return {minX,minY,bottom,maxX,maxY,top,cells:gridCells(minX,minY,maxX,maxY)};
+}
+
+function intersects(a,b) {
+  return a.minX<=b.maxX && b.minX<=a.maxX && a.minY<=b.maxY && b.minY<=a.maxY &&
+    a.bottom<=b.top && b.bottom<=a.top;
+}
+
+function gridCells(minX,minY,maxX,maxY) {
+  const cellMm=2000;
+  const left=Math.floor(minX/cellMm),right=Math.floor(maxX/cellMm);
+  const low=Math.floor(minY/cellMm),high=Math.floor(maxY/cellMm);
+  // A large extent must not allocate an arbitrary number of cells, and at
+  // very large coordinates even incrementing a cell index may stop advancing.
+  if (![left,right,low,high].every(Number.isSafeInteger) || (right-left+1)*(high-low+1)>64) return null;
+  const keys=[];
+  for (let x=left;x<=right;x++) for (let y=low;y<=high;y++) keys.push(x+','+y);
+  return keys;
+}
+
+function spatialIndex() {
+  const levels=new Map();
+  function add(entry) {
+    if (!levels.has(entry.levelId)) levels.set(entry.levelId,{all:[],large:[],grid:new Map()});
+    const {all,large,grid}=levels.get(entry.levelId);
+    entry.order=all.length;
+    all.push(entry);
+    if (!entry.bounds.cells) large.push(entry);
+    else for (const key of entry.bounds.cells) {
+      if (!grid.has(key)) grid.set(key,[]);
+      grid.get(key).push(entry);
+    }
+  }
+  function candidates({levelId,bounds}) {
+    const level=levels.get(levelId);
+    if (!level) return [];
+    if (!bounds.cells) return level.all.filter(entry=>intersects(entry.bounds,bounds));
+    const matches=new Set();
+    function collect(entries) {
+      for (const entry of entries) if (intersects(entry.bounds,bounds)) matches.add(entry);
+    }
+    collect(level.large);
+    for (const key of bounds.cells) {
+      const entries=level.grid.get(key);
+      if (entries) collect(entries);
+    }
+    // Diagnostics name the first wall hit and list overlaps in design order.
+    return [...matches].sort((a,b)=>a.order-b.order);
+  }
+  return {add,candidates};
+}
+
 function penetration(a,b) {
   // The four horizontal face normals and vertical axis form the exact
   // separating-axis test for two upright, yaw-rotated solid cuboids.
@@ -77,7 +140,7 @@ export function placementRelationships({design,assets,rooms,walls,openings,roomT
     const axes=[[Math.cos(angle),Math.sin(angle)],[-Math.sin(angle),Math.cos(angle)]];
     const origin=roomToLevel(room,instance.xMm,instance.yMm);
     const boxes=(envelope.solids??[envelope]).map(box=>orientedBox(box,instance,origin,axes));
-    objects.push({id,roomId,levelId:room.levelId,boxes,envelope,instance,report});
+    objects.push({id,roomId,levelId:room.levelId,boxes,bounds:worldBounds(boxes),envelope,instance,report});
     if (envelope.support==='floor') {
       if (wallMount) report('invalid_support','This floor-supported asset cannot use a wall mount.',{field:'wallMount'});
       continue;
@@ -96,7 +159,7 @@ export function placementRelationships({design,assets,rooms,walls,openings,roomT
     const wallStart=dot(wall.startMm,along);
     // Only solids on the asset's local rear (-y) face form the mounting plate.
     // A shade extending past the edge of a window may still attach to solid wall.
-    const rear=Math.min(...(envelope.solids??[envelope]).map(box=>box.minMm[1]));
+    const rear=(envelope.solids??[envelope]).reduce((min,box)=>Math.min(min,box.minMm[1]),Infinity);
     for (const [i,box] of boxes.entries()) {
       if ((envelope.solids??[envelope])[i].minMm[1]!==rear) continue;
       const back=box.center.map((v,d)=>v-axes[1][d]*box.half[1]);
@@ -117,23 +180,23 @@ export function placementRelationships({design,assets,rooms,walls,openings,roomT
   }
   const byId=new Map(objects.map(item=>[item.id,item]));
   if (!objects.length) return problems;
-  const structure=[];
+  const structure=spatialIndex(),previous=spatialIndex();
   for (const wall of walls.values()) {
     const delta=wall.endMm.map((v,i)=>v-wall.startMm[i]),length=Math.hypot(...delta);
     if (!length) continue;
     const along=delta.map(v=>v/length),normal=[-along[1],along[0]];
     const levelId=wall.levelId??rooms.get(wall.roomIds[0])?.levelId;
     for (const {start,end,bottom,top} of wallSolids(wall,openings.get(wall.id)??[])) {
-      structure.push({wallId:wall.id,levelId,box:{
+      const box={
         axes:[along,normal],center:wall.startMm.map((v,i)=>v+along[i]*(start+end)/2),
         half:[(end-start)/2,wall.thicknessMm/2,(top-bottom)/2],bottom,top,
-      }});
+      };
+      structure.add({wallId:wall.id,levelId,box,bounds:worldBounds([box])});
     }
   }
-  for (let i=0;i<objects.length;i++) {
-    const item=objects[i];
+  for (const item of objects) {
     if (item.envelope.support==='floor') {
-      const bottom=Math.min(...item.boxes.map(box=>box.bottom));
+      const {bottom}=item.bounds;
       const supportId=item.instance.supportInstanceId;
       if (supportId) {
         const support=byId.get(supportId);
@@ -149,8 +212,7 @@ export function placementRelationships({design,assets,rooms,walls,openings,roomT
       } else if (Math.abs(bottom)>toleranceMm) item.report('floor_contact','Place the lowest support surface on the finished floor.',
         {field:'zMm',gapMm:bottom,support:'floor',expectedZMm:item.instance.zMm-bottom});
     }
-    for (const {wallId,levelId,box} of structure) {
-      if (levelId!==item.levelId) continue;
+    for (const {wallId,box} of structure.candidates(item)) {
       const depth=item.boxes.reduce((max,solid)=>Math.max(max,penetration(solid,box)),0);
       if (depth>toleranceMm) {
         item.report('wall_penetration','Move the asset clear of the solid wall.',
@@ -158,14 +220,13 @@ export function placementRelationships({design,assets,rooms,walls,openings,roomT
         break;
       }
     }
-    for (let j=0;j<i;j++) {
-      const other=objects[j];
-      if (item.levelId!==other.levelId) continue;
+    for (const other of previous.candidates(item)) {
       let depth=0;
       for (const a of item.boxes) for (const b of other.boxes) depth=Math.max(depth,penetration(a,b));
       if (depth>toleranceMm) item.report('solid_overlap','Separate the intersecting placement solids.',
         {penetrationMm:depth,otherRoomId:other.roomId},[instanceRef(other.id)]);
     }
+    previous.add(item);
   }
   return problems;
 }

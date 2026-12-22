@@ -20,15 +20,21 @@ const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 
 // Three allocates random resource IDs even on an identical rebuild. Rename
 // only IDs owned by the document, preserving links such as material bindings.
-function stableDocument(document) {
+function stableDocument(document,remember) {
+  let reusable=Boolean(remember);
   const ids = new Map();
   const visit = item => {
     if (!item || typeof item !== 'object') return;
     if (uuid.test(item.uuid) && !ids.has(item.uuid)) {
       ids.set(item.uuid,'00000000-0000-4000-8000-' + (ids.size+1).toString(16).padStart(12,'0'));
     }
-    for (const value of Array.isArray(item) ? item : Object.values(item)) {
-      if (typeof value === 'object') visit(value);
+    const values=Array.isArray(item) ? item : Object.values(item);
+    for (let i=0;i<values.length;i++) {
+      const value=values[i];
+      if (typeof value==='object') visit(value);
+      // A custom guest serializer can emit -0 or an overflowing JSON number.
+      // Encoding changes those values, so assembly must read the stored bytes.
+      else if (typeof value==='number' && (!Number.isFinite(value) || Object.is(value,-0))) reusable=false;
     }
   };
   visit(document);
@@ -56,7 +62,30 @@ function stableDocument(document) {
     }
     return result;
   }
-  return encode(ids.size ? normalize(document) : document);
+  const normalized=ids.size ? normalize(document) : document;
+  const bytes=encode(normalized);
+  if(reusable) remember(bytes,normalized);
+  return bytes;
+}
+
+// Both inputs have crossed a JSON boundary. Check key order too, since it is
+// part of the retained bytes. Avoid enumerating every index of numeric arrays.
+function sameDocument(a,b) {
+  if(a===b) return true;
+  if(!a || !b || typeof a!=='object' || typeof b!=='object') return false;
+  if(Array.isArray(a)) {
+    if(!Array.isArray(b) || a.length!==b.length) return false;
+    for(let i=0;i<a.length;i++) if(a[i]!==b[i] && !sameDocument(a[i],b[i])) return false;
+    return true;
+  }
+  if(Array.isArray(b)) return false;
+  const keys=Object.keys(a),other=Object.keys(b);
+  if(keys.length!==other.length) return false;
+  for(let i=0;i<keys.length;i++) {
+    const k=keys[i];
+    if(k!==other[i] || !sameDocument(a[k],b[k])) return false;
+  }
+  return true;
 }
 
 function measureEnvelope(document) {
@@ -194,9 +223,31 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     geometry[field]+=performance.now()-start;
     return result;
   }
+  // Keep decoded documents local to this compile. The cache is keyed by the
+  // verified byte buffer, never by a builder-provided identifier. Bound extra
+  // retention for large archives that would otherwise be read one at a time.
+  const decoded=new WeakMap();
+  let decodeBudget=32*1024*1024;
+  function remember(bytes,document) {
+    // Parametric loaders can mutate their inputs (for example, Three replaces
+    // an extrudePath with a live Curve). Share only inert buffer geometry.
+    const rows=document?.geometries;
+    if(bytes.byteLength<=decodeBudget && !decoded.has(bytes) &&
+       (!rows || Array.isArray(rows) && rows.every(row=>row?.type==='BufferGeometry'))) {
+      decoded.set(bytes,document);
+      decodeBudget-=bytes.byteLength;
+    }
+  }
   function parse(bytes,phase) {
+    // QuickJS parses an independent input per job. Browser builders receive a
+    // structured clone of the full job list, so give each its own object.
+    if((phase!=='original' || manifest.runtime!=='browser') && decoded.has(bytes)) return decoded.get(bytes);
     geometry[phase+'ParseBytes']+=bytes.byteLength;
-    return timed(phase+'ParseMs',()=>JSON.parse(bytes));
+    const document=timed(phase+'ParseMs',()=>JSON.parse(bytes));
+    // Don't pin additional decoded archives during assembly. Only reuse
+    // documents that are already held by a job or its result.
+    if(phase==='original') remember(bytes,document);
+    return document;
   }
   const capturedBytes=new Map();
   async function readCaptured(hash) {
@@ -214,8 +265,12 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     parseDocument:bytes=>parse(bytes,'original'),deferDocuments:Boolean(partCache?.getPrepared),
     ...(incrementalPolicy?.length?{describePart:(job,part)=>inputs.set(job,part)}:{})});
   const jobs = captured ?? [];
-  for (const room of captured ? [] : rooms) {
-    const path = sourcePath(manifest.rooms?.[room.id]?.path ?? 'rooms/' + room.id + '/model/build.mjs');
+  const entries=captured ? [] : rooms.map(room=>({room,
+    path:sourcePath(manifest.rooms?.[room.id]?.path ?? 'rooms/' + room.id + '/model/build.mjs')}));
+  // Discovery and module loading both read the same pinned builder. Use the
+  // worker's bounded Git batch, retaining on-demand reads for other hosts.
+  if(entries.length) read.prefetch?.(entries.map(entry=>entry.path));
+  for (const {room,path} of entries) {
     if (!read(path)) {
       if (manifest.rooms?.[room.id]) throw Error('Missing room builder ' + path);
       continue;
@@ -268,8 +323,13 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     validateDocument(doc);
     const original=job.retained?.document;
     return timed('normalizeMs',()=>{
-      const bytes=stableDocument(doc);
-      return original && bytes.equals(stableDocument(original)) ? {unchanged:true} : {unchanged:false,bytes};
+      // QuickJS returns plain JSON. Browser output can contain non-JSON values,
+      // so keep the serialization boundary there, including its coercions.
+      const plain=manifest.runtime!=='browser';
+      if(plain && original && sameDocument(doc,original)) return {unchanged:true};
+      const bytes=stableDocument(doc,plain ? remember : undefined);
+      if(original && bytes.equals(stableDocument(original))) return {unchanged:true};
+      return {unchanged:false,bytes};
     });
   }
   for (const [i,job] of jobs.entries()) {
@@ -479,7 +539,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
       const {draftDetail:reduce}=await import('./draft-detail.mjs');
       const detail={assets:0,sourceBytes:0,previewBytes:0};
       for(const [hash,policy] of options) {
-        const bytes=blobs.get(hash),doc=JSON.parse(bytes);
+        const bytes=blobs.get(hash),doc=parse(bytes,'assembly');
         const result=await reduce(doc,policy);
         if(result===doc) continue;
         validateDocument(result);
