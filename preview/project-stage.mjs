@@ -195,7 +195,7 @@ export function createProjectStage(container, options = {}) {
   });
   const navigation = options.floorNavigation ? document.createElement('button') : null;
   const walkView = options.floorNavigation ? createWalkView({
-    canvas, scene, camera, controls,
+    canvas, scene, camera, controls, escapeTarget: options.escapeTarget,
     canSteer: () => !disposed && !endPick && !fixtures?.claimed && !container.hasAttribute('data-review-measuring'),
     // Replacing the measured shell resets the walkable surfaces and camera.
     canEnter: () => Boolean(displayedState && floorFocus?.focusedId && !floorFocus.transitioning && walkView.available && !endPick && !reviewReference),

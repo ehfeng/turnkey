@@ -72,6 +72,7 @@ test('the public demo and MCP guide work without accessing a project', {
     node.dispatchEvent(new WheelEvent('wheel',{deltaY:40,bubbles:true,cancelable:true})));
   assert.equal(await scrollsPage(),true,'The page can scroll past an inactive demo');
   const floor = demo.getByLabel('Floor',{exact:true});
+  const outside = page.locator('#google-login');
   assert.equal(await floor.inputValue(),'');
   const initial = await canvas.screenshot();
   await page.getByText('Try the demo').click();
@@ -103,25 +104,55 @@ test('the public demo and MCP guide work without accessing a project', {
   assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false');
   await floor.selectOption('main');
   await demo.getByLabel('Room',{exact:true}).selectOption('living');
-  await button('Walk through').click();
-  // Choose open floor between the coffee table and console in model coordinates.
-  const spot = await plan.evaluate(svg => {
-    const point = new DOMPoint(8100,-1300).matrixTransform(svg.getScreenCTM());
-    return [point.x,point.y];
-  });
-  await page.mouse.click(...spot);
+  async function walkFromPlan() {
+    await button('Walk through').click();
+    // Choose open floor between the coffee table and console in model coordinates.
+    const spot = await plan.evaluate(svg => {
+      const point = new DOMPoint(8100,-1300).matrixTransform(svg.getScreenCTM());
+      return [point.x,point.y];
+    });
+    await page.mouse.click(...spot);
+    await button('Exit walkthrough').waitFor();
+  }
+  await walkFromPlan();
+  await outside.press('Escape');
+  assert.ok(await button('Exit walkthrough').isVisible(), 'Escape on a page link leaves the walkthrough alone');
   await button('Exit walkthrough').click();
   await plan.waitFor();
+  await walkFromPlan();
+  await button('Measure distance').click();
+  assert.equal(await button('Exit walkthrough').isVisible(),false,'Measuring returns to the floor overview');
+  const {width,height} = await canvas.boundingBox();
+  await canvas.click({position:{x:width/2,y:height/2}});
+  await canvas.click({position:{x:width/2+15,y:height/2}});
+  assert.match(await demo.locator('.tk-review-reading').innerText(),/^Distance /);
+  await page.keyboard.press('Escape');
+  assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false');
+  await demo.getByLabel('Room',{exact:true}).selectOption('living');
   await button('3D').click();
   await demo.locator('[data-review-scope="room/living"][data-review-view="3d"]').waitFor();
   await button('Fit view').click();
 
   await page.setViewportSize({width:390,height:844});
   await checkViewer(.88);
+  await button('Measure distance').press('Enter');
+  await page.keyboard.press('Escape');
+  assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false','Escape works after the toolbar redraws');
   await button('Plan').click();
   const sheet = await plan.boundingBox();
   const tools = await demo.locator('.tk-review-tools').boundingBox();
   assert.ok(sheet.y + sheet.height <= tools.y, 'The mobile toolbar clears the plan');
+  await demo.getByLabel('Wall elevation').selectOption({index:1});
+  for (const width of [390,320]) {
+    await page.setViewportSize({width,height:844});
+    const dimensions = await demo.locator('.tk-review-reading').boundingBox();
+    const fit = await button('Fit view').boundingBox();
+    assert.ok(dimensions.y + dimensions.height <= fit.y, 'Wall measurements clear Fit view at '+width+'px');
+  }
+  await outside.press('Escape');
+  assert.ok(await demo.getByRole('button',{name:'Copy wall reference'}).isVisible());
+  await button('Fit view').press('Escape');
+  await plan.waitFor();
   await canvas.evaluate(node => node.dispatchEvent(new Event('webglcontextlost')));
   await button('Layout B').click();
   assert.equal(await demo.locator('img').evaluate(img => !img.hidden && img.src.endsWith('living-room-b.jpg')),true);

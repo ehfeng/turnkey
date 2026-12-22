@@ -57,7 +57,7 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit}) {
+export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document}) {
   let {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
   function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
@@ -95,6 +95,11 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
       scope:f?'wall/'+r.id+'/'+f.id:r?'room/'+r.id:l?'level/'+l.id:'house',
       mode:f?'wall':p.get('view')==='plan'?'plan':modelMode};
   }
+  function leaveWalk() {
+    if(!stage?.isWalking)return;
+    planReturn=null;
+    stage.endReviewWalk?.();
+  }
   function navigate(newParams,{emit=true,remember=true}={}) {
     const next = new URLSearchParams(newParams);
     const evidenceKeys = ['previews', 'history'];
@@ -115,7 +120,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     const fromAssembly=mode==='3d' && !room;
     const fromHouse=fromAssembly && scope==='house';
     if(remember){saveCamera();if(scope&&!face)modes.set(scope,mode);}
-    if(stage?.isWalking){planReturn=null;stage.endReviewWalk?.();}
+    leaveWalk();
     query=next;selected=resolve(query);({scope,mode,room,level,face}=selected);
     query.set('scope',scope);
     if(mode!=='plan')query.delete('view');
@@ -167,6 +172,8 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     return ['house','Whole house'];
   }
   function setTool(kind){
+    // A walkthrough owns floor clicks until the overview is restored.
+    if(kind==='measure')leaveWalk();
     measuring=kind==='measure'&&!measuring;walkPick=kind==='walk'&&!walkPick;
     host.toggleAttribute('data-review-measuring',measuring);clearFeedback();
     if(measuring)message.textContent='Choose two points on the same floor.';
@@ -178,8 +185,11 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     message.textContent='Distance '+lengthLabel(start.point,point);start=null;
   }
   function render() {
+    const hadFocus=escapeTarget===host && host.contains(document.activeElement);
     closeStill?.();closeStill=undefined;
     bar.replaceChildren();dock.replaceChildren();sheets.replaceChildren();sheets.hidden=mode==='3d';
+    // Keep Escape in the embedded viewer when a focused control is replaced.
+    if(hadFocus && document.activeElement===document.body)host.focus({preventScroll:true});
     host.dataset.reviewScope=scope;host.dataset.reviewView=mode;
     host.toggleAttribute('data-review-walk-pick',walkPick);
     if(scope!=='house'){const [id,name]=parentLocation();bar.append(button('Up to '+name,()=>go(id,modes.get(id)??(face?'3d':mode))));}
@@ -388,7 +398,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     else if(restored)navigate(restored,{remember:false});
   }
   host.addEventListener('pointerdown',pointerDown,true);host.addEventListener('pointerup',pointerUp,true);
-  document.addEventListener('keydown',keyDown,true);host.addEventListener('turnkey:pick-level',floorPick);host.addEventListener('turnkey:walk-exit',walkExit);
+  escapeTarget.addEventListener('keydown',keyDown,true);host.addEventListener('turnkey:pick-level',floorPick);host.addEventListener('turnkey:walk-exit',walkExit);
   function saveSheet(key,value) {
     savedViews.set(key,value);
     host.dispatchEvent(new CustomEvent('turnkey:sheet-view'));
@@ -435,7 +445,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
   const ready=navigate(query,{emit:false,remember:false});
   return {navigate,refreshReview,readSheetView,applySheetView,sheetRaycast,projectSheetWorld,getParams:()=>new URLSearchParams(query),ready,dispose(){
     closeStill?.();disposed=true;host.removeEventListener('pointerdown',pointerDown,true);host.removeEventListener('pointerup',pointerUp,true);
-    document.removeEventListener('keydown',keyDown,true);host.removeEventListener('turnkey:pick-level',floorPick);host.removeEventListener('turnkey:walk-exit',walkExit);
+    escapeTarget.removeEventListener('keydown',keyDown,true);host.removeEventListener('turnkey:pick-level',floorPick);host.removeEventListener('turnkey:walk-exit',walkExit);
     host.removeAttribute('data-review-walk-pick');host.removeAttribute('data-review-measuring');delete host.dataset.reviewScope;delete host.dataset.reviewView;for(const e of [style,bar,sheets,dock,message])e.remove();
   }};
 }

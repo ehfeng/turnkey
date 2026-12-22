@@ -4,6 +4,8 @@
 
 The homepage opens a furnished one-bedroom apartment in Turnkey’s project viewer. Switch between two furniture layouts, measure clearances in 3D or Plan, and walk through the apartment. Browsers without WebGL show both layouts as stills captured from the same viewer.
 
+Choosing **Measure distance** during a walkthrough now returns to the floor overview so you can pick both points. On the homepage, Escape only controls the viewer while it has focus.
+
 This viewer-only example uses a synthetic model with no account or project connection. MCP tools, permissions and project formats are unchanged.
 
 ## 0.26.0

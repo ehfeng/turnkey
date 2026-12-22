@@ -7,10 +7,10 @@ export async function mountRoom(host,{state,alternate,blobs},layout) {
   const designs=[state.design,alternate];
   state.design=designs[layout];
   const stage=createProjectStage(host,{
-    authored:true,floorNavigation:true,
+    authored:true,floorNavigation:true,escapeTarget:host,
     assetUrl:hash=>hash,fetchAsset:hash=>Response.json(blobs[hash]),
   });
-  const navigation=mountReviewNavigation({host,stage,state,params:new URLSearchParams(),
+  const navigation=mountReviewNavigation({host,stage,state,escapeTarget:host,
     revisionId:state.design.geometryRevision});
   const canvas=host.querySelector('canvas');
   const arrows={ArrowLeft:[-5,0],ArrowRight:[5,0],ArrowUp:[0,5],ArrowDown:[0,-5]};

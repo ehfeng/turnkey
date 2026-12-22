@@ -128,6 +128,9 @@ figcaption {
     grid-template-columns: repeat(2,minmax(0,1fr));
   }
   .sample-viewer:has([aria-label="Room"]) .tk-review-sheets { padding-top: 5.75rem; }
+  /* The wall form can wrap to several rows. Keep its scroll area between the toolbars. */
+  .scene:has([data-review-view="wall"]) { min-height: 24rem; }
+  .sample-viewer[data-review-view="wall"] .tk-review-sheets { inset-block: 3.25rem .75rem; padding-block: 0; }
 }
 @container (max-width: 28rem) {
   .sample-viewer :is(.tk-review-nav,.tk-review-tools) { font-size: 13px; gap: .25rem; }
