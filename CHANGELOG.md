@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.31.3
+
+Saved previews now use the same Barlow and IBM Plex Mono typography as the workspace when opened with an updated preview host. The viewer applies the fonts to recognized historical stylesheets at display time. Stored designs, revision identifiers and original downloads remain unchanged.
+
+This presentation update leaves the MCP tool catalog and arguments unchanged. Update the isolated preview host as well as the app and compiler to cover both saved and newly created previews.
+
 ## 0.31.2
 
 Open the sample apartment at `/demo/apartment` with or without a session. Visiting `/` while signed in still opens your selected project. The sample is viewer-only.

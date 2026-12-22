@@ -8,6 +8,7 @@ import {build} from 'vite';
 import {buildWorkspace} from './build-workspace.mjs';
 import {sampleApartment} from './public-model.mjs';
 import {reviewNavigationStyles} from '../preview/review-navigation-styles.mjs';
+import {previewTypography} from '../server/preview-typography-node.mjs';
 import {validateWebhookOrigins} from '../server/mcp-event-webhooks.mjs';
 import {loadLocalCompatibility, localWorkerConfig, writeLocalWorker} from './build-local-compatibility.mjs';
 
@@ -125,6 +126,7 @@ export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
   // Keep the original icon URL valid for cached public pages and bookmarks.
   await copyFile(resolve(app,'brand/icon-light.svg'),resolve(app,'turnkey.svg'));
   await writeFile(resolve(app,'review-navigation.css'),reviewNavigationStyles);
+  await writeFile(resolve(app,'preview-typography.css'),previewTypography);
   await writeFile(resolve(app,'sample-apartment.json'),JSON.stringify(sampleApartment()));
   for (const file of ['public.css','public-guide.css','living-room.jpg','living-room-b.jpg']) {
     await copyFile(resolve(root,'hosted',file),resolve(app,file));

@@ -6,6 +6,7 @@ import {signInPath} from '../shared/project-links.mjs';
 import {legacyDirectory, modelPage, resolveHome} from './worker-homes.mjs';
 import {routeReviewRoom} from './worker-rooms.mjs';
 import {routeWorkspace} from './worker-workspace.mjs';
+import {publishedPreview} from './worker-published-preview.mjs';
 import {serveProjectMaterial} from './project-materials.mjs';
 import {reviewPage} from './browser-page.mjs';
 import {RENDER_VERSION} from './browser-geometry.mjs';
@@ -215,6 +216,9 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
     return modelFile(request,storage,output,'blobs/'+hash,true,{expectedFile,version});
   }
   if(path.startsWith(publicBase)) {
+    // The original project service still authorizes reads of its published renderer.
+    if (compatibility && isRead && /^[a-f0-9]{64}\/(index\.html|viewer\.css)$/.test(path.slice(publicBase.length)))
+      return publishedPreview(request, await compatibility(), assets);
     const match=/^([a-f0-9]{64})\/(scene\.json|blobs\/[a-f0-9]{64})$/.exec(path.slice(publicBase.length));
     if (match) {
       if (!isRead) return readonly();

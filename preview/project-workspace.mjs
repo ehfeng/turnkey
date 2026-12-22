@@ -86,7 +86,7 @@ function href(selector) {
   if (selector.branch || selector.revision || selector.checkpoint) url.pathname = '/design.html';
   if (roomId) url.searchParams.set('room', roomId);
   else url.searchParams.delete('room');
-  for (const key of ['revision', 'branch', 'checkpoint']) url.searchParams.delete(key);
+  for (const key of ['revision', 'branch', 'checkpoint', 'turnkeyTypography']) url.searchParams.delete(key);
   for (const [key, value] of Object.entries(selector)) {
     if (value) url.searchParams.set(key, value);
     else url.searchParams.delete(key);
@@ -960,6 +960,7 @@ async function start() {
         exactViewerAvailable = (await fetch(path, { method: 'HEAD', credentials: 'same-origin' })).ok;
       if (page.pathname !== path && exactViewerAvailable) {
         page.pathname = path;
+        page.searchParams.set('turnkeyTypography', '1');
         location.replace(page.href);
         return;
       }

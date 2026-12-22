@@ -1,4 +1,5 @@
 import {browserIcons} from '../shared/browser-brand.mjs';
+import {presentRetainedViewer} from '../server/retained-viewer-presentation.mjs';
 
 const privateHeaders = {'Cache-Control':'private, no-store',Vary:'Cookie','Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff'};
 const missing = () => new Response(null,{status:404,headers:privateHeaders});
@@ -92,7 +93,10 @@ export async function routeWorkspace(request,{env,coordinator,member,selection,c
   if(!path.startsWith(prefix))return missing();
   const endpoint=path.slice(prefix.length);
   const preview=isolatedPreview.test(endpoint),frozen=frozenViewer.test(endpoint);
-  if ((preview || frozen) && compatibility && !home) return compatibility();
+  if ((preview || frozen) && compatibility && !home) {
+    const response = await compatibility();
+    return frozen ? presentRetainedViewer(request,response,id) : response;
+  }
   if (!preview && !frozen && !readRoutes.test(endpoint)) return missing();
   const viewer=await member();
   if(!viewer) return preview && request.method==='GET'?requireLogin(url):forbidden();
@@ -106,5 +110,6 @@ export async function routeWorkspace(request,{env,coordinator,member,selection,c
     const session = await response.json();
     return Response.json({...session, projectName:home.name}, {headers:privateHeaders});
   }
-  return privateResponse(response,head);
+  const result = frozen ? await presentRetainedViewer(request,response,id) : response;
+  return privateResponse(result,head);
 }
