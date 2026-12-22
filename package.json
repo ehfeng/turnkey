@@ -75,7 +75,8 @@
     "index.html",
     "design.html",
     "schemas",
-    "docs"
+    "docs",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "dev": "node bin/turnkey.mjs dev",
