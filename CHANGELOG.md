@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.24.3
+
+On hosts serving a single project, opening a private viewer link now returns you to the same branch, revision and wall after sign-in. This viewer-only fix leaves MCP tools and permissions unchanged.
+
 ## 0.24.2
 
 The door mark now has a transparent background in the viewer, Versions, homepage and MCP guide. The full wordmark stays dark on parchment even when the browser prefers dark mode. Browser icons still follow the system theme. This viewer-only update leaves MCP tools, permissions and saved designs unchanged.
