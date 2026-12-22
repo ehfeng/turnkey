@@ -116,6 +116,7 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
   if (context instanceof Response) return context;
   const {project, coordinator, member, storage, directory, compatibility, original} = context;
   const {id} = project;
+  context.designRequests=directory && env.DESIGN_REQUEST_PROJECTS?.includes(id);
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id || '')) return new Response('Project unavailable.', {status:503,headers:privateHeaders});
   const prefix = '/api/projects/'+id+'/';
   const base = prefix+'review/';
@@ -332,7 +333,7 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
       reviewDataUrl:hash ? prefix+'review/'+revisionPath+'/review.json' : undefined, member:Boolean(viewer),
       editorKey:viewer ? await digest(encoder.encode(original ? viewer.subject : JSON.stringify([id,viewer.subject]))) : '',
       mainRevisionId:await mainRevision(coordinator, sel, selected, !viewer),
-      homes:context.homes, canCreate:context.canCreate, signInUrl, layoutApi:selected.native ? '' : scoped+'review-layout/',
+      homes:context.homes, canCreate:context.canCreate, designRequests:context.designRequests, signInUrl, layoutApi:selected.native ? '' : scoped+'review-layout/',
       roomsApi:rooms ? scoped+'rooms' : ''});
   } catch (error) {
     if (!directory) throw error;

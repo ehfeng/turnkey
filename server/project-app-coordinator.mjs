@@ -3,6 +3,8 @@ import {retainProjectInventory} from './project-inventory.mjs';
 import {validSlug} from '../shared/project-slug.mjs';
 import {nativeRenderer} from './project-native-preview.mjs';
 import {productionLayout} from './project-review-layout.mjs';
+import {designOwner, designRequestTool} from './design-request-tools.mjs';
+import {projectError,validateToolArguments} from './project-api.mjs';
 
 const missing=()=>new Response(null,{status:404});
 const hashPattern=/^[a-f0-9]{64}$/;
@@ -156,5 +158,28 @@ export function createProjectAppCoordinator(DurableObject, options) {
       const runtime=this.#runtime();
       return runtime?productionLayout(runtime,subject,action,input):{status:404,value:{error:'Project unavailable.'}};
     }
+    // Private binding for the account connector and browser. A fork grants
+    // access to its own public copy only, never a normal project API grant.
+    productionDesignRequest(name,input,identity) {
+      return productionDesignRequest(this.#runtime(),this.#env,name,input,identity);
+    }
   };
+}
+
+// Existing hosts that wrap a ProjectCoordinator can forward the same private
+// binding without changing their stored project or browser authorization.
+export async function productionDesignRequest(runtime,env,name,input,{subject,member}) {
+  const descriptor=designRequestTool(name);
+  if (!runtime?.designRequests || !descriptor || input?.projectId!==runtime.store.projectId)
+    return {status:404,error:{code:'unavailable',message:'Design requests are unavailable.'}};
+  try {
+    validateToolArguments(input,descriptor.inputSchema);
+    const actor=typeof subject==='string' && subject ? {id:subject} : null;
+    const {projectId,...args}=input;
+    const owner=member===true && Boolean(actor) && actor.id===designOwner(env,projectId);
+    const value=await runtime.designRequests.execute(name,args,{actor,owner});
+    return {status:200,value,owner};
+  } catch (error) {
+    return projectError(error);
+  }
 }

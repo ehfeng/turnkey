@@ -105,6 +105,8 @@ jobs:
           PY
       - name: Build the Worker
         shell: bash
+        env:
+          TURNKEY_DESIGN_REQUEST_PROJECTS: ${{ vars.TURNKEY_DESIGN_REQUEST_PROJECTS }}
         run: |
           cd "$RUNNER_TEMP/turnkey-compatibility"
           node "$GITHUB_WORKSPACE/hosted/build-worker.mjs" \

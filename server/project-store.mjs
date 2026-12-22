@@ -10,8 +10,15 @@ import { projectBranchSync } from './project-branch-sync.mjs';
 // Both node:sqlite and Durable Object SQLite supply synchronous transactions.
 // The caller authenticates every request. Actors below are trusted server values,
 // never identities taken directly from an HTTP/MCP payload.
-export function createProjectStore({sql,transaction,projectId,validateState,editTypes={},onBranchAdvance,changeRetention=2048,makeId=()=>crypto.randomUUID(),now=()=>new Date().toISOString()}) {
+export function createProjectStore({sql,transaction,projectId,validateState,mainOwner,editTypes={},onBranchAdvance,changeRetention=2048,makeId=()=>crypto.randomUUID(),now=()=>new Date().toISOString()}) {
   required(projectId,'project ID');
+  if (mainOwner !== undefined) required(mainOwner,'main owner');
+  // All head changes, including restores and reviewed source publications,
+  // pass through this store with the server-authenticated actor.
+  function checkWriter(branch, actor) {
+    if (branch === 'main' && mainOwner !== undefined && actor?.id !== mainOwner)
+      throw projectError(403,'protected_branch','Only the designated homeowner can update main.');
+  }
   const rows=(q,...args)=>Array.from(sql.exec(q,...args));
   const first=(q,...args)=>rows(q,...args)[0];
   sql.exec('CREATE TABLE IF NOT EXISTS project_components (project TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,content TEXT NOT NULL,PRIMARY KEY(project,id),UNIQUE(project,kind,content))');
@@ -173,6 +180,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     return receipt;
   }
   function publish(input,state,parents,type='project.revision_committed',extra={},allowIncompleteParent=false,eventDetails={}) {
+    checkWriter(input.branch,input.actor);
     state=normalizeProjectState(state);
     const parent=getRevision(parents[0]); if(!allowIncompleteParent) assertComplete(parent);
     const mergeSource=parents[1] ? getRevision(parents[1]).state : undefined;
@@ -207,6 +215,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
   }
   function deleteBranch(input) {
     return operation('delete_branch', input, op => {
+      checkWriter(op.branch,op.actor);
       checkHead(op.branch, op.expectedHeadRevisionId);
       if (op.branch === defaultBranch()) throw projectError(409, 'protected_branch', 'The default project branch must remain available.');
       sql.exec('DELETE FROM project_branches WHERE project=? AND name=? AND head=?', projectId, op.branch, op.expectedHeadRevisionId);
@@ -258,12 +267,19 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
   }
   function createBranch(input) {
     return operation('create_branch',input,op=>{
+      checkWriter(op.name,op.actor);
       required(op.name,'branch name'); getRevision(op.fromRevisionId);
       if(head(op.name)) throw projectError(409,'branch_exists','This branch already exists.');
       sql.exec('INSERT INTO project_branches VALUES(?,?,?)',projectId,op.name,op.fromRevisionId);
       emit('branch.created',op.operationId,op.actor,op.name,null,op.fromRevisionId);
       return {projectId,branch:op.name,headRevisionId:op.fromRevisionId};
     });
+  }
+  function validateCommitCandidate({branch,expectedHeadRevisionId,state}) {
+    checkHead(branch,expectedHeadRevisionId);
+    const parent=getRevision(expectedHeadRevisionId);
+    assertComplete(parent);
+    validate(normalizeProjectState(state),parent.state,{kind:'project.revision_committed',parentRevisionIds:[parent.id]});
   }
   function commit(input) {return operation('commit',input,op=>{
     checkHead(op.branch,op.expectedHeadRevisionId);
@@ -272,6 +288,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
   function initializeProject(input,prepareState) {
     return operation('initialize_project',input,op=>{
       const branch = required(op.branch ?? 'main','branch');
+      checkWriter(branch,op.actor);
       if (first('SELECT id FROM project_revisions WHERE project=? LIMIT 1',projectId)) {
         throw projectError(409,'project_initialized','This project already has history.');
       }
@@ -363,6 +380,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     return operation('create_proposal',input,op=>{
       checkHead(op.branch,op.expectedHeadRevisionId);
       const branch = required(op.proposalBranch,'proposal branch');
+      checkWriter(branch,op.actor);
       if (head(branch)) throw projectError(409,'branch_exists','This proposal branch already exists.');
       const jobId = required(op.jobId,'job ID'), roomId = required(op.roomId,'room ID');
       const originEventId = required(op.originEventId,'origin event ID');
@@ -579,7 +597,10 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
       required(branch.name,'branch name');getRevision(branch.headRevisionId,{includeState:false});
       const old=head(branch.name);
       if(old&&old!==branch.headRevisionId)throw projectError(409,'branch_conflict','Import cannot overwrite an existing branch.',{branch:branch.name,currentHeadRevisionId:old});
-      if(!old)sql.exec('INSERT INTO project_branches VALUES(?,?,?)',projectId,branch.name,branch.headRevisionId);
+      if(!old) {
+        checkWriter(branch.name,op.actor);
+        sql.exec('INSERT INTO project_branches VALUES(?,?,?)',projectId,branch.name,branch.headRevisionId);
+      }
     }
     emit('project.history_imported',op.operationId,op.actor,null,null,null,{importedRevisions:imported});
     return {projectId,importedRevisions:imported,branches:listBranches()};
@@ -588,6 +609,6 @@ export function createProjectStore({sql,transaction,projectId,validateState,edit
     const row=first('SELECT result FROM project_operations WHERE project=? AND id=?',projectId,required(operationId,'operation ID'));
     if(!row) throw missing('Operation receipt'); return JSON.parse(row.result);
   }
-  return {projectId,commonBase,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,applyEdits,createProposal,updateBoards,
+  return {projectId,commonBase,validateCommitCandidate,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,applyEdits,createProposal,updateBoards,
     branchChanges:sync.branchChanges,branchSnapshot:sync.branchSnapshot,getRevision,listBranches,defaultBranch,createBranch,deleteBranch,revisionNeighbors,branchTree,commit,history,compare,prepareMerge,getMergePlan,resolveMerge,commitMerge,revert,events,importHistory,receipt,hydrate};
 }

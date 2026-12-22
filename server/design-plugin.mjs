@@ -8,13 +8,19 @@ export function nodeDesignStorage(db) {
   return {
     sql: { exec: (query, ...args) => db.prepare(query).all(...args) },
     transaction(fn) {
-      db.exec('BEGIN IMMEDIATE');
+      // A design request closes and commits its project revision atomically.
+      // Nested store operations need the same rollback boundary as the host.
+      const nested=db.isTransaction;
+      db.exec(nested ? 'SAVEPOINT turnkey_operation' : 'BEGIN IMMEDIATE');
       try {
         const result = fn();
-        db.exec('COMMIT');
+        db.exec(nested ? 'RELEASE turnkey_operation' : 'COMMIT');
         return result;
       } catch (error) {
-        db.exec('ROLLBACK');
+        if (nested) {
+          db.exec('ROLLBACK TO turnkey_operation');
+          db.exec('RELEASE turnkey_operation');
+        } else db.exec('ROLLBACK');
         throw error;
       }
     },

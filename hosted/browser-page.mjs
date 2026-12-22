@@ -40,10 +40,16 @@ ${canCreate ? '<a href="/new">Create project…</a>' : ''}
 <p class="home-error" role="alert"></p></nav></div>`;
 }
 
+export function designRequestsPage(request, {projectId,owner,signedIn,signInUrl,homeUrl}) {
+  return page(request,{title:'Design requests',script:'/app/design-requests.js',style:'/app/design-requests.css',
+    attrs:{'project-id':projectId,'signed-in':signedIn,owner,'sign-in':signInUrl},
+    content:`<main id="design-requests"${homeUrl ? ' data-home-url="'+escape(homeUrl)+'"' : ''}></main>`});
+}
+
 export function reviewPage(request, {
   projectId, title = projectId, revisionId, branch = 'main', output, reviewDataUrl, renderUrl,
   member = false, editorKey = '', workspaceUrl, mainRevisionId, signInUrl = '/edit', layoutApi = '/api/review-layout/',
-  roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate,
+  roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate, designRequests,
 }) {
   if (!projectId || !revisionId || !output) throw Error('A project, selected revision, and model output are required.');
   const base = new URL(request.url);
@@ -74,7 +80,8 @@ export function reviewPage(request, {
   // These controls mount after the first 3D draw. Optional fixture controls
   // alone fit next to the title, even if no fixtures turn out to be available.
   const toolsRow = attrs['rooms-api'] || attrs['layout-api'] || (!member && !homes && attrs['sign-in']);
-  const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}><div class="house-project">${heading}${versionsLink}${mainControl}</div>
+  const requestsLink = designRequests ? `<a href="/design-requests?projectId=${encodeURIComponent(projectId)}">${member?'Design requests':'Fork design'}</a>` : '';
+  const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}><div class="house-project">${heading}${versionsLink}${requestsLink}${mainControl}</div>
 <div id="review-tools" role="group" aria-label="House review controls"></div></header>
 <main id="review-stage" aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
   const fetchPreloads = [directory+'scene.json?render='+RENDER_VERSION, attrs['review-data']].filter(Boolean);
