@@ -1,4 +1,4 @@
-import {browserBrand} from '../shared/browser-brand.mjs';
+import {browserBrand, wordmark} from '../shared/browser-brand.mjs';
 import {signInPath} from '../shared/project-links.mjs';
 import {privateHeaders} from './worker-storage.mjs';
 import {guideContent} from './public-guide.mjs';
@@ -96,10 +96,7 @@ function page(request, origin, {docs = false, landing = false} = {}) {
     : {'@type':'WebApplication', name:'turnkey.place', alternateName:'Turnkey', url:canonical, description, applicationCategory:'DesignApplication',
        operatingSystem:'Web', screenshot:image, featureList:['3D home modeling','Furniture placement','Renovation design comparison']};
   const structured = JSON.stringify({'@context':'https://schema.org', ...data}).replaceAll('<','\\u003c');
-  const brand = `<a class="wordmark" href="/"><picture>
-  <source media="(max-width: 22rem)" srcset="/app/brand/mark.svg">
-  <img src="/app/brand/lockup.svg" width="202" height="32" alt="turnkey.place">
-</picture></a>`;
+  const brand = `<a class="wordmark" href="/">${wordmark}</a>`;
   const login = signInPath('/');
   const response = send(request, `<!doctype html>
 <html lang="en"><head>
@@ -124,7 +121,7 @@ ${docs ? '<link rel="stylesheet" href="/app/public-guide.css">' : '<link rel="st
 </head><body${docs ? '' : ' data-onboarding="sign-in"'}>
 <header class="mast wrap">${brand}
 <nav aria-label="Main">
-${docs ? '<a class="sign-in" href="/">Open turnkey.place <span aria-hidden="true">↗</span></a>' :
+${docs ? '<a class="sign-in" href="/">Open Turnkey <span aria-hidden="true">↗</span></a>' :
   `<a class="steps-link" href="#how-it-works">How it works</a>
 <a href="/docs/mcp">MCP guide</a>
 <a class="sign-in" rel="nofollow" href="${login}">Sign in <span aria-hidden="true">↗</span></a>`}

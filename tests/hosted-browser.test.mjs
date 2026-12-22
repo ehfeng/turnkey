@@ -7,7 +7,7 @@ import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
 import {BoxGeometry, Group, Mesh, MeshBasicMaterial, PointLight} from 'three';
 import {reviewPage} from '../hosted/browser-page.mjs';
-import {brandFonts, checkBrandHeader, checkTypography} from './fixtures/brand.mjs';
+import {brandFonts, checkBrandHeader, checkUnbrandedHeader, checkTypography} from './fixtures/brand.mjs';
 import {projectReview,savedLayoutLocation} from '../hosted/browser-review.mjs';
 
 const options = {
@@ -79,12 +79,13 @@ async function serveFixture(t,renderUrl) {
   const hits = [];
   const server = createServer(async (req,res) => {
     const url = new URL(req.url, 'http://'+req.headers.host);
-    if (['/','/arboretum','/member','/public'].includes(url.pathname)) {
+    if (['/','/arboretum','/member','/public','/legacy'].includes(url.pathname)) {
       const main = url.searchParams.get('branch') === 'main';
       const response = reviewPage(new Request(url),url.pathname === '/' ? {...options,workspaceUrl:'/design.html?custom=1'} : {
         ...options, renderUrl, mainRevisionId:mainHead, ...(main ? {revisionId:mainHead, branch:'main'} : {}),
         member:url.pathname!=='/public', homes:url.pathname==='/public'?null:[{id:options.projectId,name:options.title}],
         signOutUrl:url.pathname==='/public'?undefined:'/auth/sign-out',
+        ...(url.pathname==='/legacy' ? {homes:undefined,signOutUrl:undefined} : {}),
         ...(url.pathname==='/arboretum' ? {layoutApi:'', roomsApi:''} : {}),
       });
       res.writeHead(200,Object.fromEntries(response.headers));res.end(await response.text());
@@ -138,7 +139,7 @@ test('the hosted browser loads a different project with no house checkout and re
   await page.locator('#review-status').waitFor({state:'hidden'});
   assert.equal(await page.locator('#review-tools').isVisible(),false);
   assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
-  await checkBrandHeader(page,true);
+  await checkUnbrandedHeader(page);
   assert.equal(await page.getByRole('button',{name:options.title}).isVisible(),true);
   const latest = page.getByRole('link',{name:'Latest main'});
   const current = page.getByRole('status').filter({hasText:'✓ Latest main'});
@@ -281,6 +282,13 @@ test('without WebGL the hosted review measures SVG plans and shows only current,
   await plan.waitFor();
   assert.equal(await page.locator('#review-tools').isVisible(),false);
   assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
+  // A single-project editor may have neither menu. Its title links home
+  // even after the model supplies a more specific name.
+  await page.route(origin+options.reviewDataUrl,route=>route.fulfill({json:{...descriptor,title:'Garden workshop'}}));
+  await page.goto(origin+'/legacy');
+  const home = page.getByRole('link',{name:'Garden workshop'});
+  assert.equal(await home.getAttribute('href'),'/');
+  await checkUnbrandedHeader(page);
   assert.deepEqual(errors,[]);
 });
 
@@ -328,7 +336,12 @@ test('late hosted review controls leave the 3D canvas in place and menus usable 
     await menu.waitFor();
     if (path==='/public') await page.getByRole('link',{name:'Sign in to arrange furniture'}).waitFor();
     if (path==='/member') await page.getByRole('button',{name:'Furniture',exact:true}).waitFor();
-    if (path!=='/public') {
+    if (path==='/public') await checkBrandHeader(page,width<=1152);
+    else {
+      await checkUnbrandedHeader(page);
+      assert.ok(await page.locator('.house-project').evaluate(project =>
+        Math.abs(project.getBoundingClientRect().left-parseFloat(getComputedStyle(project.parentElement).paddingLeft))<1),
+        'The project starts at the header gutter at '+width+'px');
       const name = await page.locator('.home-switcher h1 span').boundingBox();
       assert.ok(name.width >= 44, path+' project name at '+width+'px has only '+name.width+'px');
       const account = await page.locator('.account-menu > summary').boundingBox();

@@ -54,7 +54,9 @@ for (const [provider,uri,method] of [['Claude',claude,'client_secret_post'],['Ch
     assert.equal(new URL((await f.call('/oauth/authorize?'+fields)).headers.get('Location'),origin).pathname,'/edit');
     const consentPage=await f.call('/oauth/authorize?'+fields,{headers:{Cookie:'session=owner'}});
     assert.equal(consentPage.headers.get('Referrer-Policy'),'strict-origin');
-    assert.match(await consentPage.text(),/Allow access/);
+    const consentHtml=await consentPage.text();
+    assert.match(consentHtml,/Allow access/);
+    assert.doesNotMatch(consentHtml,/class="(?:home-)?brand"|lockup\.svg/);
     const consentResponse=await f.consent(fields);
     assert.equal(consentResponse.headers.get('Referrer-Policy'),'no-referrer');
     const codeUrl=new URL(consentResponse.headers.get('Location'));

@@ -1,5 +1,5 @@
 // Retained viewers may be served under any prefix with only their HTML, JS
-// and CSS. Keep the small brand assets in the document for those builds.
+// and CSS. Keep the tab icons in the document for those builds.
 import {readFileSync} from 'node:fs';
 import {browserIcons} from '../shared/browser-brand.mjs';
 
@@ -10,14 +10,10 @@ function image(name) {
 }
 
 export const inlineIcons = browserIcons(image);
-const picture = `<picture class="tk-brand">
-  <source media="(max-width: 820px)" srcset="${image('mark.svg')}">
-  <img src="${image('lockup.svg')}" alt="turnkey.place">
-</picture>`;
 
 export const viewerBrand = {
   name: 'turnkey-viewer-brand',
   transformIndexHtml(html) {
-    return html.replace('<!-- turnkey:icons -->', inlineIcons).replace('<!-- turnkey:brand -->', picture);
+    return html.replace('<!-- turnkey:icons -->', inlineIcons);
   },
 };

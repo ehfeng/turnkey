@@ -36,23 +36,27 @@ function accountMenu(path, base) {
   if (!path) return '';
   return `<details class="account-menu"><summary><span>Account</span></summary>
 <div><button type="button" data-sign-out="${escape(localPath(path, base))}">Sign out</button>
+<a href="/">Home</a>
 <p class="home-error" role="alert"></p></div></details>`;
 }
 
-function projectTitle({title, projectId, homes, canCreate}) {
-  if (!homes || (!homes.length && !canCreate)) return `<h1>${escape(title)}</h1>`;
+function projectTitle({title, projectId, homes, canCreate, linkHome}) {
+  if (!homes || (!homes.length && !canCreate)) return linkHome
+    ? `<h1><a href="/" title="Return home">${escape(title)}</a></h1>`
+    : `<h1>${escape(title)}</h1>`;
   const choices = homes.map(home => `<button data-home="${escape(home.id)}"${home.id === projectId ? ' aria-current="page"' : ''}>${escape(home.name)}</button>`).join('');
   return `<div class="home-switcher">
 <h1><button aria-expanded="false" aria-controls="home-list"><span>${escape(title)}</span></button></h1>
 <nav id="home-list" aria-label="Projects" hidden>${choices}
 ${canCreate ? '<a href="/new">Create project…</a>' : ''}
+${linkHome ? '<a href="/">Home</a>' : ''}
 <p class="home-error" role="alert"></p></nav></div>`;
 }
 
 export function designRequestsPage(request, {projectId,owner,signedIn,signInUrl,homeUrl}) {
   return page(request,{title:'Design requests',script:'/app/design-requests.js',style:'/app/design-requests.css',
     attrs:{'project-id':projectId,'signed-in':signedIn,owner,'sign-in':signInUrl},
-    content:`<main id="design-requests" data-brand-logo="/app/brand/lockup.svg"${homeUrl ? ' data-home-url="'+escape(homeUrl)+'"' : ''}></main>`});
+    content:`<main id="design-requests"${signedIn ? '' : ' data-brand-logo="/app/brand/lockup.svg"'}${homeUrl ? ' data-home-url="'+escape(homeUrl)+'"' : ''}></main>`});
 }
 
 export function reviewPage(request, {
@@ -85,7 +89,9 @@ export function reviewPage(request, {
       ? '<span id="current-main" role="status">✓ Latest main</span>'
       : `<a id="latest-main" href="${escape(localPath(latestMainUrl(base, scope), base))}">Latest main</a>`;
   }
-  const heading = projectTitle({title,projectId,homes,canCreate});
+  // A signed-in visitor can view a public project without being a member.
+  const signedIn = Boolean(member || homes || signOutUrl);
+  const heading = projectTitle({title,projectId,homes,canCreate,linkHome:signedIn && !signOutUrl});
   // Sheets already wait for review metadata before drawing their first view.
   const sheet = scope.startsWith('wall/') || base.searchParams.get('view') === 'plan';
   // Reserve space for controls that mount after the first 3D draw.
@@ -95,7 +101,7 @@ export function reviewPage(request, {
   // Abbreviate UUIDs and digests for display only. Keep readable project IDs intact.
   const revision = String(revisionId).replace(/^(?:sha256:)?([a-f0-9]{8})[a-f0-9-]{24,}$/i, '$1');
   const record = `<div class="house-record" title="${escape(branch)} · ${escape(revisionId)}"><span id="house-counts"></span> Rev ${escape(revision)}${branch === 'main' ? '' : ' / '+escape(branch)}</div>`;
-  const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}>${projectBrand}<div class="house-project"><div class="house-title">${heading}${record}</div>${versionsLink}${requestsLink}${mainControl}</div>
+  const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}>${signedIn ? '' : projectBrand}<div class="house-project"><div class="house-title">${heading}${record}</div>${versionsLink}${requestsLink}${mainControl}</div>
 <div id="review-tools" role="group" aria-label="House review controls"></div>${accountMenu(signOutUrl, base)}</header>
 <main id="review-stage" data-drawing-board aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
   // A link preload cannot send the private viewer's cache partition header.
@@ -167,12 +173,14 @@ export function onboardingPage(request, options) {
       break;
     default: throw Error('Unknown onboarding state.');
   }
-  const header = projectId && title
-    ? projectBrand + `<div class="house-project">${projectTitle({title,projectId,homes,canCreate})}</div>`
-    : homeBrand;
+  const signedOut = state === 'sign-in' || (state === 'missing' && signInUrl && !signOutUrl);
+  const header = signedOut ? homeBrand : projectId && title
+    ? `<div class="house-project">${projectTitle({title,projectId,homes,canCreate,linkHome:!signOutUrl})}</div>`
+    : '';
   const section = ['create','empty'].includes(state) ? 'Project setup' :
     ['building','failed','unavailable'].includes(state) ? 'Model preview' : 'Account access';
-  const content = `<header class="house-header">${header}<span class="house-section">${section}</span>${accountMenu(signOutUrl, base)}</header>
+  const account = accountMenu(signOutUrl, base) || (!header && state !== 'missing' ? '<a href="/">Home</a>' : '');
+  const content = `<header class="house-header">${header}<span class="house-section">${section}</span>${account}</header>
 <main class="home-content"><h1>${heading}</h1>${controls}<div class="home-error" id="home-error" role="alert"></div></main>`;
   const attrs = {onboarding:state, 'project-id':projectId ?? '', 'project-revision':revisionId ?? ''};
   const status = state === 'missing' ? 404 : state === 'unavailable' ? 503 : 200;

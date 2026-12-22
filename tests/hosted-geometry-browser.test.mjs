@@ -1,4 +1,4 @@
-import {brandFonts} from './fixtures/brand.mjs';
+import {brandFonts,checkBrandHeader,checkUnbrandedHeader} from './fixtures/brand.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
@@ -147,6 +147,7 @@ test('latest main reuses public geometry across outputs and refreshes changed fi
   assert.equal(await page.locator('.account-menu').count(),0);
   hold.resolve();
   await check('first');
+  await checkBrandHeader(page,page.viewportSize().width <= 1152);
   advance();
   await page.goto(latest);
   await check('second');
@@ -223,6 +224,7 @@ test('private reload rechecks the page once, isolates sessions and revisions, an
     return privateReads.splice(0);
   }
   const first = await load('first');
+  await checkUnbrandedHeader(page);
   assert.equal(first.length,3);
   assert.equal(first.filter(r=>r.path.includes('/scene.json')).length,1);
   assert.equal(first.filter(r=>r.path.includes('/geometry/v7/')).length,2);
@@ -243,6 +245,7 @@ test('private reload rechecks the page once, isolates sessions and revisions, an
   assert.equal(await signOut.isVisible(),false);
   await account.focus();
   await page.keyboard.press('Enter');
+  assert.equal(await page.locator('.account-menu').getByRole('link',{name:'Home'}).getAttribute('href'),'/');
   await page.keyboard.press('Tab');
   assert.equal(await signOut.evaluate(button=>button.matches(':focus-visible')),true);
   await page.keyboard.press('Escape');

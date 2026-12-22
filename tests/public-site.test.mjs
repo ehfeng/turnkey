@@ -1,3 +1,4 @@
+import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {homeApp, origin} from './fixtures/home-app.mjs';
@@ -86,7 +87,8 @@ test('the public home and guide share the same logo and theme-aware tab icons', 
     const html = await (await request(path)).text();
     assert.ok(html.includes('href="/app/brand.css"'));
     assert.ok(html.includes('src="/app/brand/lockup.svg"'));
-    assert.ok(html.includes('alt="turnkey.place"'));
+    assert.equal(html.match(/alt="turnkey"/g)?.length, 2);
+    assert.doesNotMatch(html, /alt="turnkey\.place"|srcset="\/app\/brand\/mark\.svg"/);
     for (const scheme of ['light', 'dark']) {
       assert.ok(html.includes(`href="/app/brand/icon-${scheme}.svg" media="(prefers-color-scheme: ${scheme})"`));
     }
@@ -177,4 +179,12 @@ test('HTTP redirects are confined to public reads on the configured host', async
   }
   for (const path of ['/docs', '/?utm_source=sample&revision=old', '/?projectId=private', '/new'])
     assert.equal((await request(http+path)).status, 404, path);
+});
+
+test('the transparent public wordmark reads turnkey and fits the shortened lettering', async () => {
+  const svg=await readFile(new URL('../preview/brand/lockup.svg',import.meta.url),'utf8');
+  assert.match(svg,/<title>turnkey<\/title>/);
+  assert.match(svg,/<text [^>]*>turnkey<\/text>/);
+  assert.match(svg,/viewBox="0 0 132 32"/);
+  assert.doesNotMatch(svg,/turnkey\.place|<rect/);
 });

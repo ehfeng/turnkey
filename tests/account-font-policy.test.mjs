@@ -15,13 +15,13 @@ const callback = '/auth/google/callback?error=access_denied';
 const authorize = '/oauth/account/authorize';
 const project = '/oauth/projects/garden_2-east/authorize';
 
-async function visit(path, policy, status, {method='GET', type='text/html; charset=utf-8'} = {}) {
+async function visit(path, policy, status, {method='GET', type='text/html; charset=utf-8',body=html} = {}) {
   const headers = new Headers({'Content-Type':type,'Cache-Control':'no-store','Referrer-Policy':'strict-origin'});
   if (policy) headers.set('Content-Security-Policy',policy);
   if (status === 303) headers.set('Location','/');
   headers.append('Set-Cookie','example_a=; Max-Age=0');
   headers.append('Set-Cookie','example_b=; Max-Age=0');
-  const original = new Response(html,{status,headers});
+  const original = new Response(body,{status,headers});
   const request = new Request(new URL(path,origin),{method});
   const directory = {fetch(req) {
     assert.equal(req, request);
@@ -61,5 +61,31 @@ test('other routes, statuses, formats and unknown or updated policies pass throu
   ]) {
     const {original,response} = await visit(...args);
     assert.equal(response,original,args[0]);
+  }
+});
+
+test('older account responses shorten only the sign-in wordmark and omit it after sign-in', async () => {
+  const inline = '<svg role="img" aria-label="turnkey.place" viewBox="0 0 202 32" width="202" height="32">'+
+    '<title>turnkey.place</title><text textLength="160">turnkey.place</text></svg>';
+  const image = '<img src="/app/brand/lockup.svg" alt="turnkey.place">';
+  const current = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; frame-ancestors 'none'";
+  const content = '<main><form method="post"><input value="https://turnkey.place/"><button>Allow access</button></form></main>';
+  for (const [policy, logo] of [[login,inline],[loginWithImages,image],[current,image]]) {
+    const body = '<header class="house-header"><span class="home-brand">'+logo+'</span></header>'+content;
+    const result = await visit(callback,policy,400,{body});
+    const page = await result.response.text();
+    assert.ok(page.endsWith(content));
+    const header = page.slice(0,page.indexOf('</header>'));
+    assert.doesNotMatch(header, /turnkey\.place/);
+    if (logo===inline) {
+      assert.match(header,/viewBox="0 0 132 32" width="132"/);
+      assert.match(header,/textLength="90">turnkey<\/text>/);
+    } else assert.match(header,/alt="turnkey"/);
+    for (const path of [authorize,project]) {
+      const {response,original}=await visit(path,policy+"; base-uri 'none'",200,{body});
+      assert.equal(await response.text(),content);
+      assert.deepEqual(response.headers.getSetCookie(),original.headers.getSetCookie());
+      assert.equal(response.headers.get('Referrer-Policy'),'strict-origin');
+    }
   }
 });
