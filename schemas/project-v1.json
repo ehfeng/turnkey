@@ -342,6 +342,8 @@
         "revisionId": {"$ref":"#/$defs/identifier"},
         "roomId": {"$ref":"#/$defs/identifier"},
         "mimeType": {"type":"string"},
+        "cameraPreset": {"type":"string","enum":["floor-plan","isometric","isometric-reverse"]},
+        "frameRevisionId": {"$ref":"#/$defs/identifier"},
         "data": {"type":"string", "contentEncoding":"base64"},
         "sourceObjectStatus": {"$ref":"#/$defs/SourceObjectStatus"},
         "sourceFootprintCount": {"type":"integer","minimum":0}

@@ -18,7 +18,7 @@ import { createProjectService, handleProjectRequest } from './project-api.mjs';
 import { handleProjectMcpRequest } from './project-mcp.mjs';
 import { createProjectUploadRegistry } from './project-uploads.mjs';
 import { modelEditTypes } from '../shared/project-model.mjs';
-import { createProjectAssetService } from './project-assets.mjs';
+import { createProjectAssetService, storeProjectImage } from './project-assets.mjs';
 import { retainedBlobResponse, validatePublishedProject } from './project-coordinator-assets.mjs';
 import { retainLocalViewer } from './local-project-viewer.mjs';
 import { viewerBrand } from './viewer-brand.mjs';
@@ -262,6 +262,7 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
       },
       boardTools: {
         resolveAsset,
+        uploadProjectImage: bytes => storeProjectImage(bytes, uploads),
         roomLink,
         initialViewer: { schemaVersion: 1, renderer: 'turnkey', buildId: viewer.id },
       },

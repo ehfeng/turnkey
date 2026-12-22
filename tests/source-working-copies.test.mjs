@@ -600,6 +600,37 @@ test('a divergent clean build blocks review and acceptance for the exact draft a
   assert.equal(store.listBranches()[0].headRevisionId,base);
 });
 
+test('MCP searches exact private versions, returning scoped line matches and resumable pages', async t => {
+  const {call,base,store,repository}=await fixture(t);
+  const {workingCopyId}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open-search'});
+  const {draftVersion,sourceCommit}=await call('edit_working_files',{workingCopyId,expectedDraftVersion:0,operationId:'write-fixture',edits:[
+    {op:'write',path:'outside.mjs',text:'[opening]'},
+    {op:'write',path:'design/hall/detail.mjs',text:'ignored\n'+'.'.repeat(512)+'[opening]\n[opening] twice [opening]'},
+    {op:'write',path:'design/landing.mjs',text:'[Opening]\n[opening]'}
+  ]});
+  assert.equal(await repository.readLimited(sourceCommit,'design/hall/detail.mjs',64),null);
+  const search={workingCopyId,draftVersion,query:'[opening]',directory:'design',limit:1};
+  await assert.rejects(call('search_working_files',search,'visitor'),/working_copy_not_found/);
+  await assert.rejects(call('search_working_files',{...search,draftVersion:99}),/working_copy_not_found/);
+  const old=await call('search_working_files',{...search,draftVersion:0});
+  assert.equal(old.nextCursor,null);
+  assert.deepEqual(old.matches,[]);
+  const first=await call('search_working_files',search);
+  assert.equal(first.sourceCommit,sourceCommit);
+  assert.equal(first.matches[0].line,2);
+  assert.equal(first.matches[0].column,513);
+  assert.equal(first.matches[0].excerpt,'.'.repeat(64)+'[opening]');
+  const cursor=first.nextCursor;
+  for (const change of [{draftVersion:0},{query:'ignored'},{directory:''},{cursor:'malformed'}]) {
+    await assert.rejects(call('search_working_files',{...search,cursor,...change}),/invalid_cursor/);
+  }
+  const rest=await call('search_working_files',{...search,limit:10,cursor});
+  assert.equal(rest.nextCursor,null);
+  assert.deepEqual(rest.matches.map(({path,line})=>[path,line]),[['design/hall/detail.mjs',3],['design/landing.mjs',2]]);
+  assert.equal((await call('get_working_copy',{workingCopyId})).draftVersion,draftVersion);
+  assert.equal(store.listBranches()[0].headRevisionId,base);
+});
+
 test('MCP edits an isolated exact Git tree, retains failed drafts, and requires the matching review for publication',async t=>{
   const {call,base,store,accept}=await fixture(t);
   const args={branch:'main',fromRevisionId:base,operationId:'open'};
@@ -788,4 +819,21 @@ test('a batch-capable source repository receives one validated list and the byte
     {path:'image.bin',byteLength:2,binary:true},{path:'long.txt',byteLength:20000,readIndividually:true}
   ]});
   assert.deepEqual(seen,[[sourceCommit,paths,16*1024]]);
+});
+
+test('MCP reads a long path returned by search at the same draft version', async t => {
+  const {call,base,repository}=await fixture(t);
+  const path=('x'.repeat(127)+'/').repeat(15)+'p'.repeat(124)+'.mjs';
+  assert.equal(path.length,2048);
+  const baselineCommit=await repository.edit(repository.initialCommit,[{op:'write',path,text:'searchable text'}]);
+  repository.bindingForRevision=()=>({baselineCommit});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'long-path'});
+  const version={workingCopyId,draftVersion};
+  const {matches}=await call('search_working_files',{...version,query:'searchable',directory:path.slice(0,path.lastIndexOf('/'))});
+  assert.equal(matches[0].path,path);
+  const file=await call('read_working_file',{...version,path:matches[0].path,startLine:matches[0].line});
+  assert.equal(file.text,'searchable text');
+  const batch=await call('read_working_files',{...version,paths:[path]});
+  assert.equal(batch.files[0].text,file.text);
+  await assert.rejects(call('read_working_file',{...version,path:path+'x'}),/invalid_arguments/);
 });
