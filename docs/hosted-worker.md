@@ -2,6 +2,14 @@
 
 A clean app checkout builds the Cloudflare Worker, browser and versions workspace. The Worker can serve a fixed project or route multiple homes through one account directory. House geometry, review files and photos are loaded for the selected project revision. Application deployments and project revisions are independent.
 
+## Enable design requests
+
+1. Upgrade the project coordinator first. Configure its private `DESIGN_REQUEST_OWNERS` JSON binding with one verified account subject per protected project, for example `{"courtyard":"example-owner-subject"}`. Use the same stable subject for browser and MCP authentication. Check membership in the account directory. Main becomes owner-only immediately, including direct writes, merges, restores and furniture saves. Projects omitted from this binding keep their existing permissions.
+2. On a host with an account directory, add `"designRequestProjects":["courtyard"]` to the application profile. The production workflow also accepts the JSON array through the environment variable `TURNKEY_DESIGN_REQUEST_PROJECTS`. Omitting both leaves the public routes disabled. A host wrapping a coordinator can forward its private `productionDesignRequest(name,input,identity)` method to `productionDesignRequest(runtime,env,name,input,identity)` from `turnkey/project-app-coordinator`. The app supplies the verified subject and current membership flag on the private binding.
+3. Open **Design requests** in the viewer. **Publish design** copies the current main plan into a new public snapshot. Share the resulting `/design-requests?projectId=courtyard` URL. It exposes names, IDs, room dimensions, walls, openings and placed furniture including product labels. Project records, history, source files, detailed meshes and photo attachments stay outside the copy. Existing branch publication through `PUBLIC_BRANCHES` is independent. Unpublishing withdraws the snapshot from new visits and forks. Existing private copies and their requests remain available.
+
+Check the [account MCP workflow](project-api.md#design-requests) with an account that has no memberships. Confirm that a second editor cannot advance main and the owner can accept only the latest reviewed candidate.
+
 ## Browser caching
 
 Each visit resolves the requested branch, checkpoint or revision on the server. The HTML stays uncached and starts fetching the selected scene and review information while the viewer loads. In 3D, measured floors and walls can appear before detailed models and lighting controls. Plan and wall links wait for the project's measurement units and wall labels.

@@ -1,5 +1,20 @@
 # Project HTTP and MCP interfaces
 
+## Design requests
+
+Use the account connector at `/mcp` with the project ID from a [shared design link](hosted-worker.md#enable-design-requests). Sign in to create a fork. Read `get_model_documentation` with topic `design_requests`. Each write needs write scope. Generate a fresh `operationId` for each action that accepts it and reuse it for retries.
+
+| Step | Tools and result |
+| --- | --- |
+| Publish | The owner reads `get_public_design` and calls `publish_design` with the exact `expectedHeadRevisionId`. Call `unpublish_design` with the current `publicationId` to withdraw it. |
+| Fork | Read `get_public_design`, then `fork_design` with its `publicationId`. Resume a private draft through `list_design_forks` and `get_design_fork`. Supply `roomId` for one room or `includeState: true` for the entire plan. |
+| Edit | `edit_design_fork` takes `forkId`, `expectedVersion` and a batch of `edits`. For example, move a chair with `[{"type":"move_furniture","id":"chair","pose":{"xMm":1200}}]`. The tool schema lists supported placement, wall, opening and footprint operations. |
+| Propose | Select the desired `changes[].id` values. Call `preview_design_request` with `forkId`, `expectedVersion` and `changeIds`. Send those same values with a title and description to `submit_design_request`. Only selected objects enter the request. Related changes must form a valid plan. |
+| Discuss | Use `list_design_requests` and `get_design_request`. Inspect the before and after values or open the returned link. Send `review_design_request` with `requestId`, `expectedRequestVersion`, a message and action `comment`. The owner can also choose `request_changes` or `close`. The author can resubmit from the same fork by including the request ID and its expected version. |
+| Accept | The designated owner calls `prepare_design_merge` with the request ID and expected request version. Inspect the changes against current main and the private build preview when supplied. Pass those same inputs plus `reviewId` and the reviewed `expectedHeadRevisionId` to `merge_design_request`. Rebuild the comparison if either side changes. Republish explicitly to update the public snapshot. |
+
+## Project access
+
 The interfaces share `createProjectService` and the immutable project store. They do not provide a second write path. Mount `handleProjectRequest(request, service)` at `/api/projects/{projectId}` and `handleProjectMcpRequest(request, service)` at `/mcp`. On upgrades, route `/api/mcp` to the same handler to preserve existing connections.
 
 ```js

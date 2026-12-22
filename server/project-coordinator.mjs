@@ -2,6 +2,8 @@
 import { createProjectService, handleProjectRequest, jsonResponse, matchesEntity, privateCacheHeaders, projectError, projectErrorHeaders } from './project-api.mjs';
 import {createSourceWorkingCopies,guardSourcePublication} from './source-working-copies.mjs';
 import { createProjectStore } from './project-store.mjs';
+import {createDesignRequests} from './design-requests.mjs';
+import {designOwner, projectDesignTools} from './design-request-tools.mjs';
 import { createProjectAssetService, createProjectUploadRegistry, describeProjectImage } from './project-assets.mjs';
 import {withProjectOAuthTools} from './project-oauth.mjs';
 import {createNativePreviews, nativeRenderer, validateNativePreview} from './project-native-preview.mjs';
@@ -92,7 +94,8 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
         delete:key=>objects.delete(uploadKey(key)),
       }});
       const resolveAsset=id=>uploads.resolveAsset(id) ?? retained.resolveAsset(id);
-      const store=createProjectStore({sql,transaction,projectId,
+      const mainOwner=designOwner(env,projectId);
+      const store=createProjectStore({sql,transaction,projectId,mainOwner,
         validateState(state,parent,context) {
           guardSourcePublication(sourceAuthoring,state,parent,context);
           if (home && (state.viewer?.renderer===nativeRenderer || parent?.viewer?.renderer===nativeRenderer)) {
@@ -131,7 +134,10 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
           return asset;
         };
       }
-      const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools});
+      const designRequests=mainOwner && createDesignRequests({sql,transaction,store,sourceAuthoring});
+      const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools,
+        tools:designRequests ? projectDesignTools(designRequests,mainOwner) : [],
+        capabilities:designRequests ? {designRequests:true,protectedBranches:['main']} : {}});
       const hub=createBranchSubscriptions(async (request,branch,cursor,limit,includePatch=false)=>{
         await service.authenticate(request,'read','get_branch_changes');
         return store.branchChanges({branch,cursor,limit,includePatch});
@@ -149,7 +155,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       // project selection, never the user credential presented to a socket.
       sql.exec('CREATE TABLE IF NOT EXISTS project_coordinator_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), project TEXT NOT NULL)');
       sql.exec('INSERT OR IGNORE INTO project_coordinator_identity VALUES(1,?)',projectId);
-      this.runtime={store,service,previews,assets,retained,uploads,hub,workflows,viewer,sourceAuthoring,sourcePreview:sourceConfig?.previewRoute};
+      this.runtime={store,service,previews,assets,retained,uploads,hub,workflows,viewer,sourceAuthoring,designRequests,sourcePreview:sourceConfig?.previewRoute};
       return this.runtime;
     }
 

@@ -44,6 +44,11 @@ export function workerConfig(profile, output=resolve(root,'dist/hosted')) {
     vars.REDIRECT_HOME = profile.redirectHome ?? false;
     vars.ALLOW_CREATION = profile.allowCreation ?? false;
   }
+  if (profile.designRequestProjects!==undefined) {
+    if (!profile.homeDirectory || !Array.isArray(profile.designRequestProjects))
+      throw Error('designRequestProjects requires the account directory and a list of project IDs.');
+    vars.DESIGN_REQUEST_PROJECTS=profile.designRequestProjects.map(project=>check(project,/^[a-zA-Z0-9_-]{1,128}$/,'designRequestProjects'));
+  }
   if (profile.originalConnector !== undefined) {
     if (!['legacy','scoped'].includes(profile.originalConnector)) throw Error('originalConnector must be legacy or scoped.');
     if (profile.originalConnector === 'legacy' && (!profile.homeDirectory || !profile.sessionDirectory))
@@ -91,7 +96,8 @@ export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
   const assetDirectory=resolve(output,appConfig.assets.directory),app=resolve(assetDirectory,'app');
   await mkdir(app,{recursive:true});
   await build({root,configFile:false,envFile:false,publicDir:false,build:{
-    outDir:app,emptyOutDir:true,lib:{entry:{'house-review':resolve(root,'hosted/browser.mjs'),onboarding:resolve(root,'hosted/onboarding.mjs')},
+    outDir:app,emptyOutDir:true,lib:{entry:{'house-review':resolve(root,'hosted/browser.mjs'),onboarding:resolve(root,'hosted/onboarding.mjs'),
+      'design-requests':resolve(root,'hosted/browser-design-requests.mjs')},
       formats:['es'],fileName:(_format,name)=>name+'.js'},
     rolldownOptions:{output:{chunkFileNames:'chunks/[name]-[hash].js'}},chunkSizeWarningLimit:1800
   }});
@@ -102,6 +108,7 @@ export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
     chunkSizeWarningLimit:1800,
   }});
   await copyFile(resolve(root,'hosted/browser.css'),resolve(app,'house.css'));
+  await copyFile(resolve(root,'preview/design-requests.css'),resolve(app,'design-requests.css'));
   await buildWorkspace(assetDirectory);
   if (local) await writeLocalWorker(local,output,assetDirectory,resolve(root,'hosted'),deployment);
   const configPath=resolve(output,'wrangler.json');
@@ -113,5 +120,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const {values}=parseArgs({options:{profile:{type:'string'},output:{type:'string'}}});
   const input=values.profile ? await readFile(values.profile,'utf8'):process.env.TURNKEY_DEPLOYMENT;
   if(!input)throw Error('Set the TURNKEY_DEPLOYMENT build variable or supply --profile /path/to/deployment.json.');
-  console.log('Worker configuration written to '+await buildWorker(JSON.parse(input),values.output));
+  const profile=JSON.parse(input);
+  if (process.env.TURNKEY_DESIGN_REQUEST_PROJECTS)
+    profile.designRequestProjects=JSON.parse(process.env.TURNKEY_DESIGN_REQUEST_PROJECTS);
+  console.log('Worker configuration written to '+await buildWorker(profile,values.output));
 }
