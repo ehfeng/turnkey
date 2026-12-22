@@ -1,5 +1,5 @@
 import {catalogMetadata,mcpVersion} from '../server/mcp-catalog.mjs';
-import {mapMcpDocumentation} from '../server/project-mcp.mjs';
+import {mapMcpDocumentation, mcpReply, mcpRequestProtocol} from '../server/project-mcp.mjs';
 import {renderView} from './worker-render.mjs';
 import {withProjectOAuthTools} from '../server/project-oauth.mjs';
 import {validateToolArguments, jsonResponse, readJsonRequest, projectError} from '../server/project-api.mjs';
@@ -73,19 +73,19 @@ async function capture(args, render) {
   return {projectId,revisionId,...view,height:view.width*3/4,mimeType:'image/jpeg',data:btoa(binary)};
 }
 
-function toolError(id, error) {
+function toolError(id, error, legacy) {
   const structuredContent = {error:projectError(error).error};
-  return jsonResponse({jsonrpc:'2.0', id, result:{structuredContent, isError:true,
-    content:[{type:'text', text:JSON.stringify(structuredContent)}]}});
+  return mcpReply(id, {structuredContent, isError:true,
+    content:[{type:'text', text:JSON.stringify(structuredContent)}]}, legacy);
 }
 
-export async function renderViewImage(id, args, render) {
+export async function renderViewImage(id, args, render, legacy = true) {
   try {
     const {data,...structuredContent} = await capture(args, render);
-    return jsonResponse({jsonrpc:'2.0', id, result:{structuredContent, isError:false,
-      content:[{type:'text',text:JSON.stringify(structuredContent)}, {type:'image',mimeType:'image/jpeg',data}]}});
+    return mcpReply(id, {structuredContent, isError:false,
+      content:[{type:'text',text:JSON.stringify(structuredContent)}, {type:'image',mimeType:'image/jpeg',data}]}, legacy);
   } catch (error) {
-    return toolError(id, error);
+    return toolError(id, error, legacy);
   }
 }
 
@@ -111,11 +111,17 @@ export async function serveProjectRenderMcp(request, env, projectId, coordinator
   }
   const args = params?.arguments;
   if (method !== 'tools/call' || !args || typeof args !== 'object' || Array.isArray(args)) return forward(request);
+  if (params.name !== name && params.name !== 'get_model_documentation') return forward(request);
+  // Never repair a mismatched routing header. Let the coordinator authenticate
+  // and reject invalid calls using their original, unmodified envelope.
+  const {legacy, invalid} = mcpRequestProtocol(request.headers, message);
+  if (invalid) return forward(request);
   function call(toolName, fields) {
     const headers = new Headers(request.headers);
     headers.delete('Content-Length');
+    if (!legacy) headers.set('Mcp-Name', toolName);
     return forward(new Request(request.url, {method:'POST',headers,
-      body:JSON.stringify({jsonrpc:'2.0',id,method,params:{name:toolName,arguments:fields}})}));
+      body:JSON.stringify({jsonrpc:'2.0',id,method,params:{name:toolName,arguments:fields,_meta:params._meta}})}));
   }
   if (params.name === 'get_model_documentation' && (!args.topic || ['rooms',name,'tool/'+name].includes(args.topic))) {
     const response = args.topic && args.topic !== 'rooms' ? await call(params.name,{...args,topic:'images'}) : await forward(request);
@@ -129,7 +135,7 @@ export async function serveProjectRenderMcp(request, env, projectId, coordinator
   if (rpc.error || rpc.result?.isError) return jsonResponse(rpc);
   if (rpc.jsonrpc !== '2.0' || rpc.id !== id || rpc.result?.isError !== false ||
       args.projectId !== projectId || revision?.projectId !== projectId || revision.id !== args.revisionId) {
-    return toolError(id, new DesignError(404,'revision_unavailable','The requested project revision is unavailable.'));
+    return toolError(id, new DesignError(404,'revision_unavailable','The requested project revision is unavailable.'), legacy);
   }
-  return renderViewImage(id, args, (revisionId, options) => render(env, projectId, coordinator, revisionId, options));
+  return renderViewImage(id, args, (revisionId, options) => render(env, projectId, coordinator, revisionId, options), legacy);
 }

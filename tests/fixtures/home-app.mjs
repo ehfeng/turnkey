@@ -23,7 +23,7 @@ function bucket() {
 
 // Run the deployed request path against SQLite. Only Google and the platform
 // bindings (object names, lifetime, storage and background work) are simulated.
-export function homeApp(t, googleProfile = subject => ({sub:subject})) {
+export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEventWebhook} = {}) {
   const tasks = [], projects = new Map();
   const env = {PROJECT_ID:'original', HOME_OBJECT:'homes', ALLOW_CREATION:true, REDIRECT_HOME:true,
     GOOGLE_CLIENT_ID:'example', GOOGLE_CLIENT_SECRET:'fixture', IDENTITY_ORIGIN:origin,
@@ -41,7 +41,7 @@ export function homeApp(t, googleProfile = subject => ({sub:subject})) {
     assert.equal(url, 'https://openidconnect.googleapis.com/v1/userinfo');
     return Response.json(googleProfile(init.headers.Authorization.slice(7)));
   });
-  const Coordinator = createProjectAppCoordinator(class {}, {authorize:authorizeHomeAgent});
+  const Coordinator = createProjectAppCoordinator(class {}, {authorize:authorizeHomeAgent, sendEventWebhook});
   env.PROJECTS = {idFromName, get(id) {
     if (!projects.has(id.name)) projects.set(id.name, new Coordinator(context(id), env));
     return projects.get(id.name);
@@ -90,9 +90,11 @@ export async function connectRpc(request, cookie, path = '/mcp', scope = 'turnke
     resource, code_verifier:verifier, code});
   const {access_token} = await exchanged.json();
   assert.ok(access_token);
-  return (method, params, endpoint = path, headers = {}) => request(endpoint, {method:'POST',
+  const rpc = (method, params, endpoint = path, headers = {}) => request(endpoint, {method:'POST',
     headers:{Accept:'application/json, text/event-stream', Authorization:'Bearer '+access_token,'Content-Type':'application/json', ...headers},
     body:JSON.stringify({jsonrpc:'2.0', id:1, method, params})});
+  rpc.revoke = () => post(server.revocation_endpoint,{client_id,token:access_token});
+  return rpc;
 }
 
 export async function connectAgent(request, projectId, cookie, path = '/api/projects/'+projectId+'/mcp') {

@@ -60,6 +60,7 @@ export function createHomeDirectory(DurableObject) {
 
     #accountOAuth() {
       return this.#connector ??= createAccountOAuth({...this.#storage, origin:this.#env.IDENTITY_ORIGIN,
+        localCallbackPort:this.#env.MCP_LOCAL_CALLBACK_PORT,
         getEditor:req => this.#accounts.account(req), homes:subject => this.homes(subject), signInUrl:signInPath});
     }
 
@@ -77,9 +78,34 @@ export function createHomeDirectory(DurableObject) {
 
     #oauth(project) {
       return createProjectOAuth({...this.#storage, origin:this.#env.IDENTITY_ORIGIN, projectId:project.id,
+        localCallbackPort:this.#env.MCP_LOCAL_CALLBACK_PORT,
         resourcePath:connectorPath(project.id), issuerPath:projectIssuerPath(project.id),
         consentName:project.name+' (/'+project.slug+')', getEditor:req => this.#accounts.account(req),
         isMember:subject => Boolean(this.membership(subject, project.id)), signInUrl:signInPath});
+    }
+
+    // These private calls keep the bearer token in the directory. The project
+    // rechecks the grant and current membership for each delivery.
+    async bindEventGrant(authorization, projectId, account) {
+      const project = this.projectById(projectId);
+      if (!project) return null;
+      const issuer = account ? this.#accountOAuth() : this.#oauth(project);
+      return issuer.eventGrant(authorization);
+    }
+    eventAccess(identity, projectId) {
+      // Mirror the app's project list here to withdraw account access from
+      // already-open streams and scheduled deliveries independently of the app.
+      const binding = this.#env.DESIGN_REQUEST_PROJECTS;
+      if (identity.account && binding!==undefined) {
+        const enabled = typeof binding==='string' ? JSON.parse(binding) : binding;
+        if (!Array.isArray(enabled) || !enabled.includes(projectId)) return null;
+      }
+      const project = this.projectById(projectId);
+      if (!project) return null;
+      const issuer = identity.account ? this.#accountOAuth() : this.#oauth(project);
+      if (!issuer.eventGrantActive(identity)) return null;
+      const member = Boolean(this.membership(identity.subject,projectId));
+      return member || identity.account ? {member} : null;
     }
 
     async authorizeAgent(authorization, projectId, action) {

@@ -13,6 +13,24 @@ Use the account connector at `/mcp` with the project ID from a [shared design li
 | Discuss | Use `list_design_requests` and `get_design_request`. Inspect the before and after values or open the returned link. Send `review_design_request` with `requestId`, `expectedRequestVersion`, a message and action `comment`. The owner can also choose `request_changes` or `close`. The author can resubmit from the same fork by including the request ID and its expected version. |
 | Accept | The designated owner calls `prepare_design_merge` with the request ID and expected request version. Inspect the changes against current main and the private build preview when supplied. Pass those same inputs plus `reviewId` and the reviewed `expectedHeadRevisionId` to `merge_design_request`. Rebuild the comparison if either side changes. Republish explicitly to update the public snapshot. |
 
+### Design request events
+
+On a [configured host](hosted-worker.md#enable-mcp-events), ask an event-capable client to “Tell me when someone submits or revises a design request for this home. Include the link and a summary.” Use `events/list` for the schemas and available delivery modes. Subscribe once per event name with `arguments.projectId` and optionally `arguments.requestId`. A read grant is sufficient. The designated owner with current membership sees all requests. Other users see only their own, including signed-in contributors without membership on the account connector.
+
+| Name | Actions |
+| --- | --- |
+| `design_request.submitted` | `submit`, `resubmit` |
+| `design_request.reviewed` | `comment`, `request_changes`, `close` |
+| `design_request.merged` | `merge` |
+
+Each committed occurrence has an `eventId`, `name`, `timestamp`, `cursor` and `data`. Only `projectId`, `requestId`, `version`, `status` and `action` appear in `data`. Resubmission changes the version. Comments, decisions and merges retain the proposal version. Deduplicate by `eventId` across deliveries. Read `get_design_request` for the current proposal, discussion and link. Follow the usual review and approval steps before taking action.
+
+**Push** uses an authenticated `events/stream` POST with parameters such as `{"name":"design_request.submitted","arguments":{"projectId":"courtyard"}}` plus the [request metadata](#mcp-transport). The server returns an SSE stream starting with `notifications/events/active`, followed by event and heartbeat notifications. The default heartbeat is 30 seconds. Request 1–30 seconds with `heartbeatMs`. Close the response to stop. Access loss terminates the stream.
+
+**Webhook** uses `events/subscribe` with the same selection and `delivery` containing `mode:"webhook"`, an approved HTTPS `url` and a client-generated Standard Webhooks `secret`. Verify the timestamp and signature over the exact request body before processing any POST, including verification. Return the verification challenge in a JSON object with the same `challenge` value. Acknowledge deliveries with 2xx. Turnkey retries unsuccessful deliveries up to four times with increasing delays. HTTP 410 and 413 skip the rejected occurrence. Refresh by repeating the subscription before `refreshBefore` (24 hours by default and at most). To stop, send `events/unsubscribe` with the same name, arguments and delivery URL, omitting the secret.
+
+Omit `cursor` to start with new activity. Save the opaque cursor for this selection and pass it to reconnect. Use `maxAgeMs` to limit replay. If `truncated` is true, reconcile through `list_design_requests` and `get_design_request`. General project event offsets belong to a separate log. Clients without MCP Events can still use the request tools directly.
+
 ## Project access
 
 The interfaces share `createProjectService` and the immutable project store. They do not provide a second write path. Mount `handleProjectRequest(request, service)` at `/api/projects/{projectId}` and `handleProjectMcpRequest(request, service)` at `/mcp`. On upgrades, route `/api/mcp` to the same handler to preserve existing connections.
@@ -82,9 +100,11 @@ The server binds each authorization code to its registered client, resource, red
 
 ## MCP transport
 
-The endpoint implements stateless Streamable HTTP. Send POST with `Content-Type: application/json`, `Accept: application/json, text/event-stream`, and normal host authentication. It supports protocol versions `2025-06-18` and `2025-03-26`; initialize negotiates a supported version. Include the negotiated `MCP-Protocol-Version` on subsequent requests. The compatibility default for missing headers is `2025-03-26`.
+The endpoint implements stateless Streamable HTTP. Send POST with `Content-Type: application/json`, `Accept: application/json, text/event-stream` and normal host authentication. Clients using `2025-06-18` or `2025-03-26` negotiate through `initialize`. Include the negotiated `MCP-Protocol-Version` on subsequent requests. The compatibility default is `2025-03-26`.
 
-Supported JSON-RPC methods are `initialize`, `ping`, `tools/list` and `tools/call`. Notifications return 202 and never mutate projects. No session ID is issued. GET/DELETE return 405 because unsolicited event streams and sessions are not implemented. Internal clients read durable events over HTTP. JSON-RPC batches are rejected. MCP errors preserve project error codes and details in `structuredContent.error` with `isError:true`; authentication failures retain HTTP 401/403.
+For `2026-07-28`, use `server/discover`. Include `MCP-Protocol-Version`, `Mcp-Method` and, for named calls, `Mcp-Name`. Supply `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` in `params._meta`. Look for `io.modelcontextprotocol/events` under `capabilities.extensions` for the [MCP Events extension](https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx). Hosts with webhooks also advertise `capabilities.events` for the [ChatGPT draft](https://developers.openai.com/plugins/build/mcp-events). The 2025 profile exposes webhook delivery only.
+
+Both profiles support `ping`, `tools/list` and `tools/call`. Notifications return 202 and never mutate projects. No session ID is issued. GET and DELETE return 405. JSON-RPC batches are rejected. MCP tool errors preserve project error codes and details in `structuredContent.error` with `isError:true`. Authentication failures retain HTTP 401/403.
 
 ## Check the installed tools
 
@@ -208,7 +228,7 @@ When `upload_project_image` is listed, send a chat attachment in `file` or inlin
 7. Retry the exact same successful commit request using the same operation ID after a lost response. Reusing that ID with different data or a different actor fails.
 8. To restore `revision-a`, use `revert_revision` against the current head. This appends the exact selected state as a child of the current head. A restore to a date before a permit submission returns the design to its earlier permit state. To inspect the later frozen submission, follow `list_project_history` from the new head, read its submission revision with `get_project_revision`, and open each retained file at `GET /api/projects/{id}/blobs/{sha256}` using the digests in `records.permits[].frozenRelease.artifacts`.
 
-Repository history import runs through trusted migration tooling. New projects can initialize a design through the scoped setup operation. Import runs through the trusted migration path after validating source provenance and completeness. Webhook subscription/delivery and provider-specific chat resumption are separate later capabilities.
+Repository history import runs through trusted migration tooling after validating source provenance and completeness. New projects can initialize a design through the scoped setup operation. The [MCP Events catalog](#design-request-events) currently covers design requests only.
 
 ## Checkpoints, typed edits and live branches
 

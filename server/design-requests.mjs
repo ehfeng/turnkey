@@ -1,6 +1,7 @@
 import {applyDesignSelection, designChanges, editDesign, publicDesign, selectDesign} from '../shared/design-changes.mjs';
 import {mergeProjectStates} from '../shared/project-merge.mjs';
 import {canonical, equal, hasProjectSource, projectError} from '../shared/project.mjs';
+import {createDesignEventLog} from './design-request-events.mjs';
 
 const fail = (status, code, message, details) => {throw projectError(status, code, message, details);};
 const missing = what => fail(404, 'design_request_not_found', `${what} is unavailable.`);
@@ -62,7 +63,7 @@ function compactReceipt({state, base, ...result}, publicationId) {
   return {format:'public-design-v1', publicationId, result, order};
 }
 
-export function createDesignRequests({sql, transaction, store, sourceAuthoring, makeId = () => crypto.randomUUID(), now = Date.now}) {
+export function createDesignRequests({sql, transaction, store, sourceAuthoring, onActivity, makeId = () => crypto.randomUUID(), now = Date.now}) {
   const project = store.projectId;
   const rows = (query, ...args) => [...sql.exec(query, project, ...args)];
   const first = (query, ...args) => rows(query, ...args)[0];
@@ -79,6 +80,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     project TEXT, id TEXT, input TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(project,id))`);
   sql.exec(`CREATE TABLE IF NOT EXISTS design_request_limits (
     project TEXT, actor TEXT, action TEXT, day INTEGER NOT NULL, uses INTEGER NOT NULL, PRIMARY KEY(project,actor,action))`);
+  const {append, ...eventLog} = createDesignEventLog({sql, projectId:project, now});
 
   function head() {
     const branch = 'main';
@@ -157,6 +159,11 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
       save(result, publicationId = result.publicationId) {
         const receipt = compactReceipt(result, publicationId);
         sql.exec('INSERT INTO design_request_receipts VALUES(?,?,?,?)', project, id, input, canonical(receipt));
+        // This transaction also covers source-backed merges. Receipt replays
+        // never reach save, even when a retry arrives during a build.
+        if (name === 'submit_design_request') append(args.requestId === undefined ? 'submit' : 'resubmit', result);
+        if (name === 'review_design_request') append(args.action, result);
+        if (name === 'merge_design_request') append('merge', result);
         return result;
       },
     };
@@ -295,7 +302,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     });
   }
 
-  async function execute(name, args, context = {}) {
+  async function apply(name, args, context = {}) {
     const actorId = context.actor?.id, owner = Boolean(actorId && context.owner === true);
     if (name === 'get_public_design') return publicationView(activePublication(), owner);
     if (typeof actorId !== 'string' || !actorId) fail(401, 'design_sign_in_required', 'Sign in to work on a design request.');
@@ -369,5 +376,12 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     });
   }
 
-  return {execute};
+  async function execute(name, args, context) {
+    const result = await apply(name, args, context);
+    // Wake readers after commit. A receipt replay can repair an interrupted
+    // alarm schedule without appending another occurrence.
+    if (['submit_design_request','review_design_request','merge_design_request'].includes(name)) await onActivity?.();
+    return result;
+  }
+  return {execute, eventLog};
 }
