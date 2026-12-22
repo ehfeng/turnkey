@@ -12,6 +12,7 @@ import {validateRoomEnvironment} from '../shared/room-environment.mjs';
 import { validatePendingPlacements } from './retained-placements.mjs';
 import { planRetainedUnit } from './source-part-plan.mjs';
 import { draftRoomPlan } from './draft-room.mjs';
+import { reviewSurfaces } from './surface-review.mjs';
 
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const sha = id => /^(?:sha256:)?([a-f0-9]{64})$/.exec(id)?.[1];
@@ -216,7 +217,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   const manifest = JSON.parse(read('turnkey.source.json')?.toString('utf8') ?? '{}');
   const geometry={cacheReadMs:0,preparedBytes:0,originalReadMs:0,originalReadBytes:0,originalParseMs:0,originalParseBytes:0,assemblyParseMs:0,
     assemblyParseBytes:0,normalizeMs:0,pendingMs:0,measureMs:0,projectionMs:0,assetReadMs:0,
-    verifiedAssets:0,analysisHits:0,analysisMisses:0};
+    surfaceCheckMs:0,verifiedAssets:0,analysisHits:0,analysisMisses:0};
   function timed(field,fn) {
     const start=performance.now();
     const result=fn();
@@ -497,6 +498,24 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     if(physical.length) validateProceduralPlacements(preview,physical,diagnostics);
   }
   if (diagnostics?.length) preview.draftPlacementDiagnostics=[...new Map(diagnostics.map(row=>[JSON.stringify(row),row])).values()];
+  function presentationHash(ref) {
+    const hash=sha(assets.get(ref)?.sha256??ref);
+    return preview.presentationAssets?.[hash]??hash;
+  }
+  let renderWarnings;
+  if (!draftRoom) {
+    onStage('Check for overlapping surfaces');
+    const inputs=['surfaces-v1',model,design.instances,preview.catalog.assets.map(({id,sha256})=>[id,sha256]),preview.presentationAssets];
+    renderWarnings=analyze(inputs,()=>timed('surfaceCheckMs',()=>{
+      let remaining=64*1024*1024;
+      return reviewSurfaces(preview,presentationHash,hash=>{
+        const bytes=blobs.get(hash);
+        remaining-=bytes.byteLength;
+        if(remaining<0 || bytes.byteLength>32*1024*1024) throw Error('Surface review byte budget exceeded');
+        return parse(bytes,'assembly');
+      },deadlineAt);
+    })) ?? [{kind:'surface_check_incomplete',message:'Could not inspect the assembled surfaces. Check the full preview for flicker.'}];
+  }
   const start=performance.now();
   if(!draftRoom && !diagnostics?.length && partCache) {
     for(const [i,key] of cacheWrites) {
@@ -516,8 +535,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   function viewHashes(roomId) {
     const hashes=new Set();
     for(const ref of viewAssetRevisions(model,design,roomId,preview.roomContext)) {
-      const hash=sha(assets.get(ref)?.sha256??ref);
-      hashes.add(preview.presentationAssets?.[hash]??hash);
+      hashes.add(presentationHash(ref));
     }
     return hashes;
   }
@@ -571,5 +589,6 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   geometry.viewFingerprints=Object.fromEntries(views.map(([id,hashes])=>[id,digest(encode([...hashes].sort()))]));
   for(const key of Object.keys(geometry)) if(key.endsWith('Ms')) geometry[key]=Math.round(geometry[key]*10)/10;
   onProfile({type:'geometry',summary:geometry});
-  return {state:preview,blobs,roomFingerprints,sharedFingerprint,...(draftRoom?{draftRoomId}:{}),strictValidated:!draftRoom && !diagnostics?.length};
+  return {state:preview,blobs,roomFingerprints,sharedFingerprint,...(renderWarnings?.length?{renderWarnings}:{}),
+    ...(draftRoom?{draftRoomId}:{}),strictValidated:!draftRoom && !diagnostics?.length};
 }

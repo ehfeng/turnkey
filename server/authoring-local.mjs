@@ -140,6 +140,7 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
         const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(output.files,view.roomId,view.orbitDeg) : null;
         const validation=result.strictValidated ? {strictValidated:true} : {draftPreview:true,...(result.draftRoomId?{draftRoomId:result.draftRoomId}:{})};
         return {status:'ready',...validation,...(output.diagnostics ? {diagnostics:output.diagnostics} : {}),...(still?{still}:{}),
+          ...(output.renderWarnings?.length?{renderWarnings:output.renderWarnings}:{}),
           outputId,viewerUrl:routeBase+outputId+'/index.html',sceneFingerprint:output.manifest.files['scene.json'],
           roomFingerprints,sharedFingerprint,profile:result.profile};
       } catch(error) {return sourceBuildFailure(error,{flattenDetails:true});}

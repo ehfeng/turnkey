@@ -71,6 +71,8 @@ The project argument identifies the directory containing the house files. Edit t
 
 The [starter directories](templates/) show the asset, room, and level layouts. A project builder returns a Three.js group. Asset modules export `buildAsset({ THREE })`; levels export `buildLevel({ THREE })` and their elevation; rooms export `buildRoom({ THREE, option, furniture })` and their level ID. Use `turnkey/frame` for plan coordinates and `turnkey/furniture` for schedules and placement. Project-specific rules may use additional files beside the builder.
 
+Give each visible surface one owner. Run `turnkey validate --project ./my-house` to find overlapping opaque faces, including conflicts between level and room builders. Full source builds also return advisory `renderWarnings` in preview and review. See [Preventing flicker on flat surfaces](docs/surface-finishes.md) for intentional overlays, the `turnkey/surface-finish` helper and camera checks.
+
 Furniture and finish schedules accept project-defined columns. `FURNITURE_COLUMNS` from `turnkey/furniture` and `FINISH_COLUMNS` from `turnkey/validate` list the shared columns. The [room starter](templates/room/README.md#furniture) documents the validation hook and CSV format.
 
 The viewer discovers model entries and schedules under the selected root. A project can supply its own viewer integration in `project/viewer.mjs` and Vite plugins from `turnkey.project.mjs`. The build includes the selected project revision in `build-info.json`.

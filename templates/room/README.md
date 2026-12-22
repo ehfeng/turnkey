@@ -7,7 +7,7 @@ Copy this folder to `rooms/<room-id>/`, replace the heading with the room name, 
 | Change | Edit and verify |
 | --- | --- |
 | Move or resize furniture | For a model with its own dimensions, update the named values in [model/build.mjs](model/build.mjs) and its row in [furniture.csv](furniture.csv). For an asset placed directly from its schedule row with `placeFromRow`, edit the row. Check the footprint, opening travel and walking space in the viewer. |
-| Change a finish | Update [finishes.csv](finishes.csv) and the corresponding material in the builder. |
+| Change a finish | Update [finishes.csv](finishes.csv) and the material on the existing face. For a flush overlay, apply `surfaceFinish` from `turnkey/surface-finish` to the overlay material alone. |
 | Compare layouts | Use the same option ID in the builder and its option-specific furniture rows. Preview the layout with `&option=<option-id>` and record the owner's selection under [Options](#options). |
 | Change a wall or opening | The parent level owns the shell. Record field readings in its `measurements.csv`, edit its plan, and check the adjoining rooms in `/?scope=level/<level-id>&view=plan`. Replace this entry with the level's path and shared feature IDs when known. |
 
