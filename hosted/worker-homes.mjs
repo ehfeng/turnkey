@@ -105,7 +105,22 @@ const archiveSelectors = [
 function scopedConnectorRoute(path, id) {
   const resource = connectorPath(id), issuer = projectIssuerPath(id);
   return path === resource || path === '/.well-known/oauth-protected-resource'+resource ||
+    path === '/.well-known/oauth-protected-resource'+issuer ||
     path === '/.well-known/oauth-authorization-server'+issuer || path.startsWith(issuer+'/');
+}
+
+// Claude Code starts logout discovery at the issuer URL. A 404 makes it
+// fall back to the legacy root issuer, which cannot revoke directory grants.
+// This document is for discovery only. Keep the actual MCP audiences intact.
+// https://www.rfc-editor.org/rfc/rfc9728.html#section-3.3
+async function issuerMetadata(request, directory, origin, path, projectId) {
+  if (projectId && !await directory.projectById(projectId)) return missing();
+  if (!canRead(request)) return new Response(null, {status:405, headers:{Allow:'GET, HEAD'}});
+  const issuer = origin + path;
+  const body = JSON.stringify({resource:issuer, authorization_servers:[issuer]});
+  return new Response(request.method === 'HEAD' ? null : body, {
+    headers:{'Content-Type':'application/json', 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff'},
+  });
 }
 
 // A request either ends at an account route or acquires exactly one project.
@@ -146,6 +161,8 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
     if (pathname==='/design-requests' && searchParams.has('projectId') && env.DESIGN_REQUEST_PROJECTS?.length)
       return designRequests(request,env,directory,await user());
     if (legacyConnector && scopedConnectorRoute(pathname, originalId)) return missing();
+    const probe = /^\/\.well-known\/oauth-protected-resource(\/oauth\/(?:account|projects\/([\w-]{1,128})))$/.exec(pathname);
+    if (probe) return issuerMetadata(request, directory, url.origin, probe[1], probe[2]);
     if (/^\/(?:auth\/|oauth\/projects\/|\.well-known\/oauth-(?:protected-resource\/api\/projects\/|authorization-server\/oauth\/projects\/))/.test(pathname))
       return fetchAccountPage(directory, request, pathname);
     if (pathname === '/api/homes' || pathname.startsWith('/api/homes/'))

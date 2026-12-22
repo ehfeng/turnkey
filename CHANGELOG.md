@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.32.1
+
+Fixed OAuth logout discovery for MCP clients such as Claude Code on hosts that also serve a legacy connector. Account and project clients can now find their own revocation endpoint when starting from the issuer URL. Deploy the hosted app to pick up the fix. Existing grants, MCP tools and arguments are unchanged.
+
 ## 0.32.0
 
 Hosted source compilers can restore a clean Debian snapshot with Git, certificates and optional Chromium. Each start still checks the pinned Turnkey archive. The hosted template can start a compiler in the background when an editor opens a working copy. Unused starts expire after two minutes. The first real request switches to the usual twenty-minute idle timeout.
