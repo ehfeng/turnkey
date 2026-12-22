@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { depthInView } from './camera-depth.mjs';
 import { planToScene } from '../lib/frame.mjs';
 
 function wallAxes(wall) {
@@ -69,8 +70,9 @@ export function createWallInspector({ canvas, viewport, getCamera, isInteractive
   let labels = [], badges = [], contours = [];
 
   function screenPoint(vector, width, height) {
-    projected.copy(vector).applyMatrix4(model.matrixWorld).project(getCamera());
-    if (projected.z < -1 || projected.z > 1) return null;
+    const camera = getCamera();
+    projected.copy(vector).applyMatrix4(model.matrixWorld).project(camera);
+    if (!depthInView(camera, projected.z)) return null;
     return { x: (projected.x + 1) * width / 2, y: (1 - projected.y) * height / 2 };
   }
 

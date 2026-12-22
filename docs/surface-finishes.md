@@ -34,15 +34,15 @@ export function addStripe({ THREE, wall, paint }) {
 
 A full source build returns advisory `renderWarnings` on `preview_working_copy` and `review_working_copy`. A `coplanar_overlap` includes `owners`, `areaM2` and `pointM`. A `surface_check_incomplete` means the checker could not inspect the scene. Placement diagnostics remain separate. Room-only drafts and previews reopened from a published revision skip the check. Run a full review before publishing.
 
-The check looks for faces on the same plane. Separate physical layers can also flicker when viewed from far away. The project viewer increases the camera's near clipping distance when there is clear space in front of the house and restores the close limit as the camera moves inside.
+Separate physical layers can also flicker at a distance. The viewer uses reversed depth on devices with `EXT_clip_control`. Other devices can move the near clipping plane out to 5 cm indoors when the foreground is clear. The project viewer also adjusts that plane when the camera pulls back from the house. Two faces at the same depth still need an explicit choice of finish.
 
 Run `turnkey validate --project ./my-house`. Each warning identifies two surfaces, their overlap area and a sample point in the reported scene's coordinates, in metres with Y up. A room warning uses the room frame. A house warning includes room placement and level elevation.
 
-The check looks for exposed, coplanar patches of at least 0.01 m² on separate opaque meshes. It reports up to 20 warnings per scene. This is an advisory check of static geometry. It can miss small, hidden or highly detailed overlaps. An assembly check uses the default room options, so preview other options alongside the level shell as well.
+The check looks for exposed, coplanar patches of at least 0.01 m² on separate opaque meshes. It reports up to 20 warnings per scene, prioritizing surfaces with different finishes. Review the scene again after fixes to check for more overlaps. This is an advisory check of static geometry. It can miss small, hidden or highly detailed overlaps. An assembly check uses the default room options, so preview other options alongside the level shell as well.
 
 Pan close to the surface, then view it from across the room and at a shallow angle. The finish should stay solid and nearby trim should still cover it. Check the whole house at a distance as well.
 
-Turnkey's browser regression compares wall and ceiling pixels with the backing hidden, then visible. It also checks a 5 mm gap at three overview distances before returning to an eye-level view close to the wall. Run the test from a Turnkey checkout after `npm ci`.
+Turnkey's browser regression compares wall and ceiling pixels with the backing hidden, then visible. It checks a 5 mm gap from outside and a 2 mm gap along an indoor sightline. It also checks that approaching a wall keeps close details visible. Run the test from a Turnkey checkout after `npm ci`.
 
 ```sh
 node_modules/.bin/playwright-core install --only-shell chromium

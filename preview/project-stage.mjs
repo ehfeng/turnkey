@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { depthInView, interiorNear } from './camera-depth.mjs';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createHouseModelScene, viewAssetRevisions } from '../lib/house-model.mjs';
 import { planToScene } from '../lib/frame.mjs';
@@ -66,7 +67,7 @@ export function roomViewBounds(root, model, roomId, roomContext = [],viewOptions
 export function createProjectStage(container, options = {}) {
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, reversedDepthBuffer: true });
   } catch (cause) {
     // Browsers may deny context creation by returning null or throwing.
     const error = new Error('Unable to initialize WebGL 2.', {cause});
@@ -95,7 +96,8 @@ export function createProjectStage(container, options = {}) {
       nearest[axis] = direction[axis] >= 0 ? bounds.min[axis] : bounds.max[axis];
     }
     const clearance = bounds.isEmpty() ? 0 : nearest.sub(camera.position).dot(direction);
-    const near = THREE.MathUtils.clamp(clearance * 0.5, 0.005, 0.5);
+    let near = THREE.MathUtils.clamp(clearance * 0.5, 0.005, 0.5);
+    if (!renderer.capabilities.reversedDepthBuffer) near = interiorNear(camera, reviewReference ?? model.root, near);
     if (near !== camera.near) {
       camera.near = near;
       camera.updateProjectionMatrix();
@@ -557,7 +559,7 @@ export function createProjectStage(container, options = {}) {
     project(world) {
       if (!Array.isArray(world) || world.length !== 3 || !world.every(Number.isFinite)) return null;
       const point = new THREE.Vector3(...world).project(camera);
-      if (Math.abs(point.z) > 1 || Math.abs(point.x) > 1 || Math.abs(point.y) > 1) return null;
+      if (!depthInView(camera, point.z) || Math.abs(point.x) > 1 || Math.abs(point.y) > 1) return null;
       const rect = renderer.domElement.getBoundingClientRect();
       return {
         x: rect.left + ((point.x + 1) * rect.width) / 2,

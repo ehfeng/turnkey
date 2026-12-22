@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.1
+
+The 3D viewer keeps thin finishes visible on long indoor sightlines. It uses reversed depth when available and checks for nearby geometry before adjusting the clipping distance on other devices. Surface review prioritizes overlaps with different finishes, so a long list of matching joints is less likely to hide a visible conflict.
+
+In hosted projects, a depth-only material change preserves the walls already represented by the standalone room. Update the viewer and the source runtime together.
+
 ## 0.24.0
 
 The public homepage, MCP guide, viewer, Versions, design requests and account pages use the turnkey.place door mark and drafting palette. Browser icons follow the system light or dark setting. Compact headers keep the project name beside the door mark.

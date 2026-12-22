@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   BackSide, BoxGeometry, BufferGeometry, DoubleSide, Float32BufferAttribute, Group,
-  InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, PlaneGeometry,
+  InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, PlaneGeometry, Texture,
 } from 'three';
 import { findSurfaceOverlaps } from '../lib/surface-overlaps.mjs';
 
@@ -164,4 +164,47 @@ test('a shared material and similar names still identify two distinct owners', (
   assert.equal(issue.areaM2, 1);
   assert.notEqual(issue.owners[0], issue.owners[1]);
   assert.ok(issue.owners.every(owner => issue.message.includes(owner)));
+});
+
+test('different finishes precede larger matching paint even with a shared tint', () => {
+  const room = new Group();
+  for (const [i, options] of [{}, {color: 0x563b27}, {roughness: 0.2}, {map: new Texture()}].entries()) {
+    const base = panel('support'), face = panel('face ' + i, new PlaneGeometry(), options);
+    base.position.x = face.position.x = i * 2;
+    face.scale.x = 1 - i / 5;
+    room.add(base, face);
+  }
+  const issues = findSurfaceOverlaps(room);
+  assert.deepEqual(issues.map(w => w.areaM2), [0.8, 0.6, 0.4, 1]);
+  assert.deepEqual(findSurfaceOverlaps(room, {maxWarnings: 3}), issues.slice(0, 3));
+});
+
+test('more than a hundred covered conflicts cannot crowd out an exposed seam', () => {
+  const room = new Group(), covers = new Group();
+  for (let i = 0; i < 120; i++) {
+    const a = panel('slab'), b = panel('lining', undefined, {color: 0x442211}), cover = panel('cover');
+    a.position.z = b.position.z = i + 1;
+    cover.position.z = a.position.z + 0.02;
+    room.add(a, b);
+    covers.add(cover);
+  }
+  room.add(covers, panel('partition'), panel('mural', new PlaneGeometry(0.5, 1), {color: 0x0055dd}));
+  const issues = findSurfaceOverlaps(room);
+  assert.deepEqual(issues.map(w => w.owners), [['partition', 'mural']]);
+  covers.visible = false;
+  assert.equal(findSurfaceOverlaps(room, {maxWarnings: 500}).length, 100);
+});
+
+test('a pair of solids reports one exposed plane, excluding covered sides from the area', () => {
+  const geometry = new BoxGeometry(2, 3, 0.5);
+  const room = new Group().add(panel('cabinet', geometry), panel('lining', geometry, {color: 0x336699}));
+  assert.deepEqual(findSurfaceOverlaps(room).map(w => w.areaM2), [6]);
+  for (const z of [-0.27, 0.27]) {
+    const cover = panel('cover', new PlaneGeometry(2, 3));
+    cover.position.z = z;
+    room.add(cover);
+  }
+  const issues = findSurfaceOverlaps(room);
+  assert.deepEqual(issues.map(w => w.areaM2), [1.5]);
+  assert.equal(Math.abs(issues[0].pointM[0]), 1);
 });

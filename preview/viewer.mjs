@@ -1,4 +1,5 @@
 import { isExistingConditionOption } from './project-options.mjs';
+import { depthInView, interiorNear } from './camera-depth.mjs';
 import project from 'virtual:turnkey-project';
 import { renovationView, writeRenovationView } from './renovation-views.mjs';
 import * as THREE from 'three';
@@ -237,7 +238,7 @@ function resize() {
 
 function initializeRenderer() {
   if (renderer) return;
-  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer = new THREE.WebGLRenderer({ antialias: true, reversedDepthBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setClearColor(getComputedStyle(viewport).getPropertyValue('--parchment').trim());
   // Renderer convention (see AGENTS.md): sRGB output, no tone mapping, physically based light units, no shadows.
@@ -310,6 +311,7 @@ function updateClipping() {
   const radius = Math.max(bounds.radius, 0.01);
   const depth = -camera.worldToLocal(centerInView.copy(bounds.center)).z;
   camera.near = Math.max(radius / 10000, depth - 1.2 * radius);
+  if (!renderer.capabilities.reversedDepthBuffer) camera.near = interiorNear(camera, model, camera.near);
   camera.far = Math.max(camera.near + radius, depth + 1.2 * radius);
   camera.updateProjectionMatrix();
 }
@@ -1063,7 +1065,7 @@ collaboration = setupCollaboration({
   projectWorld(world) {
     if (!Array.isArray(world) || world.length !== 3 || !world.every(Number.isFinite)) return null;
     const point = new THREE.Vector3().fromArray(world).project(camera);
-    return point.z >= -1 && point.z <= 1 ? { x: (point.x + 1) / 2, y: (1 - point.y) / 2 } : null;
+    return depthInView(camera, point.z) ? { x: (point.x + 1) / 2, y: (1 - point.y) / 2 } : null;
   },
 });
 // For scripted matched screenshots: set window.__preview.camera / controls, then call controls.update().
