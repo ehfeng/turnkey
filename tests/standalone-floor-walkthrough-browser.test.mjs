@@ -110,9 +110,14 @@ test('standalone floor views preserve roof visibility and learn only successful 
   await page.locator('#gallery-next').click();
   assert.equal(await browse.isVisible(), true);
   assert.equal(await page.locator('#gallery-title').textContent(), 'east');
-  await page.locator('#gallery-jump').focus();
+  const jump = page.locator('#gallery-jump');
+  await jump.focus();
   assert.equal(await browse.isVisible(), false);
   await page.keyboard.press('ArrowLeft');
+  // Linux Chromium moves the native selection here. macOS may leave it alone.
+  // The gallery must follow the selection without learning its own action.
+  assert.equal(await page.locator('#gallery-title').textContent(), await jump.locator('option:checked').textContent());
+  await jump.selectOption({ label: 'east' });
   await page.locator('#preview-gallery').focus();
   assert.equal(await browse.isVisible(), true);
   await page.keyboard.press('Shift+Escape');
