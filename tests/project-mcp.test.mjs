@@ -143,7 +143,8 @@ test('agent discovers, branches, edits, resolves a real SQLite merge and retries
       assert.equal(envelope.result.isError, false, JSON.stringify(envelope));
       return envelope.result.structuredContent;
     };
-    await call('get_model_documentation');
+    // A complete legacy import supports board changes but lacks a typed model.
+    assert.equal((await call('get_model_documentation',{revisionId:'root'})).editPath,'unavailable');
     await call('create_branch', { name: 'option', fromRevisionId: 'root', operationId: 'branch' });
     const main = structuredClone(state); main.boards.pins[0].title = 'Main lamp';
     const alternative = structuredClone(state); alternative.boards.pins[0].title = 'Alternative lamp';
@@ -163,6 +164,20 @@ test('agent discovers, branches, edits, resolves a real SQLite merge and retries
     assert.equal(events.events.filter(event => event.type === 'project.merged').length, 1);
     assert.ok(Number.isInteger(events.nextCursor));
   } finally { db.close(); }
+});
+
+test('MCP only recommends a working copy for compatible source repositories', async () => {
+  const projectId='cabin', sourceAuthoring={projectId};
+  const store={projectId,getRevision:id=>({id,completeness:'complete',
+    state:{source:{repositoryId:'original',commit:'b'.repeat(40)}}})};
+  for (const [id,expected] of [['original','working_copy'],['replacement','unavailable'],[undefined,'working_copy']]) {
+    const service=createProjectService({store,sourceAuthoring,authorize:()=>({actor:'editor'}),
+      geometryAssets:id ? {sourceRepository:{id}} : undefined});
+    const request=rpc('tools/call',{name:'get_model_documentation',arguments:{projectId,revisionId:'saved'}});
+    const {result}=await (await handleProjectMcpRequest(request,service)).json();
+    assert.equal(result.isError,false);
+    assert.equal(result.structuredContent.editPath,expected);
+  }
 });
 
 test('MCP advertises and applies the inline sliding door fields documented by the coordinator', async () => {

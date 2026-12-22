@@ -1,5 +1,5 @@
 import {Box3, Matrix4, Vector3} from 'three';
-import {sourceFootprint} from './source-objects.mjs';
+import {sourceDeclared,sourceFootprint,sourceRoom} from './source-objects.mjs';
 
 export const sourceBudget=()=>({nodes:10000,vertices:500000,objects:256});
 const text=value=>typeof value==='string' && value.trim().slice(0,256);
@@ -60,8 +60,8 @@ function identify(node,nodePath,meshId,roomId) {
     ...(text(node.uuid)?{nodeId:text(node.uuid)}:{}),...(declared||item?{sourceId:declared||item}:{})};
 }
 
-// Each outermost recognized node owns its visible static descendants. Nested
-// chair legs, table tops and hidden alternatives must not become extra items.
+// An inferred group owns only the geometry outside declared items. Within
+// an item, named parts like chair legs and table tops stay together.
 // The matrix order and Three.js axis conversion match measuredProceduralPlacements.
 export function inspectSourceObjects(root,mesh,roomId,design,resources,budget=sourceBudget()) {
   const objects=[], typed=new Set((design?.instances??[]).map(instance=>instance.id));
@@ -75,8 +75,7 @@ export function inspectSourceObjects(root,mesh,roomId,design,resources,budget=so
       return;
     }
     const data=node.userData??{};
-    const room=[data.turnkeyObject?.roomId,data.turnkeyPlacement?.roomId,data.roomId]
-      .find(id=>typeof id==='string' && id.trim());
+    const room=sourceRoom(data);
     // Only itemId links a node to a design instance. A source declaration
     // can reuse the same ID for an unrelated fixed object.
     if (node.visible===false || (room && room!==roomId) || typed.has(data.itemId)) return;
@@ -87,12 +86,9 @@ export function inspectSourceObjects(root,mesh,roomId,design,resources,budget=so
     if (matrix && vector(matrix,16) && matrix[3]===0 && matrix[7]===0 && matrix[11]===0 && matrix[15]===1) {
       world.multiply(new Matrix4().fromArray(matrix));
     } else if (matrix || node.position || node.rotation || node.scale || node.quaternion) fixed=false;
-    let selected=false;
-    if (!owner && sourceFootprint(node)) {
-      if (--budget.objects<0) {partial=true;return;}
-      selected=true;
-      owner={bounds:new Box3(),incomplete:false,visible:false};
-    }
+    const declared=sourceDeclared(data);
+    const selected=owner ? !owner.declared && declared : sourceFootprint(node);
+    if (selected) owner={bounds:new Box3(),incomplete:false,visible:false,declared};
     if (node.geometry) {
       visibleGeometry=true;
       if (owner) {
@@ -117,6 +113,7 @@ export function inspectSourceObjects(root,mesh,roomId,design,resources,budget=so
       visit(node.children[i],[...path,i],world,owner,fixed);
     }
     if (selected && owner.visible) {
+      if (--budget.objects<0) {partial=true;return;}
       const extent=!owner.incomplete && footprint(owner.bounds);
       if (!extent) partial=true;
       objects.push({...identify(node,path,mesh.id,roomId),...extent});

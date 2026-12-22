@@ -201,8 +201,10 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
           result.editPath = 'unavailable';
           if (revision.state && (!revision.completeness || revision.completeness==='complete')) {
             if (hasProjectSource(revision.state)) {
-              if (sourceAuthoring) result.editPath = 'working_copy';
-            } else if (names.has('apply_project_edits')) result.editPath = 'typed';
+              const repositoryId = geometryAssets?.sourceRepository?.id;
+              const {source} = revision.state;
+              if (sourceAuthoring && (!source || !repositoryId || source.repositoryId===repositoryId)) result.editPath = 'working_copy';
+            } else if (revision.state.model && names.has('apply_project_edits')) result.editPath = 'typed';
           }
           if (revision.state?.source?.build?.runtimeDigest) result.savedRuntimeDigest = revision.state.source.build.runtimeDigest;
         }

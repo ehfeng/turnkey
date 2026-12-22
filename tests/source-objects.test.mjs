@@ -144,6 +144,38 @@ test('only itemId links typed furniture, and declared rooms survive repeated pub
   }
 });
 
+test('declared objects keep their own IDs and bounds beneath an inferred furniture group',()=>{
+  const dining=new Group(), left=box(), right=box();
+  dining.name='Dining table and chairs';
+  left.userData.turnkeyObject={id:'seat-1'};
+  right.userData.turnkeyObject={id:'seat-2'};
+  right.position.x=2;
+  dining.add(left,new Group().add(right));
+  dining.updateMatrixWorld(true);
+  const doc=dining.toJSON();
+  const resources=new Map(doc.geometries.map(g=>[g.uuid,g]));
+  const {objects,partial}=inspectSourceObjects(doc.object,mesh,roomId,null,resources);
+  assert.equal(partial,false);
+  assert.deepEqual(objects.map(row=>[row.sourceId,row.nodePath]),[['seat-1',[0]],['seat-2',[1,0]]]);
+  const expected=objects.map(({footprintMm,zRangeMm})=>({footprintMm,zRangeMm}));
+  assert.notDeepEqual(expected[0].footprintMm,expected[1].footprintMm);
+  const projected=publicGeometry(publicGeometry(doc));
+  assert.doesNotMatch(JSON.stringify(projected),/seat-[12]|turnkeyObject|Dining table/);
+  assert.equal(projected.object.children[0].userData.sourceDeclared,true);
+  assert.deepEqual(sourceFootprints(projected.object,mesh,roomId,null,resources),expected);
+  assert.deepEqual(sourceFootprints(new ObjectLoader().parse(projected),mesh,roomId),expected);
+
+  // A remaining untagged table still gets its own bounds, excluding the seats.
+  const table=box();
+  table.position.x=1;
+  dining.add(table);
+  dining.updateMatrixWorld(true);
+  const mixed=inspectSourceObjects(dining,mesh,roomId);
+  assert.equal(mixed.objects.length,3);
+  assert.deepEqual(mixed.objects.find(row=>row.identity==='inferred').footprintMm,
+    [[2750,1500],[3250,1500],[3250,2500],[2750,2500]]);
+});
+
 test('an invalid pinned output never substitutes native, current, or another room geometry',async()=>{
   for(const path of ['manifest.json','scene.json','blob']) {
     const {bytes,state,assets,key}=fixture();

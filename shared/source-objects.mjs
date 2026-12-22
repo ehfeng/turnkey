@@ -1,10 +1,20 @@
+const named=value=>typeof value==='string' && value.trim().length>0;
+
+export function sourceDeclared(data) {
+  return data.sourceDeclared===true || named(data.turnkeyObject?.id) ||
+    named(data.turnkeyPlacement?.id) || named(data.itemId);
+}
+
+export function sourceRoom(data) {
+  return [data.turnkeyObject?.roomId,data.turnkeyPlacement?.roomId,data.roomId].find(named);
+}
+
 // A source feature can be recognizable without being a movable catalog item.
 // Use the same classification before the public renderer removes private names
 // and when inspecting the original, revision-pinned builder output.
 export function sourceFootprint(node) {
   const data=node.userData ?? {};
-  if (data.sourceFootprint===true || data.turnkeyObject?.id || data.turnkeyPlacement?.id ||
-      data.itemId || data.furnitureName || data.kind==='furniture') return true;
+  if (data.sourceFootprint===true || sourceDeclared(data) || data.furnitureName || data.kind==='furniture') return true;
   if (data.roomSurface || data.wallPlane || data.ceiling || data.roof || typeof node.name!=='string') return false;
   const name=node.name.replace(/([a-z])([A-Z])/g,'$1 $2').replaceAll('_',' ');
   // Infer common furnishings and fixtures conservatively. An inferred name

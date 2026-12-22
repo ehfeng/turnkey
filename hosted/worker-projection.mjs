@@ -1,4 +1,4 @@
-import {sourceFootprint} from '../shared/source-objects.mjs';
+import {sourceDeclared,sourceFootprint,sourceRoom} from '../shared/source-objects.mjs';
 import {isSeatLabel, isWalkSeat} from '../shared/walk-seat.mjs';
 
 // Public render data deliberately uses its own schema. House records and editable
@@ -114,10 +114,9 @@ export function publicGeometry(document) {
     if(Object.hasOwn(value,'userData')) value.userData=renderHints(data);
     if(footprint) {
       (value.userData ??= {}).sourceFootprint=true;
-      // Preserve the room selected by inspectSourceObjects before discarding
-      // private declarations. Subsequent projections keep the resolved room.
-      const roomId=[data.turnkeyObject?.roomId,data.turnkeyPlacement?.roomId,data.roomId]
-        .find(id=>typeof id==='string' && id.trim());
+      // Keep nested objects distinct without exposing their private IDs.
+      if(sourceDeclared(data)) value.userData.sourceDeclared=true;
+      const roomId=sourceRoom(data);
       if(roomId) value.userData.roomId=roomId;
     }
     if(seat) (value.userData ??= {}).walkSeat=true;

@@ -28,7 +28,7 @@ test('published geometry retains a sitting target without exposing the builder n
     item.updateMatrixWorld();
     const projected = publicGeometry(JSON.parse(JSON.stringify(item.toJSON())));
     assert.deepEqual(projected.object.userData, {
-      walkSeat: true, sourceFootprint: true, ...(source === 'placement' && { roomId: 'studio' }),
+      walkSeat: true, sourceFootprint: true, ...(source === 'placement' && { roomId: 'studio', sourceDeclared: true }),
     });
     assert.doesNotMatch(JSON.stringify(projected), /private|turnkeyPlacement/);
     const floor = new THREE.Mesh(new THREE.BoxGeometry(3, .1, 3), new THREE.MeshBasicMaterial());
