@@ -66,15 +66,19 @@ function fixture() {
 
 test('MCP distinguishes retained source objects from movable instances and draws the same revision', async()=>{
   const {state,assets,reads,outputId}=fixture();
+  const reference=structuredClone(state);
+  delete reference.source;
+  reference.model.rooms[0].polygonMm=[[0,0],[8000,0],[8000,4000],[0,4000]];
   const store={projectId,supportedEditTypes:['add_window'],getRevision(id) {
+    if (id==='wide-frame') return {id,state:reference};
     assert.equal(id,'saved');
     return {id,state};
   }};
   const service=createProjectService({store,geometryAssets:assets,sourceAuthoring:{projectId},authorize:()=>({actor:'member'})});
-  async function call(name) {
+  async function call(name,options={}) {
     const request=new Request('https://example.test/mcp',{method:'POST',
       headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream'},
-      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:{projectId,roomId,revisionId:'saved'}}})});
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:{projectId,roomId,revisionId:'saved',...options}}})});
     const {result}=await (await handleProjectMcpRequest(request,service)).json();
     assert.equal(result?.isError,false,JSON.stringify(result).slice(0,512));
     return result.structuredContent;
@@ -101,7 +105,17 @@ test('MCP distinguishes retained source objects from movable instances and draws
   const png=decodePng({data:Buffer.from(plan.data,'base64')});
   const {r,g,b}=png.getPixel(293,240);
   assert.deepEqual([r,g,b],[22,125,111]);
-  assert.equal(reads.length,6);
+  const comparison=await call('render_room',{cameraPreset:'floor-plan',frameRevisionId:'wide-frame'});
+  assert.equal(comparison.frameRevisionId,'wide-frame');
+  assert.equal(comparison.sourceFootprintCount,2);
+  const framed=decodePng({data:Buffer.from(comparison.data,'base64')});
+  const edge=framed.getPixel(154,240);
+  assert.deepEqual([edge.r,edge.g,edge.b],[22,125,111]);
+  const spatial=await call('render_room',{cameraPreset:'isometric',frameRevisionId:'wide-frame'});
+  assert.equal(spatial.view,'isometric-schematic');
+  assert.equal(spatial.sourceFootprintCount,undefined);
+  assert.match(spatial.legend,/Source meshes, finishes and textures are omitted/);
+  assert.equal(reads.length,9);
   assert.ok(reads.every(row=>row.id===outputId));
 });
 
