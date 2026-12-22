@@ -186,6 +186,78 @@ test('keyboard steps stop at an obstruction between clear endpoints', () => {
   assert.ok(walkPosition(left, right).distanceTo(right) < 1e-6);
 });
 
+test('step candidates track door motion, replacement geometry and off-path pointer picks', () => {
+  const room = new THREE.Group(), floor = tile(), hinge = new THREE.Group();
+  floor.userData.walkable = true;
+  floor.position.y = -.05;
+  const door = new THREE.Mesh(new THREE.BoxGeometry(.01, 2, 1), new THREE.MeshBasicMaterial());
+  door.geometry.computeBoundingBox();
+  hinge.position.set(0, 1, -.5);
+  hinge.scale.set(-1, 1, 1);
+  door.position.z = .5;
+  room.add(floor, hinge.add(door));
+  const picker = createFloorPicker(room);
+  const left = new THREE.Vector3(-.025, 1.6, 0), right = new THREE.Vector3(.025, 1.6, 0);
+  const step = () => picker.walkPosition(left, right);
+  for (let i = 0; i < 3; i++) {
+    hinge.rotation.y = Math.PI / 2;
+    assert.ok(step());
+    assert.equal(picker.pick(rayFrom([.4, 3, -.5])), null, 'the open leaf still occludes a click');
+    hinge.rotation.y = 0;
+    assert.equal(step(), null);
+  }
+  door.geometry = new THREE.BoxGeometry(.01, 2, .4).translate(0, 0, .3);
+  assert.ok(step());
+  door.geometry = new THREE.BoxGeometry(.01, 2, 1);
+  assert.equal(step(), null, 'a new geometry without bounds still blocks');
+  room.remove(hinge);
+  assert.ok(step());
+});
+
+test('a shifted instance blocks a step even when the base geometry is far away', () => {
+  const room = new THREE.Group(), floor = tile();
+  floor.userData.walkable = true;
+  floor.position.y = -.05;
+  const blocker = new THREE.InstancedMesh(new THREE.BoxGeometry(.01, 2, 1), new THREE.MeshBasicMaterial(), 1);
+  blocker.geometry.computeBoundingBox();
+  blocker.position.set(6, 1, 0);
+  blocker.setMatrixAt(0, new THREE.Matrix4().makeTranslation(-6, 0, 0));
+  room.add(floor, blocker);
+  const { walkPosition } = createFloorPicker(room);
+  const left = new THREE.Vector3(-.025, 1.6, 0), right = new THREE.Vector3(.025, 1.6, 0);
+  assert.equal(walkPosition(left, right), null);
+  blocker.visible = false;
+  assert.ok(walkPosition(left, right));
+});
+
+test('movement cells agree with live probes across a tread and a moving thin partition', () => {
+  const room = new THREE.Group(), floor = tile(), tread = tile();
+  floor.userData.walkable = tread.userData.walkable = true;
+  floor.position.y = -.05;
+  tread.position.set(1, .17, 0);
+  const partition = new THREE.Mesh(new THREE.PlaneGeometry(1, 2), new THREE.MeshBasicMaterial());
+  partition.rotation.y = Math.PI / 2;
+  room.add(floor, tread, partition);
+  const picker = createFloorPicker(room);
+  const direction = new THREE.Vector3(1, 0, 0);
+  const start = new THREE.Vector3(-.025, 1.6, 0);
+  for (const x of [.05, 2, -.01, 2]) {
+    partition.position.set(x, 1, 0);
+    const probe = picker.prepareWalk(start, direction, .05, 2);
+    let from = start;
+    for (let i = 0; i < 2; i++) {
+      const to = from.clone().addScaledVector(direction, .05);
+      const hit = probe(from, to);
+      assert.deepEqual(hit, picker.walkPosition(from, to));
+      if (!hit) break;
+      assert.ok(Math.abs(hit.y - 1.82) < 1e-6);
+      from = hit;
+    }
+    if (x === 2) assert.ok(from.x > .05);
+    else assert.ok(from.x < x);
+  }
+});
+
 const inside = { allowSeats: true };
 function furnishedRoom() {
   const room = new THREE.Group(), floor = tile(), item = new THREE.Group();

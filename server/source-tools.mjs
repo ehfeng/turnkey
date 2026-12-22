@@ -29,7 +29,7 @@ export function sourceWorkingTools(service, workingEditSchema) {
     ['preview_working_copy','preview',true,'Open a private 3D preview. A draftRoomId identifies a room-only draft which may have reduced detail. Omit view.roomId for a full preview. Returns build timings or the source of a reused build. Renderable placement problems are shown with diagnostics. Full builds may include advisory renderWarnings for overlapping surfaces.',{...version,view:{type:'object',properties:{
       roomId:{...id,description:'Show this room. On configured hosts, compile only the room and its shared geometry.'},
       orbitDeg:{type:'number',minimum:-360,maximum:360,description:'With roomId, orbit the preview and optional still relative to the default camera. Use 180 for the opposite side.'},
-      includeStill:{type:'boolean',description:'Return a rendered image of the house or selected room to the chat client.'},
+      includeStill:{type:'boolean',description:'Return a rendered image of the house or selected room. Camera changes can reuse the compiled scene.'},
       cleanBuild:{type:'boolean',description:'Rebuild the full scene at original detail without using a previous build.'}
     },additionalProperties:false}},Object.keys(version)],
     ['review_working_copy','review',true,'Review the complete design at full detail before publication. A validated full preview can be reused. A room draft requires a full build and can have a different output ID. Returns affected rooms, shared changes, any advisory renderWarnings, a viewer URL and a separate report ID.',{...version,

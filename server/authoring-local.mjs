@@ -1,9 +1,10 @@
 import { Worker } from 'node:worker_threads';
 import { createServer } from 'node:http';
 import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdir,mkdtemp,readFile,rename,rm,writeFile } from 'node:fs/promises';
+import { link,mkdir,mkdtemp,readdir,readFile,rename,rm,writeFile } from 'node:fs/promises';
 import { dirname,join } from 'node:path';
 import { sourcePreviewOutput } from './authoring-output.mjs';
+import { verifiedInventory } from './source-inventory.mjs';
 
 const timeoutKind='source_preview_timeout';
 const elapsed=start=>Math.round(performance.now()-start);
@@ -87,6 +88,21 @@ export function compileSourceInWorker(inputs,{compilerTimeoutMs=120_000,quickjsT
 }
 const media = new Map([['index.html','text/html; charset=utf-8'],['viewer.css','text/css'],['viewer.js','text/javascript']]);
 
+// A second build of an immutable output can race the first, or be repairing
+// an interrupted copy. Install missing files atomically, keeping existing ones.
+async function publishPreview(temp, target, files) {
+  try {return await rename(temp,target);}
+  catch(error) {if (!['EEXIST','ENOTEMPTY'].includes(error.code)) throw error;}
+  const present=new Set(await readdir(target,{recursive:true}));
+  for (const name of [...files.keys(),'manifest.json']) {
+    if (present.has(name)) continue;
+    const path=join(target,name);
+    await mkdir(dirname(path),{recursive:true});
+    try {await link(join(temp,name),path);}
+    catch(error) {if(error.code!=='EEXIST') throw error;}
+  }
+}
+
 export async function startLocalSourcePreview({directory,repositoryPath,projectId,roomDrafts=false,draftDetail}) {
   const root = join(directory,'source-previews');
   await mkdir(root,{recursive:true,mode:0o700});
@@ -111,13 +127,30 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
   });
   await new Promise((resolve,reject) => {server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   const routeBase = '/api/projects/'+encodeURIComponent(projectId)+'/source-previews/';
+  async function inventory(outputId) {
+    if(typeof outputId!=='string' || !/^[a-f0-9]{64}$/.test(outputId)) throw Error('Invalid preview output ID.');
+    const {files}=JSON.parse(await readFile(join(root,outputId,'manifest.json'),'utf8'));
+    return verifiedInventory(outputId,files);
+  }
   return {
     async retainedSceneFingerprint(outputId) {
-      if (!/^[a-f0-9]{64}$/.test(outputId)) return null;
+      try{return new Map(await inventory(outputId)).get('scene.json');}catch{return null;}
+    },
+    async renderStill({outputId,roomId,orbitDeg}) {
+      const start=performance.now(),files=new Map();
       try {
-        const {files}=JSON.parse(await readFile(join(root,outputId,'manifest.json'),'utf8'));
-        return createHash('sha256').update(JSON.stringify(files)).digest('hex')===outputId ? files['scene.json'] : null;
-      }catch{return null;}
+        for(const [name,hash] of await inventory(outputId)) {
+          const bytes=await readFile(join(root,outputId,name));
+          if(createHash('sha256').update(bytes).digest('hex')!==hash) throw Error('Preview file digest mismatch.');
+          files.set(name,bytes);
+        }
+      } catch(error) {
+        if(error.code==='ENOENT') return null;
+        throw error;
+      }
+      const readMs=elapsed(start);
+      const still=await (await import('./authoring-still.mjs')).captureSourceStill(files,roomId,orbitDeg);
+      return {...still,profile:{readMs,elapsedMs:elapsed(start)}};
     },
     async build({sourceCommit,state,view={},draftPreview=false,cleanBuild=false}) {
       try {
@@ -133,8 +166,7 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
             await writeFile(path,bytes,{mode:0o600});
           }
           await writeFile(join(temp,'manifest.json'),JSON.stringify(output.manifest),{mode:0o600});
-          try {await rename(temp,join(root,output.outputId));}
-          catch(error) {if (!['EEXIST','ENOTEMPTY'].includes(error.code)) throw error;}
+          await publishPreview(temp,join(root,output.outputId),output.files);
         } finally {await rm(temp,{recursive:true,force:true});}
         const {outputId,roomFingerprints,sharedFingerprint}=output;
         const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(output.files,view.roomId,view.orbitDeg) : null;
