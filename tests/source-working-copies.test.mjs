@@ -211,7 +211,7 @@ test('MCP documents and applies inline sliding doors in a private source draft',
   const schema=inputSchema.properties.edits.items.oneOf.find(op=>op.properties.type.const==='add_door');
   assert.equal(schema.properties.doorType.const,'inline-sliding');
   assert.deepEqual(schema.properties.faceSide.enum,['left','right']);
-  assert.ok(docs.tools.some(tool=>tool.name==='add_door'));
+  assert.deepEqual(docs.tools.find(t=>t.name==='edit_working_model').operations.find(op=>op.properties.type.const==='add_door'),schema);
   const {workingCopyId}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
   const edit=(expectedDraftVersion,operationId,...edits)=>call('edit_working_model',{workingCopyId,expectedDraftVersion,operationId,edits});
   const read=async draftVersion=>(await call('read_working_input',{workingCopyId,draftVersion,component:'model',group:'openings'})).value;
@@ -227,7 +227,8 @@ test('MCP documents and applies inline sliding doors in a private source draft',
   const added=await edit(0,'add',wall,{type:'add_door',...door});
   const change={type:'edit_opening',id:door.id};
   const flipped=await edit(added.draftVersion,'flip',{...change,faceSide:'left'});
-  await assert.rejects(edit(flipped.draftVersion,'invalid',{...change,faceSide:'up'}),/left or right/);
+  await assert.rejects(edit(flipped.draftVersion,'invalid',{...change,faceSide:'up'}),error=>
+    error.details.code==='invalid_arguments' && error.details.details.path==='/edits/0/faceSide');
   assert.deepEqual(await read(added.draftVersion),[{kind:'door',...door}]);
   assert.deepEqual(await read(flipped.draftVersion),[{kind:'door',...door,faceSide:'left'}]);
   assert.equal(store.listBranches()[0].headRevisionId,base);
@@ -465,7 +466,7 @@ test('the unchanged published scene can be opened only for matching inputs, runt
   await call('preview_working_copy',{...input,view:{cleanBuild:true}});
   await call('preview_working_copy',{...input,view:{includeStill:true}});
   assert.equal(builds,3);
-  const edit=await call('set_working_inputs',{workingCopyId,expectedDraftVersion:0,operationId:'typed',components:{records:{notes:[]}}});
+  const edit=await call('edit_working_model',{workingCopyId,expectedDraftVersion:0,operationId:'typed',edits:[{type:'add_evidence',record:{id:'notes',sourcePath:'notes.txt'}}]});
   await call('preview_working_copy',{workingCopyId,draftVersion:edit.draftVersion});
   assert.equal(builds,4);
   for(const hash of [null,'b'.repeat(64),Error('invalid manifest')]) {
@@ -632,7 +633,7 @@ test('MCP searches exact private versions, returning scoped line matches and res
 });
 
 test('MCP edits an isolated exact Git tree, retains failed drafts, and requires the matching review for publication',async t=>{
-  const {call,base,store,accept}=await fixture(t);
+  const {call,http,base,store,accept}=await fixture(t);
   const args={branch:'main',fromRevisionId:base,operationId:'open'};
   const opened=await call('open_working_copy',args),{workingCopyId}=opened;
   assert.deepEqual(await call('open_working_copy',args),opened);
@@ -657,7 +658,9 @@ test('MCP edits an isolated exact Git tree, retains failed drafts, and requires 
     id:'forged',actor:'owner',createdAt:new Date().toISOString(),parentRevisionIds:[],completeness:'complete',state:tampered
   }]}),/verified working copy/);
   delete tampered.source;
-  await assert.rejects(call('commit_changes',{branch:'main',expectedHeadRevisionId:receipt.revisionId,operationId:'bad',state:tampered}),/source_build_required/);
+  const rawCommit={branch:'main',expectedHeadRevisionId:receipt.revisionId,operationId:'bad',state:tampered};
+  await assert.rejects(call('commit_changes',rawCommit),/unsupported_tool/);
+  assert.equal((await (await http('commit_changes',rawCommit)).json()).error.code,'source_build_required');
 });
 
 test('independent sources merge and reconcile with actual checked heads; stale and conflicting writes preserve revisions',async t=>{
@@ -688,11 +691,13 @@ test('independent sources merge and reconcile with actual checked heads; stale a
 });
 
 test('only operator-registered historical bindings can adopt a legacy revision',async t=>{
-  const {call,base,store,repository,accept}=await fixture(t);
+  const {call,http,base,store,repository,accept}=await fixture(t);
   const metadata={version:1,baselineCommit:repository.initialCommit,parts:[]};
   const forged=store.getRevision(base).state;
   forged.importProvenance={sourceBindings:metadata};
-  await assert.rejects(call('commit_changes',{branch:'main',expectedHeadRevisionId:base,operationId:'forged-bindings',state:forged}),/source_build_required/);
+  const rawCommit={branch:'main',expectedHeadRevisionId:base,operationId:'forged-bindings',state:forged};
+  await assert.rejects(call('commit_changes',rawCommit),/unsupported_tool/);
+  assert.equal((await (await http('commit_changes',rawCommit)).json()).error.code,'source_build_required');
   repository.bindingForRevision=id=>id===base?metadata:null;
   const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'verified-bindings'});
   const accepted=await accept(draft,'adopt');
@@ -713,12 +718,13 @@ test('a restored head retains its source entrypoints when the host has no projec
 });
 
 test('a draft can introduce catalog geometry and repair incomplete typed inputs before acceptance',async t=>{
-  const {call,base,store,accept}=await fixture(t);
+  const {call,http,base,store,accept}=await fixture(t);
   const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open-edit-inputs'});
   const mutation={workingCopyId:draft.workingCopyId,expectedDraftVersion:0,operationId:'input1'};
-  await assert.rejects(call('set_working_inputs',{...mutation,components:{source:{commit:'invalid'}}}));
+  assert.equal((await http('set_working_inputs',{...mutation,components:{source:{commit:'invalid'}}})).status,400);
   const catalog={assets:[{id:'seat',name:'Seat',placementEnvelope:{support:'floor',minMm:[-100,-100,0],maxMm:[100,100,400]}}]};
-  const changed=await call('set_working_inputs',{...mutation,components:{catalog}});
+  await assert.rejects(call('set_working_inputs',{...mutation,components:{catalog}}),/unsupported_tool/);
+  const changed=await (await http('set_working_inputs',{...mutation,components:{catalog}})).json();
   const read=await call('read_working_input',{workingCopyId:draft.workingCopyId,draftVersion:changed.draftVersion,component:'catalog',group:'assets',id:'seat'});
   assert.equal(read.value.name,'Seat');
   assert.equal((await call('read_working_input',{workingCopyId:draft.workingCopyId,draftVersion:0,component:'catalog'})).value,null);
@@ -751,12 +757,12 @@ test('merge and restore refuse a provider that returns a draft preview to their 
 });
 
 test('MCP revision, event and branch sync retain the reviewed room ID for source geometry',async t=>{
-  const {call,base,accept}=await fixture(t);
+  const {call,http,base,accept}=await fixture(t);
   const docs=await call('get_model_documentation',{topic:'revisions'});
   assert.match(docs.text,/affectedObjectIds/);
   const open=(fromRevisionId,operationId)=>call('open_working_copy',{branch:'main',fromRevisionId,operationId});
   const initial=await accept(await open(base,'attach'),'baseline');
-  const {cursor}=await call('get_branch_snapshot',{branch:'main'});
+  const {cursor}=await (await http('get_branch_snapshot',{branch:'main'})).json();
   const {workingCopyId}=await open(initial.revisionId,'open');
   const edited=await call('edit_working_files',{workingCopyId,expectedDraftVersion:0,operationId:'shape',
     edits:[{op:'write',path:'design/vessel.mjs',text:'export const segments = 24;\n'}]});
@@ -765,8 +771,8 @@ test('MCP revision, event and branch sync retain the reviewed room ID for source
   assert.equal(report.shared,false);
   const {revisionId}=await accept(edited,'publish');
   const revision=await call('get_project_revision',{revisionId});
-  const {events}=await call('list_project_events',{});
-  const {changes}=await call('get_branch_changes',{branch:'main',cursor,includePatch:true});
+  const {events}=await (await http('list_project_events',{})).json();
+  const {changes}=await (await http('get_branch_changes',{branch:'main',cursor,includePatch:true})).json();
   for (const record of [revision,events.at(-1),changes[0],changes[0].patch.revision]) {
     assert.equal(record.revisionId??record.id,revisionId);
     assert.deepEqual(record.affectedObjectIds,['observatory']);

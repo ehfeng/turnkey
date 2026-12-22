@@ -36,11 +36,16 @@ async function checkMcp(entry, projectId, version) {
   assert.ok(docs, 'The installed editor must advertise get_model_documentation.');
   assert.equal(docs.inputSchema.properties.projectId.const, projectId);
   assert.ok(docs.inputSchema.properties.revisionId);
-  const door = tools.find(tool => tool.name === 'add_door');
-  assert.ok(door?.inputSchema.properties.faceSide);
-  const schema = await rpc('tools/call', { name: docs.name, arguments: { projectId, topic: 'tool/add_door' } });
+  const batch = tools.find(tool => tool.name === 'apply_project_edits');
+  const operations = batch.inputSchema.properties.edits.items.oneOf;
+  assert.ok(operations.find(op => op.properties.type.const === 'add_door')?.properties.faceSide);
+  for (const name of ['add_room','add_catalog_asset']) assert.ok(operations.some(op => op.properties.type.const === name));
+  for (const name of ['add_door','commit_changes','set_working_inputs','get_project_session']) {
+    assert.ok(!tools.some(tool => tool.name === name));
+  }
+  const schema = await rpc('tools/call', { name: docs.name, arguments: { projectId, topic: 'tool/apply_project_edits' } });
   assert.equal(schema.isError, false);
-  assert.deepEqual(schema.structuredContent.inputSchema, door.inputSchema);
+  assert.deepEqual(schema.structuredContent.inputSchema, batch.inputSchema);
   const result = await rpc('tools/call', { name: docs.name, arguments: { projectId, topic: 'coordinates' } });
   assert.equal(result.isError, false);
   assert.match(result.structuredContent.text, /millimeters/);

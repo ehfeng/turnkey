@@ -100,7 +100,7 @@ group.add(door);
 
 Dimensions describe the full opening. The origin is at the bottom center of the closed panels, with X across, Y up and +Z toward the viewer, in metres. The default 20 mm panels move forward 28 mm before sliding, leaving 8 mm of clearance. Builders can override `thicknessMm`, `clearanceMm` and `material`. For a fixed pose, import `setInlineSlidingDoorPosition(door, position)` from the same module. Use −1 for the left panel open, 0 for closed and 1 for the right panel open.
 
-For structured models, use `add_door` with the same dimensions as `add_window`, `doorType: "inline-sliding"` and optional `faceSide: "right"` (default) or `"left"`. Omitting `doorType` keeps a plain opening. Set it to `null` in `edit_opening` to remove the panels.
+For structured models, send the `add_door` edit type in `apply_project_edits` or `edit_working_model` with the same dimensions as `add_window`, `doorType: "inline-sliding"` and optional `faceSide: "right"` (default) or `"left"`. Omitting `doorType` keeps a plain opening. Set it to `null` in `edit_opening` to remove the panels.
 
 ### Shared furniture layouts
 

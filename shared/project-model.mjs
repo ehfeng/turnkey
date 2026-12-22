@@ -423,6 +423,45 @@ function appendRecord(group) {
   };
 }
 export const modelEditTypes = {
+  add_room: {
+    apply(state,edit) {
+      checkFields(edit,['type','id','name','levelId','polygonMm','originMm','yawDeg','finishId']);
+      const model=requireModel(state), {type,...room}=edit;
+      requiredDesignString(room.id,'room ID');
+      requiredDesignString(room.name,'room name',1024);
+      if (model.rooms.some(r=>r.id===room.id)) invalid('/operations/id','Room ID already exists.');
+      findRecord(model,'levels',room.levelId);
+      if (!Array.isArray(room.polygonMm)) invalid('/operations/polygonMm','Supply a measured polygon in level-local millimeters.');
+      model.rooms.push(structuredClone(room));
+      return [room.id];
+    },
+  },
+  add_catalog_asset: {
+    component:'catalog',
+    apply(state,edit) {
+      requireModel(state);
+      checkFields(edit,['type','id','name','widthMm','depthMm','heightMm','placementEnvelope']);
+      const {id,name,widthMm,depthMm,heightMm}=edit;
+      requiredDesignString(id,'catalog asset ID',1024);
+      requiredDesignString(name,'catalog asset name',1024);
+      const dimensions=[widthMm,depthMm,heightMm];
+      if (!dimensions.every(n=>positive(n) && n<=100000)) invalid('/operations','Supply positive width, depth and height of at most 100000 mm.');
+      const {placementEnvelope={support:'floor',minMm:[-widthMm/2,-depthMm/2,0],maxMm:[widthMm/2,depthMm/2,heightMm]}}=edit;
+      if (!validPlacementEnvelope(placementEnvelope) ||
+          Object.keys(placementEnvelope).some(key=>!['support','minMm','maxMm'].includes(key)) ||
+          dimensions.some((size,i)=>Math.abs(placementEnvelope.maxMm[i]-placementEnvelope.minMm[i]-size)>1e-7)) {
+        invalid('/operations/placementEnvelope','Supply one floor or wall cuboid matching the asset dimensions.');
+      }
+      const catalog=state.catalog??={schemaVersion:1,assets:[]};
+      if (!record(catalog)) invalid('/catalog','Expected an asset catalog.');
+      const assets=catalog.assets??=[];
+      if (assets.some(asset=>asset.id===id)) invalid('/operations/id','Catalog asset ID already exists.');
+      const asset={id,name,widthMm,depthMm,heightMm,placementEnvelope:structuredClone(placementEnvelope)};
+      if (state.viewer?.renderer==='turnkey-native' && !state.source) asset.format='turnkey-measured-box';
+      assets.push(asset);
+      return [id];
+    },
+  },
   add_evidence:appendRecord('evidence'),
   add_measurement:appendRecord('measurements'),
   record_decision:appendRecord('decisions'),

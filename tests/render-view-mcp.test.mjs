@@ -69,13 +69,17 @@ test('render_view is opt-in and available with read access on account and projec
     assert.equal(index.appVersion,pkg.version);
     assert.equal(index.coordinatorVersion,pkg.version);
     assert.equal(index.editPath,'typed');
-    for (const name of ['render_view','add_door','get_model_documentation','list_branches']) {
+    for (const name of ['render_view','apply_project_edits','get_model_documentation','list_branches']) {
       const doc = (await call(rpc,'get_model_documentation',{...args,topic:'tool/'+name})).structuredContent;
       assert.equal(doc.editPath,'typed');
       assert.deepEqual(doc.inputSchema,tools.find(t=>t.name===name).inputSchema);
     }
     const openings = (await call(rpc,'get_model_documentation',{...args,topic:'wall_openings'})).structuredContent;
-    assert.deepEqual(openings.tools.find(t=>t.name==='add_door').inputSchema,tools.find(t=>t.name==='add_door').inputSchema);
+    const door=op=>op.properties.type.const==='add_door';
+    const batch=tools.find(t=>t.name==='apply_project_edits');
+    const opening=openings.tools.find(t=>t.name===batch.name).operations.find(door);
+    assert.ok(opening);
+    assert.deepEqual(opening,batch.inputSchema.properties.edits.items.oneOf.find(door));
     assert.ok(index.capabilities.renderView && index.topics.includes('render_view'));
     assert.ok(index.tools.some(t=>t.name==='render_view'));
     const topic = (await call(rpc,'get_model_documentation',{projectId,topic:'render_view'})).structuredContent;

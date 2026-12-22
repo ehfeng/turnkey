@@ -11,7 +11,7 @@ import { createProjectStore } from '../server/project-store.mjs';
 function fixture() {
   const calls = [];
   const store = { projectId: 'cabin', listBranches: () => [{ name: 'main', headRevisionId: 'r1' }],
-    commit: args => { calls.push(args); if (args.expectedHeadRevisionId !== 'r1') throw new DesignError(409, 'branch_conflict', 'Branch moved.', { currentHeadRevisionId: 'r1' }); return { projectId: 'cabin', branch: args.branch, headRevisionId: 'r2' }; } };
+    revert: args => { calls.push(args); if (args.expectedHeadRevisionId !== 'r1') throw new DesignError(409, 'branch_conflict', 'Branch moved.', { currentHeadRevisionId: 'r1' }); return { projectId: 'cabin', branch: args.branch, headRevisionId: 'r2' }; } };
   const service = createProjectService({ store, authorize: (request, { action }) => {
     const token = request.headers.get('Authorization');
     if (!['Bearer reader', 'Bearer editor'].includes(token)) return null;
@@ -76,13 +76,13 @@ test('real stateless MCP handshake, notifications, tool discovery and documentat
 
 test('HTTP and MCP mutation calls share actor, arguments, result and conflicts', async () => {
   const { service, calls } = fixture();
-  const args = { branch: 'main', expectedHeadRevisionId: 'r1', operationId: 'same-retry', state: { boards: {} } };
-  const http = await handleProjectRequest(new Request('https://cabin.example/api/projects/cabin/commits', { method: 'POST', headers: { Authorization: 'Bearer editor', 'Content-Type': 'application/json' }, body: JSON.stringify(args) }), service);
-  const mcp = await (await handleProjectMcpRequest(rpc('tools/call', { name: 'commit_changes', arguments: { projectId: 'cabin', ...args } }), service)).json();
+  const args = { branch: 'main', expectedHeadRevisionId: 'r1', operationId: 'same-retry', revisionId:'earlier' };
+  const http = await handleProjectRequest(new Request('https://cabin.example/api/projects/cabin/reverts', { method: 'POST', headers: { Authorization: 'Bearer editor', 'Content-Type': 'application/json' }, body: JSON.stringify(args) }), service);
+  const mcp = await (await handleProjectMcpRequest(rpc('tools/call', { name: 'revert_revision', arguments: { projectId: 'cabin', ...args } }), service)).json();
   assert.deepEqual(await http.json(), mcp.result.structuredContent);
   assert.deepEqual(calls[0], calls[1]);
   assert.equal(calls[0].actor, 'user-from-auth');
-  const stale = await (await handleProjectMcpRequest(rpc('tools/call', { name: 'commit_changes', arguments: { projectId: 'cabin', ...args, expectedHeadRevisionId: 'stale' } }), service)).json();
+  const stale = await (await handleProjectMcpRequest(rpc('tools/call', { name: 'revert_revision', arguments: { projectId: 'cabin', ...args, expectedHeadRevisionId: 'stale' } }), service)).json();
   assert.equal(stale.result.isError, true);
   assert.equal(stale.result.structuredContent.error.code, 'branch_conflict');
   assert.equal(stale.result.structuredContent.error.details.currentHeadRevisionId, 'r1');
@@ -92,7 +92,7 @@ test('MCP rejects unauthenticated discovery, read-only writes and foreign origin
   const { service, calls } = fixture();
   assert.equal((await handleProjectMcpRequest(rpc('tools/list', {}, { token: 'none' }), service)).status, 401);
   assert.equal((await handleProjectMcpRequest(rpc('tools/list', {}, { headers: { Origin: 'https://evil.example' } }), service)).status, 403);
-  assert.equal((await handleProjectMcpRequest(rpc('tools/call', { name: 'commit_changes', arguments: {} }, { token: 'reader' }), service)).status, 403);
+  assert.equal((await handleProjectMcpRequest(rpc('tools/call', { name: 'revert_revision', arguments: {} }, { token: 'reader' }), service)).status, 403);
   assert.deepEqual(calls, []);
 });
 
@@ -113,7 +113,7 @@ test('protocol and HTTP negotiation are explicit; server stream and batches are 
 
 test('notifications cannot execute writes and invalid envelopes get JSON-RPC errors', async () => {
   const { service, calls } = fixture();
-  assert.equal((await handleProjectMcpRequest(rpc('tools/call', { name: 'commit_changes', arguments: {} }, { id: false }), service)).status, 202);
+  assert.equal((await handleProjectMcpRequest(rpc('tools/call', { name: 'revert_revision', arguments: {} }, { id: false }), service)).status, 202);
   assert.deepEqual(calls, []);
   const missing = await (await handleProjectMcpRequest(rpc('does/not/exist'), service)).json();
   assert.equal(missing.error.code, -32601);
@@ -121,7 +121,7 @@ test('notifications cannot execute writes and invalid envelopes get JSON-RPC err
   assert.equal(params.error.code, -32602);
   const invalid = new Request('https://cabin.example/api/mcp', { method: 'POST', headers: rpc('ping').headers, body: '{' });
   assert.equal((await (await handleProjectMcpRequest(invalid, service)).json()).error.code, -32700);
-  const spoof = await (await handleProjectMcpRequest(rpc('tools/call', { name: 'commit_changes', arguments: { projectId: 'cabin', branch: 'main', expectedHeadRevisionId: 'r1', operationId: 'o1', actor: 'owner', state: {} } }), service)).json();
+  const spoof = await (await handleProjectMcpRequest(rpc('tools/call', { name: 'revert_revision', arguments: { projectId: 'cabin', branch: 'main', expectedHeadRevisionId: 'r1', operationId: 'o1', actor: 'owner', revisionId:'earlier' } }), service)).json();
   assert.equal(spoof.result.isError, true);
   assert.equal(spoof.result.structuredContent.error.code, 'invalid_arguments');
 });
@@ -133,7 +133,7 @@ test('agent discovers, branches, edits, resolves a real SQLite merge and retries
     const store = createProjectStore({ projectId: 'cabin', makeId: () => `generated-${++nextId}`,
       sql: { exec: (query, ...args) => db.prepare(query).all(...args) }, transaction(fn) { db.exec('BEGIN'); try { const result = fn(); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } } });
     const sha = 'a'.repeat(40);
-    const state = { repository: { commit: sha }, design: { schemaVersion: 1, geometryRevision: sha, instances: [] }, boards: { schemaVersion: 1, floorPlans: [], pins: [{ id: 'lamp', title: 'Original' }], memberships: [] }, viewer: { packageRevision: 'fixture-v1' } };
+    const state = { repository: { commit: sha }, design: { schemaVersion: 1, geometryRevision: sha, instances: [] }, boards: { schemaVersion: 1, floorPlans: [], pins: [{ id: 'lamp', title: 'Original', role:'inspiration', sourceUrl:'https://example.org/lamp', notes:'Original' }], memberships: [] }, viewer: { packageRevision: 'fixture-v1' } };
     store.importHistory({ operationId: 'seed', actor: 'importer', revisions: [{ id: 'root', parentRevisionIds: [], createdAt: '2026-01-01T00:00:00Z', actor: null, state, completeness: 'complete' }], branches: [{ name: 'main', headRevisionId: 'root' }] });
     const service = createProjectService({ store, authorize: () => ({ actor: 'trusted-owner' }) });
     const call = async (name, args = {}) => {
@@ -146,10 +146,10 @@ test('agent discovers, branches, edits, resolves a real SQLite merge and retries
     // A complete legacy import supports board changes but lacks a typed model.
     assert.equal((await call('get_model_documentation',{revisionId:'root'})).editPath,'unavailable');
     await call('create_branch', { name: 'option', fromRevisionId: 'root', operationId: 'branch' });
-    const main = structuredClone(state); main.boards.pins[0].title = 'Main lamp';
-    const alternative = structuredClone(state); alternative.boards.pins[0].title = 'Alternative lamp';
-    const target = await call('commit_changes', { branch: 'main', expectedHeadRevisionId: 'root', operationId: 'main-edit', state: main });
-    const source = await call('commit_changes', { branch: 'option', expectedHeadRevisionId: 'root', operationId: 'option-edit', state: alternative });
+    const edit = (branch,notes) => call('edit_pin_notes', {branch,baseRevisionId:'root',operationId:branch+'-edit',
+      roomId:'inbox',pinId:'lamp',notes});
+    const target = await edit('main','Main lamp');
+    const source = await edit('option','Alternative lamp');
     const plan = await call('prepare_merge', { sourceBranch: 'option', targetBranch: 'main', expectedSourceHeadRevisionId: source.headRevisionId, expectedTargetHeadRevisionId: target.headRevisionId, operationId: 'prepare' });
     assert.equal(plan.conflicts.length, 1);
     const resolved = await call('resolve_merge_conflicts', { planId: plan.id, resolutions: { [plan.conflicts[0].id]: { choice: 'source' } }, operationId: 'resolve' });
@@ -159,8 +159,8 @@ test('agent discovers, branches, edits, resolves a real SQLite merge and retries
     assert.deepEqual(await call('get_operation_receipt', { operationId: 'merge' }), merged);
     const revision = await call('get_project_revision', { revisionId: merged.headRevisionId });
     assert.deepEqual(revision.parentRevisionIds, [target.headRevisionId, source.headRevisionId]);
-    assert.equal(revision.state.boards.pins[0].title, 'Alternative lamp');
-    const events = await call('list_project_events', { cursor: 0, limit: 200 });
+    assert.equal(revision.state.boards.pins[0].notes, 'Alternative lamp');
+    const events = store.events({cursor:0,limit:200});
     assert.equal(events.events.filter(event => event.type === 'project.merged').length, 1);
     assert.ok(Number.isInteger(events.nextCursor));
   } finally { db.close(); }
@@ -205,17 +205,19 @@ test('MCP advertises and applies the inline sliding door fields documented by th
     const response = await handleProjectRequest(new Request('https://cabin.example/api/projects/cabin/documentation?topic=wall_openings&revisionId=root'),service);
     assert.deepEqual(await response.json(),docs);
     for(const name of ['add_door','edit_opening']) {
-      const schema=tools.find(tool=>tool.name===name).inputSchema;
-      assert.deepEqual((await call('get_model_documentation',{topic:'tool/'+name})).inputSchema,schema);
-      assert.deepEqual(docs.tools.find(tool=>tool.name===name).inputSchema,schema);
+      assert.ok(!tools.some(tool=>tool.name===name));
+      const batch=tools.find(tool=>tool.name==='apply_project_edits').inputSchema;
+      const schema=batch.properties.edits.items.oneOf.find(op=>op.properties.type.const===name);
+      assert.deepEqual((await call('get_model_documentation',{topic:'tool/apply_project_edits'})).inputSchema,batch);
+      assert.deepEqual(docs.tools.find(t=>t.name==='apply_project_edits').operations.find(op=>op.properties.type.const===name),schema);
       assert.deepEqual(schema.properties.faceSide.enum,['left','right']);
       if(name==='add_door') assert.equal(schema.properties.doorType.const,'inline-sliding');
       else assert.deepEqual(schema.properties.doorType.enum,['inline-sliding',null]);
     }
-    const door={branch:'main',id:'wardrobe'};
-    const added=await call('add_door',{...door,baseRevisionId:'root',operationId:'add',wallId:'back',
-      offsetMm:300,widthMm:1800,heightMm:2100,sillMm:0,doorType:'inline-sliding'});
-    const edited=await call('edit_opening',{...door,baseRevisionId:added.revisionId,operationId:'flip',faceSide:'left'});
+    const added=await call('apply_project_edits',{branch:'main',baseRevisionId:'root',operationId:'add',
+      edits:[{type:'add_door',id:'wardrobe',wallId:'back',offsetMm:300,widthMm:1800,heightMm:2100,sillMm:0,doorType:'inline-sliding'}]});
+    const edited=await call('apply_project_edits',{branch:'main',baseRevisionId:added.revisionId,operationId:'flip',
+      edits:[{type:'edit_opening',id:'wardrobe',faceSide:'left'}]});
     const revision=await call('get_project_revision',{revisionId:edited.revisionId});
     assert.equal(revision.state.model.openings[0].doorType,'inline-sliding');
     assert.equal(revision.state.model.openings[0].faceSide,'left');

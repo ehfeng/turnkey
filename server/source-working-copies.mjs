@@ -206,7 +206,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       expect(row,input.expectedDraftVersion);
       const v=version(row,row.version),before=workingState(row,v),after=applyModelOperations(before,input.edits,[]);
       const inputs={...v.inputs};
-      for(const key of ['model','design','records']) if(!equal(before[key]??null,after[key]??null)) inputs[key]=after[key];
+      for(const key of ['model','design','catalog','records']) if(!equal(before[key]??null,after[key]??null)) inputs[key]=after[key];
       return advance(row,{...v,inputs,...(input.selection?{selection:input.selection}:{})});
     });
   }

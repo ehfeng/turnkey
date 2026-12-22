@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.28.0
+
+MCP now presents one typed editing tool per workflow. Use `apply_project_edits` for native models and `edit_working_model` for private source drafts. Each schema describes the available edit types. Previously listed individual edit calls remain compatible. For PNG plans use `upload_project_image` where available. The `setup` topic includes a complete example for an empty home.
+
+To add a room and a piece of furniture, send `add_room`, `add_catalog_asset` and `place_furniture` in one batch. Native 3D previews show a measured item as a box. A new footprint creates no walls or board regions automatically. Source builds still need matching geometry.
+
+MCP no longer accepts `commit_changes`, `set_working_inputs`, `get_project_session`, `get_branch_snapshot`, `get_branch_changes`, `list_project_events` or `get_event_deliveries`. The authorized HTTP operations remain available for internal clients. Use `list_branches` with `includeAccess: true` for branch permissions, `list_project_history` for history and `get_operation_receipt` to recover a lost response. Complete state or component replacement has no MCP equivalent.
+
+Upgrade both coordinators, the account gateway and the viewer. Refresh the client’s tool list or reconnect after the upgrade.
+
 ## 0.27.0
 
 Camera changes in `preview_working_copy` can reuse a compiled scene. The existing `view.includeStill`, `view.roomId` and `view.orbitDeg` arguments continue to work. A failed image can be retried without discarding the scene. Validation and publication still require strict compiler evidence.
