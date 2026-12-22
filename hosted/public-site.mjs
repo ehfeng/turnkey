@@ -23,11 +23,21 @@ function send(request, body, type, headers = {}) {
   }});
 }
 
+// A verification file proves control of this origin. Never derive its contents from the request.
+function verificationFile(pathname, {INDEXNOW_KEY:key, GOOGLE_VERIFICATION_FILE:file}) {
+  if (typeof key === 'string' && /^[0-9a-f]{32}$/.test(key) && pathname === '/'+key+'.txt')
+    return {type:'text/plain', body:key};
+  if (typeof file === 'string' && /^google[0-9a-f]{16}\.html$/.test(file) && pathname === '/'+file)
+    return {type:'text/html', body:'google-site-verification: '+file};
+}
+
 // Only handle the directory's public pages. Root HTML still depends on the session.
-export function publicResource(request, url, landing) {
+export function publicResource(request, url, landing, env) {
   const {pathname, origin} = url;
-  if (!landing && !infoPaths.has(pathname)) return;
+  const proof = url.protocol === 'https:' && verificationFile(pathname, env);
+  if (!landing && !infoPaths.has(pathname) && !proof) return;
   if (!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
+  if (proof) return send(request, proof.body, proof.type, {'Cache-Control':'public, max-age=0, no-transform'});
   if (url.protocol === 'http:' || pathname === guide+'/') {
     const target = new URL(url);
     target.protocol = 'https:';
@@ -87,7 +97,7 @@ function page(request, origin, docs) {
   <img src="/app/brand/lockup.svg" width="202" height="32" alt="turnkey.place">
 </picture></a>`;
   const login = signInPath('/');
-  return send(request, `<!doctype html>
+  const response = send(request, `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -122,4 +132,8 @@ ${docs ? '<a class="sign-in" href="/">Open turnkey.place <span aria-hidden="true
     'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'",
     ...(docs ? {} : {...privateHeaders, 'X-Turnkey-Model':'sign-in'}),
   });
+  // Keep Cloudflare's automatic analytics script out of our self-only script policy.
+  // https://developers.cloudflare.com/web-analytics/get-started/
+  response.headers.set('Cache-Control', response.headers.get('Cache-Control')+', no-transform');
+  return response;
 }

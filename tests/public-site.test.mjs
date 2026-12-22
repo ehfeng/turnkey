@@ -5,6 +5,48 @@ import {homeApp, origin} from './fixtures/home-app.mjs';
 const resources = ['/docs/mcp', '/robots.txt', '/sitemap.xml', '/llms.txt'];
 const paths = ['/', ...resources];
 
+test('ownership checks serve only configured files on the HTTPS account host', async t => {
+  const {env, request} = homeApp(t);
+  const key = '1a'.repeat(16), file = 'google'+'b2'.repeat(8)+'.html';
+  for (const [name, value, path, type, body] of [
+    ['INDEXNOW_KEY', key, '/'+key+'.txt', 'text/plain', key],
+    ['GOOGLE_VERIFICATION_FILE', file, '/'+file, 'text/html', 'google-site-verification: '+file],
+  ]) {
+    assert.equal((await request(path)).status, 404);
+    env[name] = value;
+    for (const method of ['GET','HEAD']) {
+      const response = await request(path, {method});
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('Content-Type'), type+'; charset=utf-8');
+      assert.equal(await response.text(), method === 'GET' ? body : '');
+    }
+    assert.equal((await request(path, {method:'POST'})).status, 405);
+    assert.equal((await request('https://other.example'+path)).status, 404);
+    assert.equal((await request(origin.replace('https:', 'http:')+path)).status, 404);
+    assert.equal((await request(path.replace(/[12]/, '9'))).status, 404);
+    for (const page of paths) assert.ok(!(await (await request(page)).text()).includes(value), page);
+    env[name] = value.replace(/[12]/, 'X');
+    assert.equal((await request(path.replace(value, env[name]))).status, 404);
+    delete env[name];
+  }
+});
+
+test('public HTML prevents edge script injection and keeps its cache and script policies', async t => {
+  const {request} = homeApp(t);
+  for (const method of ['GET', 'HEAD']) {
+    for (const path of ['/', '/docs/mcp']) {
+      const {headers} = await request(path, {method});
+      const policy = path === '/' ? 'private, no-store' : 'public, max-age=300';
+      assert.equal(headers.get('Cache-Control'), policy+', no-transform', method+' '+path);
+      assert.equal(headers.get('Vary'), path === '/' ? 'Cookie' : null);
+      assert.match(headers.get('Content-Security-Policy'), /script-src 'self';/);
+    }
+    for (const path of ['/robots.txt', '/sitemap.xml', '/llms.txt']) {
+      assert.equal((await request(path, {method})).headers.get('Cache-Control'), 'public, max-age=300');
+    }
+  }
+});
+
 test('signed-out landing pages explain Turnkey before JavaScript or login', async t => {
   const {request} = homeApp(t);
   for (const path of ['/', '/?utm_source=sample-campaign']) {
