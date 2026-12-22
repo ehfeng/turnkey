@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.36.0
+
+Home owners can use the account MCP to rename a home, change its URL, archive it or restore it. Call `list_homes` with `includeArchived: true` to see roles and recover archived homes. An archive suspends access while keeping revisions and files.
+
+For a Turnkey-managed home, `prepare_delete_home` issues a ten-minute confirmation. The assistant must show the owner the warning and wait for the exact phrase before calling `delete_home`. Deletion is permanent. Externally registered projects do not support this operation.
+
+Upgrade the self-service coordinator, home directory and hosted app in that order, then refresh MCP discovery. See the [deployment notes](docs/hosted-worker.md#home-management) for storage, recovery and compatibility limits.
+
 ## 0.35.0
 
 The account MCP now offers `create_home` on hosts that allow home creation. With write access you can create a separate private home, including your first one. Existing designs and the website’s home selection stay unchanged. Refresh the tool list after creation and use the returned project ID to set up the model.

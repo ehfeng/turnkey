@@ -159,7 +159,11 @@ export async function renderView(env, projectId, coordinator, revisionId, option
     if (cached) return new Response(cached.body,{headers:jpegHeaders});
     const bytes=await capture(env.BROWSER,key,storage,output,state,kind==='room'?id:null,view,bundle);
     // Caching is optional when a bucket is temporarily unavailable for writes.
-    try { await env.SOURCE_OUTPUTS.put(path,bytes,{httpMetadata:{contentType:'image/jpeg'}}); }
+    try {
+      if (env.HOME_DIRECTORY && projectId!==env.PROJECT_ID) {
+        if (!await coordinator.cacheHomeRender(projectId,path,bytes)) return missing();
+      } else await env.SOURCE_OUTPUTS.put(path,bytes,{httpMetadata:{contentType:'image/jpeg'}});
+    }
     catch { console.warn('Unable to cache rendered view.'); }
     return new Response(bytes,{headers:jpegHeaders});
   } catch {

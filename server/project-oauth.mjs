@@ -42,6 +42,14 @@ function assertType(request,type) {
   if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!==type) invalid('invalid_request','Unexpected request media type.',415);
 }
 
+// Called in the directory's final deletion transaction. Account grants and
+// all other projects have separate realms and remain usable.
+export function forgetProjectOAuth(sql, projectId, resource) {
+  const realm = JSON.stringify([projectId,resource]);
+  for (const table of ['turnkey_oauth_tokens','turnkey_oauth_grants','turnkey_oauth_keys'])
+    sql.exec('DELETE FROM '+table+' WHERE realm=?',realm);
+}
+
 export function createProjectOAuth(config) {
   return createOAuth(config);
 }
@@ -189,7 +197,7 @@ ${issuerPath ? browserBrand : ''}
 ${issuerPath ? '<body data-onboarding="consent"><main class="home-content">' : '<main>'}
 <h1>Connect ${c.name}</h1>
 <p>Allow ${c.name} to ${account?'list your homes and ':''}${rights} in ${escape(consentName)}?</p>
-${account && write ? '<p>This also lets the assistant create new homes where enabled.</p>' : ''}
+${account && write ? '<p>This also lets the assistant create new homes where enabled and rename, archive or restore homes you own. Permanent deletion of a managed home requires your explicit confirmation.</p>' : ''}
 <p>This connection can stay active for up to 90 days.</p>
 <form method="post" action="${endpoints}/authorize">${hidden}
 <button class="home-primary" name="decision" value="allow">Allow access</button>

@@ -248,6 +248,7 @@ test('account grants have their own issuer and cannot replace project grants, ev
     assert.match(html,/all homes you can access now or in the future/);
     assert.equal(html.includes('save revisions'),write);
     assert.equal(html.includes('create new homes'),write);
+    assert.equal(html.includes('Permanent deletion of a managed home requires your explicit confirmation'),write);
     const allowed=new URL((await f.consent(params)).headers.get('Location'));
     assert.equal(allowed.searchParams.get('iss'),origin+path);
     const code=allowed.searchParams.get('code');

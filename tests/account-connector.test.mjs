@@ -40,7 +40,8 @@ test('a new account can discover and create a home before selecting a project', 
   const schema = await call(rpc, 'get_model_documentation', {projectId,topic:'tool/create_home'});
   assert.deepEqual(schema.inputSchema, create.inputSchema);
   const setup = await call(rpc, 'get_model_documentation', {projectId,topic:'setup'});
-  assert.deepEqual(setup.accountTools.map(tool => tool.name), ['list_homes','create_home']);
+  assert.deepEqual(setup.accountTools.map(tool => tool.name), ['list_homes','create_home',
+    'update_home','archive_home','restore_home','prepare_delete_home','delete_home']);
   assert.equal(setup.example.arguments.projectId, projectId);
 });
 

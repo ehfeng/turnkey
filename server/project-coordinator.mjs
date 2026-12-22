@@ -128,7 +128,17 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       const boardTools={resolveAsset,roomLink,initialViewer,imageFileOrigins};
       if (typeof objects?.put==='function') boardTools.uploadProjectImage=bytes=>storeProjectImage(bytes,uploads);
       if (home) {
-        boardTools.viewerLink=({revisionId})=>homePath(home,revisionId);
+        boardTools.viewerLink=async ({revisionId})=>{
+          if (!env.HOME_DIRECTORY) return homePath(home,revisionId);
+          // A provisioned home can change its slug after the runtime opens.
+          // Never send a saved revision to a reassigned URL.
+          try {
+            const directory=env.HOME_DIRECTORY.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
+            const current=await directory.projectById(projectId);
+            if (current?.id===projectId) return homePath(current,revisionId);
+          } catch { /* The immutable ID still addresses the saved revision. */ }
+          return homePath({id:projectId},revisionId);
+        };
         if (boardTools.uploadProjectImage) boardTools.uploadFloorPlan=bytes=>storeProjectImage(bytes,uploads,{pngOnly:true});
       }
       const designRequests=mainOwner && createDesignRequests({sql,transaction,store,sourceAuthoring,onActivity:()=>events?.notify()});

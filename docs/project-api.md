@@ -102,6 +102,24 @@ For an enabled host, add `https://<project-domain>/mcp` as a custom connector, c
 
 The server binds each authorization code to its registered client, resource, redirect and S256 PKCE challenge. Access tokens expire in one hour. Refresh tokens rotate, expire after 30 days, and are subject to a 90-day grant lifetime. Reusing a consumed refresh credential revokes that grant. Each MCP request checks current project membership and the required read or write scope.
 
+### Manage a home as its owner
+
+The account connector checks `turnkey:write` and current directory ownership for each operation below. Editors can still edit the model. A branch permission, design publication or project-only grant cannot confer home ownership.
+
+Call `list_homes` with `{"includeArchived":true}` for role and status. This includes active homes for all members and archived or deleting homes only for their owners. Owner entries also report whether the directory manages the home. Without arguments the original active-home response is unchanged. Use `tools/list` for schemas even when all homes are archived. With an active home, `get_model_documentation` also lists `accountTools` and accepts `tool/<name>` without a revision.
+
+| Tool | Arguments | Effect |
+| --- | --- | --- |
+| `update_home` | `projectId`, plus `name`, `slug` or both | Keeps the ID and history. A slug change disables the old link and reserves the prior slug for that home until deletion. |
+| `archive_home` | `projectId` | Suspends new member and public access, including project tools. Retains the home, files, history and access settings. |
+| `restore_home` | `projectId` | Reopens the archived home with its previous membership and publication settings. |
+| `prepare_delete_home` | `projectId` | Checks eligibility for a managed home and returns the target, warning, `confirmationText`, `confirmationToken` and `expiresAt`. |
+| `delete_home` | `projectId`, `confirmationToken`, `confirmationText` | Permanently deletes the confirmed home and its managed files and revisions for everyone. |
+
+**Always ask the owner before permanent deletion.** Show the returned home name, URL, warning and required phrase. Keep the token private. Wait for the owner to type the exact phrase, such as `DELETE /maple-house`. Never copy the phrase into a deletion call on the owner's behalf. The client collects the owner's reply. The server checks the text, token, owner, home and ten-minute expiry. A new preparation by that owner or a change to the home name, URL or archive status invalidates the old confirmation.
+
+An active or archived home can be deleted. An unsupported storage backend returns `unsupported_home` during preparation. A failed purge leaves the home inaccessible with status `deleting`. Retry the confirmed operation while the token is valid or prepare it again and request fresh confirmation. If a successful response was lost, check `list_homes` with `includeArchived` before retrying. See [home management](hosted-worker.md#home-management) for storage limits.
+
 ### Disconnect an MCP client
 
 Use the `revocation_endpoint` advertised by the authorization server that issued the grant. On a shared host the account endpoint is `/oauth/account/revoke`. A project issuer uses `/oauth/projects/<id>/revoke`. The root `/oauth/revoke` belongs to the original connector. For [Claude Code](https://code.claude.com/docs/en/mcp#managing-your-servers), run `claude mcp logout <name>` before removing the server.

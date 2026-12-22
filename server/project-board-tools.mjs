@@ -276,7 +276,9 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,in
       }
       updateFloorPlan(state.boards,input.floorPlan,resolveAsset);
     });
-    return viewerLink ? {...result,viewerUrl:viewerLink(result)} : result;
+    if (!viewerLink) return result;
+    const viewerUrl=viewerLink(result);
+    return viewerUrl?.then ? viewerUrl.then(url=>({...result,viewerUrl:url})) : {...result,viewerUrl};
   });
   return tools;
 }

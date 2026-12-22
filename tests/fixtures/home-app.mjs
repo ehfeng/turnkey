@@ -9,9 +9,17 @@ import {fetchProject} from '../../hosted/worker.mjs';
 export const origin = 'https://homes.example';
 const idFromName = name => ({name, equals:other => other.name === name});
 
+// The native backend uses R2's list and multi-key delete bindings.
+// https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#bucket-method-definitions
 function bucket() {
   const files = new Map();
   return {
+    async list({prefix,limit=1000}) {
+      const names = [...files.keys()].filter(key => key.startsWith(prefix)).sort();
+      const objects = names.slice(0,limit).map(key => ({key,size:files.get(key).size}));
+      return {objects,truncated:names.length>limit,...(names.length>limit && {cursor:names[limit-1]}),delimitedPrefixes:[]};
+    },
+    async delete(keys) { for (const key of [keys].flat()) files.delete(key); },
     async put(key, data) { files.set(key, new Blob([data])); },
     async get(key) {
       const file = files.get(key);
@@ -23,8 +31,8 @@ function bucket() {
 
 // Run the deployed request path against SQLite. Only Google and the platform
 // bindings (object names, lifetime, storage and background work) are simulated.
-export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEventWebhook} = {}) {
-  const tasks = [], projects = new Map();
+export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEventWebhook,createSourceAuthoring} = {}) {
+  const tasks = [], projects = new Map(), contexts = new Map();
   const env = {PROJECT_ID:'original', HOME_OBJECT:'homes', ALLOW_CREATION:true, REDIRECT_HOME:true,
     GOOGLE_CLIENT_ID:'example', GOOGLE_CLIENT_SECRET:'fixture', IDENTITY_ORIGIN:origin,
     PROJECT_ASSETS:bucket(), SOURCE_OUTPUTS:bucket()};
@@ -33,7 +41,8 @@ export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEven
     t.after(() => db.close());
     const {sql, transaction} = nodeDesignStorage(db);
     return {id, waitUntil:work => tasks.push(work),
-      storage:{sql, transactionSync:transaction, getAlarm:async () => null, setAlarm:async () => {}}};
+      // https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#deletealarm
+      storage:{sql, transactionSync:transaction, getAlarm:async () => null, setAlarm:async () => {}, deleteAlarm:async () => {}}};
   }
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     if (url === 'https://oauth2.googleapis.com/token')
@@ -41,9 +50,10 @@ export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEven
     assert.equal(url, 'https://openidconnect.googleapis.com/v1/userinfo');
     return Response.json(googleProfile(init.headers.Authorization.slice(7)));
   });
-  const Coordinator = createProjectAppCoordinator(class {}, {authorize:authorizeHomeAgent, sendEventWebhook});
+  const Coordinator = createProjectAppCoordinator(class {}, {authorize:authorizeHomeAgent, sendEventWebhook, createSourceAuthoring});
   env.PROJECTS = {idFromName, get(id) {
-    if (!projects.has(id.name)) projects.set(id.name, new Coordinator(context(id), env));
+    if (!contexts.has(id.name)) contexts.set(id.name, context(id));
+    if (!projects.has(id.name)) projects.set(id.name, new Coordinator(contexts.get(id.name), env));
     return projects.get(id.name);
   }};
   const Directory = createHomeDirectory(class {});
@@ -58,7 +68,10 @@ export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEven
     assert.equal(result.headers.get('Location'), returnTo);
     return result.headers.getSetCookie()[0].split(';')[0];
   }
-  return {directory, env, request, login, settle:() => Promise.all(tasks)};
+  return {directory, env, request, login, settle:() => Promise.all(tasks),
+    storage:id => contexts.get(id).storage,
+    restart:id => projects.delete(id),
+  };
 }
 
 export async function connectRpc(request, cookie, path = '/mcp', scope = 'turnkey:read turnkey:write') {

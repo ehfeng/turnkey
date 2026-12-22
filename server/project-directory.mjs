@@ -26,9 +26,20 @@ function project(row) {
   return {id:row.id, name:row.name, slug:row.slug, publicBranches:JSON.parse(row.branches)};
 }
 
+// Preserve the original 0 (provisioning) and 1 (active) values across upgrades.
+// Only an active row may grant access outside owner management operations.
+const archived = 2, deleting = 3;
+const deletionText = row => 'DELETE /' + row.slug;
+
+async function claimDigest(subject, requestId) {
+  const bytes = new TextEncoder().encode(JSON.stringify([subject, requestId]));
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return btoa(String.fromCharCode(...new Uint8Array(hash)));
+}
+
 // One SQLite directory serializes claims for the whole host. The coordinator
 // may be remote, so provisioning by stable ID must be safe to repeat.
-export function createProjectDirectory({sql, transaction, provision}) {
+export function createProjectDirectory({sql, transaction, provision, purge, cleanup, now = Date.now}) {
   const run = (query, ...args) => sql.exec(query, ...args);
   const first = (query, ...args) => [...run(query, ...args)][0];
   transaction(() => {
@@ -38,6 +49,11 @@ export function createProjectDirectory({sql, transaction, provision}) {
     run('CREATE TABLE IF NOT EXISTS home_preferences (subject TEXT PRIMARY KEY, home TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_claims (subject TEXT NOT NULL, request TEXT NOT NULL, home TEXT NOT NULL, PRIMARY KEY(subject, request))');
     run('CREATE INDEX IF NOT EXISTS home_claim_owner ON home_claims(home, subject)');
+    run('CREATE TABLE IF NOT EXISTS home_originals (home TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL)');
+    run('CREATE TABLE IF NOT EXISTS home_retired_slugs (slug TEXT PRIMARY KEY, home TEXT NOT NULL)');
+    run('CREATE TABLE IF NOT EXISTS home_confirmations (home TEXT NOT NULL, subject TEXT NOT NULL, token TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(home,subject))');
+    run('CREATE TABLE IF NOT EXISTS deleted_homes (id TEXT PRIMARY KEY)');
+    run('CREATE TABLE IF NOT EXISTS deleted_home_claims (digest TEXT PRIMARY KEY)');
   });
 
   function projectById(id) {
@@ -47,17 +63,17 @@ export function createProjectDirectory({sql, transaction, provision}) {
     return project(first('SELECT * FROM homes WHERE slug=? AND ready=1', slug));
   }
   function membership(subject, id) {
-    const row = first('SELECT role FROM home_members WHERE subject=? AND home=?', subject, id);
+    const row = first('SELECT role FROM home_members JOIN homes ON id=home WHERE subject=? AND home=? AND ready=1', subject, id);
     return row ? {subject, role:row.role} : null;
   }
   function homes(subject) {
-    const rows = run('SELECT id, name, slug FROM home_members JOIN homes ON home=id WHERE subject=? ORDER BY joined', subject);
+    const rows = run('SELECT id, name, slug FROM home_members JOIN homes ON home=id WHERE subject=? AND ready=1 ORDER BY joined', subject);
     return [...rows].map(({id, name, slug}) => ({id, name, slug}));
   }
   function defaultHome(subject) {
     const row = first('SELECT home FROM home_preferences WHERE subject=?', subject);
     if (row && membership(subject, row.home)) return projectById(row.home);
-    return project(first('SELECT homes.* FROM home_members JOIN homes ON home=id WHERE subject=? ORDER BY joined LIMIT 1', subject));
+    return project(first('SELECT homes.* FROM home_members JOIN homes ON home=id WHERE subject=? AND ready=1 ORDER BY joined LIMIT 1', subject));
   }
   function selectHome(subject, id) {
     return transaction(() => {
@@ -73,10 +89,11 @@ export function createProjectDirectory({sql, transaction, provision}) {
     checkSubject(subject);
     if (!projectById(id)) fail(404, 'unavailable', 'Project unavailable.');
     checkRole(role);
+    if (role !== 'owner') run('DELETE FROM home_confirmations WHERE home=? AND subject=?', id, subject);
     run('INSERT INTO home_members(subject,home,role) VALUES (?,?,?) ON CONFLICT(subject,home) DO UPDATE SET role=excluded.role', subject, id, role);
   }
   function hasPendingInvitations() {
-    return Boolean(first('SELECT 1 FROM home_invitations WHERE claimed=0 LIMIT 1'));
+    return Boolean(first('SELECT 1 FROM home_invitations JOIN homes ON home=id WHERE claimed=0 AND ready=1 LIMIT 1'));
   }
 
   // Only a server-verified email digest may reach this internal method.
@@ -85,7 +102,8 @@ export function createProjectDirectory({sql, transaction, provision}) {
   function claimInvitations(subject, emailHash) {
     checkSubject(subject);
     transaction(() => {
-      const claimed = run('UPDATE home_invitations SET claimed=1 WHERE email_hash=? AND claimed=0 RETURNING home,role', emailHash);
+      const claimed = run(`UPDATE home_invitations SET claimed=1 WHERE email_hash=? AND claimed=0
+        AND home IN (SELECT id FROM homes WHERE ready=1) RETURNING home,role`, emailHash);
       for (const {home, role} of claimed)
         run('INSERT INTO home_members(subject,home,role) VALUES (?,?,?) ON CONFLICT(subject,home) DO NOTHING', subject, home, role);
     });
@@ -93,13 +111,15 @@ export function createProjectDirectory({sql, transaction, provision}) {
 
   function revoke(subject, id) {
     transaction(() => {
+      run('DELETE FROM home_confirmations WHERE home=? AND subject=?', id, subject);
       run('DELETE FROM home_members WHERE subject=? AND home=?', subject, id);
       run('DELETE FROM home_preferences WHERE subject=? AND home=?', subject, id);
     });
   }
 
-  function checkSlug(slug, name) {
-    const taken = value => first('SELECT 1 FROM homes WHERE slug=?', value);
+  function checkSlug(slug, name, id = '') {
+    const taken = value => first(`SELECT 1 FROM homes WHERE slug=?
+      UNION ALL SELECT 1 FROM home_retired_slugs WHERE slug=? AND home<>?`, value, value, id);
     if (validSlug(slug) && !taken(slug)) return;
     const base = suggestSlug(slug) || suggestSlug(name) || 'home';
     let suggestion = base;
@@ -120,10 +140,12 @@ export function createProjectDirectory({sql, transaction, provision}) {
         !Array.isArray(publicBranches) || publicBranches.some(branch => typeof branch !== 'string' || !branch.trim()) ||
         !Array.isArray(members) || !Array.isArray(invitations)) fail(400, 'invalid_registration', 'Invalid project registration.');
     return transaction(() => {
+      if (first('SELECT 1 FROM deleted_homes WHERE id=?', id))
+        fail(409, 'registration_conflict', 'That project ID has been retired.');
       const existing = first('SELECT * FROM homes WHERE id=?', id);
       const branches = JSON.stringify(publicBranches);
       if (existing) {
-        if (!existing.ready || existing.name !== name || existing.slug !== slug || existing.branches !== branches)
+        if (existing.ready !== 1 || existing.name !== name || existing.slug !== slug || existing.branches !== branches)
           fail(409, 'registration_conflict', 'Check the existing project registration.');
         return project(existing);
       }
@@ -141,9 +163,12 @@ export function createProjectDirectory({sql, transaction, provision}) {
   }
 
   function claim(subject, {name, slug}, requestId) {
-    const previous = first('SELECT homes.* FROM home_claims JOIN homes ON home=id WHERE subject=? AND request=?', subject, requestId);
+    const previous = first(`SELECT homes.*, o.name AS originalName, o.slug AS originalSlug
+      FROM home_claims c JOIN homes ON c.home=homes.id LEFT JOIN home_originals o ON o.home=homes.id
+      WHERE c.subject=? AND c.request=?`, subject, requestId);
     if (previous) {
-      if (previous.name !== name || previous.slug !== slug)
+      if (previous.ready > 1) fail(404, 'unavailable', 'Project unavailable.');
+      if ((previous.originalName ?? previous.name) !== name || (previous.originalSlug ?? previous.slug) !== slug)
         fail(409, 'request_conflict', 'This request was already used for a different project.');
       return previous;
     }
@@ -166,7 +191,12 @@ export function createProjectDirectory({sql, transaction, provision}) {
     const {requestId} = input;
     if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(requestId))
       fail(400, 'invalid_request_id', 'A project request ID is required.');
-    const row = transaction(() => claim(subject, fields, requestId));
+    const digest = await claimDigest(subject, requestId);
+    const row = transaction(() => {
+      if (first('SELECT 1 FROM deleted_home_claims WHERE digest=?', digest))
+        fail(409, 'request_conflict', 'This request has already been used.');
+      return claim(subject, fields, requestId);
+    });
     if (!row.ready) {
       try {
         await provision(project(row));
@@ -175,8 +205,9 @@ export function createProjectDirectory({sql, transaction, provision}) {
       }
     }
     return transaction(() => {
-      if (!projectById(row.id)) {
-        run('UPDATE homes SET ready=1 WHERE id=?', row.id);
+      // A delayed provisioning reply must never reactivate an archived or
+      // deleting project that another invocation has already finalized.
+      if (first('UPDATE homes SET ready=1 WHERE id=? AND ready=0 RETURNING id', row.id)) {
         addMember(subject, row.id, 'owner');
         if (select) remember(subject, row.id);
       }
@@ -185,6 +216,110 @@ export function createProjectDirectory({sql, transaction, provision}) {
     });
   }
 
+  // Only self-service projects were provisioned by this directory. An
+  // operator registration may point at an entirely different storage service.
+  const managed = 'EXISTS(SELECT 1 FROM home_claims c WHERE c.home=h.id)';
+  function ownerHomes(subject) {
+    const rows = run(`SELECT h.id, h.name, h.slug, h.ready, ${managed} AS managed
+      FROM home_members m JOIN homes h ON h.id=m.home
+      WHERE m.subject=? AND m.role='owner' AND h.ready<>0 ORDER BY m.joined`, subject);
+    return [...rows].map(({id, name, slug, ready, managed}) => ({
+      id, name, slug, managed:Boolean(managed),
+      status:ready === deleting ? 'deleting' : ready === archived ? 'archived' : 'active',
+    }));
+  }
+
+  function owned(subject, id, forDeletion = false) {
+    checkSubject(subject);
+    const row = first(`SELECT h.*, m.role, ${managed} AS managed
+      FROM home_members m JOIN homes h ON h.id=m.home WHERE m.subject=? AND h.id=? AND h.ready<>0`, subject, id);
+    if (!row) fail(404, 'unavailable', 'Project unavailable.');
+    if (row.role !== 'owner') fail(403, 'owner_required', 'Only a home owner can do that.');
+    if (forDeletion && (!row.managed || typeof purge !== 'function'))
+      fail(409, 'unsupported_home', 'This home cannot be permanently deleted through the directory.');
+    if (!forDeletion && row.ready === deleting)
+      fail(409, 'deletion_pending', 'Permanent deletion is already underway.');
+    return row;
+  }
+
+  function updateHome(subject, input) {
+    const {projectId:id} = input;
+    return transaction(() => {
+      const row = owned(subject, id);
+      if (!Object.hasOwn(input,'name') && !Object.hasOwn(input,'slug'))
+        fail(400, 'invalid_arguments', 'Supply a new name or slug.');
+      const {name, slug} = homeFields({name:row.name, slug:row.slug, ...input});
+      if (name === row.name && slug === row.slug) return project(row);
+      // Retries must compare with the original create payload after a rename,
+      // including for homes created before this table was introduced.
+      if (row.managed) run('INSERT OR IGNORE INTO home_originals VALUES (?,?,?)', id, row.name, row.slug);
+      if (slug !== row.slug) {
+        checkSlug(slug, name, id);
+        // Never let a saved link silently start pointing at a different home.
+        run('INSERT INTO home_retired_slugs VALUES (?,?)', row.slug, id);
+        run('DELETE FROM home_retired_slugs WHERE slug=? AND home=?', slug, id);
+      }
+      run('UPDATE homes SET name=?, slug=? WHERE id=?', name, slug, id);
+      run('DELETE FROM home_confirmations WHERE home=?', id);
+      return project({...row,name,slug});
+    });
+  }
+
+  function setStatus(subject, {projectId:id}, ready) {
+    return transaction(() => {
+      const row = owned(subject, id);
+      if (row.ready !== ready) {
+        run('UPDATE homes SET ready=? WHERE id=?', ready, id);
+        run('DELETE FROM home_confirmations WHERE home=?', id);
+      }
+      return project(row);
+    });
+  }
+  const archiveHome = (subject, input) => setStatus(subject, input, archived);
+  const restoreHome = (subject, input) => setStatus(subject, input, 1);
+
+  function prepareHomeDeletion(subject, {projectId}) {
+    return transaction(() => {
+      const row = owned(subject, projectId, true);
+      const confirmationToken = crypto.randomUUID();
+      const expires = now() + 10 * 60 * 1000;
+      run('INSERT OR REPLACE INTO home_confirmations VALUES (?,?,?,?)', projectId, subject, confirmationToken, expires);
+      return {projectId, name:row.name, slug:row.slug, confirmationToken,
+        confirmationText:deletionText(row), expiresAt:new Date(expires).toISOString()};
+    });
+  }
+
+  async function deleteHome(subject, {projectId, confirmationToken, confirmationText}) {
+    // Persist the access barrier before crossing the coordinator binding.
+    // On failure only a confirmed owner can resume the idempotent purge.
+    transaction(() => {
+      const row = owned(subject, projectId, true);
+      const confirmation = first('SELECT token, expires FROM home_confirmations WHERE home=? AND subject=?', projectId, subject);
+      if (!confirmation || confirmation.token !== confirmationToken || confirmation.expires <= now() ||
+          confirmationText !== deletionText(row))
+        fail(409, 'confirmation_required', 'Prepare deletion again and confirm the exact text for this home.');
+      run('UPDATE homes SET ready=? WHERE id=?', deleting, projectId);
+    });
+    try {
+      const claims = run('SELECT subject, request FROM home_claims WHERE home=?', projectId);
+      const digests = await Promise.all([...claims].map(row => claimDigest(row.subject,row.request)));
+      await purge(projectId);
+      transaction(() => {
+        if (first('SELECT 1 FROM deleted_homes WHERE id=?', projectId)) return;
+        cleanup?.(projectId);
+        run('INSERT INTO deleted_homes VALUES (?)', projectId);
+        for (const digest of digests) run('INSERT INTO deleted_home_claims VALUES (?)', digest);
+        for (const table of ['home_members','home_preferences','home_invitations','home_claims',
+          'home_originals','home_retired_slugs','home_confirmations']) run('DELETE FROM '+table+' WHERE home=?', projectId);
+        run('DELETE FROM homes WHERE id=?', projectId);
+      });
+    } catch {
+      fail(503, 'purge_failed', 'Could not finish deletion. The home remains inaccessible. Retry the confirmed deletion.');
+    }
+    return {projectId, deleted:true};
+  }
+
   return {projectById, projectBySlug, membership, homes, defaultHome, selectHome,
+    ownerHomes, updateHome, archiveHome, restoreHome, prepareHomeDeletion, deleteHome,
     registerHome, hasPendingInvitations, claimInvitations, addMember, revoke, createHome};
 }
