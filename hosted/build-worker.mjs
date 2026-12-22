@@ -6,6 +6,8 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {build} from 'vite';
 import {buildWorkspace} from './build-workspace.mjs';
+import {sampleApartment} from './public-model.mjs';
+import {reviewNavigationStyles} from '../preview/review-navigation-styles.mjs';
 import {loadLocalCompatibility, localWorkerConfig, writeLocalWorker} from './build-local-compatibility.mjs';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
@@ -117,6 +119,8 @@ export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
   await copyFile(resolve(root,'hosted/private-view.js'),resolve(app,'private-view.js'));
   // Keep the original icon URL valid for cached public pages and bookmarks.
   await copyFile(resolve(app,'brand/icon-light.svg'),resolve(app,'turnkey.svg'));
+  await writeFile(resolve(app,'review-navigation.css'),reviewNavigationStyles);
+  await writeFile(resolve(app,'sample-apartment.json'),JSON.stringify(sampleApartment()));
   for (const file of ['public.css','public-guide.css','living-room.jpg','living-room-b.jpg']) {
     await copyFile(resolve(root,'hosted',file),resolve(app,file));
   }

@@ -32,18 +32,24 @@ function dimensionSheet(sheet, x, y, width, height, size, dimension) {
   const layer=svg('g',{'pointer-events':'none',class:'tk-dimensions'},sheet);
   const stroke={'vector-effect':'non-scaling-stroke',stroke:'currentColor',fill:'none'};
   function span(startX,startY,angle,length) {
-    const group=svg('g',{transform:`translate(${startX} ${startY}) rotate(${angle})`},layer);
     const offset=size*.06, end=offset*1.26, tick=size*.008;
-    const label=dimension(length);
+    const label=dimension(length), font=size*.029;
     // A short return or a narrow wall may have no space for a centred label.
     if(length<size*label.length*.018) return;
+    const group=svg('g',{transform:`translate(${startX} ${startY}) rotate(${angle})`,'font-size':font},layer);
     svg('path',{...stroke,'stroke-width':.8,
       d:`M0 -${tick}V-${end}M${length} -${tick}V-${end}M-${2*tick} -${offset}h${length+4*tick}`},group);
     svg('path',{...stroke,'stroke-width':1.7,
       d:`M-${tick} ${tick-offset}l${tick*2} -${tick*2}M${length-tick} ${tick-offset}l${tick*2} -${tick*2}`},group);
-    svg('text',{x:length/2,y:-offset,dy:'.34em','font-size':size*.029,
-      'text-anchor':'middle','paint-order':'stroke',stroke:'var(--paper, #FCFAF5)',
-      'stroke-width':size*.013,fill:'var(--espresso, #231F1B)'},group).textContent=label;
+    // Mask the complete monospaced label, including white space inside a
+    // fractional dimension. Leave both ticks clear when the sheet is narrow.
+    const widthEm=label.length*.62+1, available=(length-4*tick)/widthEm;
+    const caption=svg('g',{transform:`translate(${length/2} ${-offset})`,
+      'font-size':Math.min(font,available)},group);
+    if (available>=font*1.8) caption.classList.add('tk-dimension-roomy');
+    svg('rect',{x:-widthEm/2+'em',y:'-.6em',width:widthEm+'em',height:'1.2em',
+      fill:'var(--paper, #FCFAF5)'},caption);
+    svg('text',{dy:'.34em','text-anchor':'middle',fill:'var(--espresso, #231F1B)'},caption).textContent=label;
   }
   span(x,y,0,width);
   span(x,y+height,-90,height);
@@ -81,7 +87,7 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit}) {
+export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document}) {
   let {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
   function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
@@ -119,6 +125,11 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
       scope:f?'wall/'+r.id+'/'+f.id:r?'room/'+r.id:l?'level/'+l.id:'house',
       mode:f?'wall':p.get('view')==='plan'?'plan':modelMode};
   }
+  function leaveWalk() {
+    if(!stage?.isWalking)return;
+    planReturn=null;
+    stage.endReviewWalk?.();
+  }
   function navigate(newParams,{emit=true,remember=true}={}) {
     const next = new URLSearchParams(newParams);
     const evidenceKeys = ['previews', 'history'];
@@ -139,7 +150,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     const fromAssembly=mode==='3d' && !room;
     const fromHouse=fromAssembly && scope==='house';
     if(remember){saveCamera();if(scope&&!face)modes.set(scope,mode);}
-    if(stage?.isWalking){planReturn=null;stage.endReviewWalk?.();}
+    leaveWalk();
     query=next;selected=resolve(query);({scope,mode,room,level,face}=selected);
     query.set('scope',scope);
     if(mode!=='plan')query.delete('view');
@@ -191,6 +202,8 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     return ['house','Whole house'];
   }
   function setTool(kind){
+    // A walkthrough owns floor clicks until the overview is restored.
+    if(kind==='measure')leaveWalk();
     measuring=kind==='measure'&&!measuring;walkPick=kind==='walk'&&!walkPick;
     host.toggleAttribute('data-review-measuring',measuring);clearFeedback();
     if(measuring)message.textContent='Choose two points on the same floor.';
@@ -202,8 +215,11 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     message.textContent='Distance '+lengthLabel(start.point,point);start=null;
   }
   function render() {
+    const hadFocus=escapeTarget===host && host.contains(document.activeElement);
     closeStill?.();closeStill=undefined;
     bar.replaceChildren();dock.replaceChildren();sheets.replaceChildren();sheets.hidden=mode==='3d';
+    // Keep Escape in the embedded viewer when a focused control is replaced.
+    if(hadFocus && document.activeElement===document.body)host.focus({preventScroll:true});
     host.dataset.reviewScope=scope;host.dataset.reviewView=mode;
     host.toggleAttribute('data-review-walk-pick',walkPick);
     if(scope!=='house'){const [id,name]=parentLocation();bar.append(button('Up to '+name,()=>go(id,modes.get(id)??(face?'3d':mode))));}
@@ -414,7 +430,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     else if(restored)navigate(restored,{remember:false});
   }
   host.addEventListener('pointerdown',pointerDown,true);host.addEventListener('pointerup',pointerUp,true);
-  document.addEventListener('keydown',keyDown,true);host.addEventListener('turnkey:pick-level',floorPick);host.addEventListener('turnkey:walk-exit',walkExit);
+  escapeTarget.addEventListener('keydown',keyDown,true);host.addEventListener('turnkey:pick-level',floorPick);host.addEventListener('turnkey:walk-exit',walkExit);
   function saveSheet(key,value) {
     savedViews.set(key,value);
     host.dispatchEvent(new CustomEvent('turnkey:sheet-view'));
@@ -461,7 +477,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
   const ready=navigate(query,{emit:false,remember:false});
   return {navigate,refreshReview,readSheetView,applySheetView,sheetRaycast,projectSheetWorld,getParams:()=>new URLSearchParams(query),ready,dispose(){
     closeStill?.();disposed=true;host.removeEventListener('pointerdown',pointerDown,true);host.removeEventListener('pointerup',pointerUp,true);
-    document.removeEventListener('keydown',keyDown,true);host.removeEventListener('turnkey:pick-level',floorPick);host.removeEventListener('turnkey:walk-exit',walkExit);
+    escapeTarget.removeEventListener('keydown',keyDown,true);host.removeEventListener('turnkey:pick-level',floorPick);host.removeEventListener('turnkey:walk-exit',walkExit);
     host.removeAttribute('data-review-walk-pick');host.removeAttribute('data-review-measuring');delete host.dataset.reviewScope;delete host.dataset.reviewView;for(const e of [style,bar,sheets,dock,message])e.remove();
   }};
 }

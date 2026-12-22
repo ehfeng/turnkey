@@ -55,6 +55,12 @@ export const reviewNavigationStyles = `
     font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
+  @media (max-width: 34rem) {
+    .tk-dimension-roomy { font-size: 1.4em; }
+  }
+  @media (max-width: 26rem) {
+    .tk-dimension-roomy { font-size: 1.8em; }
+  }
   @media (pointer: coarse) {
     .tk-review-nav > :is(select,button), .tk-review-tools > button { min-height: 2.75rem; }
   }

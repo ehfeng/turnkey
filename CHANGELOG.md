@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.27.0
+
+The homepage pairs the furnished apartment with two floor plans that highlight the seating changes. The project viewer and design workspace now use drawing sheets, a light grid and project details in a title block. Plan and inside elevation views show overall dimensions in the project's display units. These annotations describe the outside bounds of the drawing, including wall thickness on plans.
+
+This is a viewer-only release. MCP tools, arguments, permissions and project formats are unchanged. The viewer serves the new interface, and projects built with this package get the updated preview styles. Previously saved preview files are unchanged.
+
+## 0.26.2
+
+Source builds now pass the same option to a room builder and its furniture schedule. A supported `turnkey.source.json` room option wins. If it is missing or unavailable, the builder’s selectable `DEFAULT_OPTION` applies, followed by the base schedule. Builders without declared options or schedule choices still receive explicit source options.
+
+MCP clients can check `get_model_documentation` with topic `source_authoring`, then run `preview_working_copy` with `view.cleanBuild` or `review_working_copy` with `cleanBuild` to regenerate a preview. Upgrade the source compiler and project coordinator together for the new build behavior and documentation. Upgrade the viewer for matching defaults when an empty option is also selectable.
+
+## 0.26.1
+
+The homepage opens a furnished one-bedroom apartment in Turnkey’s project viewer. Switch between two furniture layouts, measure clearances in 3D or Plan, and walk through the apartment. Browsers without WebGL show both layouts as stills captured from the same viewer.
+
+Choosing **Measure distance** during a walkthrough now returns to the floor overview so you can pick both points. On the homepage, Escape only controls the viewer while it has focus.
+
+This viewer-only example uses a synthetic model with no account or project connection. MCP tools, permissions and project formats are unchanged.
+
 ## 0.26.0
 
 Agents can pass a saved revision to `get_model_documentation` to check how to edit it. Look up any installed schema with `topic: "tool/<name>"`. The tool catalog identifies the serving package and includes a fingerprint. Source projects support reading up to 16 working files in one call.

@@ -77,13 +77,15 @@ test('the catalog publishes only declared selection fields and the chosen public
     await mkdir(join(full,'..'),{recursive:true});
     await writeFile(full,content);
   }
-  const roomCode=`export const levelId='terrace', options=['orchard-view','survey-check'];
-    export function buildRoom({THREE}) {
+  const roomCode=`export const levelId='terrace', options=['','orchard-view','oak','survey-check'], DEFAULT_OPTION='oak';
+    export function buildRoom({THREE,option}) {
       const group=new THREE.Group();
+      group.userData.onActivate=()=>{document.body.dataset.roomOption=option;};
       group.add(new THREE.Mesh(new THREE.BoxGeometry(1,.1,1),new THREE.MeshStandardMaterial()));
       return group;
     }`;
   await file('project/viewer.mjs',"export default {existingConditionOption:'survey-check'};");
+  await file('rooms/sapling/model/build.mjs',roomCode);
   await file('house/levels/terrace/model/build.mjs','export const elevationMm=150; export const buildLevel=({THREE})=>new THREE.Group();');
   await file('house/levels/terrace/permit.json','{"notes":"PRIVATE_PERMIT"}');
   await file('house/levels/terrace/model/plan.mjs',"throw Error('PRIVATE_PLAN');");
@@ -123,6 +125,22 @@ test('the catalog publishes only declared selection fields and the chosen public
   const render=page.getByRole('link',{name:'Accepted render'});
   await render.waitFor();
   assert.match(await render.evaluate(async link=>(await fetch(link.href)).text()),/PUBLIC_ORCHARD_IMAGE/);
+  const dropdown=page.locator('#option');
+  const waitForRoom=option=>page.waitForFunction(id=>document.body.dataset.roomOption===id,option);
+  await waitForRoom('orchard-view');
+  await dropdown.selectOption({label:'Previous design (comparison)'});
+  await waitForRoom('');
+  assert.equal(new URL(page.url()).searchParams.get('option'),'');
+
+  // Default clears the request even when the builder also accepts a blank option.
+  await page.goto(url+'/?scope=room/sapling&option=');
+  await waitForRoom('');
+  await dropdown.selectOption('orchard-view');
+  await waitForRoom('orchard-view');
+  await dropdown.selectOption({label:'Default'});
+  await page.waitForFunction(()=>document.body.dataset.roomOption!=='orchard-view');
+  assert.equal(new URL(page.url()).searchParams.has('option'),false);
+  assert.equal(await page.locator('body').getAttribute('data-room-option'),'oak');
   await page.goto(url+'/?scope=room/orchard&condition=demolition');
   await page.waitForFunction(()=>document.querySelector('#option')?.querySelector('option[value="orchard-view"]'));
   assert.equal(await page.locator('#option option[value="survey-check"]').count(),0);

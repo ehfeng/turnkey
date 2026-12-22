@@ -173,12 +173,18 @@ test('the Worker build embeds app assets while retaining existing archive storag
   assert.match(await landing.text(),/data-onboarding="sign-in"/);
   for (const [name,type] of Object.entries({
     'public.js':'text/javascript', 'public.css':'text/css', 'public-guide.css':'text/css',
+    'review-navigation.css':'text/css', 'sample-apartment.json':'application/json',
     'turnkey.svg':'image/svg+xml', 'living-room.jpg':'image/jpeg', 'living-room-b.jpg':'image/jpeg',
   })) {
     const file = await candidate.default.fetch(new Request('https://orchard.example/app/'+name),withAccounts);
     assert.equal(file.status,200,name);
     assert.equal(file.headers.get('Content-Type'),type,name);
-    assert.ok((await file.arrayBuffer()).byteLength > 0,name);
+    if (name === 'sample-apartment.json') {
+      const {state,blobs} = await file.json();
+      assert.deepEqual(Object.keys(state).sort(),['catalog','design','model']);
+      assert.deepEqual(state.model.rooms.map(room=>room.id).sort(),['bath','bedroom','entry','kitchen','living']);
+      for (const asset of state.catalog.assets) assert.ok(blobs[asset.sha256]?.object,asset.id);
+    } else assert.ok((await file.arrayBuffer()).byteLength > 0,name);
   }
 
   const sharedConfig=await buildWorker({...combined,browserRun:true,newProjectCoordinator:undefined},join(root,'shared-coordinator'));

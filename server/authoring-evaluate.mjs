@@ -1,5 +1,17 @@
-// This function also executes verbatim inside the isolated runtimes. Keep all
-// dependencies explicit and return inert Three.js documents across the boundary.
+import { furnitureOptions, roomOptionIds, selectRoomOption, resolveFurniture } from '../lib/furniture.mjs';
+
+// Run the same pure helpers in both isolated runtimes. Keep these dependencies
+// inside the driver so project import aliases cannot redirect them.
+export function builderEvaluatorSource() {
+  return `(() => {
+    ${furnitureOptions}
+    ${roomOptionIds}
+    ${selectRoomOption}
+    ${resolveFurniture}
+    return ${evaluateBuilders};
+  })()`;
+}
+
 export async function evaluateBuilders(THREE, jobs, state, load, progress=()=>{}) {
   const documents=[];
   for (const [index,job] of jobs.entries()) {
@@ -8,7 +20,15 @@ export async function evaluateBuilders(THREE, jobs, state, load, progress=()=>{}
       const module=await load(job,index);
       const builder=module[job.method];
       if(typeof builder!=='function') throw Error(job.path+' must export '+job.method);
-      const object=await builder({THREE,state,roomId:job.roomId,option:job.option??'',furniture:job.furniture??[],withLevelShell:true,
+      let option=job.option??'', furniture=job.furniture??[];
+      if(job.method==='buildRoom') {
+        const supported=roomOptionIds(furniture,module);
+        // Older source projects can provide a custom manifest option without
+        // declaring any option IDs in the module or schedule.
+        if(supported.size) option=selectRoomOption(supported,module,job.option);
+        furniture=resolveFurniture(furniture,option);
+      }
+      const object=await builder({THREE,state,roomId:job.roomId,option,furniture,withLevelShell:true,
         ...(job.retained?{document:job.retained.document,partId:job.retained.id}:{})});
       if(job.retained && object?.object && !object.isObject3D) documents.push(object);
       else {

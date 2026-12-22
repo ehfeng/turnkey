@@ -1,4 +1,4 @@
-import {layouts, keyPlan, measuredPlan} from './public-layouts.mjs';
+import {keyPlan} from './public-layouts.mjs';
 
 // Small inline drawings keep the steps visible before the interactive scene loads.
 function drawing(content) {
@@ -18,33 +18,18 @@ const options = drawing(`<path fill="none" d="M7 12h51v37H7z"/><path d="M15 20h2
   <circle cx="83" cy="51" r="11" fill="var(--terracotta)"/><path stroke="var(--parchment)" d="m78 51 3.5 3.5 6-7"/>`);
 
 function demo() {
-  return `<figure class="drawing" aria-label="Interactive living room demo">
+  return `<figure class="drawing" aria-label="Interactive apartment demo" data-drawing-board>
     <figcaption>
       <span class="sheet-id" aria-hidden="true">01</span>
-      <span>Living room <small>5.4 × 4.2 m</small></span>
-      <div class="switch" role="group" aria-label="View" hidden>
-        <button type="button" data-view="3d" aria-pressed="true">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m10 1 8 4.5v9L10 19l-8-4.5v-9zM2 5.5l8 4.6 8-4.6M10 10v9"/></svg>3D</button>
-        <button type="button" data-view="plan" aria-pressed="false">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 18H2V2h16v16h-6M2 9h8V2m0 7h4"/></svg>Plan</button>
-      </div>
+      <span>Sample apartment</span>
+      <small>1 bedroom</small>
     </figcaption>
     <div class="scene">
-      <img width="1200" height="900" src="/app/living-room.jpg" fetchpriority="high"
-        alt="Sample 3D living room with a sofa below framed art and a chair beside the window">
-      <canvas tabindex="0" aria-label="3D living room. Drag or use arrow keys to rotate." hidden></canvas>
-      <svg class="dimensions" aria-hidden="true" width="100%" height="100%">${measuredPlan()}</svg>
+      <img width="1500" height="1200" src="/app/living-room.jpg" fetchpriority="high"
+        alt="One-bedroom apartment with an open kitchen and the sofa facing the TV">
+      <div class="sample-viewer" aria-label="Apartment viewer" role="region" tabindex="-1" data-drawing-board inert></div>
     </div>
-    <div class="drawing-key">
-      <span class="drawing-title">Axonometric</span><span class="units">mm</span>
-      <span class="drag-hint">Drag to rotate</span>
-      <button type="button" class="reset" aria-label="Reset view" title="Reset view" hidden>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-          <path d="M4 10a8 8 0 1 1 1.6 7M4 4v6h6"/>
-        </svg>
-      </button>
-    </div>
-    <span class="sr-only" role="status">Sofa below the art, chair by the window.</span>
+    <span class="sr-only" role="status">Sofa facing the TV.</span>
   </figure>`;
 }
 
@@ -59,11 +44,11 @@ export function homeContent(login) {
     </div>
   </div>
   ${demo()}
-  <div class="demo-tools" role="group" aria-label="Furniture layout" hidden>
-    <div class="layout-heading">Compare layouts <span>22.68 m²</span></div>
+  <div class="demo-tools switch" role="group" aria-label="Furniture layout" hidden>
+    <div class="layout-heading">Compare layouts <span>Living room</span></div>
     <div class="key-plans">
-      ${layouts.map((layout,i)=>`<button type="button" data-layout="${i}" aria-pressed="${i===0}">
-        ${keyPlan(layout)}<span>Layout ${i?'B':'A'}</span>
+      ${[0,1].map(i=>`<button type="button" data-layout="${i}" aria-pressed="${i===0}">
+        ${keyPlan(i)}<span>Layout ${i?'B':'A'}</span>
       </button>`).join('')}
     </div>
   </div>

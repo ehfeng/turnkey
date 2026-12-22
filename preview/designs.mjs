@@ -3,7 +3,7 @@ import { bundledAssetRevision } from '../shared/catalog.mjs';
 import { importedPlacementAssets } from './catalog-runtime.mjs';
 import { highlightDemolition } from './demolition-materials.mjs';
 import { applyPlacement } from '../lib/frame.mjs';
-import { FURNITURE_COLUMNS, isPlaceableAsset, parseFurniture, furnitureOptions, roomOptionIds, resolveFurniture, isPlaced, placeFromRow } from '../lib/furniture.mjs';
+import { FURNITURE_COLUMNS, isPlaceableAsset, parseFurniture, furnitureOptions, roomOptionIds, selectRoomOption, resolveFurniture, isPlaced, placeFromRow } from '../lib/furniture.mjs';
 import project from 'virtual:turnkey-project';
 
 const placementRooms = project.placementRooms ?? new Map();
@@ -101,7 +101,7 @@ async function buildGroup(module, builderName, id, context) {
 
 function roomOptionFor(roomId, option, module) {
   const supported = roomOptionIds(furnitureByRoom.get(roomId) ?? [], module);
-  return supported.has(option) ? option : (supported.has(module.DEFAULT_OPTION) ? module.DEFAULT_OPTION : '');
+  return selectRoomOption(supported, module, option);
 }
 
 function roomContext(THREE, roomId, option, module, withLevelShell) {
@@ -255,10 +255,13 @@ export async function loadCatalog() {
       levelOptions.get(module.levelId).add(selected);
     }
     const target = targets.size === 1 ? targets.values().next().value : null;
-    const option = target?.sole_design ? target.option_id : requested ?? target?.option_id ?? '';
+    // An omitted selection lets each room use its own default. A room may
+    // explicitly list the empty string as a choice. Keep level inputs strings.
+    const roomOption = target?.sole_design ? target.option_id : requested ?? target?.option_id;
+    const option = roomOption ?? '';
     return {
       targets, target, option,
-      forRoom(roomId) { return targets.size > 1 ? roomOptions.get(roomId) ?? option : option; },
+      forRoom(roomId) { return targets.size > 1 ? roomOptions.get(roomId) ?? roomOption : roomOption; },
       forLevel(levelId) {
         const choices = levelOptions.get(levelId);
         if (targets.size <= 1 || !choices) return option;
@@ -344,9 +347,7 @@ export async function loadCatalog() {
         const baseline=records?.baseline?.(roomId);
         const changes=records?.changes?.(roomId);
         if (!baseline || !changes) { warnings.push(`${roomId}: existing inventory missing; omitted`); continue; }
-        const supported=roomOptionIds(furnitureByRoom.get(roomId) ?? [], module);
-        const requested=selection?.forRoom(roomId) ?? option;
-        const selected=supported.has(requested)?requested:(module.DEFAULT_OPTION??'');
+        const selected=roomOptionFor(roomId,selection ? selection.forRoom(roomId) : option,module);
         const p=module.placement;
         inputs.push({baseline,changes,furniture:furnitureByRoom.get(roomId)??[],option:selected,
           placement:p===undefined?{xMm:0,yMm:0,yawDeg:0}:p===null?null:{xMm:p.xMm,yMm:p.yMm,yawDeg:p.yawDeg}});

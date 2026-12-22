@@ -74,7 +74,7 @@ Sitemap: ${origin}/sitemap.xml
 - [Account MCP server](${origin}/mcp) — Streamable HTTP with OAuth.
 - [Protected resource metadata](${origin}/.well-known/oauth-protected-resource/mcp)
 
-With the user's authorization, call \`list_homes\` to find accessible homes. Confirm the intended home before editing. The sample living room is a browser demo and has no project ID.
+With the user's authorization, call \`list_homes\` to find accessible homes. Confirm the intended home before editing. The sample apartment runs locally in the viewer and has no project ID.
 `, 'text/plain');
 }
 
@@ -111,11 +111,11 @@ ${browserBrand}
 <meta property="og:title" content="${title}">
 <meta property="og:description" content="${description}">
 <meta property="og:image" content="${image}">
-<meta property="og:image:alt" content="Cutaway of a furnished living room designed in 3D">
+<meta property="og:image:alt" content="A furnished one-bedroom apartment in Turnkey’s 3D viewer">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">${structured}</script>
 <link rel="stylesheet" href="/app/public.css">
-${docs ? '<link rel="stylesheet" href="/app/public-guide.css">' : ''}
+${docs ? '<link rel="stylesheet" href="/app/public-guide.css">' : '<link rel="stylesheet" id="tk-preview-styles" href="/app/review-navigation.css">'}
 <script type="module" src="/app/public.js"></script>
 </head><body${docs ? '' : ' data-onboarding="sign-in"'}>
 <header class="mast wrap">${brand}

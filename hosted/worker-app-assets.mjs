@@ -3,6 +3,7 @@ const types = {
   html:'text/html; charset=utf-8',
   ico:'image/x-icon',
   jpg:'image/jpeg',
+  json:'application/json',
   png:'image/png',
   js:'text/javascript',
   svg:'image/svg+xml',
