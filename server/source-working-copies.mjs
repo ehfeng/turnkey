@@ -413,7 +413,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       };
     });
   }
-  function commit(input,ctx) {
+  function commit(input,ctx,{beforePublish,afterPublish}={}) {
     return mutate('commit',input,ctx,async owner=>{
       const row=draft(input.workingCopyId,owner);
       expect(row,input.expectedDraftVersion);
@@ -430,10 +430,12 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
         if (!retained || retained.id!==reportId || JSON.parse(retained.document).rebuildMismatch) {
           error(409,'stale_review','Review this exact working-copy version again before publishing.');
         }
+        beforePublish?.();
         approved=canonical(state);
         try {
           const receipt=store.commit({actor:ctx.actor,branch:row.branch,expectedHeadRevisionId:row.base,operationId:input.operationId,state,
             message:annotation.intent,...annotation,reportId});
+          afterPublish?.(receipt);
           return {...receipt,sourceCommit:state.source.commit,previewUrl:state.source.build.viewerUrl};
         } finally {approved=null;}
       };

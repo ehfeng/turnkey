@@ -83,6 +83,13 @@ const editTools = [
   ['RemoveFurniture', 'Remove one instance from the furniture layout by its stable ID.'],
 ];
 
+export function designEditSchemas(types) {
+  const allowed=editTools.map(([definition])=>standalone(schema.$defs[definition]))
+    .filter(operation=>types.includes(operation.properties.type.const));
+  for (const operation of allowed) delete operation.properties.boundaryAttachments;
+  return allowed;
+}
+
 export function semanticEditTools(store) {
   const supported = new Set(store.supportedEditTypes ?? []);
   return editTools.flatMap(([definition, description]) => {
@@ -144,7 +151,7 @@ const topics = {
     'Set view.cleanBuild on previews or cleanBuild on reviews to compare with a fresh rebuild.',
     'Publish using commit_working_copy with the matching reportId, intent and a summary for every affected room or shared change. reconcile_working_copy creates a new draft if the branch advances.'
   ].join(' '),
-  proposals: 'To propose an alternative, create_branch from the exact revision, edit the alternative, validate and inspect its preview. Any authorized editor can merge a valid plan while both heads still match.',
+  proposals: 'Members can create_branch from the exact revision, edit the alternative, validate and inspect its preview. On protected projects only the designated homeowner can update main. For public forks use the design_requests topic when available.',
   checkpoints: 'Use create_design_checkpoint with the exact acknowledged revision and a human-readable name. It records a stable checkpoint ID and revision ID. Use get_design_checkpoint to open it and pass its revisionId to create_branch, compare_revisions or revert_revision. After restoring an earlier design, use list_project_history from the new head and get_project_revision on the submission revision to recover a later frozen permit and its file digests.',
   decisions_and_conflicts: 'Review both alternatives and their evidence with prepare_merge, resolve each conflict explicitly, then commit that immutable plan while both branch heads still match.',
   edits: 'Send apply_project_edits with branch, baseRevisionId, operationId and up to 100 typed edits. Operation IDs in dependsOnOperationIds identify causal predecessors. Independent changes can reconcile. On edit_conflict preserve the draft, inspect the conflicting fields, and submit the chosen resolution against a new base with a new operation ID.',
@@ -165,6 +172,13 @@ const topics = {
 
 export function getProjectDocumentation({ projectId, topic, capabilities = {}, tools = projectTools }) {
   const base = `/api/projects/${encodeURIComponent(projectId)}`;
+  const requests = tools.some(tool=>tool.name==='fork_design');
+  if (requests && topic==='design_requests') return {
+    schemaVersion:1, topic, projectId,
+    text:'Open get_public_design with the projectId from a shared design link. Anyone signed in can fork_design at its publicationId. Read get_design_fork with roomId or includeState. Coordinates are in millimetres, x right, y up-plan. Placements use room-local coordinates. Use edit_design_fork with the current version and a fresh operationId. Preview a nonempty subset of changes by ID with preview_design_request, then submit_design_request with those exact IDs and version. Other edits stay private. Read list_design_requests and get_design_request for the discussion. Use review_design_request to comment, request changes or close. Resubmit with requestId and expectedRequestVersion. Only the designated owner can publish_design, unpublish_design, prepare_design_merge or merge_design_request. Inspect the prepared comparison against main. Supply its reviewId, headRevisionId as expectedHeadRevisionId and exact request version to merge. A changed proposal or target requires another review. Publication is separate. Retry writes with the same operationId and arguments.',
+    tools:tools.filter(tool=>tool.name==='fork_design'||tool.name.endsWith('_design')||tool.name.includes('_design_fork')||tool.name.includes('_design_request')||tool.name.includes('_design_merge'))
+      .map(({name,description})=>({name,description})),
+  };
   if (topic === 'examples') {
     const installed = new Set(tools.map(tool => tool.name));
     return {schemaVersion:1,topic,examples:workflowExamples(projectId).filter(example => !example.tool || installed.has(example.tool))};
@@ -173,7 +187,7 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
   if (topic && !Object.hasOwn(topics, topic)) return null;
   return { schemaVersion: 1, schemaUrl: `${base}/schemas/project-v1.json`, ...(topic ? { topic, text: topics[topic] } : {
     introduction: 'Read documentation and capabilities, resolve an exact revision, create an alternative, save supported changes, inspect a merge plan, and publish only after resolving conflicts.',
-    supportedSchemaVersions: [1], topics: [...Object.keys(topics), 'examples'], capabilities,
+    supportedSchemaVersions: [1], topics: [...Object.keys(topics), 'examples', ...(requests?['design_requests']:[])], capabilities,
     tools: tools.map(({ name, description }) => ({ name, description })),
   }) };
 }

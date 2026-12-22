@@ -2,6 +2,7 @@ import {createAccountMcpService} from '../server/account-mcp.mjs';
 import {handleProjectMcpRequest} from '../server/project-mcp.mjs';
 import {renderView} from './worker-render.mjs';
 import {viewTools, viewDocumentation, renderViewImage} from './worker-render-mcp.mjs';
+import {projectStorage} from './worker-homes.mjs';
 import {connectorPath} from '../shared/project-links.mjs';
 
 // The directory verifies the bearer token. Only the resulting subject and
@@ -16,6 +17,12 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
     // The original home may have source authoring tools. All other homes run
     // the same self-service coordinator, so only one catalog is needed for them.
     toolGroup:id => id === env.PROJECT_ID ? 'original' : 'homes',
+    publicDesign:env.DESIGN_REQUEST_PROJECTS?.length ? async (name,args,identity)=>{
+      if (!env.DESIGN_REQUEST_PROJECTS.includes(args.projectId) || !await directory.projectById(args.projectId))
+        return {status:404,error:{code:'unavailable',message:'Design requests are unavailable.'}};
+      const {coordinator}=projectStorage(env,args.projectId);
+      return coordinator.productionDesignRequest(name,args,identity);
+    } : undefined,
     projectService(projectId, {actor, canWrite}) {
       const original = projectId === env.PROJECT_ID;
       const namespace = original ? env.PROJECTS : env.HOME_PROJECTS ?? env.PROJECTS;

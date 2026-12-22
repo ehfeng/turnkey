@@ -1,5 +1,5 @@
 import {serveWorkspaceAsset} from './worker-workspace.mjs';
-import {onboardingPage} from './browser-page.mjs';
+import {onboardingPage,designRequestsPage} from './browser-page.mjs';
 import {connectorPath, homePath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 import {accountSessionDigest, legacyEditorSessionDigest} from '../server/account-google.mjs';
 import {missing, privateHeaders} from './worker-storage.mjs';
@@ -26,9 +26,36 @@ const answer = (value, status = 200) => Response.json(value, {status, headers:pr
 const canRead = request => ['GET','HEAD'].includes(request.method);
 const unavailable = () => answer({error:'Project unavailable.'}, 404);
 
-function projectStorage(env, id) {
+export function projectStorage(env, id) {
   const namespace = id === env.PROJECT_ID ? env.PROJECTS : env.HOME_PROJECTS ?? env.PROJECTS;
   return {namespace, coordinator:namespace.get(namespace.idFromName(id))};
+}
+
+async function designRequests(request,env,directory,current) {
+  const url=new URL(request.url);
+  const id=url.searchParams.get('projectId');
+  if (url.searchParams.getAll('projectId').length!==1 || !env.DESIGN_REQUEST_PROJECTS.includes(id)) return unavailable();
+  const project=await directory.projectById(id);
+  if (!project) return unavailable();
+  const {coordinator}=projectStorage(env,id);
+  const subject=current?.subject;
+  const identity={subject,member:Boolean(subject && await directory.membership(subject,id))};
+  if (canRead(request)) {
+    const result=await coordinator.productionDesignRequest('get_public_design',{projectId:id},identity);
+    if (result.status!==200 || (!result.value.publicationId && !subject)) return unavailable();
+    return designRequestsPage(request,{projectId:id,owner:result.owner,signedIn:Boolean(subject),
+      homeUrl:identity.member || project.publicBranches?.length ? homePath(project) : undefined,
+      signInUrl:signInPath(url.pathname+url.search)});
+  }
+  if (request.method!=='POST') return answer({error:'Use POST.'},405);
+  if (request.headers.get('Origin')!==url.origin) return answer({error:'Open the design on its own site.'},403);
+  let input;
+  try { input=await readJsonRequest(request,256*1024); }
+  catch (error) { return answer({error:'Invalid design request.'},error.status||400); }
+  if (typeof input?.name!=='string' || !input.args || typeof input.args!=='object' || Array.isArray(input.args))
+    return answer({error:'Supply a design action and arguments.'},400);
+  const result=await coordinator.productionDesignRequest(input.name,{...input.args,projectId:id},identity);
+  return result.error ? answer({error:result.error.message,code:result.error.code,details:result.error.details},result.status) : answer(result.value);
 }
 
 async function changeHome(request, env, directory, user) {
@@ -98,6 +125,8 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
   let viewerPage = root;
   if (directory) {
     if (url.origin !== env.IDENTITY_ORIGIN) return missing();
+    if (pathname==='/design-requests' && searchParams.has('projectId') && env.DESIGN_REQUEST_PROJECTS?.length)
+      return designRequests(request,env,directory,await user());
     if (legacyConnector && scopedConnectorRoute(pathname, originalId)) return missing();
     if (/^\/(?:auth\/|oauth\/projects\/|\.well-known\/oauth-(?:protected-resource\/api\/projects\/|authorization-server\/oauth\/projects\/))/.test(pathname))
       return directory.fetch(request);
