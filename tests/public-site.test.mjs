@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {homeApp, origin} from './fixtures/home-app.mjs';
 
-const resources = ['/docs/mcp', '/robots.txt', '/sitemap.xml', '/llms.txt'];
+const demo = '/demo/apartment';
+const resources = [demo, '/docs/mcp', '/robots.txt', '/sitemap.xml', '/llms.txt'];
 const paths = ['/', ...resources];
 
 test('ownership checks serve only configured files on the HTTPS account host', async t => {
@@ -34,7 +35,7 @@ test('ownership checks serve only configured files on the HTTPS account host', a
 test('public HTML prevents edge script injection and keeps its cache and script policies', async t => {
   const {request} = homeApp(t);
   for (const method of ['GET', 'HEAD']) {
-    for (const path of ['/', '/docs/mcp']) {
+    for (const path of ['/', demo, '/docs/mcp']) {
       const {headers} = await request(path, {method});
       const policy = path === '/' ? 'private, no-store' : 'public, max-age=300';
       assert.equal(headers.get('Cache-Control'), policy+', no-transform', method+' '+path);
@@ -81,7 +82,7 @@ test('signed-out landing pages explain Turnkey before JavaScript or login', asyn
 
 test('the public home and guide share the same logo and theme-aware tab icons', async t => {
   const {request} = homeApp(t);
-  for (const path of ['/', '/docs/mcp']) {
+  for (const path of ['/', demo, '/docs/mcp']) {
     const html = await (await request(path)).text();
     assert.ok(html.includes('href="/app/brand.css"'));
     assert.ok(html.includes('src="/app/brand/lockup.svg"'));
@@ -92,7 +93,7 @@ test('the public home and guide share the same logo and theme-aware tab icons', 
   }
 });
 
-test('the public guide and discovery files never enumerate homes or replace a docs slug', async t => {
+test('the public demo, guide and discovery files are session-independent and preserve project routes', async t => {
   const {directory, login, request} = homeApp(t);
   const owner = {headers:{Cookie:await login('owner')}};
   const created = await request('/api/homes', {method:'POST',
@@ -101,7 +102,9 @@ test('the public guide and discovery files never enumerate homes or replace a do
   assert.equal(created.status, 200);
   const {id} = directory.projectBySlug('docs');
   for (const path of ['/', '/?utm_source=sample']) {
-    assert.equal((await request(path, owner)).headers.get('Location'), '/docs');
+    const signedIn = await request(path, owner);
+    assert.equal(signedIn.status, 302, path);
+    assert.equal(signedIn.headers.get('Location'), '/docs', path);
     const landing = await (await request(path)).text();
     assert.ok(!landing.includes(id) && !landing.includes('Hidden Cove'), path);
   }
@@ -122,16 +125,22 @@ test('the public guide and discovery files never enumerate homes or replace a do
     assert.equal(await signedIn.text(), pages[path]);
     assert.ok(!pages[path].includes(id) && !pages[path].includes('Hidden Cove'), path);
   }
+  assert.match(pages[demo], /id="demo"/);
+  assert.match(pages[demo], /Sample apartment/);
+  assert.ok(pages[demo].includes('rel="canonical" href="'+origin+'/"'));
   const guide = pages['/docs/mcp'];
   assert.ok(guide.includes('rel="canonical" href="'+origin+'/docs/mcp"'));
   assert.ok(guide.includes(origin+'/mcp'));
   assert.match(guide, /list_homes/);
-  const trailing = await request('/docs/mcp/');
-  assert.equal(trailing.status, 308);
-  assert.equal(trailing.headers.get('Location'), origin+'/docs/mcp');
+  for (const path of [demo, '/docs/mcp']) {
+    const trailing = await request(path+'/');
+    assert.equal(trailing.status, 308);
+    assert.equal(trailing.headers.get('Location'), origin+path);
+  }
   assert.ok(pages['/robots.txt'].includes('Sitemap: '+origin+'/sitemap.xml'));
   const links = [...pages['/sitemap.xml'].matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
   assert.deepEqual(links.sort(), [origin+'/', origin+'/docs/mcp']);
+  assert.ok(pages['/llms.txt'].includes(origin+demo));
   assert.ok(pages['/llms.txt'].includes(origin+'/docs/mcp'));
 });
 

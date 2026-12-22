@@ -9,6 +9,8 @@ import {reviewNavigationStyles} from '../preview/review-navigation-styles.mjs';
 import {brandFonts, checkBrandHeader, checkTypography} from './fixtures/brand.mjs';
 import {homeApp, origin} from './fixtures/home-app.mjs';
 
+const demoPath = '/demo/apartment';
+
 test('the public demo and MCP guide work without accessing a project', {
   skip:!process.env.PLAYWRIGHT_MODULE, timeout:120000,
 }, async t => {
@@ -36,7 +38,7 @@ test('the public demo and MCP guide work without accessing a project', {
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.origin!==origin || route.request().method()!=='GET' || !['/','/docs/mcp'].includes(url.pathname) && !assets[url.pathname]) {
+    if (url.origin!==origin || route.request().method()!=='GET' || ![demoPath,'/docs/mcp'].includes(url.pathname) && !assets[url.pathname]) {
       errors.push(url.href);
       return route.abort();
     }
@@ -45,7 +47,7 @@ test('the public demo and MCP guide work without accessing a project', {
       body:Buffer.from(await response.arrayBuffer())});
   });
 
-  await page.goto(origin);
+  await page.goto(origin+demoPath);
   await checkBrandHeader(page);
   await checkTypography(page,{'h1':'Barlow Semi Condensed', '.intro p':'Barlow', '.layout-heading':'IBM Plex Mono'});
   // Some browsers propagate a dark system preference to embedded SVGs even

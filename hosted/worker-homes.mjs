@@ -91,8 +91,8 @@ async function changeHome(request, env, directory, user) {
 }
 
 export function modelPage(request, context, state, revisionId) {
-  const {project, homes, canCreate, mcpPath} = context;
-  return onboardingPage(request, {state, revisionId, homes, canCreate, title:project.name, projectId:project.id,
+  const {project, homes, canCreate, mcpPath, signOutUrl} = context;
+  return onboardingPage(request, {state, revisionId, homes, canCreate, signOutUrl, title:project.name, projectId:project.id,
     projectUrl:new URL(homePath(project), request.url).href, mcpUrl:new URL(mcpPath, request.url).href});
 }
 
@@ -120,7 +120,16 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
   let session;
   const user = () => session ??= account(request, env, directory);
   const signInUrl = signInPath(pathname + search);
-  const missingPage = async () => onboardingPage(request, {state:'missing', signInUrl:await user() ? undefined : signInUrl});
+  const legacySignOut = env.IDENTITY_ORIGIN ? url.origin === env.IDENTITY_ORIGIN : Boolean(fetchLegacy);
+  function signOutPath(current) {
+    if (!current) return undefined;
+    if (!current.legacyEditor) return '/auth/sign-out';
+    return legacySignOut ? '/api/editor/sign-out' : undefined;
+  }
+  const missingPage = async () => {
+    const current = await user();
+    return onboardingPage(request, {state:'missing', signInUrl:current ? undefined : signInUrl, signOutUrl:signOutPath(current)});
+  };
   const canCreate = env.ALLOW_CREATION === true;
   let project = {id:originalId, name:env.PROJECT_TITLE || originalId};
   const root = pathname === '/' || pathname === '/index.html';
@@ -155,8 +164,9 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
         if (preferred) return redirect(homePath(preferred));
         if (legacyConnector && current.legacyEditor) return redirect(signInPath('/'));
       }
-      if (!canCreate) return root ? onboardingPage(request, {state:'no-homes', signInUrl}) : redirect('/');
-      return onboardingPage(request, {state:'create', canCreate, homes:await directory.homes(current.subject)});
+      const signOutUrl = signOutPath(current);
+      if (!canCreate) return root ? onboardingPage(request, {state:'no-homes', signInUrl, signOutUrl}) : redirect('/');
+      return onboardingPage(request, {state:'create', canCreate, signOutUrl, homes:await directory.homes(current.subject)});
     }
     // Workspace bundles are application code shared by all authenticated homes.
     if (pathname.startsWith('/app/workspace/')) return serveWorkspaceAsset(request, user, assets);
@@ -204,9 +214,10 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
     compatibility:original && fetchLegacy ? fetchOriginal : undefined,
     publicCompatibility:original && fetchLegacy ? fetchPublicArchive : undefined};
 
-  if (directory && viewerPage) {
+  if (viewerPage) {
     const current = await user();
-    context.homes = current ? await directory.homes(current.subject) : null;
+    if (directory) context.homes = current ? await directory.homes(current.subject) : null;
+    context.signOutUrl = signOutPath(current);
   }
   return context;
 }
