@@ -6,6 +6,7 @@ import {build} from 'vite';
 import {sampleApartment} from '../hosted/public-model.mjs';
 import {createAppAssets} from '../hosted/worker-app-assets.mjs';
 import {reviewNavigationStyles} from '../preview/review-navigation-styles.mjs';
+import {keyboardHintStyles} from '../preview/keyboard-hint-styles.mjs';
 import {brandFonts, checkBrandHeader, checkTypography} from './fixtures/brand.mjs';
 import {homeApp, origin} from './fixtures/home-app.mjs';
 
@@ -24,7 +25,7 @@ test('the public demo and MCP guide work without accessing a project', {
   }
   for (const chunk of bundle.output) add(chunk.fileName, Buffer.from(chunk.code));
   add('sample-apartment.json', Buffer.from(JSON.stringify(sampleApartment())));
-  add('review-navigation.css', Buffer.from(reviewNavigationStyles));
+  add('review-navigation.css', Buffer.from(reviewNavigationStyles + keyboardHintStyles));
   for (const file of ['public.css','public-guide.css','living-room.jpg','living-room-b.jpg'])
     add(file, await readFile(root+file));
   for (const file of ['brand.css',...brandFonts.map(name=>'brand/'+name),'brand/lockup.svg','brand/mark.svg','brand/icon-light.svg','brand/icon-dark.svg','brand/favicon.ico','brand/apple-touch-icon.png'])
@@ -93,8 +94,11 @@ test('the public demo and MCP guide work without accessing a project', {
   const focused = await pixels();
   await canvas.press('Shift+ArrowLeft');
   assert.ok(focused === await pixels());
+  const orbitHint = demo.locator('[data-tk-shortcut="demo.orbit"]');
+  assert.ok(await orbitHint.isVisible(),'an ignored key leaves the orbit hint in place');
   const opening = await dimensions.locator('g').first().getAttribute('transform');
   await canvas.press('ArrowLeft');
+  assert.ok(await orbitHint.isHidden());
   assert.notEqual(await dimensions.locator('g').first().getAttribute('transform'),opening);
   const rotated = await pixels();
   assert.ok(focused !== rotated);
@@ -110,11 +114,13 @@ test('the public demo and MCP guide work without accessing a project', {
   await button('Layout A').press('Space');
   assert.notEqual(await sofa.getAttribute('points'),alternate);
   await button('Measure distance').click();
+  assert.equal(await plan.locator('[aria-keyshortcuts="Enter"]').count(),0,'Enter cannot interrupt a measurement');
   await plan.click({position:{x:75,y:100}});
   await plan.click({position:{x:170,y:100}});
   assert.match(await demo.locator('.tk-review-reading').innerText(),/^Distance /);
   await page.keyboard.press('Escape');
   assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false');
+  assert.ok(await plan.locator('[aria-keyshortcuts="Enter"]').count()>0);
   await floor.selectOption('main');
   await demo.getByLabel('Room',{exact:true}).selectOption('living');
   async function walkFromPlan() {
@@ -129,16 +135,22 @@ test('the public demo and MCP guide work without accessing a project', {
   }
   await walkFromPlan();
   await canvas.focus();
+  const moveHint = demo.locator('[data-tk-shortcut="walk.move"]');
+  assert.ok(await moveHint.isVisible());
   const beforeStep = await pixels();
   await canvas.press('w');
   // Walking schedules a frame. Keyup can arrive before that frame is drawn.
   await page.waitForFunction(([node, before]) => node.toDataURL() !== before,
     [await canvas.elementHandle(), beforeStep]);
   assert.ok(beforeStep !== await pixels(), 'Walking moves the camera in the furnished demo');
+  assert.ok(await moveHint.isHidden());
+  assert.ok(await demo.locator('[data-tk-shortcut="walk.strafe"]').isVisible());
+  assert.ok(await demo.locator('[data-tk-shortcut="walk.turn"]').isVisible());
   await outside.press('Escape');
   assert.ok(await button('Exit walkthrough').isVisible(), 'Escape on a page link leaves the walkthrough alone');
   await button('Exit walkthrough').click();
   await plan.waitFor();
+  assert.equal(await canvas.getAttribute('aria-keyshortcuts'),'ArrowLeft ArrowRight ArrowUp ArrowDown');
   await walkFromPlan();
   await button('Measure distance').click();
   assert.equal(await button('Exit walkthrough').isVisible(),false,'Measuring returns to the floor overview');

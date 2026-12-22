@@ -131,6 +131,9 @@ test('the source preview walks by click, arrows and WASD and sits on a sofa and 
   // Re-enter facing both seats, then walk to the open floor beyond the bed.
   await page.mouse.click(...project(overview, [10.2, 3.4, -.4]));
   await exit.waitFor();
+  assert.ok(await exit.locator('kbd').isVisible(), 'clicking Exit does not teach Escape');
+  const hints = frame.locator('.tk-walk-keys');
+  assert.deepEqual(await hints.locator('kbd').allTextContents(), ['W','S','↑','↓','A','D','←','→']);
   await page.waitForFunction(() => Math.abs(window.pose.position[1] - 5) < 0.001);
   let pose = await page.evaluate(() => window.pose);
   const heading = ({ target, position }) => new Vector3(...target).sub(new Vector3(...position)).normalize();
@@ -164,6 +167,8 @@ test('the source preview walks by click, arrows and WASD and sits on a sofa and 
     return new Vector3(...pose.position).distanceTo(new Vector3(...start));
   }
   const arrowStep = await tapDistance('ArrowDown', 'ArrowDown');
+  assert.ok(await hints.locator('[data-tk-shortcut="walk.move"]').isHidden());
+  assert.equal(await frame.locator('.tk-key-ghost').count(), 0, 'reduced motion skips the animation');
   const wasdStep = await tapDistance('s', 'KeyS');
   assert.ok(Math.abs(arrowStep - .04) < 1e-6, `Expected the existing arrow step, measured ${arrowStep} m`);
   assert.ok(Math.abs(wasdStep - 2 * arrowStep) < 1e-6, `Expected twice the arrow step, measured ${wasdStep} m`);
@@ -203,6 +208,7 @@ test('the source preview walks by click, arrows and WASD and sits on a sofa and 
     assert.deepEqual(pose.position, position);
     assert.ok(Math.abs(heading(pose).y - initialHeading.y) < 1e-6);
   }
+  assert.ok(await hints.isHidden(), 'the whole group disappears once learned');
   await page.keyboard.press('Escape');
   await exit.waitFor({ state: 'hidden' });
   await wholeHouse.waitFor({ state: 'hidden' });

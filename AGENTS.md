@@ -7,6 +7,12 @@ Work in this repository for the reusable viewer, build and project-loading code,
 - Check a change against an independent fixture with its own room and level IDs. The package must be testable and buildable with no particular customer's project on disk. For UI work, also review the relevant behavior in a local preview.
 - Ship reusable changes in a versioned package. Check the packed file list for application code and templates before release, and test installation from that archive. A project upgrade pins one release and its lockfile. Changes to a particular project or deployment belong in that project repository.
 
+## When adding or changing a control
+
+- Consider its keyboard path during design. Start with native Tab, Enter and Space behavior. Give a dedicated shortcut to a frequent action with a clear benefit. Leaving a key unassigned keeps room for future tools.
+- Check the [shortcut inventory](preview/keyboard-shortcuts.mjs) across modes that can be active together, including text entry, menus and dialogs. Prefer a focused or mode-specific binding. Explain the need for any new global key in the change summary.
+- Follow the [shortcut guide](docs/keyboard-shortcuts.md) for shared hints, focus and hover reminders, and successful-use tracking. Cover the intended action and a case where the same key must leave it alone. Run `node --test tests/keyboard-shortcuts.test.mjs` and the affected browser fixture.
+
 ## Verify MCP availability for each release
 
 - For every new feature or changed behavior, check how an MCP client can discover and use it. Keep the tool schemas, model documentation, validation and implementation in sync. If a feature is intentionally viewer-only, say so in the release notes.

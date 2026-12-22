@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { placeFromRow } from '../lib/furniture.mjs';
 import project from 'virtual:turnkey-project';
 import { placementInstance, placementRow } from './design-editor-state.mjs';
+import { addShortcut, learnShortcut, matchesPlainKey, shortcutKeys } from './keyboard-hints.mjs';
 import { initialRoomCsv, setRoomCsv, loadPlacementAssets } from './designs.mjs';
 
 const el = id => document.getElementById(id);
@@ -502,17 +503,23 @@ export function furnitureEditor({ openRoom, getCamera, scene, dispose, onModelCh
     const previous = draft().history.at(-1);
     void edit(previous.rows, previous.selected, previous);
   };
-  function cancelPlacement() {
-    if (!action || !draft() || busy) return;
+  const cancelKey = shortcutKeys('furniture.cancel');
+  function cancelPlacement(event) {
+    if (!action || !draft() || busy || panel.hidden || el('cancel-placement').hidden) return;
+    if (event.type === 'keydown') {
+      if (!matchesPlainKey(event, cancelKey) || document.fullscreenElement ||
+          event.target.closest?.('dialog[open], input, textarea, select, [contenteditable]')) return;
+      event.preventDefault();
+      learnShortcut('furniture.cancel');
+    }
     const trigger = el(action + '-item');
     start = null;
     choose(draft().selected);
     trigger.focus({ preventScroll: true });
   }
+  addShortcut(el('cancel-placement'), 'furniture.cancel');
   el('cancel-placement').onclick = cancelPlacement;
-  window.addEventListener('keydown', event => {
-    if (event.key === 'Escape') cancelPlacement();
-  });
+  window.addEventListener('keydown', cancelPlacement);
   window.addEventListener('beforeunload', event => {
     if (shared ? shared.state.dirty : [...sessions.values()].some(dirty)) { event.preventDefault(); event.returnValue = ''; }
   });

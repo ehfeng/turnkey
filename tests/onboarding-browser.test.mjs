@@ -71,6 +71,9 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
     ...['mark','icon-light','icon-dark','lockup'].map(name=>['/app/brand/'+name+'.svg','preview/brand/'+name+'.svg']),
     ['/app/house.css','hosted/browser.css'], ['/app/onboarding.js','hosted/onboarding.mjs'],
     ['/app/browser-homes.mjs','hosted/browser-homes.mjs'], ['/shared/project-slug.mjs','shared/project-slug.mjs'],
+    ['/preview/keyboard-hint-styles.mjs','preview/keyboard-hint-styles.mjs'],
+    ['/preview/keyboard-hints.mjs','preview/keyboard-hints.mjs'],
+    ['/preview/keyboard-shortcuts.mjs','preview/keyboard-shortcuts.mjs'],
   ]);
   const posts = [];
   let progress = 'building', signOutAttempts = 0, signedOut = false;
@@ -166,22 +169,28 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
   await page.keyboard.press('Space');
   await page.keyboard.press('Tab');
   assert.equal(await signOut.evaluate(button => button.matches(':focus-visible')),true);
+  assert.ok(await page.locator('.account-menu kbd').isVisible());
+  await page.keyboard.press('Shift+Escape');
+  assert.ok(await signOut.isVisible());
   await page.keyboard.press('Escape');
   assert.equal(await signOut.isVisible(),false);
   assert.equal(await account.evaluate(summary => summary.matches(':focus-visible')),true);
   assert.equal(signOutAttempts,0);
   await account.press('Enter');
   await signOut.waitFor();
+  assert.ok(await page.locator('.account-menu kbd').isHidden());
   await trigger.focus();
   assert.equal(await signOut.isVisible(),false);
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
   assert.equal(await page.locator('[aria-current=page]').evaluate(node => node.matches(':focus-visible')),true);
+  assert.ok(await page.locator('#home-list kbd').isHidden(),'Account and Projects share the menu shortcut');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),320);
   await page.keyboard.press('Escape');
   assert.equal(await trigger.evaluate(node => node.matches(':focus-visible')),true);
   assert.equal(await page.locator('#home-list').isHidden(),true);
   await trigger.click();
+  assert.equal(await page.locator('#home-list kbd').isVisible(),false,'Escape taught closing the menu');
   await page.getByText('Hill House').click();
   await page.waitForURL(origin+'/hill');
   assert.deepEqual(posts.at(-1),{id:'hill'});

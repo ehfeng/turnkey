@@ -2,6 +2,7 @@ import {clearSpan,faceLength,fixturesOnFace,footprint,footprintDimensions,review
 import {roomSourceMeshes} from '../shared/source-objects.mjs';
 import {sourceFootprints} from '../shared/source-footprints.mjs';
 import {reviewNavigationStyles} from './review-navigation-styles.mjs';
+import {addShortcut,createShowHintsButton,keyHint,learnShortcut,matchesPlainKey,setShortcutActive,shortcutHelp,shortcutKeys} from './keyboard-hints.mjs';
 
 const ns='http://www.w3.org/2000/svg';
 const element=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
@@ -87,7 +88,7 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document}) {
+export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document,hintsHost}) {
   let {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
   function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
@@ -95,6 +96,9 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
   const bar=element('nav');bar.className='tk-review-nav';bar.setAttribute('aria-label','House navigation');
   const sheets=element('section');sheets.className='tk-review-sheets';
   const dock=element('div');dock.className='tk-review-tools';
+  const showHints=createShowHintsButton();
+  hintsHost?.append(showHints);
+  let upButton, measureButton, walkButton;
   const message=element('output');message.className='tk-review-reading';message.setAttribute('aria-live','polite');
   const loading=element('output');loading.className='tk-review-loading';loading.setAttribute('role','status');
   const style=element('style');
@@ -103,6 +107,15 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     host.append(style);
   }
   host.append(sheets,bar,dock,message);
+  // Placement and walking can start without a navigation redraw. Keep the
+  // visible hint and the key announced by assistive technology in sync.
+  const activeTools=['data-review-walking','data-review-placing','data-furniture-drag','data-review-picking'];
+  const toolActive=()=>activeTools.some(name=>host.hasAttribute(name));
+  function syncUpShortcut(){
+    if(upButton)setShortcutActive(upButton,!toolActive());
+  }
+  const toolsObserver=new MutationObserver(syncUpShortcut);
+  toolsObserver.observe(host,{attributeFilter:activeTools});
   let query=new URLSearchParams(params),selected={},scope='',mode='',room,level,face,measuring=false,walkPick=false,planReturn,start,serial=Promise.resolve(),disposed=false;
   let closeStill, navigationId=0;
   function loadingDetails() { loading.textContent='Loading details…'; }
@@ -202,6 +215,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     return ['house','Whole house'];
   }
   function setTool(kind){
+    const restoreFocus=dock.contains(document.activeElement);
     // A walkthrough owns floor clicks until the overview is restored.
     if(kind==='measure')leaveWalk();
     measuring=kind==='measure'&&!measuring;walkPick=kind==='walk'&&!walkPick;
@@ -209,6 +223,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     if(measuring)message.textContent='Choose two points on the same floor.';
     if(walkPick)message.textContent='Choose an open spot on a floor.';
     render();
+    if(restoreFocus)(kind==='measure'?measureButton:walkButton)?.focus({preventScroll:true});
   }
   function measure(point,levelId) {
     if(!start||start.level!==levelId){start={point,level:levelId};message.textContent='Choose the second point.';return;}
@@ -222,10 +237,18 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     if(hadFocus && document.activeElement===document.body)host.focus({preventScroll:true});
     host.dataset.reviewScope=scope;host.dataset.reviewView=mode;
     host.toggleAttribute('data-review-walk-pick',walkPick);
-    if(scope!=='house'){const [id,name]=parentLocation();bar.append(button('Up to '+name,()=>go(id,modes.get(id)??(face?'3d':mode))));}
+    upButton=undefined;
+    if(scope!=='house'){
+      const [id,name]=parentLocation();
+      upButton=button('Up to '+name,()=>go(id,modes.get(id)??(face?'3d':mode)));
+      if(!measuring&&!walkPick)addShortcut(upButton,'navigation.up');
+      bar.append(upButton);
+      syncUpShortcut();
+    }
     bar.append(select('Floor',[['','Whole house'],...levels.map(l=>[l.id,l.name])],level?.id??'',v=>go(v?'level/'+v:'house',mode)));
     if(level)bar.append(select('Room',[['',level.name],...rooms.filter(r=>r.levelId===level.id).map(r=>[r.id,r.name])],room?.id??'',v=>go(v?'room/'+v:'level/'+level.id,mode)));
     if(room&&selected.faces.length)bar.append(select('Wall elevation',[['','Choose a wall'],...selected.faces.map(f=>[f.id,nameOf(f)])],face?.id??'',v=>go(v?'wall/'+room.id+'/'+v:'room/'+room.id,'3d')));
+    if(!hintsHost)bar.append(showHints);
     if(mode==='3d')bar.append(loading);
     if(!face){
       const views=stage ? [['3D','3d']] : showStill ? [['3D preview','still']] : [];
@@ -237,8 +260,16 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
         closeStill=showStill({scope,name:room?.name??level?.name??'Whole house',sheets,dock});
         return;
       }
-      const b=button('Measure distance',()=>setTool('measure'));b.setAttribute('aria-pressed',String(measuring));dock.append(b);
-      if(stage&&mode==='plan'){const w=button('Walk through',()=>setTool('walk'));w.setAttribute('aria-pressed',String(walkPick));dock.append(w);}
+      measureButton=button('Measure distance',()=>setTool('measure'));
+      measureButton.setAttribute('aria-pressed',String(measuring));
+      if(measuring)addShortcut(measureButton,'measurement.cancel');
+      dock.append(measureButton);
+      if(stage&&mode==='plan'){
+        walkButton=button('Walk through',()=>setTool('walk'));
+        walkButton.setAttribute('aria-pressed',String(walkPick));
+        if(walkPick)addShortcut(walkButton,'walk.cancel');
+        dock.append(walkButton);
+      }
       if(mode==='plan')drawPlans();
     }else drawWall();
     if(mode==='wall')sheets.append(message);else host.append(message);
@@ -280,11 +311,15 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
   function drawPlans() {
     const row=element('div');row.className='tk-review-plans';sheets.append(row);
     for(const l of level?[level]:levels){
-      const section=element('section');section.className='tk-review-sheet';section.append(element('h3',l.name));row.append(section);
+      const section=element('section');section.className='tk-review-sheet';
+      const heading=element('h3',l.name);
+      section.append(heading);row.append(section);
       const members=rooms.filter(r=>r.levelId===l.id&&(!room||room.id===r.id));
       const data=wallGeometry.get(l.id)??levelWallData(state,l.id);wallGeometry.set(l.id,data);
       const parts=data.solids.filter(s=>!room||s.wall.roomIds.includes(room.id));
       const polygons=members.map(r=>r.polygonMm).filter(Boolean);
+      const canOpenRoom=!room&&!measuring&&!walkPick&&polygons.length>0;
+      if(canOpenRoom)heading.append(keyHint('plan.open'));
       const points=[...polygons,...parts.map(s=>s.polygon)].flat();
       if(!points.length){section.append(element('p','No measured floor outline.'));continue;}
       const xs=points.map(p=>p[0]),ys=points.map(p=>-p[1]);
@@ -297,8 +332,13 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
       zoomPan(sheet,v=>saveSheet(key,v),savedViews.get(key));
       for(const r of members){
         if(!r.polygonMm)continue;
-        const area=svg('polygon',{points:coords(r.polygonMm),fill:'var(--parchment, #F3EDE1)',stroke:'var(--slate, #5C554C)','stroke-width':12,tabindex:0,role:'button','aria-label':r.name},sheet);
-        area.dataset.room=r.id;area.addEventListener('keydown',e=>{if(e.key==='Enter')go('room/'+r.id,'plan');});
+        const area=svg('polygon',{points:coords(r.polygonMm),fill:'var(--parchment, #F3EDE1)',stroke:'var(--slate, #5C554C)','stroke-width':12,'aria-label':r.name},sheet);
+        area.dataset.room=r.id;
+        if(canOpenRoom){
+          area.setAttribute('role','button');
+          area.setAttribute('tabindex','0');
+          bindEnter(area,'plan.open',()=>go('room/'+r.id,'plan'));
+        }
         drawSourceObjects(sheet,r.id,coords);
         for(const item of state.design?.instances??[]){
           if(item.roomId!==r.id)continue;
@@ -378,7 +418,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
       svg('circle',{cx:fixture.x,cy:height-fixture.z,r:Math.max(width,height)*.015,fill:'#775e3f'},node);
       svg('title',{},node).textContent=fixture.name+' · '+dimension(fixture.x)+' from left · '+dimension(fixture.z)+' above floor';
       node.addEventListener('click',e=>{e.stopPropagation();place(fixture.x,fixture.z,fixture.name);});
-      node.addEventListener('keydown',e=>{if(e.key==='Enter')place(fixture.x,fixture.z,fixture.name);});
+      bindEnter(node,'wall.select',()=>place(fixture.x,fixture.z,fixture.name));
     }
     async function copy(withPoint) {
       const chosen=withPoint?point:null;
@@ -392,7 +432,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
       catch{let fallback=form.querySelector('textarea');if(!fallback){fallback=element('textarea');fallback.readOnly=true;fallback.setAttribute('aria-label','Wall reference to copy');form.append(fallback);}fallback.value=text;fallback.select();message.textContent='Select and copy the wall reference.';}
     }
     const copyPoint=button('Copy point reference',()=>copy(true));copyPoint.disabled=true;
-    form.append(button('Copy wall reference',()=>copy(false)),copyPoint);
+    form.append(button('Copy wall reference',()=>copy(false)),copyPoint,keyHint('wall.select'));
     x.oninput=z.oninput=display;
     drawing.addEventListener('click',e=>{const v=svgPoint(drawing,e);if(v)place(Math.round(v[0]/pickStepMm)*pickStepMm,Math.round((height-v[1])/pickStepMm)*pickStepMm);});
     message.textContent=dimension(width)+' wide × '+dimension(height)+' high';
@@ -418,10 +458,27 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     const p=stage.raycast(e.clientX,e.clientY);if(!p)return;
     measure([p[0]*1000,-p[2]*1000],level?.id??p[1].toFixed(1));
   }
+  function bindEnter(node,id,activate){
+    const key=shortcutKeys(id);
+    node.setAttribute('aria-keyshortcuts',key);
+    shortcutHelp(node,[id]);
+    node.addEventListener('keydown',e=>{
+      if(!matchesPlainKey(e,key))return;
+      e.preventDefault();
+      activate();
+      learnShortcut(id);
+    });
+  }
   function keyDown(e){
-    if(e.defaultPrevented||e.key!=='Escape'||stage?.isWalking||e.target.closest?.('dialog[open], .tk-review-evidence[open]')||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
+    const action=measuring?'measurement.cancel':walkPick?'walk.cancel':'navigation.up';
+    if(!matchesPlainKey(e,shortcutKeys(action))||stage?.isWalking||toolActive()||document.fullscreenElement||
+       e.target.closest?.('dialog[open], details[open], input, textarea, select, [contenteditable]'))return;
+    if(!measuring&&!walkPick&&scope==='house')return;
+    e.preventDefault();
+    learnShortcut(action);
     if(measuring||walkPick){setTool(measuring?'measure':'walk');return;}
-    if(scope!=='house'){e.preventDefault();const [parent]=parentLocation();go(parent,modes.get(parent)??(face?'3d':mode));}
+    const [parent]=parentLocation();
+    go(parent,modes.get(parent)??(face?'3d':mode));
   }
   function floorPick(e){if(stage&&!stage.isWalking)go(e.detail.id?'level/'+e.detail.id:'house','3d');}
   function walkExit(event){
@@ -430,7 +487,8 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     else if(restored)navigate(restored,{remember:false});
   }
   host.addEventListener('pointerdown',pointerDown,true);host.addEventListener('pointerup',pointerUp,true);
-  escapeTarget.addEventListener('keydown',keyDown,true);host.addEventListener('turnkey:pick-level',floorPick);host.addEventListener('turnkey:walk-exit',walkExit);
+  // Menus and dialogs own Escape first. Only handle events that bubble out unclaimed.
+  escapeTarget.addEventListener('keydown',keyDown);host.addEventListener('turnkey:pick-level',floorPick);host.addEventListener('turnkey:walk-exit',walkExit);
   function saveSheet(key,value) {
     savedViews.set(key,value);
     host.dispatchEvent(new CustomEvent('turnkey:sheet-view'));
@@ -477,7 +535,9 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
   const ready=navigate(query,{emit:false,remember:false});
   return {navigate,refreshReview,readSheetView,applySheetView,sheetRaycast,projectSheetWorld,getParams:()=>new URLSearchParams(query),ready,dispose(){
     closeStill?.();disposed=true;host.removeEventListener('pointerdown',pointerDown,true);host.removeEventListener('pointerup',pointerUp,true);
-    escapeTarget.removeEventListener('keydown',keyDown,true);host.removeEventListener('turnkey:pick-level',floorPick);host.removeEventListener('turnkey:walk-exit',walkExit);
+    toolsObserver.disconnect();
+    showHints.remove();
+    escapeTarget.removeEventListener('keydown',keyDown);host.removeEventListener('turnkey:pick-level',floorPick);host.removeEventListener('turnkey:walk-exit',walkExit);
     host.removeAttribute('data-review-walk-pick');host.removeAttribute('data-review-measuring');delete host.dataset.reviewScope;delete host.dataset.reviewView;for(const e of [style,bar,sheets,dock,message])e.remove();
   }};
 }

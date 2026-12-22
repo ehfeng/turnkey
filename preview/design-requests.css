@@ -163,7 +163,7 @@ body:has(.dr-workspace) { margin: 0; }
 .dr-plan-header { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: .45rem; padding-bottom: .75rem; border-bottom: 1px solid var(--rule); }
 .dr-plan-header .dr-field { display: flex; align-items: center; white-space: nowrap; font: .72rem/1.4 var(--mono); text-transform: uppercase; letter-spacing: .06em; gap: .6rem; }
 .dr-plan-header select { font-family: var(--sans); text-transform: none; letter-spacing: normal; width: auto; max-width: min(16rem, 68vw); }
-.dr-plan-grid { display: grid; grid-template-columns: minmax(0,1fr); margin-top: .75rem; overflow: hidden; border: 1px solid var(--rule); }
+.dr-plan-grid { display: grid; position: relative; grid-template-columns: minmax(0,1fr); margin-top: .75rem; overflow: hidden; border: 1px solid var(--rule); }
 .dr-plan-grid.dr-compare { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .dr-plan-grid.dr-compare figure + figure { border-inline-start: 1px solid var(--rule); }
 .dr-plan-grid figure { position: relative; min-width: 0; }
@@ -188,9 +188,13 @@ body:has(.dr-workspace) { margin: 0; }
 .dr-plan-tools { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .43rem; }
 .dr-plan-tools button { min-height: 2rem; padding: .3rem .65rem; font-size: .82rem; }
 .dr-plan-tools button[aria-pressed='true'] { background: var(--parchment); border-color: var(--terracotta); }
+.dr-plan .dr-view-controls { color: var(--slate); font-size: .815rem; }
 .dr-plan .dr-view-hint {
-  display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem;
-  color: var(--slate); font-size: .815rem;
+  position: absolute; z-index: 1; inset: auto .25rem .35rem; pointer-events: none;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem .4rem;
+}
+.dr-plan .dr-view-hint .tk-key-hint {
+  color: var(--espresso); background: var(--paper); border-radius: .35rem; padding: .2rem;
 }
 .dr-legend { display: flex; align-items: center; flex-wrap: wrap; gap: .27rem 1rem; margin-top: .62rem; color: var(--slate); font-size: .8rem; }
 .dr-legend span { display: inline-flex; align-items: center; gap: .36rem; }

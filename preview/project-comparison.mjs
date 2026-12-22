@@ -1,4 +1,5 @@
 import {sourcePreviewUrl} from './authored-stage.mjs';
+import {addDialogShortcut} from './keyboard-hints.mjs';
 function element(tag, text) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -265,7 +266,9 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
     for (let i = 0; i < choices.length; i++) void showCard(i, available, version, rooms.value);
   }
   rooms.onchange = () => { sharedPose = undefined; draw(); };
-  dialog.querySelector('#close-comparison').onclick = () => dialog.close();
+  const close = dialog.querySelector('#close-comparison');
+  addDialogShortcut(dialog, close, 'workspace.comparison-close');
+  close.onclick = () => dialog.close();
   dialog.addEventListener('close', () => { const pose=sharedPose; closeViews(); snapshot?.onClose?.(pose,rooms.value); });
   return {
     open(options) {

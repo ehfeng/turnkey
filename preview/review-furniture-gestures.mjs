@@ -1,4 +1,5 @@
 import {floorAnchorZ, footprint, footprintDimensions, levelToRoom} from './review-geometry.mjs';
+import {learnShortcut,shortcutKeys} from './keyboard-hints.mjs';
 
 const radians = Math.PI / 180;
 const wrap = degrees => ((degrees % 360) + 360) % 360;
@@ -101,7 +102,7 @@ const turnCursor = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
 
 // Only pointer-up (or a keyboard nudge) calls commit. The temporary overlay
 // never replaces state.design, so an observer reads the last completed edit.
-export function mountFurnitureGestures({host,state,room,currentItem,visible,enabled,select,commit,status,onCancel}) {
+export function mountFurnitureGestures({host,state,room,currentItem,visible,enabled,select,commit,status,ownsKey,showHints,onCancel}) {
   let armed, drag, hover, layer, sheet, blockedClick, origin, labelScale, context;
   const style = document.createElement('style');
   style.textContent = `
@@ -134,6 +135,8 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
       if (sheet) size.observe(sheet);
     }
     host.toggleAttribute('data-furniture-plan',Boolean(sheet));
+    const item = sheet && currentItem();
+    showHints(item && item.roomId===room().id && canMove(assetFor(item),item) ? 'selection' : null);
     draw();
   }
 
@@ -205,6 +208,7 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
     host.removeAttribute('data-furniture-plan');
     size.disconnect();
     sheet = null;
+    showHints(null);
   }
 
   function abandon() {
@@ -229,7 +233,8 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
     startPreview(next);
     host.dataset.reviewPlacing = 'true';
     draw();
-    status.textContent = 'Click to place, or hold and drag to aim the front. Shift snaps to 15°. Esc cancels.';
+    status.textContent = 'Click to place or drag to aim the front.';
+    showHints('place');
   }
 
   function consume(e) {
@@ -258,6 +263,7 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
     if (!armed) {
       select(next.item.id);
       if (!canMove(next.asset,next.item)) {
+        showHints(null);
         status.textContent = 'Use Move to choose a new wall face.';
         draw();
         return;
@@ -269,6 +275,7 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
     drag = {id:e.pointerId,next,start,center,mode,x:e.clientX,y:e.clientY};
     sheet.setPointerCapture(e.pointerId);
     host.dataset.furnitureDrag = mode;
+    showHints(mode);
     update(e);
     draw();
   }
@@ -288,10 +295,12 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
       return;
     }
     let yaw = next.angle;
+    drag.snapped = false;
     if (mode==='rotate' || distance>=6) {
       yaw = heading(p,center);
       if (mode==='rotate') yaw += next.angle-heading(start,center);
-      yaw = wrap(e.shiftKey ? Math.round(yaw/15)*15 : yaw);
+      drag.snapped = e.shiftKey;
+      yaw = wrap(drag.snapped ? Math.round(yaw/15)*15 : yaw);
     }
     drag.pose = poseAt(next,room().id,center,yaw);
   }
@@ -309,12 +318,12 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
     consume(e);
     if (!enabled() || !sheet.contains(document.elementFromPoint(e.clientX,e.clientY))) return abandon();
     update(e);
-    const {next,pose} = drag;
+    const {next,pose,snapped} = drag;
     cancel();
     refresh();
-    if (pose) commit(next,pose);
+    if (pose) commit(next,pose,snapped ? 'furniture.snap' : undefined);
     else {
-      status.textContent = 'Drag to move or grab a corner to rotate. Arrow keys nudge. Shift makes smaller nudges.';
+      status.textContent = 'Drag to move or grab a corner to rotate.';
       onCancel?.();
     }
   }
@@ -329,15 +338,14 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
   }
 
   function key(e) {
-    if (!sheet || e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey ||
-        e.target.closest?.('dialog[open]')) return;
-    if (e.key==='Escape' && (armed || drag)) {
+    if (!sheet || e.ctrlKey || e.metaKey || !ownsKey(e)) return;
+    if (e.key===shortcutKeys('furniture.cancel') && !e.repeat && (armed || drag)) {
       consume(e);
+      learnShortcut('furniture.cancel');
       abandon();
       return;
     }
-    if (drag || armed || !enabled() || (!host.contains(e.target) && e.target!==document.body) ||
-        e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (drag || armed || !enabled()) return;
     const item = currentItem();
     if (!item || item.roomId!==room().id) return;
     const asset = assetFor(item);
@@ -349,9 +357,10 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
     const next = {mode:'move',item,asset,angle:item.yawDeg};
     if (delta) {
       const [dx,dy] = rotate(delta,-(room().yawDeg??0)*radians);
-      commit(next,{xMm:item.xMm+dx,yMm:item.yMm+dy});
+      commit(next,{xMm:item.xMm+dx,yMm:item.yMm+dy},e.shiftKey?'furniture.fine':'furniture.nudge');
     } else {
-      commit(next,poseAt(next,item.roomId,centerOf(next),wrap(item.yawDeg+(e.shiftKey?-15:15))));
+      commit(next,poseAt(next,item.roomId,centerOf(next),wrap(item.yawDeg+(e.shiftKey?-15:15))),
+        e.shiftKey?'furniture.reverse':'furniture.rotate');
     }
   }
 

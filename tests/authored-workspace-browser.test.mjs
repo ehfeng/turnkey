@@ -124,7 +124,17 @@ test('the workspace opens exact authored room pixels and saves placements and re
   await page.getByRole('button',{name:'Close comparison'}).click();
   await renderedColor('#authored-stage iframe',0);
   assert.equal(await page.locator('#window-edit').isVisible(),false);
-  await page.getByRole('button',{name:'Place on a surface in 3D'}).click();
+  const place=page.getByRole('button',{name:'Place on a surface in 3D'});
+  await place.click();
+  const cancel=page.getByRole('button',{name:'Cancel placement'});
+  await cancel.locator('kbd').waitFor();
+  await page.keyboard.press('Shift+Escape');
+  assert.equal(await cancel.isVisible(),true,'modified Escape leaves the pending placement alone');
+  await page.keyboard.press('Escape');
+  await cancel.waitFor({state:'hidden'});
+  await place.click();
+  await cancel.waitFor();
+  assert.equal(await cancel.locator('kbd').isVisible(),false);
   const view=page.frameLocator('#authored-stage iframe').locator('canvas');
   const rect=await view.boundingBox();
   const pose=await page.evaluate(()=>window.lastComparisonPose);

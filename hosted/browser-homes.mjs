@@ -1,3 +1,5 @@
+import {keyHint, learnShortcut, matchesPlainKey, shortcutHelp, shortcutKeys} from '../preview/keyboard-hints.mjs';
+
 // A review invitation belongs in the URL fragment, never in the OAuth callback.
 const invitationKey = path => 'turnkey:invite:' + path;
 
@@ -44,19 +46,25 @@ export async function submitHomeAction(path, payload, button, error) {
   }
 }
 
+export function prepareMenuShortcut(menu, contents) {
+  const summary = menu.querySelector('summary');
+  contents.append(keyHint('menu.close'));
+  shortcutHelp(summary, ['menu.close']);
+  menu.addEventListener('keydown', event => {
+    if (!menu.open || !matchesPlainKey(event, shortcutKeys('menu.close'))) return;
+    event.preventDefault();
+    learnShortcut('menu.close');
+    menu.open = false;
+    summary.focus();
+  });
+}
+
 export function prepareSignOut() {
   const menu = document.querySelector('.account-menu');
   if (!menu) return;
-  const summary = menu.querySelector('summary');
+  prepareMenuShortcut(menu, menu.querySelector('div'));
   const button = menu.querySelector('[data-sign-out]');
   const error = menu.querySelector('[role=alert]');
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && menu.open && menu.contains(event.target)) {
-      menu.open = false;
-      summary.focus();
-      event.preventDefault();
-    }
-  }, true);
   function closeOutside(event) {
     if (menu.open && !menu.contains(event.target)) menu.open = false;
   }
@@ -81,13 +89,16 @@ export function prepareSwitcher() {
   const menu = document.querySelector('.home-switcher');
   if (!menu) return;
   const trigger = menu.querySelector('[aria-controls]'), list = menu.querySelector('nav');
+  list.append(keyHint('menu.close'));
   function toggle(open) {
     list.hidden = !open;
     trigger.setAttribute('aria-expanded', String(open));
+    shortcutHelp(trigger, open ? ['menu.close'] : []);
   }
   trigger.addEventListener('click', () => toggle(list.hidden));
   menu.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !list.hidden) {
+    if (!list.hidden && matchesPlainKey(event, shortcutKeys('menu.close'))) {
+      learnShortcut('menu.close');
       toggle(false);
       trigger.focus();
       event.preventDefault();

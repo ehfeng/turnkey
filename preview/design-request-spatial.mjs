@@ -1,5 +1,6 @@
 import {wallSolids} from '../shared/placement-geometry.mjs';
 import {arrow, drawingFonts, floorGeometry, paintTag} from './design-request-plan.mjs';
+import {learnShortcut} from './keyboard-hints.mjs';
 
 const clamp = (value,low,high) => Math.min(high,Math.max(low,value));
 const midpoint = (a,b) => a.map((n,i) => (n+b[i])/2);
@@ -190,6 +191,7 @@ export function mountSpatialComparison(canvas, {
   const fitChanges=mode==='changes'||fit==='changes';
   const focused=all.filter(part=>part.change && (focusedChange ? part.change.id===focusedChange.id : fitChanges));
   const points=focused.length?corners(focused):floor;
+  const interactive=points.length>0 && (mode!=='changes'||focused.length>0);
   const overlay=mode==='changes'||mode==='overlay';
   const original=mode==='before';
   const visible=original?before:after;
@@ -207,7 +209,7 @@ export function mountSpatialComparison(canvas, {
     ctx.fillStyle='#fcfaf5';
     ctx.fillRect(0,0,width,height);
     tags=[];
-    if (!points.length || (mode==='changes'&&!focused.length)) {
+    if (!interactive) {
       ctx.fillStyle='#516157';
       ctx.font=fonts.message;
       ctx.textAlign='center';
@@ -243,10 +245,12 @@ export function mountSpatialComparison(canvas, {
     camera.zoom=clamp(zoom,.55,5);
     (onCameraChange??resize)();
   }
+  const scene={resize,interactive,destroy:()=>controls.abort()};
+  resize();
+  if (!interactive) return scene;
   canvas.tabIndex=0;
   canvas.style.touchAction='none';
   canvas.style.cursor='grab';
-  canvas.setAttribute('aria-keyshortcuts','ArrowLeft ArrowRight ArrowUp ArrowDown + - Home');
   listen('pointerdown',event=>{
     if (event.button!==0 || drag || !frame) return;
     canvas.setPointerCapture(event.pointerId);
@@ -273,15 +277,17 @@ export function mountSpatialComparison(canvas, {
     move(frame.azimuth,frame.elevation,(camera.zoom??1)*Math.exp(-event.deltaY*.001));
   });
   listen('keydown',event=>{
-    if (!frame || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!frame || event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
+        (event.shiftKey && !['+','=','-'].includes(event.key))) return;
     const {azimuth,elevation}=frame;
+    const zoom=camera.zoom??1;
     switch (event.key) {
       case 'ArrowLeft': move(azimuth-.15,elevation);break;
       case 'ArrowRight': move(azimuth+.15,elevation);break;
       case 'ArrowUp': move(azimuth,elevation+.12);break;
       case 'ArrowDown': move(azimuth,elevation-.12);break;
-      case '+': case '=': move(azimuth,elevation,(camera.zoom??1)*1.2);break;
-      case '-': move(azimuth,elevation,(camera.zoom??1)/1.2);break;
+      case '+': case '=': move(azimuth,elevation,zoom*1.2);break;
+      case '-': move(azimuth,elevation,zoom/1.2);break;
       case 'Home':
         delete camera.azimuth;
         delete camera.elevation;
@@ -291,7 +297,10 @@ export function mountSpatialComparison(canvas, {
       default: return;
     }
     event.preventDefault();
+    const zoomed=zoom!==(camera.zoom??1);
+    if (zoomed || azimuth!==frame.azimuth || elevation!==frame.elevation) {
+      learnShortcut(event.key==='Home'?'schematic.reset':zoomed?'schematic.zoom':'schematic.rotate');
+    }
   });
-  resize();
-  return {resize,destroy:()=>controls.abort()};
+  return scene;
 }

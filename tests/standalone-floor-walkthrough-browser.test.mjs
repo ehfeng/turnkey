@@ -7,7 +7,7 @@ import { build, preview } from 'vite';
 import { createProjectConfig } from '../lib/project-config.mjs';
 import { checkUnbrandedHeader } from './fixtures/brand.mjs';
 
-test('single-floor overviews hide the roof until the walkthrough reaches eye height', {
+test('standalone floor views preserve roof visibility and learn only successful keyboard shortcuts', {
   skip: !process.env.PLAYWRIGHT_MODULE,
 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'turnkey-floor-roof-'));
@@ -41,6 +41,32 @@ test('single-floor overviews hide the roof until the walkthrough reaches eye hei
       }
     `);
   }
+  const gallery = join(directory, 'house', 'preview');
+  await mkdir(gallery);
+  await writeFile(join(gallery, 'gallery.mjs'), `
+    export const owner = 'Observatory';
+    export const images = ['west', 'east'].map(title => ({
+      title, kind: 'render', url: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"><title>' + title + '</title></svg>',
+    }));
+  `);
+  await mkdir(join(directory, 'project'));
+  await writeFile(join(directory, 'project/viewer.mjs'), `
+    export default {
+      designHistoryUrl: 'data:application/json,{"entries":[]}',
+      placementRooms: new Map([['study', { id: 'study', label: 'Study', levelId: 'observatory' }]]),
+      placementRoomModule: ({ levelId }) => ({
+        levelId, buildRoom: ({ THREE }) => new THREE.Group(),
+        buildProvisionalShell: ({ THREE }) => new THREE.Mesh(new THREE.BoxGeometry(3, .1, 3)),
+      }),
+      readPlacementRows: () => [], containsAsset: () => true,
+    };
+  `);
+  const stool = join(directory, 'assets/stool/model');
+  await mkdir(stool, { recursive: true });
+  await writeFile(join(stool, 'build.mjs'), `
+    export const catalogEntry = { name: 'Stool', anchor: 'center', size_x_mm: 350, size_y_mm: 350, size_z_mm: 420 };
+    export const buildAsset = ({ THREE }) => new THREE.Group();
+  `);
   const config = { ...await createProjectConfig(directory), logLevel: 'silent' };
   await build(config);
   server = await preview({ ...config, preview: { host: '127.0.0.1', port: 0 } });
@@ -54,6 +80,58 @@ test('single-floor overviews hide the roof until the walkthrough reaches eye hei
   await page.locator('canvas').waitFor();
   await page.locator('#notice').waitFor({ state: 'hidden' });
   await checkUnbrandedHeader(page);
+  const hint = id => page.locator(`[data-tk-shortcut="${id}"]`);
+  const canvas = page.locator('#scene canvas');
+  const display = page.locator('#display > summary');
+  const reset = page.getByRole('button', { name: 'Show hints' });
+  assert.equal(await hint('camera.pan').isVisible(), true);
+  assert.equal(await hint('camera.orbit').isVisible(), true);
+  await canvas.focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await hint('camera.pan').isVisible(), false);
+  assert.equal(await hint('camera.orbit').isVisible(), true);
+  await page.keyboard.press('Shift+ArrowLeft');
+  assert.equal(await hint('camera.orbit').isVisible(), false);
+  await page.reload();
+  await canvas.waitFor();
+  await page.locator('#notice').waitFor({ state: 'hidden' });
+  await canvas.hover();
+  await page.getByRole('tooltip').filter({ hasText: 'Orbit' }).waitFor();
+  assert.equal(await hint('camera.pan').isVisible(), false);
+  await display.click();
+  await reset.click();
+  assert.equal(await display.evaluate(node => node === document.activeElement), true);
+  assert.equal(await hint('camera.pan').isVisible(), true);
+  assert.equal(await hint('camera.orbit').isVisible(), true);
+
+  // Native selection can change the photo without teaching the gallery shortcut.
+  await page.locator('#show-previews').check();
+  const browse = hint('gallery.browse');
+  await page.locator('#gallery-next').click();
+  assert.equal(await browse.isVisible(), true);
+  assert.equal(await page.locator('#gallery-title').textContent(), 'east');
+  const jump = page.locator('#gallery-jump');
+  await jump.focus();
+  assert.equal(await browse.isVisible(), false);
+  await page.keyboard.press('ArrowLeft');
+  // Linux Chromium moves the native selection here. macOS may leave it alone.
+  // The gallery must follow the selection without learning its own action.
+  assert.equal(await page.locator('#gallery-title').textContent(), await jump.locator('option:checked').textContent());
+  await jump.selectOption({ label: 'east' });
+  await page.locator('#preview-gallery').focus();
+  assert.equal(await browse.isVisible(), true);
+  await page.keyboard.press('Shift+Escape');
+  assert.equal(await hint('gallery.close').isVisible(), true);
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await page.locator('#gallery-title').textContent(), 'west');
+  assert.equal(await browse.isVisible(), false);
+  assert.equal(await hint('gallery.close').isVisible(), true);
+  await page.keyboard.press('Escape');
+  await page.locator('#preview-gallery').waitFor({ state: 'hidden' });
+  await display.click();
+  await page.locator('#show-previews').check();
+  assert.equal(await page.locator('#gallery-shortcuts').isVisible(), false);
+  await page.locator('#gallery-close').click();
   const visible = () => page.evaluate(() => window.__preview.model.children
     .filter(floor => floor.visible && floor.userData.levelId).map(floor => floor.userData.levelId).sort());
   const roofVisible = () => page.evaluate(() => window.__preview.model.getObjectByName('observatory-roof').visible);
@@ -72,14 +150,22 @@ test('single-floor overviews hide the roof until the walkthrough reaches eye hei
     await page.mouse.click(pixel.x, pixel.y);
   }
   const exit = page.locator('#exit-walk');
-  async function walkAndReturn(point) {
+  async function walkAndReturn(point, firstVisit, leave) {
     await clickFloor(point, true);
     await exit.waitFor();
+    assert.equal(await exit.getAttribute('aria-keyshortcuts'), 'Escape');
+    assert.equal(await hint('walk.exit').isVisible(), firstVisit);
+    assert.equal(await hint('walk.move').isVisible(), firstVisit);
+    assert.equal(await hint('walk.strafe').isVisible(), firstVisit);
+    assert.equal(await hint('walk.turn').isVisible(), true);
+    assert.equal(await canvas.getAttribute('aria-keyshortcuts'), 'W S ArrowUp ArrowDown A D ArrowLeft ArrowRight');
     await page.waitForFunction(y => {
       const { camera, model } = window.__preview;
       return Math.abs(camera.position.y - y) < 0.001 && model.getObjectByName('observatory-roof').visible;
     }, point[1] + 1.6);
+    const exitBounds = await exit.boundingBox();
     for (const key of ['ArrowUp', 'd']) {
+      if (key === 'd') assert.equal(await hint('walk.strafe').isVisible(), firstVisit);
       const start = await page.evaluate(() => window.__preview.camera.position.toArray());
       await page.keyboard.press(key);
       await page.waitForFunction(([x, y, z]) => {
@@ -87,7 +173,12 @@ test('single-floor overviews hide the roof until the walkthrough reaches eye hei
         return Math.hypot(position.x - x, position.z - z) > 0.02 && Math.abs(position.y - y) < 0.001;
       }, start, { timeout: 5000 });
     }
-    await exit.click();
+    assert.equal(await hint('walk.move').isVisible(), false);
+    assert.equal(await hint('walk.strafe').isVisible(), false);
+    assert.equal(await hint('walk.turn').isVisible(), true);
+    assert.deepEqual(await exit.boundingBox(), exitBounds);
+    await leave();
+    await exit.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => !window.__preview.model.getObjectByName('observatory-roof').visible);
   }
 
@@ -98,7 +189,45 @@ test('single-floor overviews hide the roof until the walkthrough reaches eye hei
   assert.equal(await page.title(), 'Observatory · Renovation preview · turnkey.place');
   assert.deepEqual(await visible(), ['observatory']);
   assert.equal(await roofVisible(), false);
-  await walkAndReturn(upper);
+  await walkAndReturn(upper, true, async () => {
+    // Only the innermost action should claim Escape.
+    await canvas.press('Shift+Escape');
+    assert.equal(await hint('walk.exit').isVisible(), true);
+    const fullscreen = page.locator('#fullscreen');
+    if (await fullscreen.isVisible()) {
+      assert.equal(await fullscreen.locator('kbd').isVisible(), false);
+      await fullscreen.click();
+      await fullscreen.locator('kbd').waitFor();
+      assert.equal(await hint('walk.exit').isVisible(), false);
+      assert.equal(await exit.getAttribute('aria-keyshortcuts'), null);
+      await fullscreen.click();
+      await hint('walk.exit').waitFor();
+      assert.equal(await fullscreen.locator('kbd').isVisible(), false);
+    }
+    const dialog = page.locator('#design-history');
+    await page.locator('#open-history').click();
+    assert.equal(await dialog.locator('#close-history kbd').isVisible(), true);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await exit.isVisible(), true);
+    await page.locator('#open-history').click();
+    assert.equal(await hint('history.close').isVisible(), false);
+    await page.locator('#close-history').click();
+
+    await display.click();
+    assert.equal(await page.locator('#display').getByText('Close menu').isVisible(), true);
+    await page.locator('#fixture-lights').focus();
+    await page.keyboard.press('Shift+Escape');
+    assert.equal(await page.locator('#display').evaluate(menu => menu.open), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#display').evaluate(menu => menu.open), false);
+    assert.equal(await display.evaluate(node => node === document.activeElement), true);
+    assert.equal(await exit.isVisible(), true);
+    assert.equal(await hint('walk.exit').isVisible(), true);
+    await page.keyboard.press('Escape');
+  });
+  assert.deepEqual(await visible(), ['observatory']);
+  assert.equal(await page.locator('canvas').evaluate(node => node === document.activeElement), true);
   await page.locator('#back-to-house').click();
   await page.waitForURL(url => !url.searchParams.has('floor'));
   assert.deepEqual(await visible(), ['greenhouse', 'observatory']);
@@ -107,6 +236,43 @@ test('single-floor overviews hide the roof until the walkthrough reaches eye hei
   await page.locator('#scope').selectOption('level/observatory');
   await page.waitForFunction(() => window.__preview.model?.name === 'level/observatory');
   assert.equal(await roofVisible(), false);
-  await walkAndReturn([4, 0, 4]);
+  await walkAndReturn([4, 0, 4], false, () => exit.click());
+
+  await page.locator('#place-furniture').click();
+  await page.locator('#placement-room').selectOption('study');
+  await page.locator('#add-item').click();
+  const cancel = page.locator('#cancel-placement');
+  assert.equal(await hint('furniture.cancel').isVisible(), true);
+  const cancelBox = await cancel.boundingBox();
+  await cancel.click();
+  await page.locator('#add-item').click();
+  await page.locator('#placement-height').focus();
+  await page.keyboard.press('Escape');
+  assert.equal(await hint('furniture.cancel').isVisible(), true);
+  await cancel.focus();
+  await page.keyboard.press('Escape');
+  assert.equal(await cancel.isVisible(), false);
+  await page.locator('#add-item').click();
+  assert.equal(await hint('furniture.cancel').isVisible(), false);
+  assert.deepEqual(await cancel.boundingBox(), cancelBox);
   assert.deepEqual(errors, []);
+
+  const touch = await browser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 375, height: 780 } });
+  await touch.goto(new URL('/', page.url()).href);
+  await touch.locator('#navigation').waitFor();
+  await checkUnbrandedHeader(touch);
+  assert.match(await touch.locator('#navigation').innerText(), /Drag to orbit/);
+  assert.equal(await touch.locator('.tk-key-hint:visible').count(), 0);
+  await touch.keyboard.press('Tab');
+  await touch.locator('#navigation').getByText('Pan').waitFor();
+  assert.equal(await touch.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+
+  // A plan cannot orbit, so Shift+Arrow must leave that hint for the 3D view.
+  await touch.locator('#view').selectOption('plan');
+  const plan = touch.locator('canvas[aria-label^="Floor plan"]');
+  await plan.waitFor();
+  assert.equal(await touch.getByText('Orbit', { exact: true }).isVisible(), false);
+  await plan.press('Shift+ArrowRight');
+  await touch.locator('#view').selectOption('perspective');
+  await touch.locator('#navigation').getByText('Orbit', { exact: true }).waitFor();
 });

@@ -3,7 +3,7 @@ import {mountFallbackReview} from './browser-fallback.mjs';
 import {createFramingCache} from './browser-framing.mjs';
 import {geometryFetcher, privateViewKey, privateViewOptions, RENDER_VERSION} from './browser-geometry.mjs';
 import {projectReview, savedLayoutLocation} from './browser-review.mjs';
-import {prepareSignOut, prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
+import {prepareMenuShortcut, prepareSignOut, prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
 import {watchMain} from '../preview/watch-main.mjs';
 import {latestMainUrl, versionsUrl} from './browser-links.mjs';
 
@@ -104,17 +104,10 @@ function prepareToolbar() {
     contents.className = 'house-menu-panel';
     const summary = menu.querySelector('summary'), focused = document.activeElement;
     while (summary.nextSibling) contents.append(summary.nextSibling);
+    prepareMenuShortcut(menu, contents);
     menu.append(contents);
     if (contents.contains(focused)) focused.focus({preventScroll:true});
   }
-  toolbar.addEventListener('keydown', event => {
-    const menu = event.target.closest('details[open]');
-    if (menu && event.key === 'Escape') {
-      menu.open = false;
-      menu.querySelector('summary').focus();
-      event.preventDefault();
-    }
-  });
   document.addEventListener('pointerdown', event => {
     const menu = toolbar.querySelector('details[open]');
     if (menu && !menu.contains(event.target)) menu.open = false;

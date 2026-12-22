@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { addShortcut, keyHint, learnShortcut, matchesPlainKey, shortcutHelp, shortcutKeys } from './keyboard-hints.mjs';
 import { depthInView, interiorNear } from './camera-depth.mjs';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createHouseModelScene, viewAssetRevisions } from '../lib/house-model.mjs';
@@ -197,12 +198,17 @@ export function createProjectStage(container, options = {}) {
       (!floorFocus || floorFocus.focusedId || walkView?.stage),
   });
   const navigation = options.floorNavigation ? document.createElement('button') : null;
+  const walkKeys = navigation && document.createElement('div');
+  const movement = ['walk.move', 'walk.strafe', 'walk.turn'];
   const walkView = options.floorNavigation ? createWalkView({
     canvas, scene, camera, controls, escapeTarget: options.escapeTarget,
     canSteer: () => !disposed && !endPick && !fixtures?.claimed && !container.hasAttribute('data-review-measuring'),
     // Replacing the measured shell resets the walkable surfaces and camera.
     canEnter: () => Boolean(displayedState && floorFocus?.focusedId && !floorFocus.transitioning && walkView.available && !endPick && !reviewReference),
-    onExit: () => exitWalk({wholeHouse:true}),
+    onExit() {
+      learnShortcut('walk.exit');
+      exitWalk({wholeHouse:true});
+    },
     invalidate: animation.request,
     onChange() {
       controls.enabled = !walkView.stage;
@@ -237,7 +243,10 @@ export function createProjectStage(container, options = {}) {
         container.dispatchEvent(new CustomEvent('turnkey:pick-level',{detail:{id:null}}));
       }
     });
-    container.append(navigation);
+    walkKeys.className = 'tk-walk-keys tk-hint-group';
+    walkKeys.hidden = true;
+    walkKeys.append(...movement.map(id => keyHint(id)));
+    container.append(navigation, walkKeys);
     canvas.tabIndex = 0;
   }
 
@@ -246,7 +255,21 @@ export function createProjectStage(container, options = {}) {
     const walking = Boolean(walkView.stage);
     const focused = Boolean(floorFocus?.focusedId);
     navigation.hidden = !focused && !walking;
-    navigation.textContent = walking ? 'Exit walkthrough' : 'Whole house';
+    // This also runs on every movement frame. Only rebuild when the action changes.
+    if (!navigation.firstChild || walking !== container.hasAttribute('data-review-walking')) {
+      container.toggleAttribute('data-review-walking', walking);
+      walkKeys.hidden = !walking;
+      navigation.textContent = walking ? 'Exit walkthrough' : 'Whole house';
+      if (walking) addShortcut(navigation, 'walk.exit');
+      else {
+        navigation.classList.remove('tk-key-owner');
+        navigation.removeAttribute('aria-keyshortcuts');
+      }
+      const keys = walking ? movement : options.overviewShortcuts ?? [];
+      shortcutHelp(canvas, keys);
+      if (keys.length) canvas.setAttribute('aria-keyshortcuts', keys.map(id => shortcutKeys(id)).join(' '));
+      else canvas.removeAttribute('aria-keyshortcuts');
+    }
     let hint = '3D design. Drag to orbit.';
     if (walking) hint = 'Walkthrough. Use W and S or Up and Down to walk, A and D to strafe, and Left and Right to turn. WASD moves twice as fast. Click the floor to move or a bed or couch to sit. Drag to look around. Press Escape to exit.';
     else if (displayedState && focused && walkView.available) hint = 'Click the floor to enter the walkthrough.';
@@ -454,13 +477,21 @@ export function createProjectStage(container, options = {}) {
       let start;
       const previous=canvas.style.cursor;
       canvas.style.cursor='crosshair';
+      container.setAttribute('data-review-picking','');
       const clean=()=>{
+        container.removeAttribute('data-review-picking');
         canvas.style.cursor=previous;endPick=undefined;
         canvas.removeEventListener('pointerdown',down,true);canvas.removeEventListener('pointerup',up,true);
         window.removeEventListener('keydown',escape);
       };
       const cancel=()=>{clean();reject(Error('Placement cancelled.'));};
-      const escape=e=>{if(e.key==='Escape')cancel();};
+      const escape=e=>{
+        if(!matchesPlainKey(e,shortcutKeys('furniture.cancel'))||document.fullscreenElement||
+           e.target.closest?.('dialog[open], details[open], input, textarea, select, [contenteditable]'))return;
+        e.preventDefault();
+        learnShortcut('furniture.cancel');
+        cancel();
+      };
       const down=e=>{if(e.button===0)start=[e.clientX,e.clientY];};
       const up=e=>{
         if(e.button!==0 || !start||Math.hypot(e.clientX-start[0],e.clientY-start[1])>6)return;
@@ -754,6 +785,8 @@ export function createProjectStage(container, options = {}) {
       walkView?.dispose();
       animation.cancel();
       navigation?.remove();
+      walkKeys?.remove();
+      container.removeAttribute('data-review-walking');
       controls.dispose();
       cutaway?.dispose();
       restoreMaterials?.();

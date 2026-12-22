@@ -1,4 +1,5 @@
 import {mountReviewPanorama} from './review-panorama.mjs';
+import {addDialogShortcut} from './keyboard-hints.mjs';
 
 export function element(tag, text) {
   const node = document.createElement(tag);
@@ -47,6 +48,7 @@ export function createReviewGallery({host, stage, revisionId, stamp, fileUrl, on
   const dialogHeader = element('header');
   const dialogTitle = element('h2');
   const close = button('Close', () => dialog.close());
+  addDialogShortcut(dialog, close, 'review.photo-close');
   close.autofocus = true;
   dialogHeader.append(dialogTitle, close);
   const dialogFigure = element('figure');

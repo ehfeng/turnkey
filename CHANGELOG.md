@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.33.0
+
+The viewer shows keyboard hints beside the controls they operate. The first successful use fades that action’s hint away. Hover or focus the control for a reminder, or choose **Show hints** to bring them all back. Touch-first devices start with hints hidden until keyboard use.
+
+This viewer-only release adds no global shortcuts and leaves MCP tools, permissions and project formats unchanged.
+
 ## 0.32.2
 
 The public wordmark now reads **turnkey** on phones and desktops. Signed-in headers give the space to the project name and controls. Open **Account** to go **Home**. Saved project files, URLs and tab icons are unchanged.
