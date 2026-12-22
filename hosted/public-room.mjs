@@ -1,3 +1,4 @@
+import {apartmentDimensions} from './public-dimensions.mjs';
 import {createProjectStage} from '../preview/project-stage.mjs';
 import {mountReviewNavigation} from '../preview/review-navigation.mjs';
 
@@ -26,7 +27,9 @@ export async function mountRoom(host,{state,alternate,blobs},layout) {
     if(!host.matches(':focus-within'))event.stopPropagation();
   }
   host.addEventListener('wheel',wheel,{capture:true,passive:true});
+  let clearDimensions;
   function dispose() {
+    clearDimensions?.();
     host.removeEventListener('wheel',wheel,true);
     navigation.dispose();
     stage.dispose();
@@ -38,7 +41,8 @@ export async function mountRoom(host,{state,alternate,blobs},layout) {
   }
 
   // An opening orbit of the whole floor, leaving room for the real viewer tools.
-  stage.applyPose({position:[8.35,16.2,3.9],target:[5,.71,-3.2],zoom:1});
+  stage.applyPose({position:[8.35,16.2,3.9],target:[5,.71,-3.2],zoom:.945});
+  clearDimensions=apartmentDimensions(host,stage,state);
   return {
     dispose,
     setLayout(index) {

@@ -11,27 +11,28 @@
   </head>
   <body>
     <header>
-      <strong>
-        <!-- turnkey:brand -->
-      </strong>
-      <h1 id="title">Project design</h1>
+      <!-- turnkey:brand -->
+      <div class="project-title">
+        <span class="caption">Project</span>
+        <h1 id="title">Project design</h1>
+      </div>
       <span id="main-status" role="status" hidden><span aria-hidden="true">✓</span> Latest main</span>
       <a id="latest-main" hidden>Latest main</a>
-      <label
-        >Branch
-        <select id="branches" disabled></select
-      ></label>
+      <label class="branch-field"><span class="caption">Branch</span>
+        <select id="branches" disabled></select>
+      </label>
     </header>
     <p id="status" role="status" aria-live="polite">Opening project…</p>
     <main id="workspace" hidden>
       <section aria-label="House model" class="drawing">
         <div class="view-bar">
-          <label
-            >View
+          <label><span class="caption">View</span>
             <select id="room">
               <option value="">Whole house</option>
-            </select></label
-          ><button id="fit">Fit view</button><button id="compare-options" hidden>Compare options</button>
+            </select>
+          </label>
+          <button id="fit">Fit view</button>
+          <button id="compare-options" hidden>Compare options</button>
         </div>
         <details id="walkthrough" hidden>
           <summary>Live walkthrough</summary>
@@ -41,7 +42,7 @@
           </div>
         </details>
         <div id="authored-stage" hidden></div>
-        <div id="stage" aria-label="3D house design"></div>
+        <div id="stage" data-drawing-board aria-label="3D house design"></div>
         <p id="model-info"></p>
       </section>
       <dialog id="comparison" aria-labelledby="comparison-title">
@@ -98,6 +99,7 @@
               </form>
             </details>
             <form id="wall-edit">
+              <h3>Adjust a wall</h3>
               <label
                 >Wall
                 <select name="id" required></select

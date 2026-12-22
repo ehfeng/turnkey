@@ -47,7 +47,7 @@ async function prepareDemo(demo) {
     const alternate = demo.querySelector('[data-layout][aria-pressed="false"]');
     alternate.click();
     alternate.focus({preventScroll:true});
-    demo.scrollIntoView({block:'nearest'});
+    alternate.scrollIntoView({block:'nearest'});
   });
   for (const button of demo.querySelectorAll('[data-layout]')) {
     button.addEventListener('click', () => {

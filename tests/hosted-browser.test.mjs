@@ -1,3 +1,4 @@
+import {dimension} from '../preview/review-geometry.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createServer} from 'node:http';
@@ -113,6 +114,9 @@ test('the hosted browser loads a different project with no house checkout and re
   await page.getByLabel('From left (in)').waitFor({timeout:10000}).catch(async err => { throw Error(await page.locator('body').innerText(),{cause:err}); });
   assert.equal(await page.getByRole('heading',{name:'Glass <House>'}).isVisible(),true);
   await checkBrandHeader(page);
+  assert.match(await page.locator('#house-counts').textContent(),/1 room . 1 level/i);
+  assert.match(await page.locator('.house-record').textContent(),/Rev receipt-v3 . conservatory/);
+  assert.deepEqual(await page.locator('.tk-dimensions text').allTextContents(),[dimension(4000),dimension(2400)]);
   assert.ok(hits.includes('/records/v3/fixtures.json'));
   assert.equal(new URL(await page.getByRole('link',{name:'Sign in to arrange furniture'}).getAttribute('href')).pathname,'/edit');
   await page.getByRole('button',{name:'Up to Fernery'}).click();

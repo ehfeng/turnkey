@@ -8,11 +8,19 @@
   --paper: color-mix(in srgb, var(--parchment) 45%, white);
   --wash: color-mix(in srgb, var(--parchment) 60%, var(--linen));
   --field-border: color-mix(in srgb, var(--slate) 60%, var(--linen));
+  --rule: color-mix(in srgb, var(--slate) 48%, var(--parchment));
+  --draft-cell: 24px;
+  --grid-line: color-mix(in srgb, var(--slate) 9%, transparent);
   --sans: Inter, "Helvetica Neue", system-ui, sans-serif;
   --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 
   accent-color: var(--terracotta);
   font-variant-numeric: tabular-nums;
+}
+:root, [data-drawing-board] {
+  --draft-grid:
+    repeating-linear-gradient(to right, var(--grid-line) 0 1px, transparent 1px var(--draft-cell)),
+    repeating-linear-gradient(to bottom, var(--grid-line) 0 1px, transparent 1px var(--draft-cell));
 }
 :focus-visible { outline: 2px solid var(--terracotta); outline-offset: 3px; }
 code, kbd, samp, pre, input[type=number] { font-family: var(--mono); font-variant-numeric: tabular-nums; }

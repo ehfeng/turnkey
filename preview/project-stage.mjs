@@ -65,9 +65,12 @@ export function roomViewBounds(root, model, roomId, roomContext = [],viewOptions
 }
 
 export function createProjectStage(container, options = {}) {
+  // Only the interactive drawing board shows paper behind the model.
+  // Saved images and ordinary embedded canvases keep their solid background.
+  const paper = container.hasAttribute('data-drawing-board');
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, reversedDepthBuffer: true });
+    renderer = new THREE.WebGLRenderer({ alpha: paper, antialias: true, preserveDrawingBuffer: true, reversedDepthBuffer: true });
   } catch (cause) {
     // Browsers may deny context creation by returning null or throwing.
     const error = new Error('Unable to initialize WebGL 2.', {cause});
@@ -77,7 +80,7 @@ export function createProjectStage(container, options = {}) {
   const environment = roomEnvironmentTextures(renderer);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const background = getComputedStyle(container).getPropertyValue('--parchment').trim() || '#F3EDE1';
-  renderer.setClearColor(background);
+  renderer.setClearColor(background, paper ? 0 : 1);
   container.append(renderer.domElement);
   const scene = new THREE.Scene();
   scene.add(new THREE.HemisphereLight(0xffffff, 0x9b9b90, 1.8));

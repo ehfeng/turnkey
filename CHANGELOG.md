@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.29.0
+
+The homepage pairs the furnished apartment with two floor plans that highlight the seating changes. The project viewer and design workspace now use drawing sheets, a light grid and project details in a title block. Plan and inside elevation views show overall dimensions in the project's display units. These annotations describe the outside bounds of the drawing, including wall thickness on plans.
+
+This is a viewer-only release. MCP tools, arguments, permissions and project formats are unchanged. The viewer serves the new interface, and projects built with this package get the updated preview styles. Previously saved preview files are unchanged.
+
 ## 0.28.0
 
 MCP now presents one typed editing tool per workflow. Use `apply_project_edits` for native models and `edit_working_model` for private source drafts. Each schema describes the available edit types. Previously listed individual edit calls remain compatible. For PNG plans use `upload_project_image` where available. The `setup` topic includes a complete example for an empty home.

@@ -14,6 +14,7 @@
 .guide h3 { margin: 1.85rem 0 .35rem; font-size: 1.22rem; font-weight: 700; letter-spacing: -.02em; }
 .guide .guide-label {
   color: var(--terracotta);
+  font-family: var(--mono);
   font-size: .74rem;
   font-weight: 700;
   line-height: 1.4;
@@ -26,18 +27,26 @@
   grid-template-columns: minmax(12rem, 1fr) minmax(0, 43rem);
   align-items: start;
   gap: clamp(2rem, 5vw, 5rem);
-  border-top: 1px solid var(--linen);
+  border-top: 1px solid var(--rule);
   margin-top: clamp(2rem, 4vw, 3.5rem);
   padding-top: clamp(2.25rem, 4vw, 3rem);
 }
 .guide nav { position: sticky; top: 2rem; display: grid; gap: .65rem; justify-items: start; font-size: .94rem; }
+.guide nav, .guide-layout > div { counter-reset: section; }
+.guide nav a, .guide section { counter-increment: section; }
+.guide nav a::before, .guide section h2::before {
+  content: counter(section, decimal-leading-zero) " " / "";
+  margin-right: .65rem;
+  font: 500 .78rem/1.4 var(--mono);
+  color: var(--terracotta);
+}
 .guide nav p { margin-bottom: .5rem; }
 .guide a { color: var(--terracotta); text-underline-offset: .19em; text-decoration-thickness: 1px; }
 .guide nav a { text-decoration: none; color: var(--espresso); }
 .guide nav a:hover { text-decoration: underline; }
 .guide :is(button, a):focus-visible { outline: 2px solid var(--terracotta); outline-offset: .24rem; }
 .guide :is(section, h3) { scroll-margin-top: 2rem; }
-.guide section + section { margin-top: 3rem; padding-top: 2.75rem; border-top: 1px solid var(--linen); }
+.guide section + section { margin-top: 3rem; padding-top: 2.75rem; border-top: 1px solid var(--rule); }
 .guide p + p { margin-top: .85rem; }
 .guide strong { font-weight: 700; }
 .guide code { color: var(--espresso); font: .92em/1.5 var(--mono); font-variant-numeric: tabular-nums; }
@@ -53,14 +62,13 @@
   padding: .65rem .7rem .65rem 1.15rem;
   margin-block: 1.35rem;
   background: var(--paper);
-  border-radius: .4rem;
+  border-block: 1px solid var(--rule);
 }
 .guide .guide-server code { font-size: 1rem; user-select: all; }
 .guide button {
   color: var(--espresso);
   background: transparent;
   border: 1px solid var(--field-border);
-  border-radius: .35rem;
   padding: .55rem .9rem;
   font: 500 .85rem/1.45 var(--sans);
   cursor: pointer;

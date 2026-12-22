@@ -68,6 +68,12 @@ test('the public demo and MCP guide work without accessing a project', {
     assert.equal(await button('3D').getAttribute('aria-pressed'),'true');
   }
   await checkViewer(.5);
+  const dimensions = demo.locator('.dimensions');
+  const exterior = ['10120 mm','6520 mm'];
+  assert.deepEqual(await dimensions.locator('text:visible').allTextContents(),exterior);
+  const keyPlans = demo.locator('[data-layout] .key-plan');
+  assert.equal(await keyPlans.count(),2);
+  assert.notEqual(await keyPlans.first().innerHTML(),await keyPlans.last().innerHTML());
   const scrollsPage = () => canvas.evaluate(node =>
     node.dispatchEvent(new WheelEvent('wheel',{deltaY:40,bubbles:true,cancelable:true})));
   assert.equal(await scrollsPage(),true,'The page can scroll past an inactive demo');
@@ -84,7 +90,9 @@ test('the public demo and MCP guide work without accessing a project', {
   const focused = await pixels();
   await canvas.press('Shift+ArrowLeft');
   assert.ok(focused === await pixels());
+  const opening = await dimensions.locator('g').first().getAttribute('transform');
   await canvas.press('ArrowLeft');
+  assert.notEqual(await dimensions.locator('g').first().getAttribute('transform'),opening);
   const rotated = await pixels();
   assert.ok(focused !== rotated);
   await canvas.press('ArrowUp');
@@ -94,7 +102,9 @@ test('the public demo and MCP guide work without accessing a project', {
   const plan = demo.getByRole('img',{name:'Plan of Main floor'});
   const sofa = plan.locator('[data-instance-id="sofa"]');
   const alternate = await sofa.getAttribute('points');
-  await button('Layout A').click();
+  assert.equal(await dimensions.isVisible(), false);
+  assert.deepEqual(await plan.locator('.tk-dimensions text').allTextContents(),exterior);
+  await button('Layout A').press('Space');
   assert.notEqual(await sofa.getAttribute('points'),alternate);
   await button('Measure distance').click();
   await plan.click({position:{x:75,y:100}});
@@ -175,6 +185,15 @@ test('the public demo and MCP guide work without accessing a project', {
   assert.equal(await canvas.isVisible(), false);
   await checkBrandHeader(page, true);
 
+  // A stacked drawing can be taller than the screen. The focused layout
+  // should remain visible even when the demo is using its backup stills.
+  await page.setViewportSize({width:700,height:420});
+  await page.getByText('Try the demo').press('Enter');
+  assert.ok(await button('Layout A').evaluate(node=>{
+    const box=node.getBoundingClientRect();
+    return node===document.activeElement && box.top>=0 && box.bottom<=innerHeight+1;
+  }), 'The demo reveals the focused option on short screens');
+  await page.setViewportSize({width:320,height:660});
   await page.locator('header').getByText('MCP guide').click();
   await checkBrandHeader(page, true);
   await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:{

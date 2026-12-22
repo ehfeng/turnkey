@@ -12,7 +12,7 @@ export const reviewNavigationStyles = `
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: .35rem;
+    gap: .25rem;
     max-width: calc(100% - 1.3rem);
   }
   .tk-review-nav { top: .65rem; pointer-events: none; }
@@ -22,10 +22,9 @@ export const reviewNavigationStyles = `
     align-items: center;
     gap: .5rem;
     padding: .5rem .8rem;
-    border-radius: 2rem;
+    border-radius: 0;
     background: var(--espresso, #231F1B);
     color: var(--parchment, #F3EDE1);
-    box-shadow: 0 2px 6px #231F1B24;
     line-height: 1.25;
     pointer-events: none;
   }
@@ -43,7 +42,28 @@ export const reviewNavigationStyles = `
     .tk-review-loading::before { animation: tk-loading-spin .85s linear infinite; }
   }
   @keyframes tk-loading-spin { to { transform: rotate(1turn); } }
-  .tk-review-tools { bottom: .65rem; }
+  .tk-review-tools { bottom: .65rem; gap: .3rem 0; }
+  .tk-review-tools button + button { margin-inline-start: -1px; }
+  .tk-review-tools button { position: relative; }
+  .tk-review-tools button:is(:hover,:focus-visible,[aria-pressed=true]) { z-index: 1; }
+  .tk-review-tools button:focus-visible { z-index: 2; }
+  .tk-review-nav > :is(select,button), .tk-review-tools > button { min-height: 2.4rem; }
+  .tk-review-nav > select { padding-right: .35rem; }
+  .tk-dimensions {
+    color: var(--slate, #5C554C);
+    font-family: var(--mono, ui-monospace, monospace);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 34rem) {
+    .tk-dimension-roomy { font-size: 1.4em; }
+  }
+  @media (max-width: 26rem) {
+    .tk-dimension-roomy { font-size: 1.8em; }
+  }
+  @media (pointer: coarse) {
+    .tk-review-nav > :is(select,button), .tk-review-tools > button { min-height: 2.75rem; }
+  }
   .tk-review-reading {
     bottom: 3.4rem;
     pointer-events: none;
@@ -60,8 +80,8 @@ export const reviewNavigationStyles = `
     padding: .42rem .62rem;
     color: inherit;
     background: var(--paper, #FCFAF5);
-    border: 1px solid var(--linen, #D6CCBC);
-    border-radius: .35rem;
+    border: 1px solid var(--rule, #ABA191);
+    border-radius: 0;
     max-width: 100%;
     box-sizing: border-box;
   }
@@ -94,13 +114,19 @@ export const reviewNavigationStyles = `
   }
   .tk-review-plans { display: flex; gap: .7rem; min-height: 6rem; flex: 1; }
   .tk-review-sheet { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-  .tk-review-sheet h3 { margin: .25rem; font-size: 14px; font-weight: 700; letter-spacing: -.02em; }
+  .tk-review-sheet h3 {
+    margin: 0; padding: .4rem .6rem;
+    border: 1px solid var(--rule, #ABA191); border-bottom: 0;
+    font: 500 .8rem/1.4 var(--mono, ui-monospace, monospace);
+  }
   .tk-review-sheets svg {
     display: block;
     width: 100%;
     height: 100%;
     min-height: 6rem;
     flex: 1;
+    box-sizing: border-box;
+    border: 1px solid var(--rule, #ABA191);
     touch-action: none;
     overflow: hidden;
     background: var(--paper, #FCFAF5);
