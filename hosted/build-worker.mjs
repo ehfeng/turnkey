@@ -97,7 +97,7 @@ export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
   await mkdir(app,{recursive:true});
   await build({root,configFile:false,envFile:false,publicDir:false,build:{
     outDir:app,emptyOutDir:true,lib:{entry:{'house-review':resolve(root,'hosted/browser.mjs'),onboarding:resolve(root,'hosted/onboarding.mjs'),
-      'design-requests':resolve(root,'hosted/browser-design-requests.mjs')},
+      'design-requests':resolve(root,'hosted/browser-design-requests.mjs'),public:resolve(root,'hosted/public.mjs')},
       formats:['es'],fileName:(_format,name)=>name+'.js'},
     rolldownOptions:{output:{chunkFileNames:'chunks/[name]-[hash].js'}},chunkSizeWarningLimit:1800
   }});
@@ -108,6 +108,9 @@ export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
     chunkSizeWarningLimit:1800,
   }});
   await copyFile(resolve(root,'hosted/browser.css'),resolve(app,'house.css'));
+  for (const file of ['public.css','public-guide.css','turnkey.svg','living-room.jpg','living-room-b.jpg']) {
+    await copyFile(resolve(root,'hosted',file),resolve(app,file));
+  }
   await copyFile(resolve(root,'preview/design-requests.css'),resolve(app,'design-requests.css'));
   await buildWorkspace(assetDirectory);
   if (local) await writeLocalWorker(local,output,assetDirectory,resolve(root,'hosted'),deployment);

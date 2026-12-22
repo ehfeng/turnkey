@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.0
+
+Visitors to the [hosted homepage](docs/hosted-worker.md#public-homepage-and-mcp-guide) can try two furniture layouts in a sample room before signing in. The demo runs in the browser and never opens a real project. Returning members still go straight to their selected home.
+
+The public MCP guide explains how to connect ChatGPT or Claude and check account access with `list_homes`. The sitemap and agent links cover public pages only. Existing MCP tools, project links and permissions are unchanged.
+
 ## 0.22.1
 
 The viewer preserves depth precision when the camera pulls back from a house. Local validation and full source builds warn about overlapping opaque surfaces. The [finish guide](docs/surface-finishes.md) explains how to resolve warnings and use `surfaceFinish` for intentional overlays. WebGL tests pan across walls and ceilings and check detail after a distant view.
