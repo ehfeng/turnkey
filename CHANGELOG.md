@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.32.1
+
+The public wordmark now reads **turnkey** on phones and desktops. Signed-in headers give the space to the project name and controls. Open **Account** to go **Home**. Saved project files, URLs and tab icons are unchanged.
+
+This viewer-only release leaves the MCP tools and arguments unchanged.
+
 ## 0.32.0
 
 Hosted source compilers can restore a clean Debian snapshot with Git, certificates and optional Chromium. Each start still checks the pinned Turnkey archive. The hosted template can start a compiler in the background when an editor opens a working copy. Unused starts expire after two minutes. The first real request switches to the usual twenty-minute idle timeout.
