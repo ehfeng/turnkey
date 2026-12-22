@@ -1,8 +1,16 @@
 # Changelog
 
-## 0.22.2
+## 0.23.1
 
-The source compute Worker now gives a cold compiler up to 33 seconds between the first and last readiness probes. It still requires the expected runtime digest before forwarding requests. Redeploy the compute Worker to pick up the change. Existing MCP tools and project formats are unchanged.
+The source compute Worker now allows 33 seconds between its first and last readiness probes. It still checks the runtime digest before forwarding requests. Full-house stills capture the rendered canvas without waiting for additional animation frames.
+
+For hosted projects, deploy the compute Worker and pin the updated runtime on both the coordinator and the compiler. Existing MCP calls, including `preview_working_copy` with `view.includeStill`, and project formats are unchanged.
+
+## 0.23.0
+
+Visitors to the [hosted homepage](docs/hosted-worker.md#public-homepage-and-mcp-guide) can try two furniture layouts in a sample room before signing in. The demo runs in the browser and never opens a real project. Returning members still go straight to their selected home.
+
+The public MCP guide explains how to connect ChatGPT or Claude and check account access with `list_homes`. The sitemap and agent links cover public pages only. Existing MCP tools, project links and permissions are unchanged.
 
 ## 0.22.1
 

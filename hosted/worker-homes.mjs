@@ -1,5 +1,6 @@
 import {serveWorkspaceAsset} from './worker-workspace.mjs';
 import {onboardingPage,designRequestsPage} from './browser-page.mjs';
+import {landingPage, publicResource, isLandingVisit} from './public-site.mjs';
 import {connectorPath, homePath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 import {accountSessionDigest, legacyEditorSessionDigest} from '../server/account-google.mjs';
 import {missing, privateHeaders} from './worker-storage.mjs';
@@ -124,6 +125,13 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
   const root = pathname === '/' || pathname === '/index.html';
   let viewerPage = root;
   if (directory) {
+    const publicSite = env.REDIRECT_HOME === true;
+    const landing = publicSite && root && isLandingVisit(searchParams);
+    if (publicSite && (url.origin === env.IDENTITY_ORIGIN ||
+        (url.protocol === 'http:' && 'https://' + url.host === env.IDENTITY_ORIGIN))) {
+      const resource = publicResource(request, url, landing);
+      if (resource) return resource;
+    }
     if (url.origin !== env.IDENTITY_ORIGIN) return missing();
     if (pathname==='/design-requests' && searchParams.has('projectId') && env.DESIGN_REQUEST_PROJECTS?.length)
       return designRequests(request,env,directory,await user());
@@ -132,12 +140,13 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       return directory.fetch(request);
     if (pathname === '/api/homes' || pathname.startsWith('/api/homes/'))
       return changeHome(request, env, directory, await user());
-    if (pathname === '/new' || (root && !search && env.REDIRECT_HOME === true)) {
+    if (pathname === '/new' || landing) {
       if (!canRead(request)) return new Response(null, {status:405, headers:{Allow:'GET, HEAD'}});
       const current = await user();
       if (!current) {
         // A first login may claim a home. Resolve that membership before showing the creation form.
-        const afterLogin = pathname === '/new' && env.REDIRECT_HOME === true ? signInPath('/') : signInUrl;
+        if (landing) return landingPage(request);
+        const afterLogin = publicSite ? signInPath('/') : signInUrl;
         return onboardingPage(request, {state:'sign-in', signInUrl:afterLogin});
       }
       if (root) {

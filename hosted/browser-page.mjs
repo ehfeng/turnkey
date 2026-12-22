@@ -158,5 +158,7 @@ export function onboardingPage(request, options) {
 <main class="home-content"><h1>${heading}</h1>${controls}<div class="home-error" id="home-error" role="alert"></div></main>`;
   const attrs = {onboarding:state, 'project-id':projectId ?? '', 'project-revision':revisionId ?? ''};
   const status = state === 'missing' ? 404 : state === 'unavailable' ? 503 : 200;
-  return page(request,{title:title || heading, content, attrs, script:'/app/onboarding.js', state, status});
+  const response = page(request,{title:title || heading, content, attrs, script:'/app/onboarding.js', state, status});
+  response.headers.set('X-Robots-Tag', 'noindex');
+  return response;
 }

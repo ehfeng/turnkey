@@ -1,0 +1,121 @@
+import {signInPath} from '../shared/project-links.mjs';
+import {privateHeaders} from './worker-storage.mjs';
+import {guideContent} from './public-guide.mjs';
+import {homeContent} from './public-home.mjs';
+
+// Keep all project selectors and unrecognized legacy queries on the viewer path.
+export function isLandingVisit(params) {
+  for (const key of params.keys()) {
+    if (!/^(?:utm_[a-z_]+|gclid|fbclid|msclkid)$/i.test(key)) return false;
+  }
+  return true;
+}
+
+const guide = '/docs/mcp';
+const summary = 'Build a 3D model of your home from floor plans and measurements. Try furniture layouts and compare renovation options with ChatGPT or Claude.';
+const infoPaths = new Set([guide, guide+'/', '/robots.txt', '/sitemap.xml', '/llms.txt']);
+
+function send(request, body, type, headers = {}) {
+  return new Response(request.method === 'HEAD' ? null : body, {headers:{
+    'Content-Type':type + '; charset=utf-8', 'X-Content-Type-Options':'nosniff',
+    'Cache-Control':'public, max-age=300', ...headers,
+  }});
+}
+
+// Only handle the directory's public pages. Root HTML still depends on the session.
+export function publicResource(request, url, landing) {
+  const {pathname, origin} = url;
+  if (!landing && !infoPaths.has(pathname)) return;
+  if (!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
+  if (url.protocol === 'http:' || pathname === guide+'/') {
+    const target = new URL(url);
+    target.protocol = 'https:';
+    if (pathname === guide+'/') target.pathname = guide;
+    return Response.redirect(target, 308);
+  }
+  if (landing) return;
+  if (pathname === guide) return page(request, origin, true);
+  if (pathname === '/robots.txt') return send(request,
+    `User-agent: *
+Disallow: /auth/
+Disallow: /oauth/
+
+Sitemap: ${origin}/sitemap.xml
+`, 'text/plain');
+  if (pathname === '/sitemap.xml') return send(request,
+    `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>${origin}/</loc></url>
+  <url><loc>${origin}${guide}</loc></url>
+</urlset>
+`, 'application/xml');
+  return send(request, `# Turnkey
+
+> ${summary}
+
+## Getting started
+
+- [3D renovation planner and interactive example](${origin}/)
+- [Connect ChatGPT or Claude to Turnkey](${origin}${guide})
+
+## Model Context Protocol
+
+- [Account MCP server](${origin}/mcp) — Streamable HTTP with OAuth.
+- [Protected resource metadata](${origin}/.well-known/oauth-protected-resource/mcp)
+
+With the user's authorization, call \`list_homes\` to find accessible homes. Confirm the intended home before editing. The sample living room is a browser demo and has no project ID.
+`, 'text/plain');
+}
+
+export function landingPage(request) {
+  return page(request, new URL(request.url).origin, false);
+}
+
+function page(request, origin, docs) {
+  const canonical = origin + (docs ? guide : '/');
+  const image = origin + '/app/living-room.jpg';
+  const title = docs ? 'Connect AI assistants to Turnkey | MCP setup guide' : 'Turnkey | 3D Home Design and Renovation Planning with AI';
+  const description = docs ? 'Connect ChatGPT or Claude to the Turnkey MCP server. Check access to your homes, review measurements and try a new furniture layout.' : summary;
+  const data = docs
+    ? {'@type':'TechArticle', headline:title, url:canonical, description}
+    : {'@type':'WebApplication', name:'Turnkey', url:canonical, description, applicationCategory:'DesignApplication',
+       operatingSystem:'Web', screenshot:image, featureList:['3D home modeling','Furniture placement','Renovation design comparison']};
+  const structured = JSON.stringify({'@context':'https://schema.org', ...data}).replaceAll('<','\\u003c');
+  const brand = '<a class="wordmark" href="/"><img src="/app/turnkey.svg" alt="" width="36" height="36">Turnkey</a>';
+  const login = signInPath('/');
+  return send(request, `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title>
+<meta name="description" content="${description}">
+<link rel="canonical" href="${canonical}">
+<link rel="icon" href="/app/turnkey.svg" type="image/svg+xml">
+<meta property="og:site_name" content="Turnkey">
+<meta property="og:type" content="${docs ? 'article' : 'website'}">
+<meta property="og:url" content="${canonical}">
+<meta property="og:title" content="${title}">
+<meta property="og:description" content="${description}">
+<meta property="og:image" content="${image}">
+<meta property="og:image:alt" content="Cutaway of a furnished living room designed in 3D">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">${structured}</script>
+<link rel="stylesheet" href="/app/public.css">
+${docs ? '<link rel="stylesheet" href="/app/public-guide.css">' : ''}
+<script type="module" src="/app/public.js"></script>
+</head><body${docs ? '' : ' data-onboarding="sign-in"'}>
+<header class="mast wrap">${brand}
+<nav aria-label="Main">
+${docs ? '<a class="sign-in" href="/">Open Turnkey <span aria-hidden="true">↗</span></a>' :
+  `<a class="steps-link" href="#how-it-works">How it works</a>
+<a href="/docs/mcp">MCP guide</a>
+<a class="sign-in" rel="nofollow" href="${login}">Sign in <span aria-hidden="true">↗</span></a>`}
+</nav></header>
+<main>${docs ? guideContent(origin) : homeContent(login)}</main>
+<footer class="foot wrap">${brand}<a href="/docs/mcp">MCP guide</a><a href="https://github.com/ehfeng/turnkey">GitHub <span aria-hidden="true">↗</span></a></footer>
+</body></html>`, 'text/html', {
+    'Referrer-Policy':'no-referrer',
+    'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'",
+    ...(docs ? {} : {...privateHeaders, 'X-Turnkey-Model':'sign-in'}),
+  });
+}
