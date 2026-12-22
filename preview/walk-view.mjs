@@ -78,6 +78,7 @@ export function createWalkView({ canvas, scene, camera, controls, canSteer, canE
     onEnter: saveOverview,
     destinationZoom: () => interiorZoom,
     walkPosition: (from, proposed) => picker?.walkPosition(from, proposed),
+    prepareWalk: (...args) => picker?.prepareWalk(...args),
     invalidate,
     onChange(fromKeyboard) {
       clearMarker();

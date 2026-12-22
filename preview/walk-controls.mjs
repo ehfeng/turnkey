@@ -29,7 +29,7 @@ function travelProgress(t) {
 export function createWalkControls(canvas, {
   getCamera, target, pickDestination, canSteer, onChange, onExit, runAction = action => action(),
   canEnter = () => false, onEnter, reducedMotion, destinationZoom = camera => camera.zoom,
-  walkPosition, invalidate = () => {}, escapeTarget = canvas.ownerDocument,
+  walkPosition, prepareWalk, invalidate = () => {}, escapeTarget = canvas.ownerDocument,
 }) {
   const doc = canvas.ownerDocument;
   const win = doc.defaultView;
@@ -134,10 +134,12 @@ export function createWalkControls(canvas, {
       const distance = (movingWithWasd ? WASD_SPEED : WALK_SPEED) * seconds;
       // Keep collision probes within the existing arrow-step distance.
       const steps = Math.ceil(distance / (WALK_SPEED * MAX_KEY_FRAME_SECONDS));
+      const stride = distance / steps;
+      const advance = steps > 1 && prepareWalk ? prepareWalk(camera.position, direction, stride, steps) : walkPosition;
       let moved = false;
       for (let i = 0; i < steps; i++) {
-        proposed.copy(camera.position).addScaledVector(direction, distance / steps);
-        const position = walkPosition?.(camera.position, proposed);
+        proposed.copy(camera.position).addScaledVector(direction, stride);
+        const position = advance?.(camera.position, proposed);
         if (!position) break;
         camera.position.copy(position);
         moved = true;

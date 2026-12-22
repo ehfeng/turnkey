@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { depthInView } from './camera-depth.mjs';
 import { hasFloorOnBothSides, insideFootprint } from './wall-classification.mjs';
+import { createWallIndex } from './wall-sightlines.mjs';
 
 const FADED_OPACITY = 0.025;
 const RESPONSE_SECONDS = 0.09;
@@ -170,6 +171,8 @@ export function createWallTransparency(model, {
       })));
   }
 
+  const wallsAlongRay = createWallIndex(barriers);
+
   function visible(object) {
     for (let p = object; p; p = p.parent) if (!p.visible && !willShow?.(p)) return false;
     return true;
@@ -270,27 +273,28 @@ export function createWallTransparency(model, {
         activeRoom = best;
         // Reuse only known structural walls at the opening pose. The normal
         // view cache retains this result until the camera or visible floors change.
-        let candidates = barriers;
+        let uncached;
         if (initialFades) {
-          candidates = [];
+          uncached = [];
           for (const barrier of barriers) {
-            if (barrier.ceiling || !shell.wallIds.has(barrier.wallId)) candidates.push(barrier);
+            if (barrier.ceiling || !shell.wallIds.has(barrier.wallId)) uncached.push(barrier);
             else if (barrier.owner.visible && !barrier.interior && initialFades.has(barrier.wallId)) obstructing.add(barrier);
           }
         }
         // Clear sightlines into every room on screen. A single nearest room can leave the room
         // the user is actually inspecting behind an opaque wall, especially in a floor overview.
         for (const room of rooms) {
-          if (!candidates.length) break;
+          if (!barriers.length || uncached?.length === 0) break;
           if (!room.visible || !frustum.intersectsBox(room.box)) continue;
           for (const sample of room.samples) {
             nearest.copy(sample).project(camera);
             // Keep a small margin so a wall clears before a cropped room moves fully into view.
             if (Math.abs(nearest.x) > 1 + VIEW_MARGIN || Math.abs(nearest.y) > 1 + VIEW_MARGIN || !depthInView(camera, nearest.z)) continue;
             direction.copy(sample).sub(cameraPosition);
-            raycaster.far = Math.max(0, direction.length() - 0.025);
+            const distanceSq = direction.lengthSq();
+            raycaster.far = Math.max(0, Math.sqrt(distanceSq) - 0.025);
             raycaster.set(cameraPosition, direction.normalize());
-            for (const barrier of candidates) {
+            for (const barrier of uncached ?? wallsAlongRay(raycaster.ray, distanceSq)) {
               if (barrier.interior || !barrier.owner.visible || obstructing.has(barrier) || !raycaster.ray.intersectsBox(barrier.box)) continue;
               // Cross the wall's plane as well as its geometry; furniture projecting into the interior is not a wall.
               if (!barrier.faces.some((plane) => plane.distanceToPoint(cameraPosition) * plane.distanceToPoint(sample) < 0)) continue;

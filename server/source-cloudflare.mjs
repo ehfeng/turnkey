@@ -3,6 +3,8 @@
 // by the project HTTP API.
 import {createArtifactsSourceRepository} from './source-artifacts.mjs';
 import {projectError} from '../shared/project.mjs';
+import {verifiedInventory} from './source-inventory.mjs';
+import {retainedRenderer} from './source-render-host.mjs';
 import {draftRoomInputs} from './draft-room.mjs';
 
 const sha=/^[a-f0-9]{64}$/;
@@ -52,6 +54,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
   if(!compute?.fetch || !bucket?.put || !retained?.get || typeof previewSecret!=='string' || previewSecret.length<32) throw new TypeError('Configure private compute, preview storage and signing credentials.');
   const prefix=keyPrefix(projectId);
   const base='/api/projects/'+encodeURIComponent(projectId)+'/source-previews/';
+  const ownerDigest=owner=>hexDigest(encode.encode(JSON.stringify([projectId,owner])));
   async function call(path,body,method='POST') {
     const init={method};
     if(body!=null) {
@@ -61,6 +64,10 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       else if (typeof body?.getReader==='function') init.duplex='half';
     }
     const response=await compute.fetch(new Request('http://private-compute/'+path,init));
+    if(path==='render' && response.status===404) {
+      await response.body?.cancel();
+      return response;
+    }
     if(!response.ok) throw projectError(502,'source_compute_failed',(await response.text()).slice(0,1500));
     return response;
   }
@@ -89,22 +96,41 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     if(await hexDigest(bytes)!==hash) throw new Error('The registered source migration binding failed verification.');
     return JSON.parse(new TextDecoder().decode(bytes));
   };
+  async function uploadInputs(job,hashes,cacheOwner) {
+    // The project registry, never a compute cache hit, authorizes a blob.
+    // Older hosts without metadata support use the original upload sequence.
+    const reusable=cacheOwner && typeof retained.info==='function';
+    const inputs=reusable ? [...hashes].filter(hash=>retained.info(hash)) : [...hashes];
+    const negotiate=reusable && inputs.length>0;
+    const start=await call('jobs/'+job,{repositoryId:id,...(negotiate?{cacheOwner,retainedAssets:inputs}:{})});
+    const reply=negotiate && start.body ? await start.json() : null;
+    let missing;
+    if(reply?.missingAssets!==undefined) {
+      const requested=new Set(inputs);
+      if(reply.id!==job || !Array.isArray(reply.missingAssets) || reply.missingAssets.some(hash=>!requested.delete(hash)))
+        throw Error('The source builder returned an invalid input inventory.');
+      missing=new Set(reply.missingAssets);
+    }
+    await transferBatch(inputs,async hash=>{
+      const hit=missing && !missing.has(hash);
+      // Still check that storage has the registered object at its expected size.
+      const asset=await retained.get(hash,hit?{headOnly:true}:undefined);
+      if(missing && !asset) throw Error('A requested input is no longer retained by this project.');
+      if(asset && !hit) await call('jobs/'+job+'/assets/'+hash,asset.body,'PUT');
+    });
+  }
   async function build(input) {
     const job=crypto.randomUUID();
     const repo=await artifacts.get(name);
     try {
       const info=await repo.info();
       if(info.id!==id || input.projectId!==projectId) throw new Error('Project source identity mismatch.');
-      await call('jobs/'+job,{repositoryId:id});
       const draftRoomId=roomDrafts && input.draftPreview===true && !input.cleanBuild ? input.view?.roomId : undefined;
-      await transferBatch(draftRoomInputs(input.state,draftRoomId)??assetInputs(input.state),async hash=>{
-        const asset=await retained.get(hash);
-        if(asset) await call('jobs/'+job+'/assets/'+hash,asset.body,'PUT');
-      });
+      const cacheOwner=typeof input.cacheOwner==='string' ? await ownerDigest(input.cacheOwner) : undefined;
+      await uploadInputs(job,draftRoomInputs(input.state,draftRoomId)??assetInputs(input.state),input.cleanBuild?undefined:cacheOwner);
       const credential=await repo.createToken('read',300);
       let result;
       try {
-        const cacheOwner=typeof input.cacheOwner==='string' ? await hexDigest(encode.encode(JSON.stringify([projectId,input.cacheOwner]))) : undefined;
         result=await (await call('jobs/'+job+'/build',{state:input.state,draftPreview:input.draftPreview===true,view:input.view??{},repositoryId:id,
           ...(draftRoomId?{draftRoomId,draftDetail}:{}),
           remote:info.remote,token:credential.plaintext,commit:input.sourceCommit,cacheOwner,cleanBuild:input.cleanBuild===true})).json();
@@ -113,10 +139,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       if(runtimeDigest && result.runtimeDigest!==runtimeDigest) throw projectError(503,'source_runtime_mismatch','The source builder did not run the configured Turnkey release.');
       if(result.draftRoomId!==draftRoomId || (draftRoomId && (!result.draftPreview || result.strictValidated)))
         throw Error('The build did not match the requested draft scope.');
-      const entries=Object.entries(result.manifest?.files??{}).sort(([a],[b])=>a<b?-1:a>b?1:0);
-      if(!['scene.json','viewer.js','viewer.css','index.html'].every(name=>entries.some(([path])=>path===name))
-          ||entries.some(([name,hash])=>!safeFile(name)||!sha.test(hash))
-          ||await hexDigest(encode.encode(JSON.stringify(Object.fromEntries(entries))))!==result.outputId) throw Error('The build returned an invalid output inventory.');
+      const entries=await verifiedInventory(result.outputId,result.manifest?.files);
       await transferBatch(entries,async ([name,hash])=>{
         const key=prefix+'files/'+hash;
         if(await bucket.head(key)) return;
@@ -153,9 +176,11 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const object=await bucket.get(prefix+'manifests/'+outputId);
     if (!object) return null;
     const {files}=await object.json();
-    return await hexDigest(encode.encode(JSON.stringify(files)))===outputId ? files['scene.json'] : null;
+    try {await verifiedInventory(outputId,files);return files['scene.json'];}
+    catch {return null;}
   }
-  return {repository,build,runtimeDigest,previewRoute,retainedSceneFingerprint,shareUnrenderedPreviews:true,roomDrafts};
+  const renderStill=runtimeDigest && retainedRenderer({bucket,prefix,runtimeDigest,repositoryId:id,call,transferBatch,ownerDigest});
+  return {repository,build,renderStill,runtimeDigest,previewRoute,retainedSceneFingerprint,shareUnrenderedPreviews:true,roomDrafts,draftDetail};
 }
 
 export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin}) {

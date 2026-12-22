@@ -842,3 +842,171 @@ test('MCP can read, edit and move a long path returned by search', async t => {
   assert.equal(updated.text,'revised text');
   await assert.rejects(call('read_working_file',{...version,path:path+'x'}),/invalid_arguments/);
 });
+
+const cameraJpeg={data:'/9j/2Q==',mimeType:'image/jpeg',width:640,height:480};
+
+test('each camera gets its own still while only the compiler validates the shared scene',async t=>{
+  const builds=[],renders=[],runtimeDigest='f'.repeat(64);
+  const {call,base,accept,store}=await fixture(t,(_,draftPreview,view,{cacheOwner})=>{
+    builds.push({draftPreview,view,cacheOwner});
+    return {strictValidated:true,runtimeDigest,profile:{elapsedMs:12},renderWarnings:[{kind:'coplanar_overlap'}]};
+  },runtimeDigest,{shareUnrenderedPreviews:true,async renderStill(request){
+    renders.push(request);
+    return {...cameraJpeg,profile:{elapsedMs:3}};
+  }});
+  const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const {workingCopyId,draftVersion}=draft;
+  const preview=(view,user)=>call('preview_working_copy',{workingCopyId,draftVersion,view},user);
+  const left={roomId:'observatory',includeStill:true,orbitDeg:-45};
+  const right={...left,orbitDeg:45};
+  const [a,b,c,d]=await Promise.all([preview(left),preview(right),preview(left),preview({})]);
+  assert.equal(builds.length,1);
+  assert.deepEqual(builds[0].view,{});
+  assert.equal(renders.length,2);
+  assert.deepEqual(renders.map(r=>r.orbitDeg).sort((a,b)=>a-b),[-45,45]);
+  assert.ok(renders.every(r=>r.outputId===d.outputId && r.roomId===left.roomId && r.cacheOwner===builds[0].cacheOwner));
+  assert.equal(builds[0].cacheOwner,JSON.stringify([null,'owner']));
+  assert.deepEqual(a,c);
+  assert.equal(new Set([a.previewId,b.previewId,d.previewId]).size,3);
+  assert.deepEqual(a.still,{mimeType:'image/jpeg',width:640,height:480});
+  assert.deepEqual(a.renderWarnings,d.renderWarnings);
+  assert.deepEqual(a.profile.render,{elapsedMs:3});
+  assert.equal(d.still,undefined);
+  assert.doesNotMatch(d.viewerUrl,/scope=/);
+  assert.equal(a.viewerUrl,d.viewerUrl+'?scope=room%2Fobservatory&orbitDeg=-45');
+  assert.equal(b.viewerUrl,d.viewerUrl+'?scope=room%2Fobservatory&orbitDeg=45');
+  assert.deepEqual(await preview(left),a);
+  await assert.rejects(preview(left,'other'),/working_copy_not_found/);
+  await assert.rejects(preview({...left,roomId:'missing'}),/invalid_view/);
+  assert.equal(renders.length,2);
+  const house=await preview({includeStill:true});
+  assert.equal(house.profile.reusedBuildFrom,'preview');
+  assert.equal(renders[2].roomId,undefined);
+  const accepted=await accept(draft,'accept');
+  const saved=store.getRevision(accepted.revisionId).state.source.build;
+  assert.equal(saved.outputId,d.outputId);
+  assert.doesNotMatch(saved.viewerUrl,/scope=/);
+  assert.equal(saved.still,undefined);
+  assert.equal(builds.length,1);
+});
+
+test('rendering a room draft preserves warnings and isolation across rooms, versions and clean builds',async t=>{
+  const builds=[],renders=[];
+  const {call,base}=await fixture(t,(_,draftPreview,view,{cleanBuild})=>{
+    builds.push({view,draftPreview,cleanBuild});
+    if(!draftPreview || cleanBuild) return {strictValidated:true,...(view.includeStill?{still:cameraJpeg}:{})};
+    const outputId=(view.roomId==='annex'?'b':'c').repeat(64);
+    return {draftPreview:true,draftRoomId:view.roomId,outputId,viewerUrl:'/draft/'+outputId,diagnostics:[{message:'Draft only'}]};
+  },undefined,{shareUnrenderedPreviews:true,roomDrafts:true,async renderStill(request){
+    renders.push(request);
+    return {...cameraJpeg,strictValidated:true,outputId:'untrusted',draftRoomId:'unknown'};
+  }});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const preview=(view,version=draftVersion)=>call('preview_working_copy',{workingCopyId,draftVersion:version,view});
+  const camera={roomId:'observatory',includeStill:true};
+  const a=await preview(camera),b=await preview({...camera,orbitDeg:180}),c=await preview({...camera,roomId:'annex'});
+  assert.equal(a.outputId,b.outputId);
+  assert.notEqual(a.outputId,c.outputId);
+  assert.equal(a.draftRoomId,camera.roomId);
+  assert.deepEqual(b.diagnostics,[{message:'Draft only'}]);
+  assert.equal(b.strictValidated,undefined);
+  assert.equal(builds.length,2);
+  assert.equal(renders.length,3);
+  await call('review_working_copy',{workingCopyId,draftVersion});
+  assert.equal(builds[2].draftPreview,false);
+  for(let i=0;i<2;i++) {
+    const clean=await preview({...camera,cleanBuild:true});
+    assert.equal(clean.draftRoomId,undefined);
+    assert.equal(clean.still.mimeType,'image/jpeg');
+  }
+  assert.equal(builds.filter(build=>build.cleanBuild).length,2);
+  assert.equal(renders.length,3);
+  const next=await call('edit_working_files',{workingCopyId,expectedDraftVersion:0,operationId:'edit',
+    edits:[{op:'replace',path:'design/vessel.mjs',oldText:'12',newText:'13'}]});
+  const edited=await preview(camera,next.draftVersion);
+  assert.notEqual(edited.previewId,a.previewId);
+  assert.equal(builds.length,6);
+  assert.equal(renders.length,4);
+});
+
+test('failed stills keep the scene available for retry and missing files fall back to a combined build',async t=>{
+  let builds=0,renders=0;
+  const {call,base}=await fixture(t,(_,draftPreview,view)=>{
+    builds++;
+    return {...(draftPreview?{draftPreview:true}:{}),...(view.includeStill?{still:cameraJpeg}:{})};
+  },undefined,{shareUnrenderedPreviews:true,async renderStill(){
+    switch(++renders) {
+      case 1:throw Error('Private renderer detail');
+      case 2:return {...cameraJpeg,data:''};
+      case 3:return cameraJpeg;
+      default:return null;
+    }
+  }});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const preview=orbitDeg=>call('preview_working_copy',{workingCopyId,draftVersion,view:{includeStill:true,roomId:'annex',orbitDeg}});
+  for(let i=0;i<2;i++) {
+    const result=await preview(0);
+    assert.equal(result.status,'failed');
+    assert.doesNotMatch(JSON.stringify(result),/Private renderer detail/);
+  }
+  const ready=await preview(0);
+  assert.equal(ready.status,'ready');
+  assert.equal(builds,1);
+  assert.equal(renders,3);
+  const fallback=await preview(45);
+  assert.equal(fallback.still.mimeType,'image/jpeg');
+  assert.equal(builds,2);
+  assert.deepEqual(await preview(45),fallback);
+  assert.equal(renders,4);
+});
+
+test('retained stills respect the runtime and room detail settings and leave unknown options to the host',async t=>{
+  const {call,base,store,sql,transaction,repository}=await fixture(t);
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const view={roomId:'observatory',includeStill:true};
+  const builds=[];
+  let renders=0;
+  const service=(digest,detail)=>createSourceWorkingCopies({
+    store,sql,transaction,repository,roomDrafts:true,shareUnrenderedPreviews:true,
+    runtimeDigest:digest.repeat(64),draftDetail:{shelf:{maxTextureSize:detail}},
+    async build({view}) {
+      builds.push(view);
+      return {status:'ready',draftPreview:true,draftRoomId:view.roomId,viewerUrl:'/example',outputId:digest.repeat(64),
+        ...(view.includeStill?{still:cameraJpeg}:{})};
+    },
+    async renderStill(){renders++;return cameraJpeg;}
+  });
+  const render=(host,options=view)=>host.preview({workingCopyId,draftVersion,view:options},{actor:'owner'});
+  const saved=await render(service('a',512));
+  assert.deepEqual(await render(service('a',512)),saved);
+  assert.notEqual((await render(service('b',512))).previewId,saved.previewId);
+  const current=service('b',256);
+  await render(current);
+  assert.equal(renders,3);
+  assert.equal(builds.length,3);
+  const other={...view,futureCameraSetting:2};
+  await render(current,other);
+  assert.deepEqual(builds[3],other);
+  assert.equal(renders,3);
+});
+
+test('a camera can use the unchanged published scene without attesting a new draft for review',async t=>{
+  const runtimeDigest='e'.repeat(64),sceneFingerprint='a'.repeat(64);
+  let builds=0;
+  const {call,base,accept,store}=await fixture(t,()=>{
+    builds++;
+    return {runtimeDigest,sceneFingerprint,strictValidated:true};
+  },runtimeDigest,{shareUnrenderedPreviews:true,retainedSceneFingerprint:async()=>sceneFingerprint,
+    renderStill:async()=>({...cameraJpeg,strictValidated:true})});
+  const open=(fromRevisionId,operationId)=>call('open_working_copy',{branch:'main',fromRevisionId,operationId});
+  const {revisionId}=await accept(await open(base,'first'),'publish');
+  const saved=store.getRevision(revisionId).state.source.build;
+  const {workingCopyId,draftVersion}=await open(revisionId,'reopen');
+  const image=await call('preview_working_copy',{workingCopyId,draftVersion,view:{includeStill:true}});
+  assert.equal(image.profile.reusedBuildFrom,'revision');
+  assert.equal(image.outputId,saved.outputId);
+  assert.equal(image.still.mimeType,'image/jpeg');
+  assert.equal(builds,1);
+  await call('review_working_copy',{workingCopyId,draftVersion});
+  assert.equal(builds,2);
+});

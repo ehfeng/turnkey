@@ -1,0 +1,44 @@
+import {verifiedInventory} from './source-inventory.mjs';
+
+// Only the coordinator can select an output, after authorizing the exact
+// working copy. Never accept viewer URLs, project code or files from a client.
+export function retainedRenderer({bucket, prefix, runtimeDigest, repositoryId, call, transferBatch, ownerDigest}) {
+  return async function renderStill({outputId, cacheOwner, roomId, orbitDeg}) {
+    if (typeof outputId !== 'string' || !/^[a-f0-9]{64}$/.test(outputId) || !cacheOwner || !runtimeDigest) return null;
+    const object = await bucket.get(prefix + 'manifests/' + outputId);
+    if (!object) return null;
+    const {files} = await object.json();
+    const entries = await verifiedInventory(outputId, files);
+    const request = {repositoryId, runtimeDigest, outputId, cacheOwner:await ownerDigest(cacheOwner), roomId, orbitDeg};
+    async function render(extra) {
+      const response = await call('render', {...request, ...extra});
+      if (response.status === 404) return null; // Older private compute service.
+      const result = await response.json();
+      if (result.runtimeDigest !== runtimeDigest || result.outputId !== outputId) throw Error('Mismatched render output.');
+      return result;
+    }
+    let result = await render();
+    if (result === null) return null;
+    if (result.status === 'missing') {
+      // A cold process can restore an immutable bundle with the existing
+      // verified upload path. No Git token, builder or editor state required.
+      const jobId = crypto.randomUUID(), path = 'jobs/' + jobId;
+      await call(path, {repositoryId, renderOutputId:outputId, cacheOwner:request.cacheOwner});
+      try {
+        let missing = false;
+        await transferBatch(new Set(entries.map(([, digest]) => digest)), async digest => {
+          const file = await bucket.get(prefix + 'files/' + digest);
+          if (!file) { missing = true; return; }
+          await call(path + '/assets/' + digest, file.body, 'PUT');
+        });
+        if (missing) return null;
+        result = await render({jobId, files});
+        if (result === null) return null;
+      } finally {
+        await call(path, null, 'DELETE').catch(() => {});
+      }
+    }
+    if (result?.status !== 'ready' || !result.still) throw Error('Unable to render retained scene.');
+    return {...result.still, profile:result.profile};
+  };
+}

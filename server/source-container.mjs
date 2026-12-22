@@ -1,16 +1,28 @@
 // This Durable Object is reachable only through a private namespace binding.
-// Its trusted runtime archive contains Turnkey and a lockfile, never project code.
-const setup = [
-  'set -eu',
-  'mkdir -p /opt/turnkey',
-  'cat > /tmp/turnkey-runtime.tgz',
-  'echo "$TURNKEY_RUNTIME_SHA256  /tmp/turnkey-runtime.tgz" | sha256sum -c -',
-  'tar -xzf /tmp/turnkey-runtime.tgz -C /opt/turnkey',
-  'command -v git >/dev/null || (apt-get -qq update && apt-get -qq install -y git ca-certificates)',
-  'if [ "$TURNKEY_INSTALL_CHROMIUM" = 1 ]; then apt-get -qq update && apt-get -qq install -y chromium; fi',
-  'cd /opt/turnkey',
-  'npm ci --ignore-scripts --no-audit --no-fund --omit=dev',
-].join('\n');
+// The authenticated archive contains Turnkey and its locked dependencies, never project code.
+const setup = `set -eu
+umask 022
+mkdir -p /opt/turnkey
+cat > /tmp/turnkey-runtime.tgz
+echo "$TURNKEY_RUNTIME_SHA256  /tmp/turnkey-runtime.tgz" | sha256sum -c -
+tar -xzf /tmp/turnkey-runtime.tgz -C /opt/turnkey
+cd /opt/turnkey
+chmod -R a+rX .
+set --
+if ! command -v git >/dev/null; then set -- git ca-certificates; fi
+if [ "$TURNKEY_INSTALL_CHROMIUM" = 1 ] && [ ! -x /usr/bin/chromium ]; then set -- "$@" chromium; fi
+if [ "$#" -gt 0 ]; then
+  apt-get -qq update
+  apt-get -qq install -y "$@"
+fi
+
+# Legacy archives and incompatible native bindings take the locked install path.
+if [ ! -f .runtime-platform ] || ! node --input-type=module -e '
+  if (process.argv[1] !== process.platform+"-"+process.arch) process.exit(1);
+  await Promise.all([import("rolldown"), import("lightningcss")]);
+' "$(cat .runtime-platform)"; then
+  npm ci --ignore-scripts --no-audit --no-fund --omit=dev
+fi`;
 
 const launch = `import {createSourceComputeServer} from './server/source-compute-node.mjs';
 createSourceComputeServer({remotes:JSON.parse(process.env.TURNKEY_REMOTES),runtimeDigest:process.env.TURNKEY_RUNTIME_SHA256,
