@@ -100,6 +100,13 @@ test('the Worker build embeds app assets while retaining existing archive storag
   const onboardingBundle=await get('/app/onboarding.js');
   assert.equal(onboardingBundle.status,200);
   assert.match(onboardingBundle.headers.get('Content-Type'),/javascript/);
+  assert.match(await (await get('/app/brand.css')).text(), /--parchment: #F3EDE1/);
+  for (const name of ['lockup.svg','icon-light.svg','icon-dark.svg','favicon.ico','favicon-16.png','favicon-32.png','apple-touch-icon.png']) {
+    const icon = await get('/app/brand/'+name);
+    const type = {svg:'image/svg+xml',ico:'image/x-icon',png:'image/png'}[name.split('.').at(-1)];
+    assert.equal(icon.headers.get('Content-Type'),type);
+    assert.deepEqual(Buffer.from(await icon.arrayBuffer()),await readFile(new URL('../preview/brand/'+name,import.meta.url)));
+  }
   assert.equal((await get('/app/nonexistent.js')).status,404);
   const workspace=await get('/design.html?projectId=orchard&revision=captured',{
     headers:{Cookie:'__Host-turnkey-editor='+'a'.repeat(64)},
@@ -107,7 +114,10 @@ test('the Worker build embeds app assets while retaining existing archive storag
   assert.equal(workspace.status,200);
   assert.equal(workspace.headers.get('Cache-Control'),'private, no-store');
   assert.match(workspace.headers.get('Content-Type'),/text\/html/);
-  assert.match(await workspace.text(),/<!doctype html>/i);
+  const html = await workspace.text();
+  assert.match(html,/<!doctype html>/i);
+  assert.match(html, /<img src="data:image\/svg\+xml;base64,[^"]+" alt="turnkey.place"/);
+  assert.doesNotMatch(html,/\/@turnkey\/|\/app\/brand\//);
 
   const combined={...profile,
     homeDirectory:{script:'orchard-accounts',className:'HomeDirectory',objectName:'accounts'},

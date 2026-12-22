@@ -214,10 +214,11 @@ function updateModelInfo(state, loadingDetails = false) {
   const walls = state.model?.walls.filter(w => !roomId || w.roomIds.includes(roomId)) ?? [];
   const missing = stage?.isDisplaying(state, roomId) ? stage.status() : null;
   if (authoredStage.visible()) { el('model-info').textContent = 'Verified source build · ' + (roomId || 'Whole house'); return; }
-  const parts = state.model ? [state.model.rooms.length + ' rooms', walls.length + ' walls in view'] : ['This revision uses the retained historical viewer.'];
+  const count = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
+  const parts = state.model ? [count(state.model.rooms.length, 'room'), count(walls.length, 'wall') + ' in view'] : ['This version uses its original viewer.'];
   if (loadingDetails) parts.push('Loading model details…');
-  if (missing?.unavailableAssetIds.length) parts.push(missing.unavailableAssetIds.length + ' asset(s) unavailable at this revision');
-  if (missing?.unmeasuredRoomIds.length) parts.push(missing.unmeasuredRoomIds.length + ' unmeasured room(s)');
+  if (missing?.unavailableAssetIds.length) parts.push(count(missing.unavailableAssetIds.length, 'asset') + ' unavailable in this version');
+  if (missing?.unmeasuredRoomIds.length) parts.push(count(missing.unmeasuredRoomIds.length, 'unmeasured room'));
   if (state.source) parts.unshift('Local model edits · review to rebuild the authored design');
   el('model-info').textContent = parts.join(' · ');
 }
@@ -942,7 +943,7 @@ async function start() {
       regionsInput: form.elements.rooms,
       report: notice,
     });
-    notice('Upload the floor plan and its room mapping.');
+    notice('Upload a floor plan. Click each corner to mark the first room.');
     return;
   }
   showBranches(result);

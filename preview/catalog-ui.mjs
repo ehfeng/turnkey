@@ -72,9 +72,10 @@ export function setupCatalogImport({ container, getHeaders = () => ({}), onAppro
   const notes = field(fields, 'Estimates or unresolved details', tag('textarea'));
   const footprint = tag('figure');
   const box = tag('div');
-  box.style.cssText = 'border:1px solid currentColor;background:#e8efea;color:#244c40;text-align:center;font-size:.8rem;display:grid;align-items:start;min-height:1.2rem;';
+  box.style.cssText = 'border:1px solid currentColor;background:var(--wash);color:var(--espresso);text-align:center;font-size:.8rem;display:grid;align-items:start;min-height:1.2rem;';
   box.textContent = '↑ Front';
   const caption = tag('figcaption');
+  caption.style.fontFamily = 'var(--mono)';
   footprint.append(box, caption);
   fields.append(footprint);
   const modelFile = field(fields, 'Optional self-contained GLB (up to 768 KiB)', input('file'));

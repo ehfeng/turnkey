@@ -6,6 +6,7 @@ import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
 import {BoxGeometry, Group, Mesh, MeshBasicMaterial, PointLight} from 'three';
 import {reviewPage} from '../hosted/browser-page.mjs';
+import {checkBrandHeader} from './fixtures/brand.mjs';
 import {projectReview,savedLayoutLocation} from '../hosted/browser-review.mjs';
 
 const options = {
@@ -62,6 +63,10 @@ async function serveFixture(t,renderUrl) {
   const assets = new Map([
     ...scripts.map(file=>['/app/'+file.fileName,['text/javascript', file.code]]),
     ['/app/house.css',['text/css',await readFile(new URL('../hosted/browser.css',import.meta.url))]],
+    ['/app/brand.css',['text/css',await readFile(new URL('../preview/brand.css',import.meta.url))]],
+    ...await Promise.all(['icon-light','icon-dark','lockup'].map(async name=>[
+      '/app/brand/'+name+'.svg',['image/svg+xml',await readFile(new URL('../preview/brand/'+name+'.svg',import.meta.url))],
+    ])),
     [options.reviewDataUrl,['application/json',JSON.stringify(descriptor)]],
     ['/records/v3/fixtures.json',['application/json','{}']],
     ['/api/outputs/approved/scene.json',['application/json',JSON.stringify({model,design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]}})]],
@@ -107,6 +112,7 @@ test('the hosted browser loads a different project with no house checkout and re
   await page.goto('http://127.0.0.1:'+server.address().port+'/?scope=wall/fernery/W8&revision=receipt-v3');
   await page.getByLabel('From left (in)').waitFor({timeout:10000}).catch(async err => { throw Error(await page.locator('body').innerText(),{cause:err}); });
   assert.equal(await page.getByRole('heading',{name:'Glass <House>'}).isVisible(),true);
+  await checkBrandHeader(page);
   assert.ok(hits.includes('/records/v3/fixtures.json'));
   assert.equal(new URL(await page.getByRole('link',{name:'Sign in to arrange furniture'}).getAttribute('href')).pathname,'/edit');
   await page.getByRole('button',{name:'Up to Fernery'}).click();
@@ -122,6 +128,7 @@ test('the hosted browser loads a different project with no house checkout and re
   await page.locator('#review-status').waitFor({state:'hidden'});
   assert.equal(await page.locator('#review-tools').isVisible(),false);
   assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
+  await checkBrandHeader(page,true);
   assert.equal(await page.getByRole('button',{name:options.title}).isVisible(),true);
   const latest = page.getByRole('link',{name:'Latest main'});
   const current = page.getByRole('status').filter({hasText:'✓ Latest main'});
@@ -311,6 +318,10 @@ test('late hosted review controls leave the 3D canvas in place and menus usable 
     await menu.waitFor();
     if (path==='/public') await page.getByRole('link',{name:'Sign in to arrange furniture'}).waitFor();
     if (path==='/member') await page.getByRole('button',{name:'Furniture',exact:true}).waitFor();
+    if (path!=='/public') {
+      const name = await page.locator('.home-switcher h1 span').boundingBox();
+      assert.ok(name.width >= 44, path+' project name at '+width+'px has only '+name.width+'px');
+    }
     assert.deepEqual(await canvas.boundingBox(),before,path+' at '+width);
     await menu.click();
     await page.getByRole('button',{name:'Turn on grow light'}).click();

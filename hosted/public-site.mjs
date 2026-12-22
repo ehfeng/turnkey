@@ -1,3 +1,4 @@
+import {browserBrand} from '../shared/browser-brand.mjs';
 import {signInPath} from '../shared/project-links.mjs';
 import {privateHeaders} from './worker-storage.mjs';
 import {guideContent} from './public-guide.mjs';
@@ -59,7 +60,7 @@ Sitemap: ${origin}/sitemap.xml
   <url><loc>${origin}${guide}</loc></url>
 </urlset>
 `, 'application/xml');
-  return send(request, `# Turnkey
+  return send(request, `# turnkey.place
 
 > ${summary}
 
@@ -84,14 +85,17 @@ export function landingPage(request) {
 function page(request, origin, docs) {
   const canonical = origin + (docs ? guide : '/');
   const image = origin + '/app/living-room.jpg';
-  const title = docs ? 'Connect AI assistants to Turnkey | MCP setup guide' : 'Turnkey | 3D Home Design and Renovation Planning with AI';
+  const title = docs ? 'MCP setup guide for ChatGPT and Claude · turnkey.place' : '3D Home Design and Renovation Planning with AI · turnkey.place';
   const description = docs ? 'Connect ChatGPT or Claude to the Turnkey MCP server. Check access to your homes, review measurements and try a new furniture layout.' : summary;
   const data = docs
     ? {'@type':'TechArticle', headline:title, url:canonical, description}
-    : {'@type':'WebApplication', name:'Turnkey', url:canonical, description, applicationCategory:'DesignApplication',
+    : {'@type':'WebApplication', name:'turnkey.place', alternateName:'Turnkey', url:canonical, description, applicationCategory:'DesignApplication',
        operatingSystem:'Web', screenshot:image, featureList:['3D home modeling','Furniture placement','Renovation design comparison']};
   const structured = JSON.stringify({'@context':'https://schema.org', ...data}).replaceAll('<','\\u003c');
-  const brand = '<a class="wordmark" href="/"><img src="/app/turnkey.svg" alt="" width="36" height="36">Turnkey</a>';
+  const brand = `<a class="wordmark" href="/"><picture>
+  <source media="(max-width: 22rem)" srcset="/app/brand/icon-light.svg">
+  <img src="/app/brand/lockup.svg" width="202" height="32" alt="turnkey.place">
+</picture></a>`;
   const login = signInPath('/');
   const response = send(request, `<!doctype html>
 <html lang="en"><head>
@@ -100,8 +104,8 @@ function page(request, origin, docs) {
 <title>${title}</title>
 <meta name="description" content="${description}">
 <link rel="canonical" href="${canonical}">
-<link rel="icon" href="/app/turnkey.svg" type="image/svg+xml">
-<meta property="og:site_name" content="Turnkey">
+${browserBrand}
+<meta property="og:site_name" content="turnkey.place">
 <meta property="og:type" content="${docs ? 'article' : 'website'}">
 <meta property="og:url" content="${canonical}">
 <meta property="og:title" content="${title}">
@@ -116,7 +120,7 @@ ${docs ? '<link rel="stylesheet" href="/app/public-guide.css">' : ''}
 </head><body${docs ? '' : ' data-onboarding="sign-in"'}>
 <header class="mast wrap">${brand}
 <nav aria-label="Main">
-${docs ? '<a class="sign-in" href="/">Open Turnkey <span aria-hidden="true">↗</span></a>' :
+${docs ? '<a class="sign-in" href="/">Open turnkey.place <span aria-hidden="true">↗</span></a>' :
   `<a class="steps-link" href="#how-it-works">How it works</a>
 <a href="/docs/mcp">MCP guide</a>
 <a class="sign-in" rel="nofollow" href="${login}">Sign in <span aria-hidden="true">↗</span></a>`}

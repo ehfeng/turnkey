@@ -18,8 +18,8 @@ export function attachWalkthroughPresence({element,controlsElement,stage,getSess
   const status = doc.createElement('span'), follow = doc.createElement('button'), marker = doc.createElement('span');
   follow.type = 'button'; follow.textContent = 'Follow camera'; follow.setAttribute('aria-pressed','false');
   follow.disabled = true; controlsElement.append(status,follow);
-  Object.assign(marker.style,{position:'fixed',pointerEvents:'none',zIndex:'1000',borderLeft:'3px solid #4499ac',
-    background:'#182c39',color:'white',padding:'2px 5px'});
+  Object.assign(marker.style,{position:'fixed',pointerEvents:'none',zIndex:'1000',borderLeft:'3px solid var(--terracotta, #B34420)',
+    background:'var(--espresso, #231F1B)',color:'var(--parchment, #F3EDE1)',padding:'2px 5px'});
   doc.body.append(marker); marker.hidden = true;
   let session,room,name,peer,available=false,following=false,remote=null,applied=null;
   let position=null,localPose=null,localPoint=null,sentAt=-Infinity,timer,disposed=false;

@@ -12,8 +12,8 @@ export function createWalkView({ canvas, scene, camera, controls, canSteer, canE
   const interiorZoom = Math.tan(MathUtils.degToRad(camera.fov / 2)) / Math.tan(MathUtils.degToRad(INTERIOR_FOV / 2));
   const ray = new Raycaster();
   const pointer = new Vector2();
-  const marker = new Mesh(new RingGeometry(0.76, 1, 40), new MeshBasicMaterial({ color: 0xffffff, depthWrite: false }));
-  const outline = new Mesh(new RingGeometry(0.68, 1.08, 40), new MeshBasicMaterial({ color: 0x254536, depthWrite: false }));
+  const marker = new Mesh(new RingGeometry(0.76, 1, 40), new MeshBasicMaterial({ color: 0xf3ede1, depthWrite: false }));
+  const outline = new Mesh(new RingGeometry(0.68, 1.08, 40), new MeshBasicMaterial({ color: 0x231f1b, depthWrite: false }));
   marker.name = 'walk-destination';
   marker.visible = false;
   marker.rotation.x = -Math.PI / 2;

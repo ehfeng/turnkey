@@ -1,6 +1,6 @@
 // Build the deployed app from this checkout. Only resource names and routing
 // come from the operator's profile. Project content resides in project storage.
-import {mkdir, readFile, writeFile, copyFile, realpath} from 'node:fs/promises';
+import {mkdir, readFile, writeFile, copyFile, cp, realpath} from 'node:fs/promises';
 import {resolve, relative} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
@@ -111,9 +111,13 @@ export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
       name:'TurnkeyRenderPage',formats:['iife'],fileName:()=>'render-page.js'},
     chunkSizeWarningLimit:1800,
   }});
+  await cp(resolve(root,'preview/brand'),resolve(app,'brand'),{recursive:true});
+  await copyFile(resolve(root,'preview/brand.css'),resolve(app,'brand.css'));
   await copyFile(resolve(root,'hosted/browser.css'),resolve(app,'house.css'));
   await copyFile(resolve(root,'hosted/private-view.js'),resolve(app,'private-view.js'));
-  for (const file of ['public.css','public-guide.css','turnkey.svg','living-room.jpg','living-room-b.jpg']) {
+  // Keep the original icon URL valid for cached public pages and bookmarks.
+  await copyFile(resolve(app,'brand/icon-light.svg'),resolve(app,'turnkey.svg'));
+  for (const file of ['public.css','public-guide.css','living-room.jpg','living-room-b.jpg']) {
     await copyFile(resolve(root,'hosted',file),resolve(app,file));
   }
   await copyFile(resolve(root,'preview/design-requests.css'),resolve(app,'design-requests.css'));

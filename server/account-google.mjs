@@ -1,3 +1,5 @@
+import {accountBrand, browserBrand} from '../shared/browser-brand.mjs';
+
 const sessionName = '__Host-turnkey-account';
 const legacyName = '__Host-turnkey-editor';
 const challengeName = '__Host-turnkey-google';
@@ -7,10 +9,10 @@ const headers = {'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer', 'X
 const cookie = (key, value, seconds) => key + '=' + value + '; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=' + seconds;
 const failure = status => new Response(
   '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-  '<title>Sign-in unavailable · Turnkey</title><link rel="stylesheet" href="/app/house.css">' +
-  '<body data-onboarding="sign-in"><header class="house-header"><span class="home-brand">Turnkey</span></header>' +
+  '<title>Sign-in unavailable · turnkey.place</title>' + browserBrand + '<link rel="stylesheet" href="/app/house.css">' +
+  '<body data-onboarding="sign-in">' + accountBrand +
   '<main class="home-content"><h1>Sign-in unavailable</h1><a class="home-primary" href="/">Return home</a></main></html>',
-  {status, headers:{...headers, 'Content-Type':'text/html; charset=utf-8', 'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'"}});
+  {status, headers:{...headers, 'Content-Type':'text/html; charset=utf-8', 'Content-Security-Policy':"default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'"}});
 const hex = bytes => Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
 const random = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const hash = async value => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));

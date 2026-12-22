@@ -1,6 +1,7 @@
 // Account and project OAuth authorization servers for Turnkey's two supported chat
 // clients. The host supplies its canonical origin and existing membership system.
 import {readOAuthBody} from './oauth-body.mjs';
+import {accountBrand, browserBrand} from '../shared/browser-brand.mjs';
 import {createBearerProjectAuthorizer, createProjectResourceMetadata} from './project-api.mjs';
 
 const clients = new Map([
@@ -171,9 +172,10 @@ function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='
         const rights=scope.split(' ').includes('turnkey:write')?'view designs, edit working copies and save revisions':'view designs and their history';
         const page = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Connect ${c.name} · Turnkey</title>
+<title>Connect ${c.name} · turnkey.place</title>
+${issuerPath ? browserBrand : ''}
 <link rel="stylesheet" href="${issuerPath ? '/app/house.css' : '/google-login.css'}">
-${issuerPath ? '<body data-onboarding="consent"><header class="house-header"><span class="home-brand">Turnkey</span></header><main class="home-content">' : '<main><span class="brand">Turnkey</span>'}
+${issuerPath ? '<body data-onboarding="consent">' + accountBrand + '<main class="home-content">' : '<main><span class="brand">turnkey.place</span>'}
 <h1>Connect ${c.name}</h1>
 <p>Allow ${c.name} to ${account?'list your homes and ':''}${rights} in ${escape(consentName)}?</p>
 <p>This connection can stay active for up to 90 days.</p>
@@ -183,7 +185,7 @@ ${issuerPath ? '<body data-onboarding="consent"><header class="house-header"><sp
         // no-referrer makes browsers send Origin: null on a form POST.
         // Keep the origin for the CSRF check without disclosing the OAuth query.
         return new Response(page,{headers:{...properties,'Referrer-Policy':'strict-origin','Content-Type':'text/html; charset=utf-8',
-          'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+          'Content-Security-Policy':"default-src 'none'; style-src 'self'; " + (issuerPath ? "img-src 'self'; " : "") + "frame-ancestors 'none'; base-uri 'none'"}});
       }
       if(single(fields,'decision')!=='allow') return callback({error:'access_denied'});
       const grant=rand(),code=rand(),digest=await sha(code);

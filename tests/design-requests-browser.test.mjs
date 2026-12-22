@@ -53,7 +53,9 @@ test('the browser forks a different house, reviews a subset and merges through o
 
   const pageHtml = actor=>`<!doctype html>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <link rel="stylesheet" href="/preview/design-requests.css"><main${actor==='owner'?' data-home-url="/weaver"':''}></main>
+    <link rel="stylesheet" href="/preview/brand.css">
+    <link rel="stylesheet" href="/preview/design-requests.css">
+    <main data-brand-logo="/app/brand/lockup.svg"${actor==='owner'?' data-home-url="/weaver"':''}></main>
     <script type="module">
       import {mountDesignRequests} from '/preview/design-requests.mjs';
       const actor = ${JSON.stringify(actor)};
@@ -89,6 +91,10 @@ test('the browser forks a different house, reviews a subset and merges through o
       }
       return;
     }
+    if (url.pathname==='/app/brand/lockup.svg') {
+      res.writeHead(200,{'Content-Type':'image/svg+xml'}).end(await readFile(new URL('../preview/brand/lockup.svg',import.meta.url)));
+      return;
+    }
     if (!/^\/(preview|shared)\/[a-z0-9-]+\.(mjs|css)$/.test(url.pathname)) { res.writeHead(404).end(); return; }
     try {
       const file=await readFile(new URL('..'+url.pathname,import.meta.url));
@@ -113,6 +119,10 @@ test('the browser forks a different house, reviews a subset and merges through o
     return page;
   }
   const owner=await open('owner',{width:1360,height:900});
+  const logo=owner.getByRole('img',{name:'turnkey.place'});
+  await logo.evaluate(node=>node.decode());
+  assert.ok((await logo.boundingBox()).height>=24);
+  assert.equal(await owner.locator('html').evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(243, 237, 225)');
   await owner.getByRole('button',{name:'Publish design',exact:true}).click();
   await owner.getByRole('heading',{name:'Publish a forkable snapshot'}).waitFor();
   await owner.getByRole('button',{name:'Publish snapshot',exact:true}).click();

@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {build} from 'vite';
 import {createAppAssets} from '../hosted/worker-app-assets.mjs';
+import {checkBrandHeader} from './fixtures/brand.mjs';
 import {homeApp, origin} from './fixtures/home-app.mjs';
 
 test('the public demo and MCP guide work without accessing a project', {
@@ -18,8 +19,10 @@ test('the public demo and MCP guide work without accessing a project', {
     assets['/app/'+name] = {body:bytes.toString('base64'), size:bytes.length, etag:'test'};
   }
   for (const chunk of bundle.output) add(chunk.fileName, Buffer.from(chunk.code));
-  for (const file of ['public.css','public-guide.css','turnkey.svg','living-room.jpg','living-room-b.jpg'])
+  for (const file of ['public.css','public-guide.css','living-room.jpg','living-room-b.jpg'])
     add(file, await readFile(root+file));
+  for (const file of ['brand.css','brand/lockup.svg','brand/icon-light.svg','brand/icon-dark.svg','brand/favicon.ico','brand/apple-touch-icon.png'])
+    add(file, await readFile(root+'../preview/'+file));
   const {env, request} = homeApp(t);
   env.APP_ASSETS = createAppAssets(assets);
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE, args:['--enable-unsafe-swiftshader']});
@@ -39,6 +42,9 @@ test('the public demo and MCP guide work without accessing a project', {
   });
 
   await page.goto(origin);
+  await checkBrandHeader(page);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(243, 237, 225)');
+  assert.equal(await page.locator('#google-login').evaluate(node => getComputedStyle(node).backgroundColor),'rgb(179, 68, 32)');
   const canvas = page.locator('#demo canvas');
   await canvas.waitFor({state:'visible'});
   const initial = await canvas.screenshot();
@@ -61,10 +67,10 @@ test('the public demo and MCP guide work without accessing a project', {
   await page.getByRole('button',{name:'Layout B'}).click();
   assert.equal(await page.locator('#demo img').getAttribute('src'), '/app/living-room-b.jpg');
   assert.equal(await canvas.isVisible(), false);
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  await checkBrandHeader(page, true);
 
   await page.locator('header').getByText('MCP guide').click();
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  await checkBrandHeader(page, true);
   await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:{
     writeText:async text => { window.copied = text; },
   }}));

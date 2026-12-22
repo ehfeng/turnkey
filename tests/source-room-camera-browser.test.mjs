@@ -118,7 +118,7 @@ test('a room preview can show the other side of retained geometry without draggi
     if (!files.has(path)) return route.fulfill({status:404});
     const type = {'index.html':'text/html','viewer.js':'text/javascript','viewer.css':'text/css'}[path];
     return route.fulfill({contentType:type ?? 'application/json',body:files.get(path),
-      headers:{'Content-Security-Policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'"}});
+      headers:{'Content-Security-Policy':"default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src data: blob:"}});
   });
   async function open(extra = '') {
     await page.goto(origin+'/index.html?scope=room%2Fgallery'+extra);
@@ -160,6 +160,23 @@ test('a room preview can show the other side of retained geometry without draggi
     assert.deepEqual(await color(), expected);
     assert.equal(await button('Opposite side').count(), 0);
   }
+  // Revision views must also be styled when CSP disallows injected styles.
+  await open('&revision=fixture&view=plan');
+  assert.equal(await page.title(),'Design preview · turnkey.place');
+  const icon=()=>page.evaluate(async()=>{
+    const source=[...document.querySelectorAll('link[rel=icon][type="image/svg+xml"]')].find(link=>matchMedia(link.media).matches);
+    const image=new Image();
+    image.src=source.href;
+    await image.decode();
+    return image.src;
+  });
+  const light=await icon();
+  await page.emulateMedia({colorScheme:'dark'});
+  const dark=await icon();
+  assert.ok(light.startsWith('data:image/')&&dark.startsWith('data:image/')&&light!==dark);
+  assert.equal(await page.locator('.tk-review-sheets').evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(243, 237, 225)');
+  assert.equal(await button('Plan').evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(179, 68, 32)');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   const draft=await galleryPreview('gallery');
   for(const [key,value] of draft.files) files.set(key,value);
   await page.goto(origin+'/index.html?revision=unavailable&scope=house&orbitDeg=180',{waitUntil:'commit'});

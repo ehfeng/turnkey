@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { build, preview } from 'vite';
 import { createProjectConfig } from '../lib/project-config.mjs';
+import { checkBrandHeader } from './fixtures/brand.mjs';
 
 test('single-floor overviews hide the roof until the walkthrough reaches eye height', {
   skip: !process.env.PLAYWRIGHT_MODULE,
@@ -52,6 +53,7 @@ test('single-floor overviews hide the roof until the walkthrough reaches eye hei
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/?cutaway=off');
   await page.locator('canvas').waitFor();
   await page.locator('#notice').waitFor({ state: 'hidden' });
+  await checkBrandHeader(page);
   const visible = () => page.evaluate(() => window.__preview.model.children
     .filter(floor => floor.visible && floor.userData.levelId).map(floor => floor.userData.levelId).sort());
   const roofVisible = () => page.evaluate(() => window.__preview.model.getObjectByName('observatory-roof').visible);
@@ -93,6 +95,7 @@ test('single-floor overviews hide the roof until the walkthrough reaches eye hei
   assert.equal(await roofVisible(), true);
   await clickFloor(upper);
   await page.waitForURL(url => url.searchParams.get('floor') === 'observatory');
+  assert.equal(await page.title(), 'Observatory · Renovation preview · turnkey.place');
   assert.deepEqual(await visible(), ['observatory']);
   assert.equal(await roofVisible(), false);
   await walkAndReturn(upper);
