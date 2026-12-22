@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Furniture and wall checks now look up nearby objects on each level. Source previews batch vertex checks and room reads, and reuse verified geometry when serializing builder inputs and assembling scenes. Existing builders, saved designs and MCP calls keep the same formats.
+
 ## 0.21.3
 
 The hosted viewer can [reuse private scenes and geometry](docs/hosted-worker.md#browser-caching) after checking access on each reload. Signing out asks the browser to clear the site's HTTP cache. This viewer-only change leaves saved designs and MCP tools unchanged.

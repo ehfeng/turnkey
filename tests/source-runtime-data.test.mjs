@@ -24,6 +24,9 @@ test('retained inputs stay independent, modules initialize in order and output s
   assert.deepEqual(result,expected);
   assert.equal(profile.find(event=>event.outputBytes)?.outputBytes,Buffer.byteLength(JSON.stringify(expected)));
   assert.equal(document.values.length,5);
+  assert.equal(profile.find(event=>event.jobBytes).jobBytes,Buffer.byteLength(JSON.stringify(jobs)));
+  assert.deepEqual(profile.filter(e=>e.type==='builder' && e.status==='completed').map(e=>e.inputBytes),
+    jobs.map(value=>Buffer.byteLength(JSON.stringify(value))));
 });
 
 test('project code cannot import the private serializer and failed serialization returns no partial results',async()=>{
