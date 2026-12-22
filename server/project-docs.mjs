@@ -141,6 +141,7 @@ const topics = {
   measurements: 'Record the original value and units, the endpoints measured, acquisition date, source evidence and uncertainty. Keep conflicting readings and their resolution.',
   decisions: 'A decision is a versioned project record scoped to the objects and room it concerns. Preserve who chose it, its evidence and any superseded choices when reviewing a merge.',
   source_authoring: [
+    'For a source-backed branch, save_pins builds the changed board with its pinned source commit. A failed build or a moved head leaves the branch unchanged. After a lost response retry the same payload and operationId to recover the receipt.',
     'If open_working_copy is available, open a private checkout for an exact branch revision. Inspect directories or lines with list_working_files and read_working_file. edit_working_files changes Three.js modules in one atomic request. edit_working_model edits placements in the same draft.',
     'When editRetainedPart builds a Three.js object, return the live Object3D so Turnkey updates transforms. If you serialize it yourself, call root.updateMatrixWorld(true) after the last edit and before toJSON(). Direct JSON edits must preserve local matrices.',
     'Pass the returned draftVersion to preview_working_copy. Set view.roomId to inspect a room. Add view.orbitDeg (−360 to 360) to rotate the camera, for example 180 for the opposite side. Set view.includeStill to true for an image from that angle.',

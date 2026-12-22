@@ -102,7 +102,7 @@ function updateFloorPlan(boards, floorPlan, resolveAsset) {
   requireProjectFloorPlan(boards);
 }
 
-export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,initialViewer,viewerLink,uploadFloorPlan} = {}) {
+export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,initialViewer,viewerLink,uploadFloorPlan,preparePinSave} = {}) {
   const tools = [];
   const add = (name,description,inputSchema,mutates,execute) => tools.push({name,description,inputSchema,mutates,execute,
     annotations:{readOnlyHint:!mutates,destructiveHint:mutates,idempotentHint:true,openWorldHint:false}});
@@ -123,8 +123,10 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,in
         const {createdAt} = store.getRevision(original.revisionId,{includeState:false});
         // The old tool only accepted assets already attached to its base.
         return {...original,...apply(base.state,createdAt,undefined).result};
-      });
-    return input.roomId ? {...receipt,roomLink:roomLink({projectId:store.projectId,revisionId:receipt.revisionId,roomId:input.roomId})} : receipt;
+      },tool==='save_pins' ? preparePinSave : undefined);
+    if (!input.roomId) return receipt;
+    const withRoomLink = result => ({...result,roomLink:roomLink({projectId:store.projectId,revisionId:result.revisionId,roomId:input.roomId})});
+    return receipt?.then ? receipt.then(withRoomLink) : withRoomLink(receipt);
   }
   add('list_boards','List mapped rooms and room reference boards at an exact revision.',schema(read),false,input=>{
     const state=boards(input.revisionId),rooms=new Map();
@@ -151,7 +153,7 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,in
     if(!pin) throw new DesignError(404,'not_found','Pin was not found.');
     return {revisionId:input.revisionId,pin,memberships:b.memberships?.filter(m=>m.pinId===pin.id)??[]};
   });
-  add('save_pins','Save 1–20 references to a room or Inbox. Supply verified upload IDs for exact images. Preserve original URLs and variant parameters. Omit unknown research fields. Results report created, existing or invalid per item.',writeSchema({roomId:str,items:{type:'array',maxItems:20,items:batchItemSchema}}),true,input=>save('save_pins',input,(b,createdAt,lookup)=>{
+  add('save_pins','Save 1–20 references to a room or Inbox. Supply verified upload IDs for exact images. Preserve original URLs and variant parameters. Omit unknown research fields. Results report created, existing or invalid per item. Source-backed changes require a successful build before saving.',writeSchema({roomId:str,items:{type:'array',maxItems:20,items:batchItemSchema}}),true,input=>save('save_pins',input,(b,createdAt,lookup)=>{
     if (!input.items.length || input.items.length > 20) fail('Supply 1–20 references.');
     const results = input.items.map((_,index) => {
       try { return saveItem(b,input,index,createdAt,lookup); }
