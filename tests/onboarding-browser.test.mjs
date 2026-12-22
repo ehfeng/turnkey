@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {onboardingPage, reviewPage} from '../hosted/browser-page.mjs';
+import {checkBrandHeader} from './fixtures/brand.mjs';
 
 const homes = [{id:'canal', name:'Canal House', slug:'canal'}, {id:'hill', name:'Hill House', slug:'hill'}];
 const project = {
@@ -45,6 +46,8 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
   const page = await browser.newPage({viewport:{width:320,height:540}});
   const origin = 'https://turnkey.example';
   const assets = new Map([
+    ['/app/brand.css','preview/brand.css'],
+    ...['icon-light','icon-dark','lockup'].map(name=>['/app/brand/'+name+'.svg','preview/brand/'+name+'.svg']),
     ['/app/house.css','hosted/browser.css'], ['/app/onboarding.js','hosted/onboarding.mjs'],
     ['/app/browser-homes.mjs','hosted/browser-homes.mjs'], ['/shared/project-slug.mjs','shared/project-slug.mjs'],
   ]);
@@ -53,7 +56,7 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
   await page.route(origin+'/**', async route => {
     const request = route.request(), url = new URL(request.url());
     if (assets.has(url.pathname)) return route.fulfill({
-      contentType:url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript',
+      contentType:url.pathname.endsWith('.svg') ? 'image/svg+xml' : url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript',
       body:await readFile(new URL('../'+assets.get(url.pathname),import.meta.url)),
     });
     if (request.method() === 'POST') {
@@ -76,6 +79,14 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
     await route.fulfill({status:response.status, headers:Object.fromEntries(response.headers), body:await response.text()});
   });
   await page.goto(origin+'/new');
+  await checkBrandHeader(page);
+  for (const colorScheme of ['light','dark','light']) {
+    await page.emulateMedia({colorScheme});
+    const icons = await page.locator('link[rel=icon]').evaluateAll(links =>
+      links.filter(link=>matchMedia(link.media).matches).map(link=>link.href));
+    assert.equal(icons.at(-1),origin+'/app/brand/icon-'+colorScheme+'.svg');
+    if (colorScheme === 'dark') assert.equal(icons.length,1);
+  }
   const name = page.getByLabel('Home name'), slug = page.getByLabel('Project URL');
   await name.fill('Canal House');
   assert.equal(await slug.inputValue(),'canal-house');

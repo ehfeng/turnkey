@@ -1,13 +1,14 @@
 export const reviewEvidenceStyles = `
   .tk-review-evidence, .tk-review-photo-dialog {
-    --evidence-ink: #19372e;
-    --evidence-muted: #486156;
-    --evidence-line: #d4ded5;
-    --evidence-accent: #254e3d;
-    --evidence-tint: #edf3ed;
+    --evidence-ink: var(--espresso, #231F1B);
+    --evidence-muted: var(--slate, #5C554C);
+    --evidence-line: var(--linen, #D6CCBC);
+    --evidence-accent: var(--terracotta, #B34420);
+    --evidence-tint: var(--wash, #EDE6D9);
+    --evidence-paper: var(--paper, #FCFAF5);
     box-sizing: border-box;
     color: var(--evidence-ink);
-    font: 14px/1.45 system-ui, sans-serif;
+    font: 14px/1.5 var(--sans, system-ui, sans-serif);
   }
   .tk-review-evidence *, .tk-review-photo-dialog * { box-sizing: border-box; }
   .tk-review-evidence [hidden], .tk-review-photo-dialog [hidden] { display: none; }
@@ -28,10 +29,10 @@ export const reviewEvidenceStyles = `
     gap: .65rem;
     min-height: 2.75rem;
     padding: .55rem .75rem;
-    border: 1px solid #a3b7a8;
+    border: 1px solid var(--evidence-line);
     border-radius: .55rem;
-    background: #fff;
-    font-weight: 650;
+    background: var(--evidence-paper);
+    font-weight: 500;
     cursor: pointer;
     list-style: none;
   }
@@ -46,7 +47,8 @@ export const reviewEvidenceStyles = `
     transform: rotate(45deg);
   }
   .tk-review-evidence[open] > summary::after { transform: rotate(225deg); margin-block-start: .2rem; }
-  .tk-review-evidence[open] > summary, .tk-review-evidence summary:hover { background: var(--evidence-tint); }
+  .tk-review-evidence summary:hover { background: var(--evidence-tint); }
+  .tk-review-evidence[open] > summary { color: var(--evidence-accent); border-color: currentColor; background: var(--evidence-paper); }
   .tk-review-evidence:not([open]) > .tk-review-evidence-panel { display: none; }
   .tk-review-evidence-panel {
     position: absolute;
@@ -54,29 +56,29 @@ export const reviewEvidenceStyles = `
     max-height: calc(100% - 3.2rem);
     overflow: auto;
     overscroll-behavior: contain;
-    background: #fff;
+    background: var(--evidence-paper);
     border: 1px solid var(--evidence-line);
     border-radius: .75rem;
-    box-shadow: 0 10px 30px #20372b26;
+    box-shadow: 0 6px 20px #231F1B1A;
     scrollbar-width: thin;
   }
   .tk-review-evidence :is(button, select), .tk-review-photo-dialog button {
     min-height: 2.75rem;
     padding: .5rem .7rem;
-    border: 1px solid #a3b7a8;
+    border: 1px solid var(--evidence-line);
     border-radius: .45rem;
     color: inherit;
-    background: #fff;
+    background: var(--evidence-paper);
     font: inherit;
   }
-  .tk-review-evidence button, .tk-review-photo-dialog button { cursor: pointer; font-weight: 600; }
+  .tk-review-evidence button, .tk-review-photo-dialog button { cursor: pointer; font-weight: 500; }
   .tk-review-evidence button[aria-disabled=true] { cursor: progress; opacity: .72; }
   .tk-review-evidence :is(button, select):hover, .tk-review-photo-dialog button:hover { background: var(--evidence-tint); }
-  .tk-review-evidence :focus-visible, .tk-review-photo-dialog :focus-visible { outline: 2px solid #246649; outline-offset: 2px; }
-  .tk-review-evidence .tk-evidence-primary { width: 100%; color: #fff; background: var(--evidence-accent); border-color: transparent; }
-  .tk-review-evidence .tk-evidence-primary:hover { background: #173c31; }
-  .tk-review-evidence label { display: grid; min-width: 0; gap: .3rem; font-weight: 600; }
-  .tk-review-evidence select { width: 100%; min-width: 0; font-weight: 400; }
+  .tk-review-evidence :focus-visible, .tk-review-photo-dialog :focus-visible { outline: 2px solid var(--evidence-accent); outline-offset: 2px; }
+  .tk-review-evidence .tk-evidence-primary { width: 100%; color: var(--parchment, #F3EDE1); background: var(--evidence-accent); border-color: transparent; }
+  .tk-review-evidence .tk-evidence-primary:hover { background: var(--evidence-ink); }
+  .tk-review-evidence label { display: grid; min-width: 0; gap: .3rem; font-weight: 500; }
+  .tk-review-evidence select { width: 100%; min-width: 0; font-weight: 400; border-color: var(--field-border, var(--evidence-muted)); }
   .tk-evidence-comparison, .tk-evidence-section, .tk-evidence-reference { display: grid; gap: .75rem; padding: .75rem 1rem; }
   .tk-evidence-feedback { display: grid; align-items: start; gap: .45rem; }
   .tk-evidence-feedback button { justify-self: start; }
@@ -93,9 +95,9 @@ export const reviewEvidenceStyles = `
   }
   .tk-evidence-sections button { flex: 1; border-color: transparent; padding-inline: .35rem; background: transparent; }
   .tk-evidence-sections button:nth-child(2) { flex: 1.95; }
-  .tk-evidence-sections button:hover { background: #e0eae0; }
-  .tk-evidence-sections button[aria-pressed=true] { border-color: var(--evidence-line); background: #fff; }
-  .tk-evidence-reference { background: #f4f7f3; }
+  .tk-evidence-sections button:hover { background: var(--evidence-line); }
+  .tk-evidence-sections button[aria-pressed=true] { color: var(--evidence-accent); border-color: currentColor; background: var(--evidence-paper); }
+  .tk-evidence-reference { background: var(--parchment, #F3EDE1); }
   .tk-evidence-reference:has(output:empty) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
   .tk-evidence-comparison, .tk-evidence-section, .tk-evidence-reference { border-top: 1px solid var(--evidence-line); }
   .tk-evidence-filters { display: flex; gap: .55rem; }
@@ -110,7 +112,7 @@ export const reviewEvidenceStyles = `
     min-height: 5rem;
     overflow: hidden;
     border-radius: .45rem;
-    background: #f1f4ef;
+    background: var(--evidence-tint);
   }
   .tk-evidence-image-frame img, .tk-review-photo-dialog img { display: block; width: 100%; object-fit: contain; }
   .tk-evidence-image-frame img { aspect-ratio: 16 / 10; max-height: 35vh; }
@@ -127,22 +129,22 @@ export const reviewEvidenceStyles = `
   .tk-evidence-figure > figcaption { grid-area: 2 / 1; }
   .tk-evidence-history { margin: 0; padding: 0; list-style: none; }
   .tk-evidence-history li { display: grid; gap: .15rem; padding: .55rem 0; border-top: 1px solid var(--evidence-line); overflow-wrap: anywhere; }
-  .tk-evidence-history a { color: var(--evidence-accent); font-weight: 600; text-underline-offset: .16em; }
-  .tk-evidence-history time { font: inherit; }
+  .tk-evidence-history a { color: var(--evidence-accent); font-weight: 500; text-underline-offset: .16em; }
+  .tk-evidence-history time { font: 400 .8125rem/1.5 var(--mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
   .tk-review-photo-dialog {
     width: min(68rem, calc(100% - 1.5rem));
     max-height: min(90vh, 90dvh);
     padding: clamp(.75rem, 2vw, 1.25rem);
     border: 1px solid var(--evidence-line);
     border-radius: .75rem;
-    background: #fff;
+    background: var(--evidence-paper);
     overflow: auto;
     overscroll-behavior: contain;
   }
-  .tk-review-photo-dialog::backdrop { background: #142b23b8; }
+  .tk-review-photo-dialog::backdrop { background: #231F1BB8; }
   .tk-review-photo-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
-  .tk-review-photo-dialog h2 { margin: 0; font-size: 1.125rem; overflow-wrap: anywhere; }
-  .tk-review-photo-dialog img { max-height: 66vh; max-height: 66dvh; border-radius: .45rem; background: #f1f4ef; }
+  .tk-review-photo-dialog h2 { margin: 0; font-size: 1.125rem; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
+  .tk-review-photo-dialog img { max-height: 66vh; max-height: 66dvh; border-radius: .45rem; background: var(--evidence-tint); }
   [data-review-reference-sheet] > :not(.tk-reference-image) { visibility: hidden; }
   .tk-reference-image { pointer-events: none; }
   [data-review-reference] .tk-review-tools button[aria-pressed], [data-review-reference] .tk-review-form { display: none; }

@@ -3,48 +3,47 @@
   max-width: 66rem;
   margin-inline: auto;
   padding-block: clamp(2.25rem, 6vw, 5rem) clamp(4rem, 8vw, 7rem);
-  color: #252b26;
-  font: 1rem/1.65 system-ui, sans-serif;
+  color: var(--espresso);
+  font: 1rem/1.5 var(--sans);
   overflow-wrap: anywhere;
 }
 .guide :is(h1, h2, h3, p, blockquote) { margin: 0; }
-.guide :is(h1, h2, blockquote) { font-family: Georgia, serif; font-weight: 400; }
-.guide :is(h1, h2) { line-height: 1.07; letter-spacing: -.04em; text-wrap: balance; }
-.guide h1 { margin-block: .7rem 1.15rem; font-size: clamp(2.75rem, 6vw, 4.9rem); }
+.guide :is(h1, h2) { line-height: 1.07; letter-spacing: -.02em; text-wrap: balance; }
+.guide h1 { margin-block: .7rem 1.15rem; font-size: clamp(2.2rem, 5.5vw, 4.4rem); }
 .guide h2 { font-size: clamp(2rem, 3vw, 2.6rem); margin-bottom: 1.1rem; }
-.guide h3 { margin: 1.85rem 0 .35rem; font-size: 1.22rem; font-weight: 620; letter-spacing: -.02em; }
+.guide h3 { margin: 1.85rem 0 .35rem; font-size: 1.22rem; font-weight: 700; letter-spacing: -.02em; }
 .guide .guide-label {
-  color: #245640;
+  color: var(--terracotta);
   font-size: .74rem;
-  font-weight: 650;
+  font-weight: 700;
   line-height: 1.4;
   text-transform: uppercase;
   letter-spacing: .12em;
 }
-.guide .guide-intro { max-width: 44rem; color: #50584f; font-size: clamp(1.1rem, 2vw, 1.28rem); line-height: 1.55; }
+.guide .guide-intro { max-width: 44rem; color: var(--slate); font-size: clamp(1.1rem, 2vw, 1.28rem); line-height: 1.55; }
 .guide .guide-layout {
   display: grid;
   grid-template-columns: minmax(12rem, 1fr) minmax(0, 43rem);
   align-items: start;
   gap: clamp(2rem, 5vw, 5rem);
-  border-top: 1px solid #dad9cc;
+  border-top: 1px solid var(--linen);
   margin-top: clamp(2rem, 4vw, 3.5rem);
   padding-top: clamp(2.25rem, 4vw, 3rem);
 }
 .guide nav { position: sticky; top: 2rem; display: grid; gap: .65rem; justify-items: start; font-size: .94rem; }
 .guide nav p { margin-bottom: .5rem; }
-.guide a { color: #245640; text-underline-offset: .19em; text-decoration-thickness: 1px; }
-.guide nav a { text-decoration: none; }
+.guide a { color: var(--terracotta); text-underline-offset: .19em; text-decoration-thickness: 1px; }
+.guide nav a { text-decoration: none; color: var(--espresso); }
 .guide nav a:hover { text-decoration: underline; }
-.guide :is(button, a):focus-visible { outline: 2px solid #245640; outline-offset: .24rem; }
+.guide :is(button, a):focus-visible { outline: 2px solid var(--terracotta); outline-offset: .24rem; }
 .guide :is(section, h3) { scroll-margin-top: 2rem; }
-.guide section + section { margin-top: 3rem; padding-top: 2.75rem; border-top: 1px solid #dad9cc; }
+.guide section + section { margin-top: 3rem; padding-top: 2.75rem; border-top: 1px solid var(--linen); }
 .guide p + p { margin-top: .85rem; }
-.guide strong { font-weight: 610; }
-.guide code { color: #245640; font: .92em/1.5 ui-monospace, monospace; }
+.guide strong { font-weight: 700; }
+.guide code { color: var(--espresso); font: .92em/1.5 var(--mono); font-variant-numeric: tabular-nums; }
 .guide ol { padding-left: 1.3rem; margin: 1.25rem 0; }
 .guide li { margin-bottom: .7rem; padding-left: .25rem; }
-.guide li::marker { color: #245640; font-weight: 600; }
+.guide li::marker { color: var(--terracotta); font-weight: 600; }
 .guide .guide-server {
   display: flex;
   align-items: center;
@@ -53,24 +52,24 @@
   flex-wrap: wrap;
   padding: .65rem .7rem .65rem 1.15rem;
   margin-block: 1.35rem;
-  background: #efefe7;
+  background: var(--paper);
   border-radius: .4rem;
 }
 .guide .guide-server code { font-size: 1rem; user-select: all; }
 .guide button {
-  color: #245640;
+  color: var(--espresso);
   background: transparent;
-  border: 1px solid #a2b6a8;
+  border: 1px solid var(--field-border);
   border-radius: .35rem;
   padding: .55rem .9rem;
-  font: 600 .85rem/1.45 system-ui, sans-serif;
+  font: 500 .85rem/1.45 var(--sans);
   cursor: pointer;
 }
-.guide button:hover { background: #e7eee5; }
-.guide .guide-server button { color: white; background: #245640; border-color: transparent; }
-.guide .guide-server button:hover { background: #193f2e; }
-.guide .guide-prompt { margin: 1.25rem 0 1.6rem; padding-left: clamp(1rem, 3vw, 1.6rem); border-left: 2px solid #91a893; }
-.guide blockquote { font-size: clamp(1.25rem, 2vw, 1.48rem); letter-spacing: -.014em; line-height: 1.43; margin-bottom: .85rem; }
+.guide button:hover { background: var(--wash); }
+.guide .guide-server button { color: var(--parchment); background: var(--terracotta); border-color: transparent; }
+.guide .guide-server button:hover { background: var(--espresso); }
+.guide .guide-prompt { margin: 1.25rem 0 1.6rem; padding-left: clamp(1rem, 3vw, 1.6rem); border-left: 2px solid var(--terracotta); }
+.guide blockquote { font-size: clamp(1.1rem, 2vw, 1.25rem); line-height: 1.5; margin-bottom: .85rem; }
 
 @media (max-width: 50rem) {
   .guide .guide-layout { display: block; margin-top: 1.7rem; padding-top: 1rem; }

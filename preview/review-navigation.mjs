@@ -1,4 +1,5 @@
 import {clearSpan,faceLength,fixturesOnFace,footprint,footprintDimensions,reviewLengths,levelWallData,roomFaces,wallPoint} from './review-geometry.mjs';
+import {reviewNavigationStyles} from './review-navigation-styles.mjs';
 
 const ns='http://www.w3.org/2000/svg';
 const element=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
@@ -65,27 +66,11 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
   const message=element('output');message.className='tk-review-reading';message.setAttribute('aria-live','polite');
   const loading=element('output');loading.className='tk-review-loading';loading.setAttribute('role','status');
   const style=element('style');
-  style.textContent=`
-    .tk-review-nav,.tk-review-tools,.tk-review-reading{position:absolute;z-index:3;left:.65rem;display:flex;align-items:center;flex-wrap:wrap;gap:.35rem;max-width:calc(100% - 1.3rem);font:14px system-ui;color:#152e2c}
-    .tk-review-nav{top:.65rem;pointer-events:none}.tk-review-nav :is(button,select){pointer-events:auto}.tk-review-tools{bottom:.65rem}.tk-review-reading{bottom:3.4rem;pointer-events:none;background:#fff;padding:.25rem .5rem}
-    .tk-review-loading{display:inline-flex;align-items:center;gap:.5rem;padding:.5rem .8rem;border-radius:2rem;background:#214d40;color:white;box-shadow:0 2px 6px #16312624;font-weight:500;line-height:1.25;pointer-events:none}
-    .tk-review-loading:empty{display:none}
-    .tk-review-loading::before{content:"";width:.85rem;height:.85rem;border:2px solid #ffffff66;border-top-color:white;border-right-color:white;border-radius:50%}
-    @media(prefers-reduced-motion:no-preference){.tk-review-loading::before{animation:tk-loading-spin .85s linear infinite}}
-    @keyframes tk-loading-spin{to{transform:rotate(1turn)}}
-    .tk-review-sheets>.tk-review-reading{position:static;min-height:1.1rem;background:transparent;padding:0}
-    .tk-review-reading:empty,.tk-review-sheets[hidden],.tk-review-tools:empty{display:none}
-    .tk-review-nav button,.tk-review-nav select,.tk-review-tools button,.tk-review-tools select,.tk-review-form button{font:inherit;padding:.42rem .62rem;color:inherit;background:#fff;border:1px solid #99a9a1;border-radius:.35rem;max-width:100%}
-    .tk-review-tools button[aria-pressed=true]{background:#244d41;color:white}
-    .tk-review-sheets{position:absolute;z-index:2;inset:0;display:flex;flex-direction:column;padding:3.5rem .65rem 3.1rem;box-sizing:border-box;background:#f4f6f1;gap:.5rem;overflow:auto;color:#15352f;font:14px system-ui}
-    .tk-review-plans{display:flex;gap:.7rem;min-height:6rem;flex:1}.tk-review-sheet{display:flex;flex-direction:column;min-width:0;flex:1}.tk-review-sheet h3{font:600 14px system-ui;margin:.25rem}
-    .tk-review-sheets svg{display:block;width:100%;height:100%;min-height:6rem;flex:1;touch-action:none;overflow:hidden;background:#fff}
-    .tk-review-form{display:flex;align-items:end;gap:.6rem;flex-wrap:wrap}.tk-review-form label{display:grid;gap:.15rem}.tk-review-form input{width:6em}
-    .tk-review-form textarea{width:100%}.tk-review-sheets svg [tabindex]{cursor:pointer}
-    main:has(>.tk-review-nav)>.stage-floor-navigation{top:auto;left:auto;right:.65rem;bottom:.65rem;z-index:3}
-    @media(max-width:640px){.tk-review-plans{flex-direction:column}.tk-review-sheets{padding-top:5.5rem}.tk-review-nav select{max-width:44vw}}
-  `;
-  host.append(style,sheets,bar,dock,message);
+  if (!document.getElementById('tk-preview-styles')) {
+    style.textContent=reviewNavigationStyles;
+    host.append(style);
+  }
+  host.append(sheets,bar,dock,message);
   let query=new URLSearchParams(params),selected={},scope='',mode='',room,level,face,measuring=false,walkPick=false,planReturn,start,serial=Promise.resolve(),disposed=false;
   let closeStill, navigationId=0;
   function loadingDetails() { loading.textContent='Loading details…'; }
@@ -240,7 +225,7 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
       zoomPan(sheet,v=>saveSheet(key,v),savedViews.get(key));
       for(const r of members){
         if(!r.polygonMm)continue;
-        const area=svg('polygon',{points:coords(r.polygonMm),fill:'#e3ebe1',stroke:'#9eaea0','stroke-width':12,tabindex:0,role:'button','aria-label':r.name},sheet);
+        const area=svg('polygon',{points:coords(r.polygonMm),fill:'var(--parchment, #F3EDE1)',stroke:'var(--slate, #5C554C)','stroke-width':12,tabindex:0,role:'button','aria-label':r.name},sheet);
         area.dataset.room=r.id;area.addEventListener('keydown',e=>{if(e.key==='Enter')go('room/'+r.id,'plan');});
         for(const item of state.design?.instances??[]){
           if(item.roomId!==r.id)continue;
@@ -253,7 +238,7 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
         }
       }
       for(const part of parts){
-        const wall=svg('polygon',{points:coords(part.polygon),fill:'#52625c'},sheet);
+        const wall=svg('polygon',{points:coords(part.polygon),fill:'var(--espresso, #231F1B)'},sheet);
         wall.dataset.wall=part.wall.id;svg('title',{},wall).textContent=(part.wall.name??part.wall.id)+' · '+lengthLabel(part.wall.startMm,part.wall.endMm);
       }
       const guide=svg('g',{'pointer-events':'none'},sheet);
@@ -264,7 +249,7 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
         const p=[v[0],-v[1]], dimensions=[];
         for(const axis of [[1,0],[0,1]]){
           const span=clearSpan(data,p,axis);if(!span)continue;
-          const [a,b]=span;svg('line',{x1:a[0],y1:-a[1],x2:b[0],y2:-b[1],stroke:'#176453','stroke-width':10},guide);
+          const [a,b]=span;svg('line',{x1:a[0],y1:-a[1],x2:b[0],y2:-b[1],stroke:'var(--terracotta, #B34420)','stroke-width':10},guide);
           dimensions.push(lengthLabel(a,b));
         }
         message.textContent=dimensions.join(' × ');
@@ -292,16 +277,16 @@ export function mountReviewNavigation({host,stage,showStill,state,params=new URL
     const f=face,width=faceLength(f),height=f.heightMm,margin=Math.max(width,height)*.06;
     const drawing=svg('svg',{role:'img','aria-label':'Inside elevation of '+nameOf(f),viewBox:[-margin,-margin,width+2*margin,height+2*margin].join(' ')},sheets);
     const key=scope+'|wall';zoomPan(drawing,v=>saveSheet(key,v),savedViews.get(key));
-    svg('rect',{x:0,y:0,width,height,fill:'#e3ebe1',stroke:'#52625c','stroke-width':8},drawing);
+    svg('rect',{x:0,y:0,width,height,fill:'var(--parchment, #F3EDE1)',stroke:'var(--espresso, #231F1B)','stroke-width':8},drawing);
     for(const o of f.openings??[]){
-      svg('rect',{x:o.fromMm,y:height-o.topMm,width:o.toMm-o.fromMm,height:o.topMm-o.bottomMm,fill:'#fbfcfb',stroke:'#658177','stroke-width':7},drawing);
+      svg('rect',{x:o.fromMm,y:height-o.topMm,width:o.toMm-o.fromMm,height:o.topMm-o.bottomMm,fill:'var(--paper, #FCFAF5)',stroke:'var(--slate, #5C554C)','stroke-width':7},drawing);
     }
     const form=element('div');form.className='tk-review-form';sheets.append(form);
     function distanceInput(label){
       const wrap=element('label',label),input=element('input');input.type='number';input.step='any';input.min='0';wrap.append(input);form.append(wrap);return input;
     }
     const x=distanceInput('From left ('+unit+')'),z=distanceInput('Above floor ('+unit+')');
-    const mark=svg('circle',{r:Math.max(width,height)*.012,fill:'#ba5537',stroke:'white','stroke-width':4,visibility:'hidden'},drawing);
+    const mark=svg('circle',{r:Math.max(width,height)*.012,fill:'var(--terracotta, #B34420)',stroke:'white','stroke-width':4,visibility:'hidden'},drawing);
     let point;
     function display() {
       point=wallPoint(f,x.valueAsNumber*mmPerUnit,z.valueAsNumber*mmPerUnit);

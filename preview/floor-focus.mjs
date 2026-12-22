@@ -78,7 +78,7 @@ export function createFloorFocus({ THREE, root, invalidate, reducedMotion = fals
       }
       // Outline the actual footprint (including its notches) when the level supplies a slab.
       const slab = floor.group.getObjectByName(next + '-slab');
-      const ink = new THREE.LineBasicMaterial({ color: 0x13c0a4, depthTest: false, depthWrite: false, toneMapped: false });
+      const ink = new THREE.LineBasicMaterial({ color: 0xb34420, depthTest: false, depthWrite: false, toneMapped: false });
       if (slab?.geometry) {
         outline = new THREE.LineSegments(new THREE.EdgesGeometry(slab.geometry), ink);
         slab.add(outline);

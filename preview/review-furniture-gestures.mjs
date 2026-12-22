@@ -89,14 +89,14 @@ function decorate(sheet,state,scale,context) {
     }
     const lines = labelLines(item.name || asset?.name || asset?.label,w,h,context);
     lines.forEach((line,i)=>{
-      svg(group,'text',{y:(i-(lines.length-1)/2)*14,fill:'#382f24','text-anchor':'middle',
+      svg(group,'text',{y:(i-(lines.length-1)/2)*14,fill:'var(--espresso, #231F1B)','text-anchor':'middle',
         'dominant-baseline':'central','font-size':12,'font-family':'system-ui','font-weight':500,
         transform:`translate(${cx} ${cy}) rotate(${angle}) scale(${scale})`}).textContent=line;
     });
   }
 }
 
-const turnCursor = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath id='a' stroke='white' stroke-width='5' d='M4 17a10 10 0 0 1 20 0M1 13l3 5 5-4m10 0 5 4 3-5'/%3E%3Cpath stroke='%23172e29' stroke-width='2' d='M4 17a10 10 0 0 1 20 0M1 13l3 5 5-4m10 0 5 4 3-5'/%3E%3C/svg%3E") 14 7, crosshair`;
+const turnCursor = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath id='a' stroke='white' stroke-width='5' d='M4 17a10 10 0 0 1 20 0M1 13l3 5 5-4m10 0 5 4 3-5'/%3E%3Cpath stroke='%23231F1B' stroke-width='2' d='M4 17a10 10 0 0 1 20 0M1 13l3 5 5-4m10 0 5 4 3-5'/%3E%3C/svg%3E") 14 7, crosshair`;
 
 // Only pointer-up (or a keyboard nudge) calls commit. The temporary overlay
 // never replaces state.design, so an observer reads the last completed edit.
@@ -105,7 +105,7 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
   const style = document.createElement('style');
   style.textContent = `
     [data-furniture-plan] [data-instance-id] { cursor:grab }
-    [data-furniture-plan] [data-instance-id]:hover { fill:#98bdab }
+    [data-furniture-plan] [data-instance-id]:hover { fill:var(--linen, #D6CCBC); stroke:var(--terracotta, #B34420) }
     [data-furniture-origin] { opacity:.24 }
     [data-furniture-origin] + [data-furniture-detail] { display:none }
     [data-furniture-plan] [data-rotate-corner] { cursor:${turnCursor} }
@@ -164,21 +164,21 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
     const [fx,fy] = midpoint(points[2],points[3]); // local +Y faces forward
     const front = Math.atan2(fy-cy,fx-cx)/radians;
     layer = svg(sheet,'g',{'pointer-events':'none'});
-    svg(layer,'polygon',{points:points.join(' '),fill:preview?'#23917666':'none',
-      stroke:preview?'#075f48':'#146c57','stroke-width':2*scale,
+    svg(layer,'polygon',{points:points.join(' '),fill:preview?'#B3442033':'none',
+      stroke:'var(--terracotta, #B34420)','stroke-width':2*scale,
       [preview?'data-furniture-ghost':'data-furniture-selection']:''});
-    svg(layer,'path',{d:'M10 0 L-2 -6 L-2 6 Z',fill:'#075f48',stroke:'white','stroke-width':1.2,
+    svg(layer,'path',{d:'M10 0 L-2 -6 L-2 6 Z',fill:'var(--terracotta, #B34420)',stroke:'white','stroke-width':1.2,
       transform:`translate(${fx} ${fy}) rotate(${front}) scale(${scale})`});
     if (!preview) {
       if (!canMove(assetFor(item),item)) return;
       const radius = Math.min(12*scale,length(points[0],points[1])/3,length(points[0],points[3])/3);
       points.forEach(([x,y],i)=>{
-        svg(layer,'circle',{cx:x,cy:y,r:Math.min(radius,5*scale),fill:'white',stroke:'#075f48','stroke-width':2*scale});
+        svg(layer,'circle',{cx:x,cy:y,r:Math.min(radius,5*scale),fill:'white',stroke:'var(--terracotta, #B34420)','stroke-width':2*scale});
         svg(layer,'circle',{cx:x,cy:y,r:radius,fill:'transparent','pointer-events':'all','data-rotate-corner':i});
       });
       return;
     }
-    svg(layer,'circle',{cx,cy,r:4*scale,fill:'#075f48',stroke:'white','stroke-width':1.5*scale});
+    svg(layer,'circle',{cx,cy,r:4*scale,fill:'var(--terracotta, #B34420)',stroke:'white','stroke-width':1.5*scale});
     const text = drag ? Number(item.yawDeg.toFixed(1))+'°' : 'Hold + drag to aim';
     const width = drag ? 62 : 140;
     const box = sheet.getBoundingClientRect(), center = new DOMPoint(cx,cy).matrixTransform(matrix);
@@ -186,8 +186,9 @@ export function mountFurnitureGestures({host,state,room,currentItem,visible,enab
     const above = Math.min(...points.map(p=>p[1]))-21*scale;
     const y = center.y+(above-cy)/scale<box.top+14 ? cy+26*scale : above;
     const hint = svg(layer,'g',{transform:`translate(${cx+(x-center.x)*scale} ${y}) scale(${scale})`});
-    svg(hint,'rect',{x:-width/2,y:-13,width,height:26,rx:6,fill:'#193f34'});
-    svg(hint,'text',{y:4,fill:'white','text-anchor':'middle','font-size':13,'font-family':'system-ui'}).textContent=text;
+    svg(hint,'rect',{x:-width/2,y:-13,width,height:26,rx:6,fill:'var(--espresso, #231F1B)'});
+    svg(hint,'text',{y:4,fill:'var(--parchment, #F3EDE1)','text-anchor':'middle','font-size':13,
+      'font-family':drag?'var(--mono, ui-monospace, monospace)':'var(--sans, system-ui, sans-serif)'}).textContent=text;
   }
 
   function cancel() {

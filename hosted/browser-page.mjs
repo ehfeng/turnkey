@@ -1,4 +1,5 @@
 import {latestMainUrl, versionsUrl} from './browser-links.mjs';
+import {browserBrand, homeBrand, projectBrand} from '../shared/browser-brand.mjs';
 import {privateViewKey, RENDER_VERSION} from './browser-geometry.mjs';
 
 const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
@@ -17,7 +18,8 @@ function page(request, {title, attrs, content, script, style = '/app/house.css',
   const preloads = fetchPreloads.map(path=>'<link rel="preload" as="fetch" href="'+escape(localPath(path,base))+'" crossorigin="anonymous">\n').join('');
   const bodyAttributes = Object.entries(attrs).map(([key,value]) => `data-${key}="${escape(value)}"`).join(' ');
   const body = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)} · Turnkey</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)} · turnkey.place</title>
+${browserBrand}
 <link rel="stylesheet" href="${escape(localPath(style, base))}">
 ${preloads}<script type="module" src="${escape(localPath(script, base))}"></script></head><body ${bodyAttributes}>
 ${content}</body></html>`;
@@ -43,7 +45,7 @@ ${canCreate ? '<a href="/new">Create project…</a>' : ''}
 export function designRequestsPage(request, {projectId,owner,signedIn,signInUrl,homeUrl}) {
   return page(request,{title:'Design requests',script:'/app/design-requests.js',style:'/app/design-requests.css',
     attrs:{'project-id':projectId,'signed-in':signedIn,owner,'sign-in':signInUrl},
-    content:`<main id="design-requests"${homeUrl ? ' data-home-url="'+escape(homeUrl)+'"' : ''}></main>`});
+    content:`<main id="design-requests" data-brand-logo="/app/brand/lockup.svg"${homeUrl ? ' data-home-url="'+escape(homeUrl)+'"' : ''}></main>`});
 }
 
 export function reviewPage(request, {
@@ -81,7 +83,7 @@ export function reviewPage(request, {
   // alone fit next to the title, even if no fixtures turn out to be available.
   const toolsRow = attrs['rooms-api'] || attrs['layout-api'] || (!member && !homes && attrs['sign-in']);
   const requestsLink = designRequests ? `<a href="/design-requests?projectId=${encodeURIComponent(projectId)}">${member?'Design requests':'Fork design'}</a>` : '';
-  const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}><div class="house-project">${heading}${versionsLink}${requestsLink}${mainControl}</div>
+  const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}>${projectBrand}<div class="house-project">${heading}${versionsLink}${requestsLink}${mainControl}</div>
 <div id="review-tools" role="group" aria-label="House review controls"></div></header>
 <main id="review-stage" aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
   // A link preload cannot send the private viewer's cache partition header.
@@ -90,7 +92,7 @@ export function reviewPage(request, {
 }
 
 function creationForm(host) {
-  return `<p>Your project is private. You can set up the model later.</p>
+  return `<p>Choose a name and a web address for your private project. You can add floor plans later.</p>
 <form id="create-home" method="post" action="/api/homes">
 <label>Home name<input name="name" maxlength="128" required autocomplete="off"></label>
 <label>Project URL<span class="home-url"><span aria-hidden="true">${escape(host)}/</span><input name="slug" required
@@ -103,7 +105,8 @@ function setup({title, projectId, projectUrl, mcpUrl}, base) {
   const url = base.origin + localPath(projectUrl, base);
   const connector = base.origin + localPath(mcpUrl, base);
   const prompt = `Help me set up ${title} in Turnkey at ${url} (project ID: ${projectId}). Connect to Turnkey and confirm you can edit this project. Ask what floor plans, sketches, or measurements I have. Help me build the first model and tell me which dimensions still need checking.`;
-  return `<p id="setup-prompt" tabindex="0">${escape(prompt)}</p>
+  return `<p>Paste this prompt into your agent. Have a floor plan, a sketch or your first room’s measurements handy.</p>
+<p id="setup-prompt" tabindex="0">${escape(prompt)}</p>
 <button class="home-primary" id="copy-setup">Copy setup prompt</button>
 <p id="copy-status" role="status"></p>
 <details class="connection-help"><summary>How to connect your agent</summary>
@@ -119,8 +122,8 @@ export function onboardingPage(request, options) {
   let heading, controls;
   switch (state) {
     case 'sign-in':
-      heading = 'Welcome to Turnkey';
-      controls = '<p>Sign in to open your home or create one.</p>' + signIn;
+      heading = 'Open your home';
+      controls = '<p>Sign in to review your plans or start a new project.</p>' + signIn;
       break;
     case 'no-homes':
       heading = 'No homes on this account';
@@ -131,7 +134,7 @@ export function onboardingPage(request, options) {
       controls = creationForm(base.host);
       break;
     case 'empty':
-      heading = 'Paste this prompt into your agent to start your model.';
+      heading = 'Start your first model';
       controls = setup(options, base);
       break;
     case 'building':
@@ -153,8 +156,8 @@ export function onboardingPage(request, options) {
     default: throw Error('Unknown onboarding state.');
   }
   const header = projectId && title
-    ? `<div class="house-project">${projectTitle({title,projectId,homes,canCreate})}</div>`
-    : '<a class="home-brand" href="/">Turnkey</a>';
+    ? projectBrand + `<div class="house-project">${projectTitle({title,projectId,homes,canCreate})}</div>`
+    : homeBrand;
   const content = `<header class="house-header">${header}</header>
 <main class="home-content"><h1>${heading}</h1>${controls}<div class="home-error" id="home-error" role="alert"></div></main>`;
   const attrs = {onboarding:state, 'project-id':projectId ?? '', 'project-revision':revisionId ?? ''};

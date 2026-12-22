@@ -158,7 +158,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
       } else if (request && !fork && error.code==='design_request_conflicts') {
         feedback('The proposal conflicts with your current home. Ask the author to revise it before merging.',true);
         output.append(' ',button('Go to discussion',()=>reveal('.dr-discussion')));
-      } else feedback(error?.message || 'Turnkey could not complete this action.',true);
+      } else feedback(error?.message || 'We couldn’t complete this action. Try again.',true);
     } finally {
       pending=false;
       page.inert=false;
@@ -268,7 +268,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
     return run(async()=>{
       publication=await action('publish_design',{expectedHeadRevisionId:publication.headRevisionId});
       confirmPublish=false;
-    },'The revision is available to fork.');
+    },'Design published. Anyone can sign in to make a copy.');
   }
 
   function unpublish() {
@@ -398,6 +398,11 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
 
   function header(title, detail, controls=[]) {
     const links=[];
+    if (host.dataset.brandLogo) {
+      links.push(element('a',null,{href:'/',class:'dr-brand'},[
+        element('img',null,{src:host.dataset.brandLogo,alt:'turnkey.place'}),
+      ]));
+    }
     const viewer=homeLink();
     if (viewer) links.push(viewer);
     if (fork || request) links.push(button('Design requests',showHome,{className:'dr-crumb'}));
@@ -459,7 +464,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
   function overview() {
     const descriptionText=publication?.publicationId
       ? 'Fork this plan to make a private copy. Choose which changes to send to the homeowner. Only the owner can merge them.'
-      : 'There’s no forkable snapshot available for this home.';
+      : 'There’s no published design for this home.';
     const children=[
       header('Design requests',descriptionText,publicationControls()),
       ...(confirmPublish&&owner?[publishPanel()]:[]),
@@ -693,7 +698,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
       element('p',changeSummary(data),{class:'dr-subtle'}),
     ]);
     if (!data.changes.length) {
-      section.append(element('p',selectable?'Edit an object on the plan to start a design request.':'This comparison has no design changes.',{class:'dr-empty'}));
+      section.append(element('p',selectable?'Edit an object on the plan to start a design request.':'No layout changes in this comparison.',{class:'dr-empty'}));
       return section;
     }
     if (selectable) {
@@ -849,7 +854,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
     if (options.length) chooser.append(field('Object',select('edit-target',options,target,value=>chooseObject(active,value))));
     card.append(title,chooser);
     if (!options.length) {
-      card.append(element('p','There are no editable objects of this type on this level.',{class:'dr-subtle'}));
+      card.append(element('p','There’s nothing of this type to edit on this floor.',{class:'dr-subtle'}));
       return card;
     }
     const row=rows.find(item=>item.id===target);

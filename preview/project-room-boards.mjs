@@ -23,7 +23,8 @@ export function attachFloorPlanMapper({container,fileInput,regionsInput,report})
   overlay.setAttribute('viewBox','0 0 1 1');overlay.setAttribute('preserveAspectRatio','none');
   overlay.setAttribute('aria-label','Mark each room corner on the floor plan');
   const outline=doc.createElementNS(svgNS,'polygon');
-  outline.setAttribute('fill','#0969da40');outline.setAttribute('stroke','#176aa3');
+  outline.setAttribute('fill','var(--terracotta, #B34420)');outline.setAttribute('fill-opacity','.25');
+  outline.setAttribute('stroke','var(--terracotta, #B34420)');
   outline.setAttribute('stroke-width','2');outline.setAttribute('vector-effect','non-scaling-stroke');overlay.append(outline);
   let points=[], selection=0;
   const renderPoints=()=>outline.setAttribute('points',points.map(p=>p.join(',')).join(' '));
@@ -90,13 +91,13 @@ export function mountProjectBoards({container, projectId, getRevision, getBranch
   const style=el('style',`
 .turnkey-room-board { display:grid; gap:.5rem; min-width:0 }
 .turnkey-room-board .pin-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,12rem),1fr)); gap:1rem }
-.turnkey-room-board .pin-grid article { border:1px solid #7777; padding:.65rem; min-width:0; overflow-wrap:anywhere }
+.turnkey-room-board .pin-grid article { border:1px solid var(--linen, #D6CCBC); padding:.65rem; min-width:0; overflow-wrap:anywhere }
 .turnkey-room-board .pin-grid article img { width:100%; height:auto; max-height:13rem; object-fit:contain }
 .turnkey-room-board .pin-tools { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; margin:.4rem 0 }
 .turnkey-room-board .board-plan { position:relative; max-width:36rem; width:100%; overflow:hidden }
 .turnkey-room-board .board-plan img, .turnkey-room-board .board-plan svg { display:block; width:100%; height:100%; position:absolute; inset:0 }
-.turnkey-room-board polygon { fill:#0969da35; stroke:#176aa3; stroke-width:2; vector-effect:non-scaling-stroke; cursor:pointer }
-.turnkey-room-board .current-region { fill:#0969da60 }
+.turnkey-room-board polygon { fill:var(--slate, #5C554C); fill-opacity:.12; stroke:var(--slate, #5C554C); stroke-width:2; vector-effect:non-scaling-stroke; cursor:pointer }
+.turnkey-room-board .current-region { fill:var(--terracotta, #B34420); stroke:var(--terracotta, #B34420); fill-opacity:.35 }
 .turnkey-room-board dialog { max-width:90vw; max-height:90vh; overflow:auto }
 .turnkey-room-board dialog img { display:block; max-width:100%; max-height:68vh; object-fit:contain }
 .turnkey-room-board details { margin:.45rem 0 } .turnkey-room-board label { display:inline-flex; align-items:center; gap:.3rem }

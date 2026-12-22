@@ -75,7 +75,7 @@ export function createProjectStage(container, options = {}) {
   }
   const environment = roomEnvironmentTextures(renderer);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  const background = '#edf0e9';
+  const background = getComputedStyle(container).getPropertyValue('--parchment').trim() || '#F3EDE1';
   renderer.setClearColor(background);
   container.append(renderer.domElement);
   const scene = new THREE.Scene();

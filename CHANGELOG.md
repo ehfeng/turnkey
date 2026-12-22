@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.0
+
+The public homepage, MCP guide, viewer, Versions, design requests and account pages use the turnkey.place door mark and drafting palette. Browser icons follow the system light or dark setting. Compact headers keep the project name beside the door mark.
+
+This is a viewer-only release. Project models, permissions, MCP tools and schemas are unchanged. Account consent pages and newly generated standalone previews pick up the new templates when their respective services upgrade. Saved previews retain their original appearance.
+
 ## 0.23.5
 
 Design forks keep the floor you were viewing. Selecting a room or object opens the editor and highlights it on the plan. Choose the changes to share, then preview the exact proposal before sending it. Homeowners see the comparison against current main before the merge controls.
