@@ -37,19 +37,24 @@ export class SourceCompute {
     if(!Array.isArray(policy) || policy.length>128 ||
        policy.some(key=>typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))) throw new TypeError('Invalid retained builder policy.');
     const runtime=await runtimeLabel(digest,policy);
-    const port=container.getTcpPort(8080);
-    const probe=async()=>{
+    const readyPort=async signal=>{
       try {
-        const result=await port.fetch('http://compute/health');
+        // A refused connection can leave a failed tunnel on the old handle.
+        // Look up the port after startup and again on each health retry.
+        const port=container.getTcpPort(8080);
+        const result=await port.fetch('http://compute/health',{signal});
         if(!result.ok) {
           await result.body?.cancel();
-          return false;
+          return null;
         }
-        return (await result.json()).runtimeDigest===digest;
-      } catch {return false;}
+        return (await result.json()).runtimeDigest===digest ? port : null;
+      } catch {return null;}
     };
     if(container.running && (await container.inspect())?.labels?.runtime!==runtime) await container.destroy();
-    if(container.running && await probe()) return port;
+    if(container.running) {
+      const port=await readyPort();
+      if(port) return port;
+    }
     if(!container.running) {
       container.start({image:'cloudflare/debian-trixie',entrypoint:['sleep','infinity'],instance:'standard-1',labels:{runtime},enableInternet:true});
       await container.setInactivityTimeout(20*60_000);
@@ -72,7 +77,8 @@ export class SourceCompute {
     const probes=40;
     for(let i=0;i<probes;i++) {
       if(stopped) throw new Error('Source compute stopped during startup: '+stopped);
-      if(await probe()) return port;
+      const port=await readyPort(AbortSignal.timeout(1000));
+      if(port) return port;
       if(i+1<probes) await new Promise(resolve=>setTimeout(resolve,i<8?250:1000));
     }
     throw new Error('Source compute did not pass its readiness check.');

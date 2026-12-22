@@ -1,10 +1,14 @@
 # Changelog
 
-## 0.23.4
+## 0.23.5
 
 The 3D viewer keeps thin finishes visible on long indoor sightlines. It uses reversed depth when available and checks for nearby geometry before adjusting the clipping distance on other devices. Surface review prioritizes overlaps with different finishes, so a long list of matching joints is less likely to hide a visible conflict.
 
 In hosted projects, a depth-only material change preserves the walls already represented by the standalone room. Update the viewer and the source runtime together.
+
+## 0.23.4
+
+The source compute Worker now requests a fresh port for each readiness check, so an early connection failure can recover during the same preview request. It still verifies the compiler runtime before sending work. Redeploy the compute Worker to pick up this change. Project formats and MCP calls are unchanged.
 
 ## 0.23.3
 
