@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {startLocalProject} from '../server/local-project.mjs';
 
-test('the workspace opens exact authored room pixels and submits typed edits through the verified build', {
+test('the workspace opens exact authored room pixels and saves placements and references through verified builds', {
   skip:!process.env.PLAYWRIGHT_MODULE, timeout:120000,
 }, async t => {
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
@@ -24,8 +24,10 @@ test('the workspace opens exact authored room pixels and submits typed edits thr
   for (const [index,room] of rooms.entries()) {
     const path = join(checkout,'rooms',room.id,'model');
     await mkdir(path,{recursive:true});
-    await writeFile(join(path,'build.mjs'),`export function buildRoom({THREE}) {
-      const sculpture = new THREE.Mesh(new THREE.BoxGeometry(1.5,2,1.5),new THREE.MeshBasicMaterial({color:'${colors[index]}'}));
+    await writeFile(join(path,'build.mjs'),`export function buildRoom({THREE,state,roomId}) {
+      const reference = state.boards.pins?.find(pin => pin.title === 'Blue sculpture reference');
+      const chosen = reference && state.boards.memberships?.some(row => row.pinId === reference.id && row.roomId === roomId);
+      const sculpture = new THREE.Mesh(new THREE.BoxGeometry(1.5,2,1.5),new THREE.MeshBasicMaterial({color:chosen ? '#0000ff' : '${colors[index]}'}));
       sculpture.position.set(1.5,1,-1.5);
       return new THREE.Group().add(sculpture);
     }`);
@@ -162,6 +164,34 @@ test('the workspace opens exact authored room pixels and submits typed edits thr
   assert.deepEqual(report.diagnostics,[]);
   const accepted=await mcp('commit_working_copy',{workingCopyId,expectedDraftVersion:corrected.draftVersion,expectedHeadRevisionId:saved.id,
     reportId:report.reportId,intent:'Set the stool on the floor',summaries:report.roomIds.map(roomId=>({roomId,text:'Moved the stool on the floor.'})),operationId:'accept-repaired'});
-  assert.equal((await http('/branches/main/snapshot')).revision.id,accepted.revisionId);
+  const beforePin=(await http('/branches/main/snapshot')).revision;
+  assert.equal(beforePin.id,accepted.revisionId);
+
+  await page.setViewportSize({width:1300,height:850});
+  await page.goto(entry);
+  await renderedColor('#authored-stage iframe',0);
+  await page.getByRole('button',{name:'References',exact:true}).click();
+  const board=page.locator('#room-boards');
+  await board.locator('summary').filter({hasText:'Add reference'}).click();
+  await board.getByRole('textbox',{name:'Title',exact:true}).fill('Blue sculpture reference');
+  await board.getByRole('textbox',{name:'Source URL',exact:true}).fill('https://example.test/sculpture');
+  const [pinResponse]=await Promise.all([
+    page.waitForResponse(response=>response.url()===api+'/tools/save_pins' && response.request().method()==='POST'),
+    board.getByRole('button',{name:'Save reference',exact:true}).click(),
+  ]);
+  assert.equal(pinResponse.status(),200,await pinResponse.text());
+  await board.getByRole('status').getByText('Saved',{exact:true}).waitFor();
+
+  const withPin=(await http('/branches/main/snapshot')).revision;
+  assert.deepEqual(withPin.parentRevisionIds,[accepted.revisionId]);
+  assert.equal(withPin.state.source.commit,initial.sourceCommit);
+  const outputId=withPin.state.source.build.outputId;
+  assert.notEqual(outputId,beforePin.state.source.build.outputId);
+  assert.equal(withPin.state.boards.pins[0].title,'Blue sculpture reference');
+  assert.equal(withPin.state.boards.memberships[0].roomId,'atrium');
+  await page.getByRole('button',{name:'Model',exact:true}).click();
+  await renderedColor(`#authored-stage iframe[src*="${outputId}"]`,2);
+  await page.goto(entry+'&revision='+accepted.revisionId);
+  await renderedColor('#authored-stage iframe',0);
   assert.deepEqual(errors,[]);
 });
