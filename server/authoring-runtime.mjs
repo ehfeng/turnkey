@@ -6,6 +6,7 @@ import { posix } from 'node:path';
 import { getQuickJS, Scope } from 'quickjs-emscripten';
 import { builderEvaluatorSource,builderTimeLimit,builderTimeout,profileBuilders } from './authoring-evaluate.mjs';
 import { sourcePath } from './source-paths.mjs';
+import { mathGuard,retainedMathSource } from './source-three-math.mjs';
 
 const library = new URL('../lib/', import.meta.url);
 const three = new URL('./', import.meta.resolve('three'));
@@ -20,6 +21,7 @@ const builtins = new Map([...publicModules.values()].map(name => [
   name, readFileSync(new URL(posix.basename(name), name.startsWith('lib/') ? library : three), 'utf8')
 ]));
 const diagnosticsModule='turnkey:build-diagnostics';
+let mathSource;
 const diagnosticsSource=`const inputs = globalThis.__turnkeyBuildInputs;
 delete globalThis.__turnkeyBuildInputs;
 const report = inputs.report;
@@ -97,7 +99,15 @@ function vmMemoryUsage(runtime,vm) {
   } catch {return {};}
 }
 
-export async function runSourceBuilders({jobs, read, state, imports={}, runtime:kind="quickjs",
+export async function runSourceBuilders(options) {
+  try {return await execute(options);}
+  catch(error) {
+    if(!options.isolation?.math || error.kind!=='source_math_boundary') throw error;
+    return execute({...options,isolation:{...options.isolation,math:false}});
+  }
+}
+
+async function execute({jobs, read, state, imports={}, runtime:kind="quickjs",
   deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile,isolation}) {
   if(isolation!==undefined && (kind!=='quickjs' || state!==undefined || jobs.length!==1 ||
       !jobs[0].retained || jobs[0].method!=='editRetainedPart' ||
@@ -107,6 +117,8 @@ export async function runSourceBuilders({jobs, read, state, imports={}, runtime:
     return runBrowserBuilders({jobs,read,state,imports,deadlineAt,assemblyReserveMs,onProfile});
   }
   if (kind !== 'quickjs') throw Error('Unknown source runtime ' + kind);
+  const math=isolation?.math && (mathSource??=retainedMathSource(builtins.get('three/three.core.js'))??false);
+  let retryMath=false;
   const timeoutMs=builderTimeLimit(deadlineAt,quickjsTimeoutMs,assemblyReserveMs);
   const deadline=Date.now()+timeoutMs;
   const profile=profileBuilders({jobs,runtime:kind,onProfile});
@@ -140,7 +152,8 @@ export async function runSourceBuilders({jobs, read, state, imports={}, runtime:
       }
     };
     runtime.setModuleLoader(planned(name => {
-      if (name===diagnosticsModule) return isolation ? isolatedDiagnostics(jobs[0]) : diagnosticsSource;
+      if (name===diagnosticsModule) return isolation ? isolatedDiagnostics(jobs[0])+(math?mathGuard:'') : diagnosticsSource;
+      if (math && name==='three/three.core.js') return math;
       if (builtins.has(name)) return builtins.get(name);
       if (name.startsWith('addons/')) {
         const path = sourcePath(name.slice(7));
@@ -161,6 +174,10 @@ export async function runSourceBuilders({jobs, read, state, imports={}, runtime:
       } finally {sourceModuleLoadMs+=performance.now()-started;}
     }), planned((base,name) => {
       if (base==='driver' && name===diagnosticsModule) return name;
+      if (math && base!=='driver' && publicModules.has(name)) {
+        retryMath=true;
+        throw isolationError();
+      }
       if (publicModules.has(name)) return publicModules.get(name);
       if (name.startsWith('three/addons/')) return 'addons/' + sourcePath(name.slice(13));
       if (Object.hasOwn(imports,name)) return 'project/' + sourcePath(imports[name]);
@@ -180,7 +197,8 @@ export async function runSourceBuilders({jobs, read, state, imports={}, runtime:
     Scope.withScope(scope=>{
       const progress=scope.manage(vm.newFunction('turnkeyBuildProgress',(job,status,callback)=>{
         const index=vm.getNumber(job), phase=vm.getNumber(status);
-        if(index===-2 && isolation) denied=true;
+        if(index===-3 && math) retryMath=denied=true;
+        else if(index===-2 && isolation) denied=true;
         else if(index===-1) {
           if(serialize) throw Error('Duplicate builder result.');
           serialize=callback.dup();
@@ -230,12 +248,12 @@ export async function runSourceBuilders({jobs, read, state, imports={}, runtime:
     const program = [
       // The first imported module captures and removes the private inputs before
       // project modules execute. The normalizer only admits this import from the driver.
-      `import report,{takeState,takeJobs,finish${isolation?',isolatedModule':''}} from '${diagnosticsModule}';`, ...entryImports, "import * as THREE from 'three';",
+      `import report,{takeState,takeJobs,finish${isolation?',isolatedModule':''}${math?',guardMath':''}} from '${diagnosticsModule}';`, ...entryImports, "import * as THREE from 'three';",
       isolation?'const state = undefined;':'const state = takeState();',
       'const jobs = takeJobs();',
       isolation?'const builders = [isolatedModule(b0)];':'const builders = [' + jobs.map((_,i) => 'b' + i).join(',') + '];',
       'const evaluate = ' + builderEvaluatorSource() + ';',
-      'globalThis.buildResult = finish(evaluate(THREE,jobs,state,(_,i)=>builders[i],report));'
+      `globalThis.buildResult = finish(evaluate(${math?'guardMath(THREE)':'THREE'},jobs,state,(_,i)=>builders[i],report));`
     ].join('\n');
     endStage({stateBytes:Buffer.byteLength(stateJson),jobBytes,programBytes:Buffer.byteLength(program)});
     endStage=profile.stage('Evaluate driver and load modules');
@@ -283,6 +301,7 @@ export async function runSourceBuilders({jobs, read, state, imports={}, runtime:
     endSerialization?.(undefined,status);
     endStage(moduleMetrics(),status);
     if(interrupted) throw builderTimeout(kind,timeoutMs);
+    if(retryMath) throw Object.assign(Error('Full Three.js required.'),{kind:'source_math_boundary'});
     if(denied) throw isolationError();
     throw error;
   } finally {

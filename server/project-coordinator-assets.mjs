@@ -1,3 +1,4 @@
+import { objectSizes } from './project-object-sizes.mjs';
 import { describeProjectImage } from './project-assets.mjs';
 import { equal, projectError } from '../shared/project.mjs';
 import { validateProjectBoards } from '../shared/project-board.mjs';
@@ -43,7 +44,15 @@ export function createRetainedProjectBlobs({projectId,sql,bucket}) {
     if (!object || object.size !== row.byteLength) throw projectError(503,'missing_blob','The registered archive object is unavailable.');
     return {body:object.body,...row};
   }
-  return {put,info,get,resolveAsset};
+  async function verifiedHeads(hashes) {
+    const sizes=await objectSizes(bucket,key(''),hashes);
+    const verified=new Set();
+    for(const [hash,size] of sizes??[]) {
+      if(info(hash)?.byteLength===size) verified.add(hash);
+    }
+    return verified;
+  }
+  return {put,info,get,resolveAsset,verifiedHeads};
 }
 
 export function retainedBlobResponse(blob,headOnly=false,headers={}) {

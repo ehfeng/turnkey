@@ -14,13 +14,54 @@ async function fixture(t) {
   const cache=createPartCache();
   const directory=await mkdtemp(join(tmpdir(),'turnkey-test-parts-'));
   t.after(async()=>{await cache.close();await rm(directory,{recursive:true,force:true});});
-  function begin(scope=owner) {
-    const snapshot=cache.snapshot(scope,directory);
+  function begin(scope=owner,draftRoomId,draftPreview) {
+    const snapshot=cache.snapshot(scope,directory,draftRoomId,draftPreview);
     const worker=openPartCache(structuredClone(snapshot));
     return {worker,snapshot,commit:()=>cache.promote(scope,snapshot,worker.updates())};
   }
   return begin;
 }
+
+test('room snapshots can see strict results, never the reverse or another room or owner',async t=>{
+  const begin=await fixture(t);
+  const draft=begin(owner,'loft');
+  await draft.worker.putPrepared(key(1),{unchanged:true});
+  draft.worker.putAnalysis(key(2),true);
+  await draft.commit();
+  assert.deepEqual(await begin(owner,'loft').worker.getPrepared(key(1)),{unchanged:true});
+  assert.equal(begin(owner,'loft').worker.getAnalysis(key(2)),undefined);
+  for(const snapshot of [begin(),begin(owner,'hall'),begin('other','loft')])
+    assert.equal(await snapshot.worker.getPrepared(key(1)),null);
+  const strict=begin();
+  await strict.worker.putPrepared(key(1),{unchanged:false,bytes:Buffer.from('strict')});
+  await strict.commit();
+  for(const room of [undefined,'loft','hall'])
+    assert.equal((await begin(owner,room).worker.getPrepared(key(1))).bytes.toString(),'strict');
+});
+
+test('whole-house drafts expose only scoped prepared bytes, never analysis or raw documents',async t=>{
+  const begin=await fixture(t);
+  const house=begin(owner,undefined,true);
+  await house.worker.put(key(1),doc);
+  await house.worker.putPrepared(key(2),{unchanged:true});
+  house.worker.putAnalysis(key(3),true);
+  await house.commit();
+  for(const scoped of [begin(),begin(owner,'hall'),begin('neighbor',undefined,true)]) {
+    assert.equal(await scoped.worker.getPrepared(key(2)),null);
+    assert.equal(scoped.worker.getAnalysis(key(3)),undefined);
+  }
+  const repeated=begin(owner,undefined,true);
+  assert.equal(await repeated.worker.get(key(1)),null);
+  assert.equal(repeated.worker.getAnalysis(key(3)),undefined);
+  assert.deepEqual(await repeated.worker.getPrepared(key(2)),{unchanged:true});
+  const strict=begin();
+  strict.worker.putAnalysis(key(4),true);
+  await strict.worker.putPrepared(key(5),{unchanged:true});
+  await strict.commit();
+  const next=begin(owner,undefined,true);
+  assert.equal(next.worker.getAnalysis(key(4)),undefined);
+  assert.deepEqual(await next.worker.getPrepared(key(5)),{unchanged:true});
+});
 
 test('raw part geometry is private, independent and invisible until promoted',async t=>{
   const begin=await fixture(t);

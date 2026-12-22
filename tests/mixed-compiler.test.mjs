@@ -7,7 +7,7 @@ import {delimiter,join} from 'node:path';
 import {Readable} from 'node:stream';
 import test from 'node:test';
 import {pathToFileURL} from 'node:url';
-import {Group} from 'three';
+import {BoxGeometry,BufferGeometry,Mesh} from 'three';
 import {createSourceComputeServer} from 'turnkey/source-compute-node';
 
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -21,7 +21,11 @@ test('mixed compute builds isolate owners, bypass the cache for clean runs and p
   git('commit','--allow-empty','-qm','Imported studio');
   const baselineCommit=git('rev-parse','HEAD');
   await writeFile(join(directory,'stone.mjs'),`export const turnkeyIncremental='retained-document-v1';
-    export function editRetainedPart({document}) {document.object.name='Stone';return document;}`);
+    export function editRetainedPart({document}) {
+      document.object.name='Stone';
+      document.object.userData={turnkeyPlacement:{id:'stone',roomId:'gallery',support:'floor'}};
+      return document;
+    }`);
   await writeFile(join(directory,'tile.mjs'),`export function editRetainedPart({document,state}) {
     document.object.name=state.model.rooms[0].name;return document;}`);
   git('add','.');git('commit','-qm','Edit both parts');
@@ -33,8 +37,10 @@ test('mixed compute builds isolate owners, bypass the cache for clean runs and p
 exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "url.${local}.insteadOf=${remote}" "$@"
 `,{mode:0o755});
   process.env.PATH=directory+delimiter+path;
-  const bytes=Buffer.from(JSON.stringify(new Group().toJSON())),assetRevision=digest(bytes);
+  const shape=new BufferGeometry().copy(new BoxGeometry(.4,.4,.4));
+  const bytes=Buffer.from(JSON.stringify(new Mesh(shape).toJSON())),assetRevision=digest(bytes);
   const meshes=['stone','tile'].map(id=>({id,roomId:id==='stone'?'gallery':'annex',assetRevision,editableParameters:[]}));
+  meshes[0].positionMm=[1500,1000,200];
   const parts=meshes.map(({id})=>({id,kind:'mesh',path:id+'.mjs',baselineSha256:assetRevision}));
   const state={source:{commit},model:{schemaVersion:1,levels:[{id:'loft',name:'Loft',elevationMm:0}],
     rooms:[{id:'gallery',name:'Gallery',levelId:'loft',polygonMm:[[0,0],[4000,0],[4000,3300],[0,3300]]},
@@ -50,7 +56,7 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
       end(body){if(this.code>=400) reject(Error(body));else resolve(JSON.parse(body));}});
   });
   const seeded=new Set();
-  async function build(cacheOwner,options) {
+  async function build(cacheOwner,options,status='ready') {
     const url='/jobs/'+randomUUID();
     const reuse=cacheOwner && !options.cleanBuild;
     const start=await request(url,{repositoryId,...(reuse?{cacheOwner,retainedAssets:[assetRevision],checkoutCommit:commit,runtimeDigest}:{})});
@@ -72,7 +78,7 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
       } else if(!reuse) await upload();
       if(reuse) seeded.add(cacheOwner);
       const result=await request(url+'/build',{...source,...(parallel?{prepared:true}:{token:'test'}),state,...options});
-      assert.equal(result.status,'ready',JSON.stringify(result.diagnostics));
+      assert.equal(result.status,status,JSON.stringify(result.diagnostics));
       return result;
     } finally {await request(url,null,'DELETE');}
   }
@@ -112,6 +118,10 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
   assert.deepEqual(Object.keys(draft.roomFingerprints),['gallery']);
   assert.deepEqual(Object.keys(draft.profile.geometry.rooms),['gallery']);
   assert.equal(Object.keys(draft.manifest.files).filter(path=>path.startsWith('blobs/')).length,1);
+  const repeat=await build(a,{...scope,draftPreview:true});
+  assert.equal(repeat.outputId,draft.outputId);
+  assert.equal(repeat.profile.geometry.preparedHits,1);
+  assert.equal(repeat.strictValidated,undefined);
   assert.equal((await render(b,draft.outputId)).status,'missing');
   await assert.rejects(render(a,draft.outputId),/Fixture reached capture/);
   const [output,reused]=await run(a);
@@ -127,4 +137,24 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
   assert.deepEqual(await run(b),[output,0]);
   assert.deepEqual(await run(b),[output,1]);
   assert.deepEqual(await run(),[output,0]);
+
+  // Only completed draft jobs publish the isolated part. A failed optional
+  // capture, a clean run and a strict build must never seed its draft hits.
+  const editor=digest('draft-editor'),house={draftPreview:true};
+  meshes[0].positionMm[2]=900;
+  await build(editor,{...house,view:{includeStill:true}},'failed');
+  const first=await build(editor,house),second=await build(editor,house);
+  assert.equal(first.profile.geometry.preparedHits,0);
+  assert.equal(second.profile.geometry.preparedHits,1);
+  assert.equal(second.profile.geometry.analysisHits,0);
+  assert.equal(second.outputId,first.outputId);
+  assert.equal(second.strictValidated,undefined);
+  assert.equal(second.diagnostics[0].kind,'floor_contact');
+  const clean=await build(editor,{...house,cleanBuild:true});
+  assert.equal(clean.outputId,first.outputId);
+  assert.equal(clean.profile.geometry.preparedHits,0);
+  const rejected=await build(editor,{},'failed');
+  assert.equal(rejected.profile.incremental.reused,0);
+  meshes[0].positionMm[2]=200;
+  assert.deepEqual(await run(editor),[output,0]);
 });

@@ -27,13 +27,17 @@ function localTarget(target,bindings) {
   check(target?.type==='Identifier' && !bindings.has(target.name));
 }
 
-function visit(node,bindings,initializing=true) {
+function visit(node,bindings,math,initializing=true) {
   if(!node || typeof node!=='object') return;
   check(!node.async && !node.generator && !['ImportExpression','MetaProperty','ThisExpression','AwaitExpression',
     'WithStatement','TaggedTemplateExpression'].includes(node.type));
   if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(node.type)) initializing=false;
   if(initializing) check(!['CallExpression','NewExpression','AssignmentExpression','UpdateExpression'].includes(node.type));
   if(node.type==='Identifier') check(!forbidden.has(node.name));
+  // An inexpensive rejection for geometry builders. The runtime also
+  // guards indirect namespace access through aliases and helper functions.
+  if(node.type==='MemberExpression' && node.object?.name==='THREE' &&
+      (node.computed || !['Matrix4','Vector3','DoubleSide'].includes(node.property.name))) math.enabled=false;
   if(node.type==='AssignmentExpression') localTarget(node.left,bindings);
   if(node.type==='UpdateExpression' || node.operator==='delete') localTarget(node.argument,bindings);
   if(node.type==='CallExpression' && node.callee.type==='MemberExpression') {
@@ -52,12 +56,12 @@ function visit(node,bindings,initializing=true) {
     }
   }
   for(const value of Object.values(node)) {
-    if(Array.isArray(value)) value.forEach(child=>visit(child,bindings,initializing));
-    else if(value?.type) visit(value,bindings,initializing);
+    if(Array.isArray(value)) value.forEach(child=>visit(child,bindings,math,initializing));
+    else if(value?.type) visit(value,bindings,math,initializing);
   }
 }
 
-function inspectModule(text,entry) {
+function inspectModule(text,entry,math) {
   const tree=parseAst(text);
   const bindings=new Set(['THREE','Math','Object','Array','Number','String','JSON','Symbol']);
   const imports=[];
@@ -92,7 +96,7 @@ function inspectModule(text,entry) {
     }
   }
   check(!entry || builder);
-  visit(tree,bindings);
+  visit(tree,bindings,math);
   return {imports,declared};
 }
 
@@ -116,7 +120,7 @@ export function inspectRetainedUnit({job,inputs=[],imports={},read}) {
   try {
     const entry=sourcePath(job.path);
     check(job.method==='editRetainedPart' && !Object.hasOwn(imports,'project/'+entry));
-    const modules=new Map(),moduleSizes=[],queue=[entry];
+    const modules=new Map(),moduleSizes=[],queue=[entry],math={enabled:true};
     let declared=false,total=0;
     function bytesFor(path) {
       const bytes=read(path);
@@ -136,12 +140,13 @@ export function inspectRetainedUnit({job,inputs=[],imports={},read}) {
         check(path!==entry);
         JSON.parse(text);
       } else {
-        const info=inspectModule(text,path===entry);
+        const info=inspectModule(text,path===entry,math);
         if(path===entry) declared=info.declared;
         for(const name of info.imports) {
           const target=resolveModule(path,name,imports);
           edges.push([name,target]);
           if(target) queue.push(target);
+          else math.enabled=false; // Built-in imports always get the complete namespace.
         }
       }
       modules.set(path,[hash(bytes),edges]);
@@ -150,7 +155,7 @@ export function inspectRetainedUnit({job,inputs=[],imports={},read}) {
     const extras=[...new Set(inputs.map(path=>sourcePath(path)))].sort().map(path=>
       [path,modules.get(path)?.[0]??hash(bytesFor(path))]);
     const sourceDigest=hashData([version,entry,allowedPaths.map(path=>[path,...modules.get(path)]),extras]);
-    return {sourceDigest,allowedPaths,moduleSizes,declared};
+    return {sourceDigest,allowedPaths,moduleSizes,declared,math:math.enabled};
   } catch {return null;}
 }
 
@@ -168,5 +173,5 @@ export function planRetainedUnit(options) {
   // Destructuring document would materialize a deferred input even on a hit.
   const identity=Object.fromEntries(Object.keys(retained).filter(key=>key!=='document').map(key=>[key,retained[key]]));
   const key=hashData([version,runtimeDigest,sourceDigest,assetDigest,{...job,retained:identity},modelDependencies,assetDependencies]);
-  return {key,allowedPaths,moduleSizes,sourceDigest};
+  return {key,allowedPaths,moduleSizes,sourceDigest,math:graph.math};
 }

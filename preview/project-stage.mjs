@@ -15,6 +15,7 @@ import { createRenderScheduler } from './render-scheduler.mjs';
 import { createReviewFixtures } from './review-fixtures.mjs';
 import { createWalkView } from './walk-view.mjs';
 import { createDoorControls } from './door-controls.mjs';
+import {lightingBackground, lightingBlur, stillOrigin} from './still-lighting.mjs';
 import {applyRoomEnvironments,roomEnvironmentTextures} from './room-environment.mjs';
 
 export function roomViewBounds(root, model, roomId, roomContext = [],viewOptions={}) {
@@ -82,6 +83,9 @@ export function createProjectStage(container, options = {}) {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const background = getComputedStyle(container).getPropertyValue('--parchment').trim() || '#F3EDE1';
   renderer.setClearColor(background, paper ? 0 : 1);
+  const prepareLighting = options.still && background.toLowerCase() === lightingBackground &&
+    location.origin === stillOrigin;
+  let lighting;
   container.append(renderer.domElement);
   const scene = new THREE.Scene();
   scene.add(new THREE.HemisphereLight(0xffffff, 0x9b9b90, 1.8));
@@ -150,6 +154,11 @@ export function createProjectStage(container, options = {}) {
       const source = await loader.parseAsync(unpackGeometryBuffers(document));
       if (disposed) return;
       if (options.reviewFixtures) source.userData.reviewFixtureAsset = hash;
+      if (prepareLighting && !lighting) {
+        source.traverse(node => {
+          if (node.userData.turnkeyRoomEnvironment?.sigma === lightingBlur) lighting ??= environment.prepare();
+        });
+      }
       cached.set(hash, source);
       misses.delete(hash);
     } catch {
@@ -353,6 +362,7 @@ export function createProjectStage(container, options = {}) {
     const unmeasuredRoomIds = [...(model.root.userData.unmeasuredRoomIds ?? [])];
     return { complete: !unavailableAssetIds.length && !unmeasuredRoomIds.length, unavailableAssetIds, unmeasuredRoomIds };
   }
+  let deferDraw = options.still === true;
   const render = time => {
     // A camera or resize event can arrive before the requested floor has
     // geometry. Never expose other floors as a substitute for that view.
@@ -374,13 +384,19 @@ export function createProjectStage(container, options = {}) {
       } else if (time != null) floorFrameTime = time;
     }
     referenceCutaway?.update({camera,target:controls.target});
+    // Initial update, fit and orbit still apply their normal camera and
+    // cutaway changes. A one-shot capture needs only the last GPU submission.
+    if (deferDraw) return;
+    draw();
+  };
+  function draw() {
     if (prepareFirstDraw) {
       prepareFirstDraw = false;
       prepareRender(renderer, scene, camera);
     }
     renderer.render(scene, camera);
     for (const listener of frames) listener();
-  };
+  }
   let cameraChanges = 0, pendingFit;
   function stopSettling() {
     if (pendingFit !== undefined) cancelAnimationFrame(pendingFit);
@@ -711,6 +727,7 @@ export function createProjectStage(container, options = {}) {
         }
       }
       await assets;
+      if (lighting) await lighting;
       if (disposed || (isCurrent && !isCurrent())) return model.root.userData;
       updateScene();
       // The shell and subsequent camera changes should never pay for a
@@ -745,6 +762,11 @@ export function createProjectStage(container, options = {}) {
       return model.root.userData;
     },
     fit,
+    finishStill() {
+      if (!deferDraw) return;
+      deferDraw = false;
+      draw();
+    },
     orbit(degrees, elevation = 0) {
       if (!controls.enabled) return;
       if (degrees) controls.rotateLeft(-THREE.MathUtils.degToRad(degrees));
