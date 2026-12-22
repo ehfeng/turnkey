@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.25.0
+
+MCP clients can now find objects at a saved revision with `find_model_objects`, measure floors, wall faces, openings and planar mesh surfaces with `measure_geometry`, and compare native `render_room` images using the same camera preset and reference revision. Use the existing `add_door` and `add_window` tools to create openings.
+
+With write access, use `upload_project_image` to stage a verified PNG, JPEG or WebP for a board. Floor plans require PNG. On source projects with bounded file reads, `search_working_files` finds literal text at an exact private draft version.
+
+Upgrade each project coordinator that serves MCP tools, including any embedded legacy coordinator. Refresh the client’s tool list and check the selected home’s model documentation.
+
 ## 0.24.6
 
 Source builds now check subdivided placement envelopes against the cuboids in the displayed asset. Open frames keep their usable gaps. If the mesh cannot confirm a gap, MCP and editor previews report `unverified_placement_solids` and strict reviews block publication. Supply one closed, axis-aligned cuboid mesh per solid or use a single enclosing box. Upgrade the source compiler and project coordinator together.
