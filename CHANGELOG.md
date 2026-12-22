@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.24.2
+
+The door mark now has a transparent background in the viewer, Versions, homepage and MCP guide. The full wordmark stays dark on parchment even when the browser prefers dark mode. Browser icons still follow the system theme. This viewer-only update leaves MCP tools, permissions and saved designs unchanged.
+
 ## 0.24.1
 
 The 3D viewer keeps thin finishes visible on long indoor sightlines. It uses reversed depth when available and checks for nearby geometry before adjusting the clipping distance on other devices. Surface review prioritizes overlaps with different finishes, so a long list of matching joints is less likely to hide a visible conflict.

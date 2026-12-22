@@ -1,4 +1,4 @@
-# ![turnkey.place](preview/brand/lockup.svg)
+# turnkey.place
 
 Plan a renovation in 3D with [turnkey.place](https://turnkey.place/). Use floor plans and measurements to model your home, try furniture layouts and compare saved designs. [Connect ChatGPT or Claude to Turnkey with MCP](https://turnkey.place/docs/mcp).
 
