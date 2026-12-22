@@ -5,6 +5,8 @@ import { link,mkdir,mkdtemp,readdir,readFile,rename,rm,writeFile } from 'node:fs
 import { dirname,join } from 'node:path';
 import { sourcePreviewOutput } from './authoring-output.mjs';
 import { verifiedInventory } from './source-inventory.mjs';
+import { historicalPreviewStyle } from '../shared/preview-typography.mjs';
+import { previewTypography } from './preview-typography-node.mjs';
 
 const timeoutKind='source_preview_timeout';
 const elapsed=start=>Math.round(performance.now()-start);
@@ -117,7 +119,13 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
     const [,id,expiry,mac,name] = match;
     if (+expiry<Date.now() || !timingSafeEqual(Buffer.from(mac),Buffer.from(signature(id,expiry)))) return deny();
     try {
-      const data = await readFile(join(root,id,name));
+      let data = await readFile(join(root,id,name));
+      if (req.method==='GET' && name==='viewer.css') {
+        const digest=createHash('sha256').update(data).digest('hex');
+        const expected=new Map(await inventory(id)).get(name);
+        if (digest!==expected) return deny();
+        if (historicalPreviewStyle(digest)) data=Buffer.concat([data,Buffer.from('\n'+previewTypography)]);
+      }
       const origin = 'http://'+req.headers.host;
       res.writeHead(200,{'Content-Type':media.get(name) ?? 'application/json','Cache-Control':'no-store',
         'Referrer-Policy':'no-referrer','Access-Control-Allow-Origin':'*','X-Content-Type-Options':'nosniff',

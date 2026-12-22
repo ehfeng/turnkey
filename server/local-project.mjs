@@ -21,6 +21,8 @@ import { modelEditTypes } from '../shared/project-model.mjs';
 import { createProjectAssetService, storeProjectImage } from './project-assets.mjs';
 import { retainedBlobResponse, validatePublishedProject } from './project-coordinator-assets.mjs';
 import { retainLocalViewer } from './local-project-viewer.mjs';
+import { presentRetainedViewer, previewStylesheet } from './retained-viewer-presentation.mjs';
+import { previewTypography } from './preview-typography-node.mjs';
 import { viewerBrand } from './viewer-brand.mjs';
 import { isLocalDesignEditor } from './local-editor-access.mjs';
 import { createBranchSubscriptions, branchSubscriptionRoute } from './branch-subscriptions.mjs';
@@ -291,13 +293,14 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
         const entry = match && viewer.lookup(match[1], match[2]);
         if (!entry) return missing();
         const bytes = await readFile(join(blobRoot, entry.sha256));
-        return new Response(request.method === 'HEAD' ? null : bytes, {
+        const response = new Response(request.method === 'HEAD' ? null : bytes, {
           headers: {
             'Content-Type': entry.mime_type,
             'X-Content-Type-Options': 'nosniff',
             'Cache-Control': 'private, immutable, max-age=31536000',
           },
         });
+        return presentRetainedViewer(request, response, projectId);
       }
       if (path === root + '/mcp' || path === '/mcp') return handleProjectMcpRequest(request, service);
       if (sourcePreview && path.startsWith(root+'/source-previews/')) return await sourcePreview.route(request);
@@ -318,6 +321,10 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
       if (path === '/')
         return Response.redirect(new URL('/design.html?' + new URLSearchParams({ projectId }), url), 302);
+      if (path === previewStylesheet)
+        return new Response(request.method === 'HEAD' ? null : previewTypography, {
+          headers: { 'Content-Type': 'text/css', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' },
+        });
       if (path !== '/design.html' && !/^\/bundle\/[a-zA-Z0-9_.-]+$/.test(path)) return missing();
       const file = join(webRoot, path.slice(1));
       let data;

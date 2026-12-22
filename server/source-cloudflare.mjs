@@ -4,6 +4,7 @@
 import {createArtifactsSourceRepository} from './source-artifacts.mjs';
 import {projectError} from '../shared/project.mjs';
 import {verifiedInventory} from './source-inventory.mjs';
+import {historicalPreviewStyle,previewStylesResponse} from '../shared/preview-typography.mjs';
 import {retainedRenderer} from './source-render-host.mjs';
 import {draftRoomInputs} from './draft-room.mjs';
 
@@ -183,7 +184,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
   return {repository,build,renderStill,runtimeDigest,previewRoute,retainedSceneFingerprint,shareUnrenderedPreviews:true,roomDrafts,draftDetail};
 }
 
-export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin}) {
+export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin,previewTypography}) {
   const url=new URL(request.url);
   if(!['GET','HEAD'].includes(request.method)||url.origin!==allowedOrigin) return missing();
   const match=/^\/([A-Za-z0-9_-]{1,3000})\/([a-f0-9]{64})\/(.+)$/.exec(url.pathname);
@@ -199,14 +200,21 @@ export async function serveCloudflareSourcePreview(request,{bucket,previewSecret
   if(typeof projectId!=='string'||!sha.test(outputId)||!Number.isSafeInteger(expires)||expires<Math.floor(Date.now()/1000)) return missing();
   const root=keyPrefix(projectId),document=await bucket.get(root+'manifests/'+outputId);
   if(!document) return missing();
-  const id=(await document.json()).files[name];
+  const {files}=await document.json();
+  const id=files?.[name];
   if(!sha.test(id)) return missing();
+  const adapt=request.method==='GET' && name==='viewer.css' && previewTypography && historicalPreviewStyle(id);
+  if(adapt) {
+    try {await verifiedInventory(outputId,files);}
+    catch {return missing();}
+  }
   const item=await bucket.get(root+'files/'+id);
   if(!item) return missing();
   const types={'index.html':'text/html; charset=utf-8','viewer.js':'application/javascript','viewer.css':'text/css'};
-  return new Response(request.method==='HEAD'?null:item.body,{headers:{'Content-Type':types[name]??'application/json','Cache-Control':'no-store',
+  const response=new Response(request.method==='HEAD'?null:item.body,{headers:{'Content-Type':types[name]??'application/json','Cache-Control':'no-store',
     'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Access-Control-Allow-Origin':'*',
     'Content-Security-Policy':"default-src 'none'; script-src "+allowedOrigin+"; style-src "+allowedOrigin+"; connect-src "+allowedOrigin+"; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'" }});
+  return adapt ? previewStylesResponse(request,response,previewTypography,id) : response;
 }
 
 // The deployment, not a tool argument, selects its project and authority.

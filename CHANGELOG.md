@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.31.1
+
+Saved previews now use the same Barlow and IBM Plex Mono typography as the workspace when opened with an updated preview host. The viewer applies the fonts to recognized historical stylesheets at display time. Stored designs, revision identifiers and original downloads remain unchanged.
+
+This presentation update leaves the MCP tool catalog and arguments unchanged. Update the isolated preview host as well as the app and compiler to cover both saved and newly created previews.
+
 ## 0.31.0
 
 The homepage, guide, project viewer and design workspace now use Barlow Semi Condensed for headings, Barlow for text and controls, and IBM Plex Mono for dimensions and drawing annotations. The wordmark retains its original lettering. Turnkey serves the [fonts](docs/fonts/README.md) from its own domain. Newly built standalone viewers and source previews carry the fonts in their stylesheets.
