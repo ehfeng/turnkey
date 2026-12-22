@@ -1,5 +1,6 @@
 import {latestMainUrl, versionsUrl} from './browser-links.mjs';
 import {browserBrand, homeBrand, projectBrand} from '../shared/browser-brand.mjs';
+import {REVIEW_NAME_MAX_LENGTH} from '../shared/collaboration-protocol.mjs';
 import {privateViewKey, RENDER_VERSION} from './browser-geometry.mjs';
 
 const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
@@ -32,12 +33,17 @@ ${content}</body></html>`;
   }});
 }
 
-function accountMenu(path, base) {
-  if (!path) return '';
+function accountMenu(base, {signOutUrl, displayName}) {
+  if (!signOutUrl) return '';
+  const profile = typeof displayName !== 'string' ? '' : `<form class="account-profile" method="post" action="/api/account/profile">
+<label>Display name<input name="displayName" autocomplete="nickname" autocapitalize="words" maxlength="${REVIEW_NAME_MAX_LENGTH}" value="${escape(displayName)}" aria-describedby="account-name-help"></label>
+<p id="account-name-help">Shown in shared reviews.</p>
+<button type="submit">Save name</button>
+<p role="status"></p><p class="home-error" role="alert"></p></form>`;
   return `<details class="account-menu"><summary><span>Account</span></summary>
-<div><button type="button" data-sign-out="${escape(localPath(path, base))}">Sign out</button>
+<div>${profile}<button type="button" data-sign-out="${escape(localPath(signOutUrl, base))}">Sign out</button>
 <a href="/">Home</a>
-<p class="home-error" role="alert"></p></div></details>`;
+<p class="home-error" role="alert" data-sign-out-error></p></div></details>`;
 }
 
 function projectTitle({title, projectId, homes, canCreate, linkHome}) {
@@ -63,6 +69,7 @@ export function reviewPage(request, {
   projectId, title = projectId, revisionId, branch = 'main', output, reviewDataUrl, renderUrl,
   member = false, editorKey = '', workspaceUrl, mainRevisionId, signInUrl = '/edit', layoutApi = '/api/review-layout/',
   roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate, designRequests, signOutUrl,
+  displayName,
 }) {
   if (!projectId || !revisionId || !output) throw Error('A project, selected revision, and model output are required.');
   const base = new URL(request.url);
@@ -102,7 +109,7 @@ export function reviewPage(request, {
   const revision = String(revisionId).replace(/^(?:sha256:)?([a-f0-9]{8})[a-f0-9-]{24,}$/i, '$1');
   const record = `<div class="house-record" title="${escape(branch)} · ${escape(revisionId)}"><span id="house-counts"></span> Rev ${escape(revision)}${branch === 'main' ? '' : ' / '+escape(branch)}</div>`;
   const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}>${signedIn ? '' : projectBrand}<div class="house-project"><div class="house-title">${heading}${record}</div>${versionsLink}${requestsLink}${mainControl}</div>
-<div id="review-tools" role="group" aria-label="House review controls"></div>${accountMenu(signOutUrl, base)}</header>
+<div id="review-tools" role="group" aria-label="House review controls"></div>${accountMenu(base, {signOutUrl, displayName})}</header>
 <main id="review-stage" data-drawing-board aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
   // A link preload cannot send the private viewer's cache partition header.
   const fetchPreloads = [!privateViewKey(directory) && directory+'scene.json?render='+RENDER_VERSION, attrs['review-data']].filter(Boolean);
@@ -134,7 +141,7 @@ function setup({title, projectId, projectUrl, mcpUrl}, base) {
 }
 
 export function onboardingPage(request, options) {
-  const {state, title, projectId, homes, canCreate, signInUrl, signOutUrl, revisionId} = options;
+  const {state, title, projectId, homes, canCreate, signInUrl, signOutUrl, displayName, revisionId} = options;
   const base = new URL(request.url);
   const signIn = signInUrl ? `<a class="home-primary" id="google-login" href="${escape(localPath(signInUrl, base))}">Continue with Google</a>` : '';
   let heading, controls;
@@ -179,7 +186,7 @@ export function onboardingPage(request, options) {
     : '';
   const section = ['create','empty'].includes(state) ? 'Project setup' :
     ['building','failed','unavailable'].includes(state) ? 'Model preview' : 'Account access';
-  const account = accountMenu(signOutUrl, base) || (!header && state !== 'missing' ? '<a href="/">Home</a>' : '');
+  const account = accountMenu(base, {signOutUrl, displayName}) || (!header && state !== 'missing' ? '<a href="/">Home</a>' : '');
   const content = `<header class="house-header">${header}<span class="house-section">${section}</span>${account}</header>
 <main class="home-content"><h1>${heading}</h1>${controls}<div class="home-error" id="home-error" role="alert"></div></main>`;
   const attrs = {onboarding:state, 'project-id':projectId ?? '', 'project-revision':revisionId ?? ''};

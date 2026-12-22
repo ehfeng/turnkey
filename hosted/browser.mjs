@@ -3,7 +3,7 @@ import {mountFallbackReview} from './browser-fallback.mjs';
 import {createFramingCache} from './browser-framing.mjs';
 import {geometryFetcher, privateViewKey, privateViewOptions, RENDER_VERSION} from './browser-geometry.mjs';
 import {projectReview, savedLayoutLocation} from './browser-review.mjs';
-import {prepareMenuShortcut, prepareSignOut, prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
+import {prepareAccountMenu, prepareMenuShortcut, prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
 import {watchMain} from '../preview/watch-main.mjs';
 import {latestMainUrl, versionsUrl} from './browser-links.mjs';
 
@@ -116,7 +116,7 @@ function prepareToolbar() {
 
 async function start() {
   prepareSwitcher();
-  prepareSignOut();
+  const accountName = prepareAccountMenu();
   if (settings.directory === 'signed-in') restoreInvitation();
   const revisionId = settings.projectRevision, projectId = settings.projectId;
   const output = projectUrl(settings.output);
@@ -173,7 +173,7 @@ async function start() {
       ? assetBase+hash+'?render='+RENDER_VERSION : '/api/projects/'+encodeURIComponent(projectId)+'/blobs/'+hash),
     fetchAsset:geometryFetcher(output, projectId, state),
     framingCache:createFramingCache(output, state),
-    reviewReady, furnitureService:service, reviewSessions:settings.roomsApi || false,
+    reviewReady, furnitureService:service, reviewSessions:settings.roomsApi || false, accountName,
     onFirstView:showView, onLocation:setLocation,
   };
   let app;

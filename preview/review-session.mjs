@@ -1,10 +1,20 @@
 import { createCollaboration } from './collaboration-transport.mjs';
-import { COLLABORATION_PROTOCOL_VERSION } from '../shared/collaboration-protocol.mjs';
+import { COLLABORATION_PROTOCOL_VERSION, REVIEW_NAME_MAX_LENGTH } from '../shared/collaboration-protocol.mjs';
 
-export function mountSharedReview({host,tools,stage,revisionId,branch='main',getParams,navigate,furniture,navigation,roomsApi='/api/rooms'}) {
+export function mountSharedReview({host,tools,stage,revisionId,branch='main',getParams,navigate,furniture,navigation,roomsApi='/api/rooms',accountName}) {
   const panel=document.createElement('details'), title=document.createElement('summary');
   title.textContent='Collaborate';panel.append(title);
-  const name=document.createElement('input');name.placeholder='Your name';name.setAttribute('aria-label','Your name');name.maxLength=48;
+  const name=document.createElement('input');name.placeholder='Your name';name.setAttribute('aria-label','Your name');name.maxLength=REVIEW_NAME_MAX_LENGTH;
+  let defaultName = accountName?.value ?? '';
+  let followsAccountName = true;
+  name.value = defaultName;
+  name.addEventListener('input', () => { followsAccountName = name.value === defaultName; });
+  function updateName() {
+    defaultName = accountName.value;
+    // An edit in Collaborate applies to this review.
+    if (followsAccountName) name.value = defaultName;
+  }
+  accountName?.addEventListener('change', updateName);
   const action=document.createElement('button'),steer=document.createElement('button'),link=document.createElement('input'),status=document.createElement('output');
   status.setAttribute('aria-live','polite');
   const invitation=new URLSearchParams(location.hash.slice(1));
@@ -14,7 +24,10 @@ export function mountSharedReview({host,tools,stage,revisionId,branch='main',get
   const copy=document.createElement('button');copy.type='button';copy.textContent='Copy invite';copy.hidden=true;
   copy.onclick=async()=>{try{await navigator.clipboard.writeText(link.value);status.textContent='Invitation copied.';}catch{link.select();}};
   panel.append(name,action,steer,link,copy,status);tools.append(panel);
-  if(invitation.has('token')){panel.open=true;name.focus();}
+  if (invitation.has('token')) {
+    panel.open = true;
+    (name.value ? action : name).focus();
+  }
   let connection, peers,credentials, applying=false, latest, lastView, lastSent=0,flow=0;
   const markers=new Map(),pointers=new Map();
   const snapshot=()=>({revision:revisionId,query:getParams().toString(),pose:stage.readPose(),sheetView:navigation?.readSheetView(),draft:furniture?.sharedDraft()});
@@ -79,7 +92,8 @@ export function mountSharedReview({host,tools,stage,revisionId,branch='main',get
   }
   action.onclick=async()=>{
     if(connection){stop();return;}
-    if(!name.value.trim()){name.focus();return;}
+    const displayName = name.value.trim();
+    if (!displayName) { name.focus(); return; }
     const generation=++flow;action.disabled=true;
     try{
       if(invitation.has('room')&&invitation.has('token'))credentials={room:invitation.get('room'),token:invitation.get('token')};
@@ -95,7 +109,7 @@ export function mountSharedReview({host,tools,stage,revisionId,branch='main',get
       invite.hash=new URLSearchParams({room:credentials.room,token:credentials.token});
       link.value=invite.href;link.hidden=copy.hidden=false;link.onclick=()=>link.select();
       const ws=new URL(roomsApi.replace(/\/$/,'')+'/ws',location.href); ws.protocol=ws.protocol==='https:'?'wss:':'ws:';
-      connection=createCollaboration({...credentials,revision:revisionId,name:name.value.trim(),signalingUrl:ws.href,
+      connection=createCollaboration({...credentials,revision:revisionId,name:displayName,signalingUrl:ws.href,
         onSnapshot:receive,onCursor:cursor,onState:next=>{
           peers=next;steer.disabled=!next.peerId || Boolean(next.lease&&next.lease.peerId!==next.peerId);
           steer.textContent=next.peerId&&next.lease?.peerId===next.peerId?'Release control':'Take control';
@@ -113,5 +127,16 @@ export function mountSharedReview({host,tools,stage,revisionId,branch='main',get
   function frame(){publish();for(const [id,point] of pointers)cursor(point,id);}
   host.addEventListener('turnkey:sheet-view',frame);
   const off=stage.onFrame(frame);
-  return {publish,dispose(){stop();off();host.removeEventListener('turnkey:sheet-view',frame);host.removeEventListener('pointermove',pointer);host.removeEventListener('pointerleave',leavePointer);panel.remove();}};
+  return {
+    publish,
+    dispose() {
+      stop();
+      off();
+      accountName?.removeEventListener('change', updateName);
+      host.removeEventListener('turnkey:sheet-view', frame);
+      host.removeEventListener('pointermove', pointer);
+      host.removeEventListener('pointerleave', leavePointer);
+      panel.remove();
+    },
+  };
 }

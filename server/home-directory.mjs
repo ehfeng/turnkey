@@ -26,9 +26,21 @@ export function createHomeDirectory(DurableObject) {
       this.#accounts = createGoogleAccounts({...this.#storage, origin:env.IDENTITY_ORIGIN,
         clientId:env.GOOGLE_CLIENT_ID, clientSecret:env.GOOGLE_CLIENT_SECRET, invitations:this.#directory});
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS home_reviews (room TEXT PRIMARY KEY, project TEXT, selector TEXT, access TEXT)');
+      this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS account_profiles (subject TEXT PRIMARY KEY NOT NULL, display_name TEXT NOT NULL)');
     }
 
-    getAccountSession(hash) { return this.#accounts.getAccountSession(hash); }
+    getAccountSession(hash) {
+      const session = this.#accounts.getAccountSession(hash);
+      return session && {...session, displayName:this.accountDisplayName(session.subject)};
+    }
+    accountDisplayName(subject) {
+      const [row] = this.#storage.sql.exec('SELECT display_name FROM account_profiles WHERE subject=?', subject);
+      return row?.display_name ?? '';
+    }
+    setAccountDisplayName(subject, displayName) {
+      this.#storage.sql.exec('INSERT INTO account_profiles VALUES(?,?) ON CONFLICT(subject) DO UPDATE SET display_name=excluded.display_name',
+        subject, displayName);
+    }
     projectById(id) { return this.#directory.projectById(id); }
     projectBySlug(slug) { return this.#directory.projectBySlug(slug); }
     homes(subject) { return this.#directory.homes(subject); }

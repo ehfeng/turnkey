@@ -59,12 +59,50 @@ export function prepareMenuShortcut(menu, contents) {
   });
 }
 
-export function prepareSignOut() {
+function prepareAccountProfile(form) {
+  const input = form.elements.namedItem('displayName');
+  const save = form.querySelector('button[type=submit]');
+  const status = form.querySelector('[role=status]');
+  const error = form.querySelector('[role=alert]');
+  const accountName = Object.assign(new EventTarget(), {value:input.defaultValue});
+  function clearFeedback() {
+    status.textContent = error.textContent = '';
+  }
+  form.addEventListener('input', clearFeedback);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (input.readOnly) return;
+    clearFeedback();
+    input.readOnly = true;
+    save.setAttribute('aria-disabled', 'true');
+    const failed = 'Couldn’t save your name. Try again.';
+    try {
+      const response = await fetch(form.action, {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({displayName:input.value})});
+      const result = await response.json();
+      if (!response.ok || typeof result?.displayName !== 'string') {
+        error.textContent = typeof result?.error === 'string' ? result.error : failed;
+        return;
+      }
+      input.value = accountName.value = result.displayName;
+      accountName.dispatchEvent(new Event('change'));
+      status.textContent = accountName.value ? 'Name saved.' : 'Name cleared.';
+    } catch {
+      error.textContent = failed;
+    } finally {
+      input.readOnly = false;
+      save.removeAttribute('aria-disabled');
+    }
+  });
+  return accountName;
+}
+
+export function prepareAccountMenu() {
   const menu = document.querySelector('.account-menu');
   if (!menu) return;
   prepareMenuShortcut(menu, menu.querySelector('div'));
   const button = menu.querySelector('[data-sign-out]');
-  const error = menu.querySelector('[role=alert]');
+  const error = menu.querySelector('[data-sign-out-error]');
   function closeOutside(event) {
     if (menu.open && !menu.contains(event.target)) menu.open = false;
   }
@@ -83,6 +121,8 @@ export function prepareSignOut() {
       error.textContent = 'Couldn’t sign out. Try again.';
     }
   });
+  const profile = menu.querySelector('.account-profile');
+  return profile ? prepareAccountProfile(profile) : undefined;
 }
 
 export function prepareSwitcher() {

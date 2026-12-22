@@ -103,9 +103,19 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 }
 .account-menu > summary { display: flex; }
 .account-menu > div { z-index: 1; }
+.account-menu:has(.account-profile) { --menu-width: 17rem; }
 .account-menu button { width: 100%; min-height: var(--control-height); text-align: start; }
 .account-menu a { display: flex; align-items: center; min-height: var(--control-height); padding-inline: .6rem; }
 .account-menu .home-error { margin: .5rem 0 0; }
+.account-profile { display: grid; gap: .5rem; padding-bottom: .75rem; margin-bottom: .75rem; border-bottom: 1px solid var(--linen); }
+.account-profile label { display: grid; gap: .35rem; font-weight: 600; }
+.account-profile input {
+  width: 100%; min-width: 0; min-height: var(--control-height); padding: .45rem .6rem;
+  border: 1px solid var(--field-border); background: var(--paper); color: inherit; font: 400 1rem/1.25 var(--sans);
+}
+.account-profile p { margin: 0; }
+.account-profile p:empty { display: none; }
+#account-name-help { color: var(--slate); }
 #review-tools > details > div, #review-tools .review-fixtures .house-menu-panel > div { display: grid; gap: .4rem; }
 #review-tools details :is(input,button) { width: 100%; min-width: 0; min-height: 2.25rem; font: inherit; }
 #review-tools details input { padding: .4rem .6rem; border: 1px solid var(--field-border); border-radius: 2px; }
@@ -407,7 +417,7 @@ body[data-onboarding] .house-header { margin-bottom: 2rem; }
 [data-onboarding=consent] .home-content p { overflow-wrap: anywhere; }
 [data-onboarding=consent] form { gap: .5rem; }
 [data-onboarding=consent] .home-secondary { margin-top: 0; min-height: 2.75rem; border: none; background: transparent; }
-.home-content button:disabled, #home-list button:disabled, .account-menu button:disabled { opacity: .65; cursor: progress; }
+.home-content button:disabled, #home-list button:disabled, .account-menu button:is(:disabled,[aria-disabled=true]) { opacity: .65; cursor: progress; }
 .home-secondary, .connection-help summary {
   margin: 1rem auto 0; width: fit-content; color: var(--espresso); font-size: .9375rem;
   text-decoration: underline; text-underline-offset: .2em; cursor: pointer; list-style: none;
