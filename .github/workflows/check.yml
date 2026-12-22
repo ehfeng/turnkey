@@ -115,6 +115,8 @@ jobs:
         shell: bash
         env:
           TURNKEY_DESIGN_REQUEST_PROJECTS: ${{ vars.TURNKEY_DESIGN_REQUEST_PROJECTS }}
+          TURNKEY_INDEXNOW_KEY: ${{ secrets.TURNKEY_INDEXNOW_KEY }}
+          TURNKEY_GOOGLE_VERIFICATION_FILE: ${{ vars.TURNKEY_GOOGLE_VERIFICATION_FILE }}
         run: |
           cd "$RUNNER_TEMP/turnkey-compatibility"
           node "$GITHUB_WORKSPACE/hosted/build-worker.mjs" \
