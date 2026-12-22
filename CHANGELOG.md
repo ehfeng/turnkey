@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.30.0
+
+Hosted MCP clients can follow design request submissions, revisions, comments, decisions and merges through a live push stream or a signed webhook. Owners can follow all requests and contributors can follow their own. Use `events/list` to discover delivery modes and `get_design_request` to read the proposal. Both paths share durable event IDs and replay cursors.
+
+The MCP endpoint supports `2026-07-28` discovery alongside the existing 2025 clients. Upgrade the directory and project coordinators before the app. Webhooks require trusted HTTPS origins. Local CLI OAuth requires a fixed callback port. Both are opt-in. See [host setup](docs/hosted-worker.md#enable-mcp-events) and [event delivery](docs/project-api.md#design-request-events).
+
 ## 0.29.0
 
 The homepage pairs the furnished apartment with two floor plans that highlight the seating changes. The project viewer and design workspace now use drawing sheets, a light grid and project details in a title block. Plan and inside elevation views show overall dimensions in the project's display units. These annotations describe the outside bounds of the drawing, including wall thickness on plans.

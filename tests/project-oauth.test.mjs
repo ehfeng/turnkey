@@ -266,3 +266,25 @@ test('account grants have their own issuer and cannot replace project grants, ev
   }
   assert.equal((await project.verify(projectGrant.access_token)).actor.id,'google-42');
 });
+
+// https://code.claude.com/docs/en/mcp#use-a-fixed-oauth-callback-port
+test('native clients use only the configured localhost port, with consent and PKCE',async t=>{
+  const base=fixture(t), uri='http://localhost:41551/callback';
+  assert.equal((await base.register(uri)).status,400);
+  const account=port=>clientFixture(createAccountOAuth({...base.config,homes:()=>[],localCallbackPort:port}),'/mcp','/oauth/account');
+  assert.throws(()=>account('41551@example.org'),/callback port/);
+  const f=account('41551');
+  for (const redirect of [uri+'/extra',uri+'?q=1',uri.replace('localhost','localhost.example'),uri.replace('41551','41552')])
+    assert.equal((await f.register(redirect)).status,400);
+  const client=await (await f.register(uri)).json();
+  assert.match(client.client_name,/Local MCP client/);
+  const fields=f.fields(client,uri);
+  const allowed=await f.consent(fields);
+  const callback=new URL(allowed.headers.get('Location'));
+  assert.equal(callback.origin+callback.pathname,uri);
+  const code=callback.searchParams.get('code');
+  assert.equal((await account(41552).exchange(client,uri,code)).status,401);
+  assert.equal((await f.exchange(client,uri,code,{code_verifier:'z'.repeat(64)})).status,400);
+  const token=await (await f.exchange(client,uri,code)).json();
+  assert.equal((await f.verify(token.access_token)).actor.id,'google-42');
+});

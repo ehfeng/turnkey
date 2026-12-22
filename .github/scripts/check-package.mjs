@@ -106,6 +106,8 @@ async function checkPackage(archive) {
   const requiredFiles = [
     'index.html', 'design.html', 'preview/viewer.mjs', 'preview/project-workspace.mjs',
     'schemas/project-v1.json', 'hosted/worker.mjs', 'hosted/build-worker.mjs',
+    'server/design-request-events.mjs', 'server/design-event-delivery.mjs', 'server/design-event-mcp.mjs',
+    'server/mcp-event-webhooks.mjs', 'server/mcp-event-stream.mjs',
     'templates/hosted-source/README.md', 'templates/hosted-source/home-backend.mjs',
     'templates/hosted-source/project-worker.mjs', 'templates/hosted-source/compute-worker.mjs',
     ...Object.values(pkg.bin), ...Object.values(pkg.exports),
@@ -142,6 +144,13 @@ async function checkPackage(archive) {
 
     const installed = join(root, 'node_modules', pkg.name);
     assert.equal((await json(join(installed, 'package.json'))).version, pkg.version);
+    // Exercise the installed account Worker and coordinators with synthetic
+    // homes, real OAuth and SQLite, and an in-process webhook receiver.
+    await mkdir(join(installed,'tests/fixtures'), {recursive:true});
+    for (const path of ['design-request-mcp.test.mjs','fixtures/native-home.mjs','fixtures/home-app.mjs']) {
+      await copyFile(join('tests',path),join(installed,'tests',path));
+    }
+    execFileSync(process.execPath,['--test','tests/design-request-mcp.test.mjs'],{cwd:installed,stdio:'inherit'});
     const project = join(root, 'starter');
     for (const [kind, target] of Object.entries({
       level: 'house/levels/mezzanine', room: 'rooms/reading-alcove', asset: 'assets/oak-bench',

@@ -3,6 +3,8 @@ import { createProjectService, handleProjectRequest, jsonResponse, matchesEntity
 import {createSourceWorkingCopies,guardSourcePublication} from './source-working-copies.mjs';
 import { createProjectStore } from './project-store.mjs';
 import {createDesignRequests} from './design-requests.mjs';
+import {designEventDelivery} from './design-event-delivery.mjs';
+import {designRequestEventActions} from './design-request-events.mjs';
 import {designOwner, projectDesignTools} from './design-request-tools.mjs';
 import { createProjectAssetService, createProjectUploadRegistry, storeProjectImage } from './project-assets.mjs';
 import {withProjectOAuthTools} from './project-oauth.mjs';
@@ -36,7 +38,7 @@ function failure(error) {
   return jsonResponse({error:body},status,projectErrorHeaders(error));
 }
 
-export function createProjectCoordinator({authorize,validateState,createWorkflows,createSourceAuthoring,imageFileOrigins,
+export function createProjectCoordinator({authorize,validateState,createWorkflows,createSourceAuthoring,imageFileOrigins,sendEventWebhook,
   namespace=env=>env.PROJECTS,bucket=env=>env.PROJECT_ASSETS,viewerAssets=env=>env.ASSETS,workflowIntervalMs=60_000}={}) {
   if (typeof authorize !== 'function') throw new TypeError('Supply a project membership authorizer.');
   if (!Number.isSafeInteger(workflowIntervalMs) || workflowIntervalMs<1000) throw new TypeError('Invalid workflow alarm interval.');
@@ -128,14 +130,18 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
         boardTools.viewerLink=({revisionId})=>homePath(home,revisionId);
         if (boardTools.uploadProjectImage) boardTools.uploadFloorPlan=bytes=>storeProjectImage(bytes,uploads,{pngOnly:true});
       }
-      const designRequests=mainOwner && createDesignRequests({sql,transaction,store,sourceAuthoring});
+      const designRequests=mainOwner && createDesignRequests({sql,transaction,store,sourceAuthoring,onActivity:()=>events?.notify()});
+      const events=designRequests && env.HOME_DIRECTORY && designEventDelivery({projectId,env,sql,log:designRequests.eventLog,
+        schedule:deadline=>this.schedule(deadline),send:sendEventWebhook ?? (request=>fetch(request))});
       const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools,
         geometryAssets:{retained,sourceRepository:sourceConfig?.repository,readBuildFile(outputId,path,sha256) {
           const key = path === 'manifest.json' ? 'manifests/'+outputId : 'files/'+sha256;
           return env.SOURCE_OUTPUTS?.get('turnkey-source/'+encodeURIComponent(projectId)+'/'+key);
         }},
         tools:designRequests ? projectDesignTools(designRequests,mainOwner) : [],
-        capabilities:designRequests ? {designRequests:true,protectedBranches:['main']} : {}});
+        capabilities:designRequests ? {designRequests:true,protectedBranches:['main'],
+          ...(events && {designRequestEvents:Object.keys(designRequestEventActions)})} : {}});
+      if (events) service.events=events.endpoint;
       const hub=createBranchSubscriptions(async (request,branch,cursor,limit,includePatch=false)=>{
         await service.authenticate(request,'read','get_branch_changes');
         return store.branchChanges({branch,cursor,limit,includePatch});
@@ -153,7 +159,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       // project selection, never the user credential presented to a socket.
       sql.exec('CREATE TABLE IF NOT EXISTS project_coordinator_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), project TEXT NOT NULL)');
       sql.exec('INSERT OR IGNORE INTO project_coordinator_identity VALUES(1,?)',projectId);
-      this.runtime={store,service,previews,assets,retained,uploads,hub,workflows,viewer,sourceAuthoring,designRequests,sourcePreview:sourceConfig?.previewRoute};
+      this.runtime={store,service,previews,assets,retained,uploads,hub,workflows,viewer,sourceAuthoring,designRequests,events,sourcePreview:sourceConfig?.previewRoute};
       return this.runtime;
     }
 
@@ -208,14 +214,16 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       const {sql}=this.ctx.storage;
       const row=Array.from(sql.exec('SELECT project FROM project_coordinator_identity WHERE singleton=1'))[0];
       if (!row) return;
-      const {uploads,workflows}=this.open(row.project);
+      const {uploads,workflows,events}=this.open(row.project);
       try {
+        await events?.webhooks.dispatch();
         await uploads.sweep();
         if (workflows?.subscriptionsEnabled || workflows?.runnerEnabled) {
           await workflows.dispatch();
           await workflows.runPending();
         }
       } finally {
+        if (events) await this.schedule(events.webhooks.nextDeadline());
         const expiry=uploads.nextExpiry();
         if (expiry!==null) await this.schedule(Math.max(Date.now()+1000,expiry));
         if (workflows?.subscriptionsEnabled || workflows?.runnerEnabled) await this.schedule(Date.now()+workflowIntervalMs);

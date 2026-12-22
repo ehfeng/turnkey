@@ -163,7 +163,24 @@ export function createProjectAppCoordinator(DurableObject, options) {
     productionDesignRequest(name,input,identity) {
       return productionDesignRequest(this.#runtime(),this.#env,name,input,identity);
     }
+    productionDesignEvent(input) {
+      return productionDesignEvent(this.#runtime(),input);
+    }
   };
+}
+
+// A stream is returned as a Response so cancellation and backpressure cross
+// the Worker binding. Only account grants may use this private relay.
+export async function productionDesignEvent(runtime,input) {
+  if (!runtime?.events || input?.identity?.account!==true ||
+      input.params?.arguments?.projectId!==runtime.store.projectId)
+    return {error:{code:-32024,message:'Design request events are unavailable.'}};
+  try {
+    return await runtime.events.invoke(input);
+  } catch (error) {
+    if (!error.rpcCode) throw error;
+    return {error:{code:error.rpcCode,message:error.message,data:error.data}};
+  }
 }
 
 // Existing hosts that wrap a ProjectCoordinator can forward the same private

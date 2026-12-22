@@ -2,13 +2,85 @@ import {catalogMetadata, mcpVersion} from './mcp-catalog.mjs';
 import {checkMcpCall, mcpDocumentation, mcpTools} from './mcp-surface.mjs';
 import { jsonResponse, projectError, projectErrorHeaders, readJsonRequest } from './project-api.mjs';
 
-export const supportedMcpVersions = ['2025-06-18', '2025-03-26'];
+const modernVersion = '2026-07-28';
+const initializeVersions = ['2025-06-18', '2025-03-26'];
+export const supportedMcpVersions = [modernVersion, ...initializeVersions];
+const serverInfo = { name: 'turnkey-projects', version: mcpVersion };
+// Discovery and catalogs depend on the caller's current grants.
+const privateCatalog = { ttlMs: 0, cacheScope: 'private' };
+const defaultInstructions = 'Use list_branches with includeAccess to find the target branch and check permissions. Read get_model_documentation with its revisionId to check editPath. For typed revisions use apply_project_edits. For source revisions use open_working_copy and review the pinned preview before publishing. For an empty project read the setup topic.';
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const hasNamedArguments = params => typeof params.name === 'string' && (params.arguments === undefined || isObject(params.arguments));
 const rpcError = (id, code, message, data) => ({ jsonrpc: '2.0', id, error: { code, message, ...(data === undefined ? {} : { data }) } });
-const rpcResult = (id, result) => ({ jsonrpc: '2.0', id, result });
 const accepts = (header, type) => header?.split(',').some(part => {
   const [media, ...params] = part.trim().toLowerCase().split(';').map(value => value.trim());
   return (media === type || media === '*/*') && !params.some(p => /^q=0(?:\.0*)?$/.test(p));
 });
+
+function nameMatches(header, name) {
+  if (!header || typeof name !== 'string') return false;
+  if (!header.startsWith('=?base64?') || !header.endsWith('?=')) return header === name;
+  try {
+    const bytes = Uint8Array.from(atob(header.slice(9, -2)), c => c.charCodeAt(0));
+    return new TextDecoder('utf-8', {fatal:true}).decode(bytes) === name;
+  } catch { return false; }
+}
+
+const namedMethods = new Set(['tools/call', 'events/poll', 'events/stream', 'events/subscribe', 'events/unsubscribe']);
+export function mcpRequestProtocol(headers, message) {
+  const version = headers.get('MCP-Protocol-Version') ?? '2025-03-26';
+  const legacy = version !== modernVersion;
+  const {id = null, method, params = {}} = message;
+  if (Object.hasOwn(message, 'id') && typeof id !== 'string' && !(legacy ? Number.isFinite(id) : Number.isInteger(id))) {
+    return {invalid:jsonResponse(rpcError(null, -32600, 'Request ID must be a string or integer.'), 400)};
+  }
+  if (!isObject(params)) {
+    return {invalid:jsonResponse(rpcError(id, -32602, 'Parameters must be an object.'), legacy ? 200 : 400)};
+  }
+  const invalid = method === 'initialize' && legacy ? undefined : validateProtocol(headers, id, method, params, version);
+  return {legacy, invalid, id, method, params};
+}
+
+// https://modelcontextprotocol.org/specification/2026-07-28/basic/transports/streamable-http#server-validation
+function validateProtocol(headers, id, method, params, version) {
+  const invalid = (code, message, data) => jsonResponse(rpcError(id, code, message, data), 400);
+  const mismatch = header => invalid(-32020, 'Missing or mismatched ' + header + ' header.');
+  const meta = params._meta;
+  const declared = meta?.['io.modelcontextprotocol/protocolVersion'];
+  if (declared !== undefined && declared !== version) return mismatch('MCP-Protocol-Version');
+  if (!supportedMcpVersions.includes(version)) {
+    return invalid(-32022, 'Unsupported MCP protocol version.', { supported: supportedMcpVersions, requested: version });
+  }
+  if (version !== modernVersion) return;
+  if (headers.get('Mcp-Method') !== method) return mismatch('Mcp-Method');
+  if (namedMethods.has(method) && !nameMatches(headers.get('Mcp-Name'), params.name)) return mismatch('Mcp-Name');
+  if (id !== null && (!declared || !isObject(meta?.['io.modelcontextprotocol/clientCapabilities']))) {
+    return invalid(-32602, 'Include protocolVersion and clientCapabilities in the request _meta.');
+  }
+}
+
+function discovery(service, legacy) {
+  const capabilities = { tools: {} };
+  // ChatGPT uses the draft capability, including on 2026-07-28 connections.
+  // https://developers.openai.com/plugins/build/mcp-events#advertise-event-support
+  if (service.events?.webhook) capabilities.events = {};
+  if (!legacy && service.events) capabilities.extensions = { 'io.modelcontextprotocol/events': {} };
+  return { capabilities, instructions: service.instructions ?? defaultInstructions };
+}
+
+function modernResult(result) {
+  return { resultType:'complete', ...result, _meta:{...result?._meta, 'io.modelcontextprotocol/serverInfo':serverInfo} };
+}
+
+// Account tools can relay legacy JSON-RPC from a project. Keep its envelope,
+// OAuth challenges and streaming responses intact across the protocol boundary.
+export async function mcpReply(id, result, legacy) {
+  if (!(result instanceof Response)) return jsonResponse({ jsonrpc:'2.0', id, result:legacy ? result : modernResult(result) });
+  if (legacy || !result.ok || !result.headers.get('Content-Type')?.startsWith('application/json')) return result;
+  const rpc = await result.json();
+  if (rpc.result) rpc.result = modernResult(rpc.result);
+  return jsonResponse(rpc);
+}
 
 // Refresh text and structured results together when a host changes discovery.
 // Leave coordinator errors and HTTP challenges untouched.
@@ -24,38 +96,52 @@ export async function mapMcpDocumentation(response, transform) {
   return jsonResponse(rpc);
 }
 
-// Stateless Streamable HTTP: POST requests use JSON responses; unsolicited
-// server streams and session deletion are intentionally unsupported (405).
+// Each stream belongs to one authenticated POST. There is no session or GET stream.
 export async function handleProjectMcpRequest(request, service) {
   let id = null;
   try {
     const grant = await service.authenticate(request, 'read', 'mcp');
-    if (request.method !== 'POST') return jsonResponse(rpcError(null, -32000, 'Use POST. This MCP endpoint is stateless and has no server event stream.'), 405, { Allow: 'POST' });
+    if (request.method !== 'POST') return jsonResponse(rpcError(null, -32000, 'This MCP endpoint accepts POST only.'), 405, { Allow: 'POST' });
     const accept = request.headers.get('Accept');
     if (!accepts(accept, 'application/json') || !accepts(accept, 'text/event-stream')) return jsonResponse(rpcError(null, -32000, 'Accept must include application/json and text/event-stream.'), 406);
     const message = await readJsonRequest(request);
-    if (!message || typeof message !== 'object' || Array.isArray(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') return jsonResponse(rpcError(null, -32600, 'Expected one JSON-RPC 2.0 request or notification.'), 400);
-    const hasId = Object.hasOwn(message, 'id');
-    if (hasId && (typeof message.id !== 'string' && !(typeof message.id === 'number' && Number.isFinite(message.id)))) return jsonResponse(rpcError(null, -32600, 'Request ID must be a string or finite number.'), 400);
-    if (hasId) id = message.id;
-    if (message.params !== undefined && (!message.params || typeof message.params !== 'object' || Array.isArray(message.params))) return jsonResponse(rpcError(id, -32602, 'Parameters must be an object.'));
-    const params = message.params ?? {};
-    const version = request.headers.get('MCP-Protocol-Version') ?? '2025-03-26';
-    if (message.method !== 'initialize' && !supportedMcpVersions.includes(version)) return jsonResponse(rpcError(id, -32000, 'Unsupported MCP protocol version.', { supported: supportedMcpVersions }), 400);
-    if (!hasId) {
+    if (!isObject(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') return jsonResponse(rpcError(null, -32600, 'Expected one JSON-RPC 2.0 request or notification.'), 400);
+    const protocol = mcpRequestProtocol(request.headers, message);
+    if (protocol.invalid) return protocol.invalid;
+    const {method, params, legacy} = protocol;
+    id = protocol.id;
+    if (id === null) {
       // Notifications never perform project writes or invoke tools.
       return new Response(null, { status: 202, headers: { 'Cache-Control': 'no-store' } });
     }
-    switch (message.method) {
+    const respond = result => mcpReply(id, result, legacy);
+    const unknown = () => jsonResponse(rpcError(id, -32601, 'Method not found.'), legacy ? 200 : 404);
+    switch (method) {
       case 'initialize': {
-        if (typeof params.protocolVersion !== 'string' || !params.capabilities || typeof params.capabilities !== 'object' || Array.isArray(params.capabilities) || typeof params.clientInfo?.name !== 'string' || typeof params.clientInfo?.version !== 'string') return jsonResponse(rpcError(id, -32602, 'initialize requires protocolVersion, capabilities and clientInfo.'));
-        return jsonResponse(rpcResult(id, {
-          protocolVersion: supportedMcpVersions.includes(params.protocolVersion) ? params.protocolVersion : supportedMcpVersions[0],
-          capabilities: { tools: {} }, serverInfo: { name: 'turnkey-projects', version: mcpVersion },
-          instructions: service.instructions ?? 'Use list_branches with includeAccess to find the target branch and check permissions. Read get_model_documentation with its revisionId to check editPath. For typed revisions use apply_project_edits. For source revisions use open_working_copy and review the pinned preview before publishing. For an empty project read the setup topic.',
-        }));
+        if (!legacy) return unknown();
+        if (typeof params.protocolVersion !== 'string' || !isObject(params.capabilities) || typeof params.clientInfo?.name !== 'string' || typeof params.clientInfo?.version !== 'string') return jsonResponse(rpcError(id, -32602, 'initialize requires protocolVersion, capabilities and clientInfo.'));
+        return respond({
+          protocolVersion: initializeVersions.includes(params.protocolVersion) ? params.protocolVersion : initializeVersions[0],
+          serverInfo, ...discovery(service, legacy),
+        });
       }
-      case 'ping': return jsonResponse(rpcResult(id, {}));
+      case 'server/discover':
+        return legacy ? unknown() : respond({supportedVersions:supportedMcpVersions, ...discovery(service, legacy), ...privateCatalog});
+      case 'ping': return respond({});
+      case 'events/list':
+      case 'events/poll':
+      case 'events/stream':
+      case 'events/subscribe':
+      case 'events/unsubscribe': {
+        if (!service.events || (legacy && (!service.events.webhook || method === 'events/stream' || method === 'events/poll'))) return unknown();
+        if (method === 'events/list') {
+          if (params.cursor !== undefined) return jsonResponse(rpcError(id, -32602, 'This event list is not paginated. Omit cursor.'));
+          return respond(await service.events.list({request, grant, legacy}));
+        }
+        if (!hasNamedArguments(params)) return jsonResponse(rpcError(id, -32602, 'Expected an event name and object arguments.'));
+        const result = await service.events.call({request, grant, legacy, method, params, id});
+        return await respond(result);
+      }
       case 'tools/list': {
         if (params.cursor !== undefined) return jsonResponse(rpcError(id, -32602, 'This tool list is not paginated; omit cursor.'));
         const listed = await service.listTools(request, grant);
@@ -63,17 +149,17 @@ export async function handleProjectMcpRequest(request, service) {
         const tools = service.catalogScope === 'account' ? listed : mcpTools(listed);
         const _meta = service.catalogScope === 'account'
           ? await catalogMetadata(tools,'account','app') : await catalogMetadata(tools);
-        return jsonResponse(rpcResult(id, {tools, _meta}));
+        return respond({tools, _meta, ...(!legacy && privateCatalog)});
       }
       case 'tools/call': {
-        if (typeof params.name !== 'string' || (params.arguments !== undefined && (!params.arguments || typeof params.arguments !== 'object' || Array.isArray(params.arguments)))) return jsonResponse(rpcError(id, -32602, 'tools/call requires a tool name and object arguments.'));
+        if (!hasNamedArguments(params)) return jsonResponse(rpcError(id, -32602, 'tools/call requires a tool name and object arguments.'));
         try {
           checkMcpCall(params.name, params.arguments);
           let result = await service.execute(params.name, params.arguments ?? {}, request, grant, id);
           if (params.name === 'get_model_documentation') result = await mapMcpDocumentation(result, mcpDocumentation);
           // A remote project coordinator has already encoded its MCP result,
           // including images, errors and any scope challenge.
-          if (result instanceof Response) return result;
+          if (result instanceof Response) return await respond(result);
           // Revisions retain a stable site-relative viewer path. Chat clients
           // receive a clickable link on the origin of this MCP connection.
           if (['initialize_project','preview_working_copy','review_working_copy','commit_working_copy'].includes(params.name) && result) {
@@ -95,7 +181,7 @@ export async function handleProjectMcpRequest(request, service) {
           } else {
             content = [{type:'text',text:JSON.stringify(result)}];
           }
-          return jsonResponse(rpcResult(id, { content, structuredContent: result && typeof result === 'object' && !Array.isArray(result) ? result : { result }, isError: false }));
+          return respond({ content, structuredContent: isObject(result) ? result : { result }, isError: false });
         } catch (error) {
           const result = projectError(error);
           if (result.error.documentationTopic === 'branch_sync') {
@@ -105,12 +191,13 @@ export async function handleProjectMcpRequest(request, service) {
           // Authentication failure remains an HTTP challenge, not a successful
           // RPC result, so clients do not cache a false authenticated session.
           if (result.status === 401 || result.status === 403) return jsonResponse(rpcError(id, -32001, result.error.message, result.error), result.status, projectErrorHeaders(error));
-          return jsonResponse(rpcResult(id, { content: [{ type: 'text', text: JSON.stringify({ error: result.error }) }], structuredContent: { error: result.error }, isError: true }));
+          return respond({ content: [{ type: 'text', text: JSON.stringify({ error: result.error }) }], structuredContent: { error: result.error }, isError: true });
         }
       }
-      default: return jsonResponse(rpcError(id, -32601, 'Method not found.'));
+      default: return unknown();
     }
   } catch (error) {
+    if (Number.isInteger(error?.rpcCode)) return jsonResponse(rpcError(id, error.rpcCode, error.message, error.data));
     const result = projectError(error);
     return jsonResponse(rpcError(id, result.error.code === 'invalid_json' ? -32700 : -32000, result.error.message, result.error), result.status, projectErrorHeaders(error));
   }

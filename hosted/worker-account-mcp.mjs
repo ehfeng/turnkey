@@ -1,4 +1,5 @@
 import {createAccountMcpService} from '../server/account-mcp.mjs';
+import {designEventEndpoint} from '../server/design-event-mcp.mjs';
 import {handleProjectMcpRequest} from '../server/project-mcp.mjs';
 import {renderView} from './worker-render.mjs';
 import {viewTools, viewDocumentation, renderViewImage} from './worker-render-mcp.mjs';
@@ -32,9 +33,12 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
 
       async function rpc(method, params, id) {
         const headers = new Headers({'Content-Type':'application/json', Accept:'application/json, text/event-stream'});
-        for (const key of ['Origin','MCP-Protocol-Version','X-Turnkey-Editor']) {
+        // The app terminates modern routing and forwards an independent
+        // tools-only RPC that also works with older coordinators.
+        for (const key of ['Origin','X-Turnkey-Editor']) {
           if (request.headers.has(key)) headers.set(key, request.headers.get(key));
         }
+        headers.set('MCP-Protocol-Version','2025-06-18');
         const forwarded = new Request(env.IDENTITY_ORIGIN+path, {method:'POST', headers,
           body:JSON.stringify({jsonrpc:'2.0', id, method, params})});
         const response = await coordinator.productionMcp(forwarded, {actorId:actor.id, canWrite});
@@ -65,5 +69,13 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
       };
     },
   });
+  if (env.DESIGN_REQUEST_PROJECTS?.length) {
+    service.events=designEventEndpoint({
+      origins:env.MCP_EVENT_WEBHOOK_ORIGINS,
+      bind:(authorization,projectId)=>env.DESIGN_REQUEST_PROJECTS.includes(projectId)
+        ? directory.bindEventGrant(authorization,projectId,true) : null,
+      invoke:input=>projectStorage(env,input.params.arguments.projectId).coordinator.productionDesignEvent(input),
+    });
+  }
   return handleProjectMcpRequest(request, service);
 }

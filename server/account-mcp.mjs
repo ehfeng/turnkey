@@ -143,7 +143,10 @@ export function createAccountMcpService({authenticate:authorize, projectService,
         .map(t=>t.inputSchema ? {...t,inputSchema:accountTool(t).inputSchema} : t);
       if (!designEnabled) {
         if (Array.isArray(doc.topics)) doc.topics = doc.topics.filter(t=>t!=='design_requests');
-        if (doc.capabilities) delete doc.capabilities.designRequests;
+        if (doc.capabilities) {
+          delete doc.capabilities.designRequests;
+          delete doc.capabilities.designRequestEvents;
+        }
       }
       return doc;
     });
