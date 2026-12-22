@@ -141,8 +141,7 @@ async function start() {
   const reviewReady = metadata && metadata.then(descriptor => {
     projectReview(state, descriptor);
     if (!settings.directory && typeof descriptor.title === 'string' && descriptor.title.trim()) {
-      const heading = document.querySelector('.house-project h1');
-      (heading.querySelector('span') ?? heading).textContent = descriptor.title;
+      document.querySelector('.house-project h1').textContent = descriptor.title;
       document.title = descriptor.title+' · turnkey.place';
     }
     return descriptor;

@@ -27,7 +27,7 @@ test('the browser only receives actions and setup instructions for the selected 
     assert.equal(body.includes('Check status'),state === 'unavailable');
   }
   const publicPage = reviewPage(request,{...project, output:'/model/', homes:null});
-  assert.doesNotMatch(await publicPage.text(),/Project versions|home-switcher|Hill House|Sign out/);
+  assert.doesNotMatch(await publicPage.text(),/Project versions|home-switcher|Hill House|account-menu|Sign out/);
   const otherMember = reviewPage(request,{...project, output:'/model/', homes:[homes[1]]});
   const publicView = await otherMember.text();
   assert.match(publicView,/Hill House/);
@@ -36,10 +36,10 @@ test('the browser only receives actions and setup instructions for the selected 
   assert.equal(ready.headers.get('X-Turnkey-Model'),'ready');
   const readyHtml = await ready.text();
   assert.match(readyHtml,/aria-current="page">Canal House/);
-  assert.match(readyHtml,/Sign out/);
+  assert.match(readyHtml,/<details class="account-menu"><summary><span>Account<\/span><\/summary>/);
 });
 
-test('mobile creation, retry, prompt selection and keyboard switching', {
+test('mobile creation, retry, prompt selection and keyboard access to project and account menus', {
   skip:!process.env.PLAYWRIGHT_MODULE, timeout:60000,
 }, async t => {
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
@@ -85,7 +85,7 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
     const response = onboardingPage(new Request(url), {
       ...project, state, title:state === 'create' ? undefined : 'An unusually long home name '.repeat(4).trim(),
       signInUrl:'/auth/google?returnTo=%2Fprivate%3Frevision%3Done',
-      signOutUrl:state === 'create' ? '/auth/sign-out' : undefined,
+      signOutUrl:['create','empty'].includes(state) ? '/auth/sign-out' : undefined,
     });
     await route.fulfill({status:response.status, headers:Object.fromEntries(response.headers), body:await response.text()});
   });
@@ -134,7 +134,27 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
   assert.match(await page.evaluate(() => window.copied),/turnkey.example\/canal/);
   assert.equal(posts.length,3);
   const trigger = page.locator('[aria-controls=home-list]');
+  const account = page.locator('.account-menu > summary');
+  const signOut = page.locator('.account-menu').getByRole('button',{name:'Sign out',exact:true});
+  const projectBounds = await trigger.boundingBox(), accountBounds = await account.boundingBox();
+  assert.ok(projectBounds && accountBounds);
+  assert.ok(accountBounds.x >= projectBounds.x + projectBounds.width);
+  assert.ok(accountBounds.y < projectBounds.y + projectBounds.height);
+  const accountRight = accountBounds.x + accountBounds.width;
+  assert.ok(accountRight >= 296 && accountRight <= 320);
+  assert.equal(await signOut.isVisible(),false);
+  await account.focus();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Tab');
+  assert.equal(await signOut.evaluate(button => button.matches(':focus-visible')),true);
+  await page.keyboard.press('Escape');
+  assert.equal(await signOut.isVisible(),false);
+  assert.equal(await account.evaluate(summary => summary.matches(':focus-visible')),true);
+  assert.equal(signOutAttempts,0);
+  await account.press('Enter');
+  await signOut.waitFor();
   await trigger.focus();
+  assert.equal(await signOut.isVisible(),false);
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
   assert.equal(await page.locator('[aria-current=page]').evaluate(node => node.matches(':focus-visible')),true);
@@ -175,13 +195,13 @@ test('mobile creation, retry, prompt selection and keyboard switching', {
   await page.getByRole('button',{name:'Retry preview'}).waitFor();
 
   await page.goto(origin+'/new');
-  const signOut = page.getByRole('button',{name:'Sign out',exact:true});
+  await account.click();
   await signOut.click();
   await page.getByRole('alert').filter({hasText:'Couldn’t sign out. Try again.'}).waitFor();
   assert.equal(page.url(),origin+'/new');
   await signOut.press('Enter');
   await page.waitForURL(origin+'/');
   await google.waitFor();
-  assert.equal(await signOut.count(),0);
+  assert.equal(await page.locator('.account-menu').count(),0);
   assert.equal(signOutAttempts,2);
 });

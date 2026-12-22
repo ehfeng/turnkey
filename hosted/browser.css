@@ -55,8 +55,9 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 #house-counts { text-transform: uppercase; }
 #house-counts:not(:empty)::after { content: " ·"; color: var(--terracotta); }
 .house-section { grid-column: -2; text-transform: uppercase; }
-.house-header > [data-sign-out] { grid-column: -2; min-height: var(--control-height); padding-inline: .85rem; white-space: nowrap; }
-.house-header > [data-sign-out]:hover { background: var(--wash); }
+.house-header:has(> .account-menu) { grid-template-columns: auto minmax(0,1fr) auto auto; }
+.house-header:has(> .account-menu) .house-section { grid-column: -3; }
+.account-menu { position: relative; grid-column: -2; grid-row: 1; justify-self: end; --menu-width: 12rem; }
 #project-versions { font-weight: 600; }
 #current-main {
   flex: none; white-space: nowrap; color: var(--slate); font-weight: 500;
@@ -66,7 +67,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   background: var(--espresso); color: var(--parchment); font-weight: 500;
 }
 #latest-main:hover { background: var(--terracotta); text-decoration: none; }
-.house-project > a, #review-tools > :is(a,button), #review-tools > details > summary {
+.house-project > a, #review-tools > :is(a,button), #review-tools > details > summary, .account-menu > summary {
   display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
   min-height: var(--control-height); font: inherit; white-space: nowrap; cursor: pointer;
 }
@@ -74,32 +75,35 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 .house-header a:hover { text-decoration: underline; text-underline-offset: .2em; }
 #review-tools { justify-content: flex-end; min-height: var(--control-height); }
 #review-tools:not(:has(> :not([hidden]))) { display: none; }
-#review-tools > :is(a,button), #review-tools > details > summary {
+#review-tools > :is(a,button), #review-tools > details > summary, .account-menu > summary {
   padding: .35rem .75rem; color: var(--espresso); background: var(--paper);
   border: 1px solid var(--field-border); border-radius: 0;
 }
 #review-tools > :is(a,button,details):not([hidden]) ~ :is(a,button,details) { margin-left: -1px; }
 #review-tools > details { position: relative; }
-#review-tools > details > summary { list-style: none; }
-#review-tools summary::-webkit-details-marker { display: none; }
-#review-tools summary::after {
+:is(#review-tools > details, .account-menu) > summary { list-style: none; }
+:is(#review-tools, .account-menu) summary::-webkit-details-marker { display: none; }
+:where(#review-tools, .account-menu) summary::after {
   content: ""; width: .42rem; height: .42rem; margin-top: -.16rem;
   border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
 }
-#review-tools details[open] > summary::after { transform: rotate(225deg); margin-top: .16rem; }
-#review-tools > :is(button,a):hover, #review-tools summary:hover { background: var(--wash); }
-#review-tools details[open] > summary { color: var(--parchment); background: var(--espresso); }
+:where(#review-tools details, .account-menu)[open] > summary::after { transform: rotate(225deg); margin-top: .16rem; }
+#review-tools > :is(button,a):hover, :is(#review-tools, .account-menu) summary:hover { background: var(--wash); }
+:is(#review-tools details, .account-menu)[open] > summary { color: var(--parchment); background: var(--espresso); }
 .house-header :focus-visible { outline: 2px solid var(--terracotta); outline-offset: 2px; }
 #review-tools > :focus-visible, #review-tools summary:focus-visible { outline-offset: -3px; }
 
 /* The native disclosure keeps its summary in the toolbar while its content overlays the model. */
-#review-tools > details > div {
+:is(#review-tools > details, .account-menu) > div {
   position: absolute; inset: calc(100% + .4rem) 0 auto auto;
-  width: min(20rem, calc(100vw - 2 * var(--house-gutter)));
+  width: min(var(--menu-width, 20rem), calc(100vw - 2 * var(--house-gutter)));
   max-height: min(28rem, 60dvh); overflow: auto; overscroll-behavior: contain;
   padding: .75rem; border: 1px solid var(--espresso);
   background: var(--paper); box-shadow: 3px 3px 0 #231f1b24;
 }
+.account-menu > div { z-index: 1; }
+.account-menu button { width: 100%; min-height: var(--control-height); text-align: start; }
+.account-menu .home-error { margin: .5rem 0 0; }
 #review-tools > details > div, #review-tools .review-fixtures .house-menu-panel > div { display: grid; gap: .4rem; }
 #review-tools details :is(input,button) { width: 100%; min-width: 0; min-height: 2.25rem; font: inherit; }
 #review-tools details input { padding: .4rem .6rem; border: 1px solid var(--field-border); border-radius: 2px; }
@@ -120,10 +124,20 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   .home-brand:has(picture)::after { display: none; }
   .home-brand picture img { height: 2.5rem; }
   .house-project { gap: .75rem; }
-  #review-tools > :is(a,button), #review-tools > details > summary { padding-inline: .55rem; }
+  #review-tools > :is(a,button), #review-tools > details > summary, .account-menu > summary { padding-inline: .55rem; }
+}
+@media (max-width: 64rem) {
+  .house-header:has(> .account-menu) { grid-template-columns: auto minmax(0,1fr) auto; }
+  .house-header:has(> .account-menu) #review-tools { grid-column: 1 / -1; grid-row: 2; }
+  .house-header:has(> .account-menu) .house-section { display: none; }
+  .house-header[data-tools-row]:has(> .account-menu):not(:has(+ .review-fallback)) #review-tools:not(:has(> :not([hidden]))) {
+    display: flex; visibility: hidden;
+  }
 }
 @media (max-width: 54rem) {
-  .house-header:has(.house-project) { grid-template-columns: auto minmax(0,1fr); gap: .15rem .5rem; padding-block: .25rem .45rem; --control-height: 2.75rem; }
+  .house-header:has(.house-project) { gap: .15rem .5rem; padding-block: .25rem .45rem; }
+  .house-header:has(.house-project):not(:has(> .account-menu)) { grid-template-columns: auto minmax(0,1fr); }
+  .house-header:has(.house-project, > .account-menu) { --control-height: 2.75rem; }
   .home-brand picture img { height: 2.125rem; }
   .house-record { display: none; }
   .house-header:has(.house-project) .house-section { display: none; }
@@ -134,7 +148,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   .house-header[data-tools-row]:not(:has(+ .review-fallback)) #review-tools:not(:has(> :not([hidden]))) {
     display: flex; visibility: hidden;
   }
-  .house-header:not([data-tools-row]):has(#review-tools) { grid-template-columns: auto minmax(0,1fr) auto; gap: .4rem; }
+  .house-header:not([data-tools-row], :has(> .account-menu)):has(#review-tools) { grid-template-columns: auto minmax(0,1fr) auto; gap: .4rem; }
   .house-project { gap: .65rem; }
   .house-project > :first-child { margin-inline-end: auto; }
   #project-versions { padding: 0 .15rem; }
@@ -148,11 +162,11 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 }
 @media (max-width: 32rem) {
   /* One optional menu can share a single line with the project switcher. */
-  .house-header:not([data-tools-row]):has(#review-tools > :not([hidden])) :is(#project-versions,#current-main,#latest-main) {
+  .house-header:not([data-tools-row], :has(> .account-menu)):has(#review-tools > :not([hidden])) :is(#project-versions,#current-main,#latest-main) {
     max-width: 4.8em; white-space: normal; text-align: center; padding: 0;
   }
-  .house-header:not([data-tools-row]) #review-tools { max-width: 6.8em; }
-  .house-header:not([data-tools-row]) #review-tools > details > summary {
+  .house-header:not([data-tools-row], :has(> .account-menu)) #review-tools { max-width: 6.8em; }
+  .house-header:not([data-tools-row], :has(> .account-menu)) #review-tools > details > summary {
     white-space: normal; text-align: center; width: 6.8em; padding: 0 .2rem;
   }
 }
@@ -168,11 +182,24 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   .house-project:has(#latest-main, #current-main):not(:has(a[href^="/design-requests"])) #project-versions {
     flex-basis: 4rem; text-align: center; white-space: normal;
   }
+  .house-header:has(> .account-menu) :is(#current-main,#latest-main) {
+    max-width: 4.8em; white-space: normal; text-align: center;
+  }
+  .account-menu > summary { position: relative; width: 2.75rem; padding: 0; border-radius: 50%; }
+  .account-menu > summary > span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .account-menu > summary::before, .account-menu > summary::after {
+    content: ""; position: absolute; border: 1.5px solid currentColor;
+  }
+  .account-menu > summary::before { top: .59rem; width: .47rem; height: .47rem; border-radius: 50%; }
+  .account-menu > summary::after { top: 1.18rem; width: .95rem; height: .55rem; border-radius: .6rem .6rem .12rem .12rem; }
+  .account-menu > summary::after, .account-menu[open] > summary::after { margin: 0; transform: none; }
 }
 @media (max-width: 22rem) {
   /* Give the project switcher the mark's space when the last menu arrives.
      Keep the same header height so the scene doesn't jump. */
-  .house-header:not([data-tools-row]):has(#review-tools > :not([hidden])):has(#latest-main, #current-main) {
+  .house-header:not([data-tools-row], :has(> .account-menu)):has(#review-tools > :not([hidden])):has(#latest-main, #current-main) {
     grid-template-columns: minmax(0,1fr) auto;
     .home-brand { display: none; }
     .house-project { gap: .3rem; }
@@ -307,7 +334,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 }
 #home-list [aria-current] { color: var(--terracotta); font-weight: 700; }
 #home-list [aria-current]::after { content: '✓'; }
-#home-list a, #home-list :is(a,button) + [data-sign-out] { border-top: 1px solid var(--linen); margin-top: .25rem; }
+#home-list a { border-top: 1px solid var(--linen); margin-top: .25rem; }
 #home-list :is(a,button):hover { background: var(--wash); text-decoration: none; }
 #home-list .home-error { margin: .4rem .75rem; }
 @media (max-width: 28rem) {
@@ -336,8 +363,8 @@ body[data-onboarding] .house-header { margin-bottom: 2rem; }
 @media (max-width: 30rem) {
   body[data-onboarding] { padding-bottom: 1.5rem; }
   body[data-onboarding] .house-header { margin-bottom: 1.5rem; }
-  .house-header:has(> :is(.house-section,[data-sign-out])):not(:has(.house-project)) .home-brand img { height: 1.5rem; }
-  .house-header:has(> :is(.house-section,[data-sign-out])):not(:has(.house-project)) { grid-template-columns: auto auto; gap: .5rem; justify-content: space-between; }
+  .house-header:has(.house-section):not(:has(.house-project)) .home-brand img { height: 1.5rem; }
+  .house-header:has(.house-section):not(:has(.house-project)) { grid-template-columns: auto auto; gap: .5rem; justify-content: space-between; }
 }
 .home-content h1 { margin: 0; font-size: clamp(2rem, 5vw, 2.5rem); line-height: 1.12; text-wrap: balance; }
 .home-content p { margin: .75rem 0 0; color: var(--slate); text-wrap: pretty; }
@@ -367,7 +394,7 @@ body[data-onboarding] .house-header { margin-bottom: 2rem; }
 [data-onboarding=consent] .home-content p { overflow-wrap: anywhere; }
 [data-onboarding=consent] form { gap: .5rem; }
 [data-onboarding=consent] .home-secondary { margin-top: 0; min-height: 2.75rem; border: none; background: transparent; }
-.home-content button:disabled, #home-list button:disabled, [data-sign-out]:disabled { opacity: .65; cursor: progress; }
+.home-content button:disabled, #home-list button:disabled, .account-menu button:disabled { opacity: .65; cursor: progress; }
 .home-secondary, .connection-help summary {
   margin: 1rem auto 0; width: fit-content; color: var(--espresso); font-size: .9375rem;
   text-decoration: underline; text-underline-offset: .2em; cursor: pointer; list-style: none;
