@@ -20,27 +20,53 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: Check surface finishes, hosted model caching, the public demo and design requests in Chromium
+      - name: Check the viewer, hosted models, public demo and project editor in Chromium
+        shell: bash
         env:
           PLAYWRIGHT_MODULE: playwright-core
         run: |
+          set -euo pipefail
           node_modules/.bin/playwright-core install --only-shell chromium
-          node --test tests/surface-finish-browser.test.mjs
-          node --test tests/hosted-geometry-browser.test.mjs
-          node --test tests/public-site-browser.test.mjs
-          node --test tests/design-requests-browser.test.mjs
-      - name: Pack the tagged version
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          node --test --test-reporter=tap --test-concurrency=1 \
+            tests/surface-finish-browser.test.mjs \
+            tests/hosted-geometry-browser.test.mjs \
+            tests/public-site-browser.test.mjs \
+            tests/design-requests-browser.test.mjs \
+            tests/authored-workspace-browser.test.mjs \
+            tests/project-board-browser.test.mjs \
+            tests/project-comparison-browser.test.mjs | tee "$RUNNER_TEMP/browser-tests.tap"
+          awk '
+            /^# pass / { passed = $3 }
+            /^# fail 0$/ { noFailures = 1 }
+            /^# skipped 0$/ { noSkips = 1 }
+            END {
+              if (passed < 13 || !noFailures || !noSkips) {
+                print "Expected at least 13 browser tests to pass with no failures or skips." > "/dev/stderr"
+                exit 1
+              }
+            }
+          ' "$RUNNER_TEMP/browser-tests.tap"
+      - name: Pack the tested version
+        id: package
+        shell: bash
         run: |
-          node --input-type=module -e "import pkg from './package.json' with {type:'json'}; if ('v' + pkg.version !== process.env.RELEASE_TAG) throw Error('The release tag must match package.json version');"
-          npm pack
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "The release tag must match the package.json version."
+            exit 1
+          fi
+          npm pack --pack-destination "$RUNNER_TEMP"
+          echo "archive=$RUNNER_TEMP/turnkey-$version.tgz" >> "$GITHUB_OUTPUT"
+      - name: Install and test the archive in a clean project
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: node .github/scripts/check-package.mjs "$ARCHIVE"
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: viewer-${{ github.ref_name }}
-          path: turnkey-*.tgz
+          path: ${{ steps.package.outputs.archive }}
           if-no-files-found: error
 
   deploy:
