@@ -255,6 +255,22 @@ async function publicCapture(request, context) {
   return context.missingPage();
 }
 
+// A fixed project's legacy router may send a private viewer link to the
+// versions workspace after login. Keep the viewer query through sign-in.
+function resumeViewer(url, response) {
+  const location = response.headers.get('Location');
+  if (!location || ![301,302,303,307,308].includes(response.status)) return response;
+  const login = URL.parse(location, url);
+  if (login?.origin !== url.origin || login.pathname !== '/edit' || login.username || login.password) return response;
+  login.searchParams.set('returnTo', '/' + url.search);
+  login.searchParams.set('publicView', '/');
+  const result = new Response(response.body, response);
+  result.headers.set('Location', login.pathname + login.search + login.hash);
+  result.headers.set('Cache-Control', privateHeaders['Cache-Control']);
+  result.headers.append('Vary', 'Cookie');
+  return result;
+}
+
 async function viewHome(request, context, rooms, canRender, viewerFiles) {
   const {project, coordinator, member, storage, directory, compatibility, original} = context;
   const {id} = project;
@@ -290,7 +306,11 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
     const selected = await coordinator.browserSelection(sel, !viewer);
     revisionId = selected?.revisionId ?? null;
     if (!selected?.outputId) {
-      if (!directory) return compatibility ? compatibility() : missing();
+      if (!directory) {
+        if (!compatibility) return missing();
+        const prior = await compatibility();
+        return viewer ? prior : resumeViewer(url, prior);
+      }
       if (selected && !selected.native && viewer && compatibility) return compatibility();
       if (!selected?.native && publishedArchive && (selected || sel.revision || sel.checkpoint))
         return publicCapture(request, context);

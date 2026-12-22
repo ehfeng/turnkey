@@ -93,6 +93,32 @@ test('host resolves branch, checkpoint and private revision before serving the a
   const head=await get(prefix+'first/review.json',{method:'HEAD'});
   assert.equal(head.status,200);assert.equal(await head.text(),'');
 });
+test('fixed-project sign-in resumes the original private wall, branch and revision', async () => {
+  const {env,get,testToken}=await fixture();
+  const query='?branch=draft&revision=option-private&scope=wall%2Fstudio%2Fnorth';
+  env.COMPATIBILITY.fetch=async()=>Response.redirect(site+'/edit?returnTo=%2Fdesign.html',302);
+  const response=await get('/index.html'+query);
+  assert.equal(response.status,302);
+  const login=new URL(response.headers.get('Location'),site);
+  assert.equal(login.origin,site);
+  assert.equal(login.pathname,'/edit');
+  assert.equal(login.searchParams.get('returnTo'),'/'+query);
+  assert.equal(login.searchParams.get('publicView'),'/');
+  assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+  const signedIn=await get(login.searchParams.get('returnTo'),{headers:{Cookie:'__Host-turnkey-editor='+testToken}});
+  assert.match(await signedIn.text(),/data-project-revision="option-private"/);
+});
+
+test('fixed-project fallback leaves archive and external redirects untouched', async () => {
+  const {env,get}=await fixture();
+  for (const target of [site+'/design-archive/prior/', 'https://other.example/edit']) {
+    env.COMPATIBILITY.fetch=async()=>Response.redirect(target,307);
+    const response=await get('/?branch=draft&revision=option-private');
+    assert.equal(response.status,307);
+    assert.equal(response.headers.get('Location'),target);
+  }
+});
+
 test('the current viewer build pins its entry and style while unversioned and stale URLs revalidate',async()=>{
   const {env,get}=await fixture();
   const script='/app/house-review.js', style='/app/house.css', chunk='/app/chunks/three.core-Boan2DvF.js';

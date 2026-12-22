@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.24.5
+
+When a reference changes a source-backed board, `save_pins` now builds and validates the updated project before advancing the branch. A failed build or a moved head leaves the board unchanged. After a lost response, retry the same operation to retrieve the original receipt. The editor, HTTP API and MCP use the same checks. Upgrade the project coordinator that handles edits to enable this behavior.
+
+## 0.24.4
+
+To find the merge base, Turnkey now traverses the shared history of two branches at most once per branch. The existing `prepare_merge` MCP tool finds the same common ancestor with fewer database reads. Its inputs and conflict reporting are unchanged.
+
+## 0.24.3
+
+On hosts serving a single project, opening a private viewer link now returns you to the same branch, revision and wall after sign-in. This viewer-only fix leaves MCP tools and permissions unchanged.
+
 ## 0.24.2
 
 The door mark now has a transparent background in the viewer, Versions, homepage and MCP guide. The full wordmark stays dark on parchment even when the browser prefers dark mode. Browser icons still follow the system theme. This viewer-only update leaves MCP tools, permissions and saved designs unchanged.

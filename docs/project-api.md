@@ -189,6 +189,8 @@ Read `get_model_documentation` with topic `edits` for the installed typed operat
 
 Persist the branch cursor with the snapshot it represents. On `cursor_expired` (HTTP 410), fetch a fresh snapshot and reconcile pending edits. History and event pagination cursors have different scopes. A checkpoint link always resolves the same revision. On a lost acknowledgement, replay the same operation ID and arguments. On `edit_conflict`, retain the local change and submit the chosen resolution with a new base revision and operation ID.
 
+On source-backed branches, `save_pins` validates the changed board with a strict build of the branch’s source commit before publication. This requires a configured source build service. Each resulting revision records the build output and affected scopes in `sourceReview`. An unchanged board skips the build. If the build fails or the branch moves, the request creates no revision or receipt. After a lost response, retry with the original arguments and operation ID to retrieve the same receipt.
+
 Scope a board snapshot by appending `roomId` to its explicit branch or revision selector. This filters the response to the matching room's pins, memberships, assets and floor-plan regions. The room selection is part of its ETag. Omitting roomId returns the complete board state for existing clients.
 
 ## Optional model jobs and signed webhooks
