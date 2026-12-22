@@ -1,4 +1,4 @@
-import {createProjectComparison} from './project-comparison.mjs';
+import {comparisonBranchList,createProjectComparison} from './project-comparison.mjs';
 import {historicalReviewLocation} from './review-location.mjs';
 import {reviewVersionsStyle} from './review-versions-style.mjs';
 
@@ -31,22 +31,18 @@ export function createReviewVersions({host,projectId,state,stage,revisionId}) {
   async function request(path){
     const response=await fetch(root+path);
     if([401,403].includes(response.status))throw Error('Sign in to compare project branches.');
-    if(!response.ok)throw Error('The selected project version is unavailable.');
+    if(!response.ok)throw Object.assign(Error('The selected project version is unavailable.'),{status:response.status});
     return response.json();
   }
   const href=({revision,room})=>historicalReviewLocation(location.href,revision,room?'room/'+room:'house').href;
   const comparison=createProjectComparison({dialog,root,href,request});
   async function open(scope,trigger=document.activeElement) {
-    const {branches}=await request('/branches');
+    const {branches}=await comparisonBranchList(request);
     if(disposed || !trigger?.getClientRects().length || (host.dataset.reviewScope && host.dataset.reviewScope!==scope))return;
-    const other=branches.filter(b=>b.completeness!=='source-only'&&b.headRevisionId!==revisionId);
-    if(!other.length)throw Error('There are no other complete project alternatives to compare.');
-    let current='Current view · '+revisionId.slice(0,8);
-    while(other.some(b=>b.name===current))current+=' (selected)';
-    const head={name:current,headRevisionId:revisionId,completeness:'complete'};
+    if(!branches.some(b=>b.headRevisionId!==revisionId))throw Error('There are no other project alternatives to compare.');
     const room=scope.startsWith('room/')?scope.slice(5):'';
-    comparison.open({heads:[head,...other],target:current,room,rooms:[{id:'',name:'Whole house'},...state.model.rooms],
-      canEdit:false,initialChoices:[current,other[0].name],initialPose:stage.readPose(),
+    comparison.open({heads:branches,targetHead:revisionId,room,rooms:[{id:'',name:'Whole house'},...state.model.rooms],
+      canEdit:false,limit:2,initialPose:stage.readPose(),
       onClose:(pose,selectedRoom)=>{
         if(disposed)return;
         if(selectedRoom===room&&pose)stage.applyPose(pose);

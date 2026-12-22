@@ -20,7 +20,7 @@ class Bucket {
     return bytes ? {size:bytes.length,body:bytes, arrayBuffer:async()=>bytes, json:async()=>JSON.parse(new TextDecoder().decode(bytes))} : null;
   }
 }
-async function fixture({hinged=false,geometries}={}) {
+async function fixture({hinged=false,sliding,geometries}={}) {
   const projectAssets=new Bucket(),source=new Bucket(),assets='turnkey-projects/courtyard/review/files/';
   const put=async(bucket,prefix,value)=>{
     const bytes=encoder.encode(JSON.stringify(value)),hash=await digest(bytes);
@@ -33,7 +33,8 @@ async function fixture({hinged=false,geometries}={}) {
   const sceneDoc={model:{levels:[{id:'mezzanine',name:'Mezzanine'}],rooms:[{id:'studio',name:'Studio'}],meshes:[]},
     design:{instances:[]},catalog:{assets:[]},records:{evidence:[{title:'Private site report'}]}};
   const seat=await put(source,'turnkey-source/courtyard/files/',{
-    metadata:{type:'Object'},geometries,object:{type:'Group',name:hinged?'private-entrance':'private-bed',matrix:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],
+    metadata:{type:'Object'},geometries,object:{type:'Group',name:hinged||sliding?'private-entrance':'private-bed',matrix:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],
+      ...(sliding?{userData:{inlineSlidingDoor:sliding}}:{}),
       ...(hinged?{userData:{hingedDoor:{position:1,angleRad:-Math.PI/2,closedRotationY:0,privateNote:'not public'}}}:{})},
   });
   sceneDoc.model.meshes.push({id:'fixture',assetRevision:seat.sha256});
@@ -146,12 +147,12 @@ test('only published, manifest-pinned projected geometry gets 90 days of browser
   const page=await get('/?branch=main');
   assert.equal(page.headers.get('Cache-Control'),'private, no-store');
   const html=await page.text();
-  assert.ok(html.includes('rel="preload" as="fetch" href="'+base+output+'/scene.json?render=6" crossorigin="anonymous"'));
+  assert.ok(html.includes('rel="preload" as="fetch" href="'+base+output+'/scene.json?render=7" crossorigin="anonymous"'));
   assert.ok(html.includes('rel="preload" as="fetch" href="/api/projects/courtyard/review/first/review.json"'));
-  const scene=await (await get(base+output+'/scene.json?render=6')).json();
+  const scene=await (await get(base+output+'/scene.json?render=7')).json();
   const hash=scene.model.meshes[0].assetRevision;
   assert.deepEqual(scene.geometryFiles,{[hash]:hash});
-  const path=base+'geometry/v6/'+hash+'/'+hash;
+  const path=base+'geometry/v7/'+hash+'/'+hash;
   const headers={'X-Turnkey-Output':output};
   const asset=await get(path,{headers});
   assert.equal(asset.status,200);
@@ -179,7 +180,7 @@ test('only published, manifest-pinned projected geometry gets 90 days of browser
   assert.equal((await get(path,{headers:validators})).status,404);
 });
 
-test('v6 compacts projected attributes without changing old tabs, retained files or direct blob reads',async()=>{
+test('v7 compacts projected attributes without changing old tabs, retained files or direct blob reads',async()=>{
   const positions=Array.from({length:900},(_,i)=>Math.sin(i));
   const geometries=[{type:'BufferGeometry',name:'private mesh',data:{attributes:{
     position:{type:'Float32Array',itemSize:3,array:positions},
@@ -196,28 +197,31 @@ test('v6 compacts projected attributes without changing old tabs, retained files
   assert.deepEqual(array(ordinary),positions);
   const old=await get(url('v5'),{headers});
   assert.deepEqual(await old.json(),ordinary);
-  const current=await get(url('v6'),{headers:{...headers,'If-None-Match':old.headers.get('ETag')}});
+  const current=await get(url('v7'),{headers:{...headers,'If-None-Match':old.headers.get('ETag')}});
   assert.equal(current.status,200);
   assert.notEqual(current.headers.get('ETag'),old.headers.get('ETag'));
   const packed=await current.json();
+  const previous=await get(url('v6'),{headers});
+  assert.notEqual(previous.headers.get('ETag'),current.headers.get('ETag'));
+  assert.deepEqual(await previous.json(),packed);
   assert.equal(typeof array(packed).turnkeyFloat32LE,'string');
   assert.equal(packed.geometries[0].name,undefined);
   assert.equal(packed.object.name,undefined);
   // Existing public projections take the same path as newly projected files.
-  env.SOURCE_OUTPUTS.add('turnkey-public/render-v4/geometry/'+hash,encoder.encode(JSON.stringify(ordinary)));
-  assert.deepEqual(await (await get(url('v6'),{headers})).json(),packed);
+  env.SOURCE_OUTPUTS.add('turnkey-public/render-v5/geometry/'+hash,encoder.encode(JSON.stringify(ordinary)));
+  assert.deepEqual(await (await get(url('v7'),{headers})).json(),packed);
   assert.deepEqual(await (await get(blob)).json(),ordinary);
   assert.deepEqual(array(unpackGeometryBuffers(packed)),Float32Array.from(positions));
-  assert.equal((await get(url('v7'),{headers})).status,404);
+  assert.equal((await get(url('v8'),{headers})).status,404);
   assert.equal((await get(url('v5'))).status,404);
-  const head=await get(url('v6'),{headers,method:'HEAD'});
+  const head=await get(url('v7'),{headers,method:'HEAD'});
   assert.equal(head.status,200);
   assert.equal(await head.text(),'');
   const bucket=env.SOURCE_OUTPUTS, read=bucket.get.bind(bucket);
-  bucket.get=key=>key.startsWith('turnkey-public/render-v4/geometry/') ? {
+  bucket.get=key=>key.startsWith('turnkey-public/render-v5/geometry/') ? {
     size:32*1024*1024,body:JSON.stringify(ordinary),json:()=>assert.fail('Large projections must stream'),
   } : read(key);
-  assert.deepEqual(await (await get(url('v6'),{headers})).json(),ordinary);
+  assert.deepEqual(await (await get(url('v7'),{headers})).json(),ordinary);
 });
 
 test('a private page selects a cache partition but cannot grant access to another session or output',async()=>{
@@ -233,12 +237,12 @@ test('a private page selects a cache partition but cannot grant access to anothe
   const directory=/data-output="([^"]+)"/.exec(html)[1];
   assert.ok(directory.startsWith(base));
   const key=directory.slice(base.length,-1);
-  assert.match(key,/^cache-v6-[0-9a-f]{64}$/);
+  assert.match(key,/^cache-v7-[0-9a-f]{64}$/);
   const headers={Cookie,'X-Turnkey-View':key};
-  const scene=directory+'scene.json?render=6';
+  const scene=directory+'scene.json?render=7';
   const {model}=await (await get(scene,{headers})).json();
   const hash=model.meshes[0].assetRevision;
-  const compact='/api/projects/courtyard/review-model/geometry/v6/'+hash+'/'+hash;
+  const compact='/api/projects/courtyard/review-model/geometry/v7/'+hash+'/'+hash;
   const special={...headers,'X-Turnkey-Output':output,'X-Turnkey-Revision':'option-private'};
   for (const [path,opts] of [[scene,headers],[directory+'blobs/'+hash,headers],[compact,special]]) {
     const res=await get(path,{headers:opts});
@@ -251,6 +255,18 @@ test('a private page selects a cache partition but cannot grant access to anothe
     const wrong=await get(path,{headers:{...cached,'X-Turnkey-View':key+'0'}});
     assert.equal(wrong.status,404);
     assert.match(wrong.headers.get('Cache-Control'),/no-store/);
+  }
+  // A pre-upgrade page uses v6 in both the model URL and the session digest.
+  const cookieHash=await digest(encoder.encode(testToken));
+  const oldKey='cache-v6-'+await digest(encoder.encode(JSON.stringify([
+    'turnkey:private-view',6,'courtyard','option-private',output,'editor-1',cookieHash,cookieHash,
+  ])));
+  const oldScene=base+oldKey+'/scene.json?render=6';
+  const oldHeaders={...special,'X-Turnkey-View':oldKey};
+  for (const path of [oldScene,compact.replace('/v7/','/v6/')]) {
+    assert.equal((await get(path,{headers:oldHeaders})).status,200);
+    assert.equal((await get(path,{headers:{...oldHeaders,Cookie:''}})).status,403);
+    assert.equal((await get(path,{headers:{...oldHeaders,'X-Turnkey-View':key.replace('v7','v6')}})).status,404);
   }
   // A different revision of the same project points at identical bytes.
   assert.equal((await get(scene.replace('option-private','first'),{headers})).status,404);
@@ -267,7 +283,7 @@ test('private scenes and direct geometry revalidate the selected output and sess
   const {get,output,testToken,env}=await fixture();
   const headers={Cookie:'__Host-turnkey-editor='+testToken};
   const base='/api/review-model/option-private/'+output+'/';
-  const scene=await get(base+'scene.json?render=6',{headers});
+  const scene=await get(base+'scene.json?render=7',{headers});
   const {model,records}=await scene.clone().json();
   assert.deepEqual(records,{});
   const hash=model.meshes[0].assetRevision;
@@ -275,7 +291,7 @@ test('private scenes and direct geometry revalidate the selected output and sess
   const geometry=await get(blob,{headers});
   assert.equal((await geometry.json()).object.name,undefined);
   assert.notEqual(scene.headers.get('ETag'),geometry.headers.get('ETag'));
-  for (const [path,initial] of [[base+'scene.json?render=6',scene],[blob,geometry]]) {
+  for (const [path,initial] of [[base+'scene.json?render=7',scene],[blob,geometry]]) {
     const tag=initial.headers.get('ETag');
     assert.ok(tag);
     const validators={...headers,'If-None-Match':'"old", W/'+tag};
@@ -314,9 +330,9 @@ test('private scenes and direct geometry revalidate the selected output and sess
 test('private projected geometry revalidates membership and selected revision before returning 304',async()=>{
   const {get,output,testToken,env}=await fixture();
   const headers={Cookie:'__Host-turnkey-editor='+testToken,'X-Turnkey-Output':output,'X-Turnkey-Revision':'option-private'};
-  const scene=await (await get('/api/review-model/option-private/'+output+'/scene.json?render=6',{headers})).json();
+  const scene=await (await get('/api/review-model/option-private/'+output+'/scene.json?render=7',{headers})).json();
   const hash=scene.model.meshes[0].assetRevision;
-  const path='/api/projects/courtyard/review-model/geometry/v6/'+hash+'/'+scene.geometryFiles[hash];
+  const path='/api/projects/courtyard/review-model/geometry/v7/'+hash+'/'+scene.geometryFiles[hash];
   const res=await get(path,{headers});
   assert.equal(res.status,200);
   assert.equal(res.headers.get('Cache-Control'),'private, no-cache, must-revalidate');
@@ -337,7 +353,7 @@ test('hosted models refresh old projections for seat hints and preserve source-l
   const hash=model.meshes[0].assetRevision;
   const blob=path+'blobs/'+hash+'?render=3';
   const {object}=await (await get(blob)).json();
-  assert.deepEqual(object.userData,{walkSeat:true});
+  assert.deepEqual(object.userData,{walkSeat:true,sourceFootprint:true});
   assert.equal(object.name,undefined);
   env.SOURCE_OUTPUTS.files.delete('turnkey-source/courtyard/files/'+hash);
   assert.deepEqual(await (await get(blob)).json(),{object:{}});
@@ -357,6 +373,24 @@ test('hosted models regenerate an older cached projection when hinge metadata is
   env.SOURCE_OUTPUTS.files.delete('turnkey-source/courtyard/files/'+hash);
   // Source-less archives remain accessible from the most recent old projection.
   assert.deepEqual(await (await get(blob)).json(),stale);
+});
+test('sliding panels replace v4 projections but archived geometry survives without source',async()=>{
+  const sliding={widthMm:1200,heightMm:2050,thicknessMm:20,clearanceMm:8,position:-1};
+  const {get,output,env}=await fixture({sliding:{...sliding,source:'private'}});
+  const base='/api/public/courtyard/preview/';
+  const {model}=await (await get(base+output+'/scene.json?render=7')).json();
+  const hash=model.meshes[0].assetRevision;
+  const headers={'X-Turnkey-Output':output};
+  const path=base+'geometry/v7/'+hash+'/'+hash;
+  const prior={object:{type:'Group',userData:{}}};
+  env.SOURCE_OUTPUTS.add('turnkey-public/render-v4/geometry/'+hash,encoder.encode(JSON.stringify(prior)));
+  const fresh=await get(path,{headers});
+  assert.deepEqual((await fresh.json()).object.userData,{inlineSlidingDoor:sliding});
+  env.SOURCE_OUTPUTS.files.delete('turnkey-source/courtyard/files/'+hash);
+  const archive=await get(path,{headers});
+  assert.deepEqual(await archive.json(),prior);
+  assert.equal(archive.headers.get('ETag'),null);
+  assert.match(archive.headers.get('Cache-Control'),/no-store/);
 });
 test('editing requires membership, a same-origin request and the coordinator edit service',async()=>{
   const {get,testToken}=await fixture();

@@ -21,6 +21,14 @@ export function validateNativePreview(state,retained) {
   let projection;
   try { projection=projectScene(state); }
   catch { throw projectError(400,'invalid_model','Supply renderable geometry and catalog assets.'); }
+  // Older states can omit the catalog, but the viewer always receives one.
+  // A missing renderer alias would fail model validation only after commit.
+  const index=projection.scene.design.instances.findIndex(item=>!item.assetRevision);
+  if (index!==-1) {
+    const {id,assetRevision}=state.design.instances[index];
+    throw projectError(400,'missing_catalog_asset','Select a retained catalog asset before placing furniture.',
+      {instanceId:id,assetRevision,documentationTopic:'model'});
+  }
   for (const hash of projection.hashes) {
     if (retained.info(hash)?.mimeType!=='application/json') {
       throw projectError(400,'missing_geometry','Use a registered Three.js geometry asset for the model.');

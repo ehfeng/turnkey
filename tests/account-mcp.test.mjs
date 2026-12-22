@@ -58,11 +58,13 @@ function fixture() {
 const content = async response => (await (await response).json()).result.structuredContent;
 
 test('account discovery uses one catalog per backend and keeps home IDs out of cached schemas', async () => {
-  const {rpc, calls, homes} = fixture();
+  const {rpc, call, calls, homes} = fixture();
   const init = await rpc('owner','initialize',{clientInfo:{name:'test',version:'1'},protocolVersion:'2025-06-18',capabilities:{}});
   assert.match((await init.json()).result.instructions, /list_homes/);
   homes.owner.push({id:'loft-03',name:'Loft',slug:'loft'});
-  const {tools} = (await (await rpc('owner','tools/list')).json()).result;
+  const {tools,_meta} = (await (await rpc('owner','tools/list')).json()).result;
+  assert.equal(_meta['turnkey.place/catalog'].scope,'account');
+  assert.equal(_meta['turnkey.place/catalog'].producer,'app');
   assert.deepEqual(calls,[north.id,south.id]);
   assert.equal(new Set(tools.map(t => t.name)).size, tools.length);
   for (const name of ['get_room_context','render_room','list_homes','get_model_documentation'])
@@ -74,6 +76,10 @@ test('account discovery uses one catalog per backend and keeps home IDs out of c
   const scopes = name => tools.find(t => t.name===name).securitySchemes[0].scopes;
   assert.deepEqual(scopes('list_homes'), ['turnkey:read']);
   assert.deepEqual(scopes('custom'), ['turnkey:read','turnkey:write']);
+  const doc=await content(call('owner','get_model_documentation',{projectId:north.id,topic:'tool/get_room_context'}));
+  assert.deepEqual(doc.inputSchema,tools.find(t=>t.name==='get_room_context').inputSchema);
+  const absent=await content(call('owner','get_model_documentation',{projectId:south.id,topic:'tool/get_room_context'}));
+  assert.equal(absent.error.code,'unknown_topic');
   const empty = await rpc('empty','tools/list');
   assert.deepEqual((await empty.json()).result.tools.map(tool=>tool.name), ['list_homes']);
 });

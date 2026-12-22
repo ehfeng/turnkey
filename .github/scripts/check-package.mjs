@@ -12,7 +12,7 @@ const run = promisify(execFile);
 const hash = (bytes, algorithm, encoding) => createHash(algorithm).update(bytes).digest(encoding);
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
 
-async function checkMcp(entry, projectId) {
+async function checkMcp(entry, projectId, version) {
   let id = 0;
   async function rpc(method, params = {}) {
     const response = await fetch(new URL('/mcp', entry), {
@@ -27,10 +27,20 @@ async function checkMcp(entry, projectId) {
     assert.equal(message.error, undefined);
     return message.result;
   }
-  const { tools } = await rpc('tools/list');
+  const { tools, _meta } = await rpc('tools/list');
+  const catalog = _meta['turnkey.place/catalog'];
+  assert.equal(catalog.version, version);
+  assert.equal(catalog.toolCount, tools.length);
+  assert.match(catalog.fingerprint, /^sha256:[0-9a-f]{64}$/);
   const docs = tools.find(tool => tool.name === 'get_model_documentation');
   assert.ok(docs, 'The installed editor must advertise get_model_documentation.');
   assert.equal(docs.inputSchema.properties.projectId.const, projectId);
+  assert.ok(docs.inputSchema.properties.revisionId);
+  const door = tools.find(tool => tool.name === 'add_door');
+  assert.ok(door?.inputSchema.properties.faceSide);
+  const schema = await rpc('tools/call', { name: docs.name, arguments: { projectId, topic: 'tool/add_door' } });
+  assert.equal(schema.isError, false);
+  assert.deepEqual(schema.structuredContent.inputSchema, door.inputSchema);
   const result = await rpc('tools/call', { name: docs.name, arguments: { projectId, topic: 'coordinates' } });
   assert.equal(result.isError, false);
   assert.match(result.structuredContent.text, /millimeters/);
@@ -41,7 +51,7 @@ async function checkMcp(entry, projectId) {
   assert.deepEqual(branches.structuredContent.branches, []);
 }
 
-async function checkLocalEditor(cli, root) {
+async function checkLocalEditor(cli, root, version) {
   const projectId = 'release-smoke';
   const project = join(root, 'database');
   await mkdir(project);
@@ -70,7 +80,7 @@ async function checkLocalEditor(cli, root) {
     assert.equal(branches.status, 200);
     assert.deepEqual((await branches.json()).branches, []);
     assert.ok((await stat(join(project, 'project.sqlite'))).isFile());
-    await checkMcp(entry, projectId);
+    await checkMcp(entry, projectId, version);
   } finally {
     output.close();
     server.kill();
@@ -157,7 +167,7 @@ async function checkPackage(archive) {
     assert.equal(manifest.buildId, hash(JSON.stringify(manifest.files), 'sha256', 'hex'));
     console.log('Validated and built the installed room, level and asset starters.');
 
-    await checkLocalEditor(cli, root);
+    await checkLocalEditor(cli, root, pkg.version);
     console.log('Opened the installed database editor, discovered MCP tools and read the project documentation and branches.');
   } finally {
     await rm(root, { recursive: true, force: true });

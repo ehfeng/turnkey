@@ -24,10 +24,12 @@ test('published geometry retains a sitting target without exposing the builder n
   for (const source of ['name', 'placement']) {
     const item = furniture();
     if (source === 'name') item.name = 'private-guest-bed';
-    else item.userData.turnkeyPlacement = { id: 'private-corner-sofa', support: 'floor', notes: 'private' };
+    else item.userData.turnkeyPlacement = { id: 'private-corner-sofa', roomId: 'studio', support: 'floor', notes: 'private' };
     item.updateMatrixWorld();
     const projected = publicGeometry(JSON.parse(JSON.stringify(item.toJSON())));
-    assert.deepEqual(projected.object.userData, { walkSeat: true });
+    assert.deepEqual(projected.object.userData, {
+      walkSeat: true, sourceFootprint: true, ...(source === 'placement' && { roomId: 'studio', sourceDeclared: true }),
+    });
     assert.doesNotMatch(JSON.stringify(projected), /private|turnkeyPlacement/);
     const floor = new THREE.Mesh(new THREE.BoxGeometry(3, .1, 3), new THREE.MeshBasicMaterial());
     floor.position.y = -.05;

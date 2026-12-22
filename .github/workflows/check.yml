@@ -30,6 +30,8 @@ jobs:
           node --test --test-reporter=tap --test-concurrency=1 \
             tests/surface-finish-browser.test.mjs \
             tests/hosted-geometry-browser.test.mjs \
+            tests/source-plan-browser.test.mjs \
+            tests/native-saved-scene.test.mjs \
             tests/public-site-browser.test.mjs \
             tests/design-requests-browser.test.mjs \
             tests/authored-workspace-browser.test.mjs \
@@ -40,8 +42,8 @@ jobs:
             /^# fail 0$/ { noFailures = 1 }
             /^# skipped 0$/ { noSkips = 1 }
             END {
-              if (passed < 13 || !noFailures || !noSkips) {
-                print "Expected at least 13 browser tests to pass with no failures or skips." > "/dev/stderr"
+              if (passed < 17 || !noFailures || !noSkips) {
+                print "Expected at least 17 browser tests to pass with no failures or skips." > "/dev/stderr"
                 exit 1
               }
             }

@@ -211,7 +211,24 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     emit(type,input.operationId,input.actor,input.branch,parents[0],id,{...eventDetails,affectedObjectIds:rev.affectedObjectIds,roomIds});
     return {projectId,branch:input.branch,headRevisionId:id,revisionId:id};
   }
-  function listBranches({includeCompleteness=false}={}) {
+  function listBranches({includeCompleteness=false,includeComparison=false}={}) {
+    // The change log carries measured rooms for native edits without annotations.
+    // Retained source summaries include rooms identified by build fingerprints.
+    // Keep this a single indexed query, without loading any design components.
+    if (includeComparison) return rows(`SELECT b.name,b.head AS headRevisionId,
+      json_extract(r.document,'$.completeness') AS completeness,
+      json_extract(r.document,'$.createdAt') AS createdAt,
+      coalesce(
+        (SELECT json_extract(c.document,'$.roomIds') FROM project_branch_changes c
+         WHERE c.project=b.project AND c.branch=b.name ORDER BY c.sequence DESC LIMIT 1),
+        (SELECT json_group_array(json_extract(s.value,'$.roomId')) FROM json_each(r.document,'$.summaries') s
+         WHERE json_extract(s.value,'$.roomId') IS NOT NULL)
+      ) AS roomIds
+      FROM project_branches b JOIN project_revisions r ON r.project=b.project AND r.id=b.head
+      WHERE b.project=? ORDER BY b.name`,projectId)
+      .map(({name,headRevisionId,completeness,createdAt,roomIds})=>({
+        name,headRevisionId,completeness,comparison:{createdAt,roomIds:JSON.parse(roomIds)}
+      }));
     if (!includeCompleteness) return rows('SELECT name,head AS headRevisionId FROM project_branches WHERE project=? ORDER BY name',projectId).map(row=>({...row}));
     return rows(`SELECT b.name,b.head AS headRevisionId,json_extract(r.document,'$.completeness') AS completeness
       FROM project_branches b JOIN project_revisions r ON r.project=b.project AND r.id=b.head

@@ -117,9 +117,20 @@ export function createProjectStage(container, options = {}) {
     const original = aliases.get(id) ?? assetHash(id);
     return presentation.get(original) ?? original;
   }
-  const misses = new Map();
-  async function loadAsset(hash) {
-    misses.set(hash, Date.now() + 30000);
+  const misses = new Map(), pending = new Map();
+  const neededAsset = hash => hash && !cached.has(hash) && (misses.get(hash) ?? 0) <= Date.now();
+  // The plan may start a download just before the user switches to 3D.
+  // Both views must wait for that same result before reporting a missing asset.
+  function loadAsset(hash) {
+    if (!pending.has(hash)) {
+      pending.set(hash, fetchGeometry(hash).finally(() => {
+        pending.delete(hash);
+        if (!cached.has(hash)) misses.set(hash, Date.now() + 30000);
+      }));
+    }
+    return pending.get(hash);
+  }
+  async function fetchGeometry(hash) {
     try {
       const url = options.assetUrl?.(hash) ?? options.assetBase + hash;
       const response = await (options.fetchAsset ?? fetch)(url, { credentials: 'same-origin' });
@@ -497,6 +508,12 @@ export function createProjectStage(container, options = {}) {
   }
   return {
     setReviewReference,
+    async loadPlanAsset(hash) {
+      if (disposed || !hash || assetHash(hash) !== hash) return;
+      if (neededAsset(hash)) await loadAsset(hash);
+      const root = cached.get(hash);
+      if (!disposed && root) return {root};
+    },
     setReviewLevel: selectFloor,
     endReviewWalk: () => exitWalk({notify:false}),
     startReviewWalk(levelId, point) {
@@ -592,7 +609,7 @@ export function createProjectStage(container, options = {}) {
         .filter(([original, replacement]) => assetHash(original) && assetHash(replacement))
         .map(([original, replacement]) => [assetHash(original), assetHash(replacement)]));
       const hashes = [...new Set([...ids].map(resolvedHash))];
-      const needed = hashes.filter(hash => hash && !cached.has(hash) && (misses.get(hash) ?? 0) <= Date.now());
+      const needed = hashes.filter(neededAsset);
       const modelOptions = { draftDiagnostics: options.draftPreview ? [] : undefined, design: state.design, records: state.records, roomContext: state.roomContext, roomId: roomId || null, validatedState: state };
       function updateScene(shell = false) {
         const selectedFloor = !roomId && (fitView ? levelId : walkFloorId ?? floorFocus?.focusedId);

@@ -191,7 +191,7 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
     const view = request.headers.get('X-Turnkey-View');
     if (view && !segment && !options.expectedFile) return missing();
     if (segment || view) {
-      const expected = await privateViewSegment(request, id, revision, output, viewer);
+      const expected = await privateViewSegment(request, id, revision, output, viewer, segment || view);
       if (!expected || (segment && segment!==expected) || (view && view!==expected)) return missing();
     }
     return modelFile(request, storage, output, path, false, {...options, privateView:Boolean(view)});
@@ -202,8 +202,8 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
     const route = published ? publishedGeometry : privateGeometry;
     const parts = path.slice(route.length).split('/');
     const [version, hash, expectedFile] = parts;
-    // Open v5 tabs still expect ordinary Three.js arrays.
-    if (parts.length !== 3 || (version !== 'v'+RENDER_VERSION && version !== 'v5') ||
+    // Open v5 tabs expect ordinary Three.js arrays. v6 also reads packed data.
+    if (parts.length !== 3 || !['v'+RENDER_VERSION, 'v6', 'v5'].includes(version) ||
         !digestPattern.test(hash) || !digestPattern.test(expectedFile)) return missing();
     const output = request.headers.get('X-Turnkey-Output');
     if (!digestPattern.test(output)) return missing();

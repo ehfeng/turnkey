@@ -70,17 +70,51 @@ function validPose(pose) {
     Number.isFinite(pose.zoom) && pose.zoom > 0 && pose.zoom <= 1000;
 }
 
-export function initialComparisonBranches(heads,target) {
-  const complete=heads.filter(head=>head.completeness!=='source-only');
-  const selectable=complete.length ? complete : heads;
-  return [...selectable.filter(head=>head.name!==target),...selectable.filter(head=>head.name===target)].slice(0,3).map(head=>head.name);
+export async function comparisonBranchList(request) {
+  try { return await request('/branches?includeComparison=true'); }
+  catch (error) {
+    // Earlier project services reject unknown tool arguments during upgrades.
+    if (error.status !== 400) throw error;
+    return request('/branches');
+  }
+}
+
+const changedRoom = (head, room) => Boolean(room && head.comparison?.roomIds?.includes(room));
+const created = head => Date.parse(head.comparison?.createdAt) || 0;
+
+export function comparisonHeads({heads, target, targetHead, completeness}, room) {
+  let current = heads.find(head => head.name === target && head.headRevisionId === targetHead);
+  if (!current) {
+    // Never substitute the latest branch head for a checkpoint or a stale view.
+    let name = 'Current view · ' + targetHead.slice(0, 8);
+    while (heads.some(head => head.name === name)) name += ' (selected)';
+    current = {name, headRevisionId:targetHead, completeness, pinned:true};
+  }
+  const others = heads.filter(head => head !== current);
+  others.sort((a, b) =>
+    Number(a.completeness === 'source-only') - Number(b.completeness === 'source-only') ||
+    Number(changedRoom(b, room)) - Number(changedRoom(a, room)) || created(b) - created(a));
+  return [current, ...others];
+}
+
+export function initialComparisonBranches(ordered, limit = 3) {
+  const selected = [], seen = new Set();
+  for (const head of ordered) {
+    if (seen.has(head.headRevisionId) || (selected.length && head.completeness === 'source-only')) continue;
+    selected.push(head.name);
+    seen.add(head.headRevisionId);
+    if (selected.length === limit) break;
+  }
+  // Keep the picker usable when the only alternatives are aliases or archives.
+  if (selected.length === 1 && ordered.length > 1) selected.push('');
+  return selected;
 }
 
 export function createProjectComparison({dialog, request, root, href, prepare, remove}) {
   const cards = dialog.querySelector('#comparison-cards');
   const feedback = dialog.querySelector('#comparison-status');
   const rooms = dialog.querySelector('#compare-room');
-  let snapshot, choices = [], generation = 0, syncing = false, sharedPose;
+  let snapshot, manual, choices = [], generation = 0, syncing = false, sharedPose;
   const views = new Set();
 
   function closeViews() {
@@ -153,23 +187,36 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
     const head = available.find(entry => entry.name === choices[slot]);
     const card = element('article'), select = element('select'), label = element('label','Option ' + (slot + 1));
     card.className = 'comparison-card';
+    if (!head) select.add(new Option('Choose an alternative', ''));
+    const groups = new Map();
     for (const entry of available) {
-      const option = new Option(entry.name + (entry.completeness==='source-only' ? ' (history only)' : ''), entry.name);
+      const group = entry === available[0] ? 'Current view' : entry.completeness === 'source-only' ? 'History only'
+        : changedRoom(entry, room) ? 'Changed this room' : 'Other branches';
+      if (!groups.has(group)) {
+        const node = element('optgroup');
+        node.label = group;
+        groups.set(group, node);
+        select.append(node);
+      }
+      const option = new Option(entry.name, entry.name);
       option.disabled = choices.some((selected, i) => i !== slot && selected === entry.name);
-      select.add(option);
+      groups.get(group).append(option);
     }
-    select.value = head.name;
+    select.value = choices[slot];
     select.onchange = () => {
       const focused = select.matches(':focus');
+      manual = true;
       choices[slot] = select.value;
       draw();
       if (focused) cards.children[slot]?.querySelector('select')?.focus({preventScroll:true});
     };
     label.append(select);
+    card.append(label);
+    cards.append(card);
+    if (!head) return;
     const viewport = element('div'), status = element('p','Loading preview…');
     viewport.className = 'comparison-view';
-    card.append(label, viewport, status);
-    cards.append(card);
+    card.append(viewport, status);
     try {
       const revision = await request('/revisions/' + encodeURIComponent(head.headRevisionId));
       if (generation !== version) return;
@@ -180,14 +227,15 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
       card.append(summary, link);
       const actions = element('div');
       actions.className = 'actions';
-      if (snapshot.canEdit && revision.completeness!=='source-only' && head.name !== snapshot.target && snapshot.target &&
-          available.find(row=>row.name===snapshot.target)?.completeness!=='source-only') {
+      const current = available[0];
+      if (snapshot.canEdit && !current.pinned && current.completeness !== 'source-only' &&
+          revision.completeness !== 'source-only' && revision.id !== current.headRevisionId) {
         actions.append(button('Accept into ' + snapshot.target, async () => {
           await prepare(head, snapshot.targetHead);
           dialog.close();
         }));
       }
-      if (snapshot.canEdit && head.name !== snapshot.defaultBranch) {
+      if (snapshot.canEdit && !head.pinned && head.name !== snapshot.defaultBranch) {
         actions.append(button('Delete ' + head.name, async () => {
           if (!confirm('Delete branch “' + head.name + '”? Saved revisions and checkpoints remain available.')) return;
           await remove(head);
@@ -196,7 +244,10 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
       }
       card.append(actions);
       const sourceUrl = sourcePreviewUrl(revision.state.source?.build,root);
-      if (sourceUrl) addSourceView(viewport, sourceUrl, head.name, room);
+      if (revision.completeness === 'source-only') {
+        viewport.remove();
+        status.textContent = 'History only. No 3D preview was saved.';
+      } else if (sourceUrl) addSourceView(viewport, sourceUrl, head.name, room);
       else if (room && !revision.state.model?.rooms.some(entry => entry.id === room)) status.textContent = 'This room is absent from this revision.';
       else if (revision.state.model) await addNativeView(viewport, revision.state, room, version, status);
       else status.textContent = 'Open the retained revision to inspect its original design.';
@@ -206,7 +257,9 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
     closeViews();
     feedback.textContent = '';
     const version = generation;
-    for (let i = 0; i < choices.length; i++) void showCard(i, snapshot.heads, version, rooms.value);
+    const available = comparisonHeads(snapshot, rooms.value);
+    if (!manual) choices = initialComparisonBranches(available, snapshot.limit);
+    for (let i = 0; i < choices.length; i++) void showCard(i, available, version, rooms.value);
   }
   rooms.onchange = () => { sharedPose = undefined; draw(); };
   dialog.querySelector('#close-comparison').onclick = () => dialog.close();
@@ -214,7 +267,7 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
   return {
     open(options) {
       snapshot = options;
-      choices = options.initialChoices ?? initialComparisonBranches(options.heads,options.target);
+      manual = false;
       rooms.replaceChildren(...options.rooms.map(room => new Option(room.name, room.id)));
       rooms.value = options.room;
       sharedPose = validPose(options.initialPose) ? options.initialPose : undefined;

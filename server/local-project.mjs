@@ -204,6 +204,7 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
     });
     const roomLink = ({ revisionId, roomId }) =>
       '/design.html?' + new URLSearchParams({ projectId, revision: revisionId, room: roomId });
+    let sourceRepository;
     const repositoryPath=join(directory,'source.git');
     if (sourceConfig || (sourceConfig!==false && existsSync(join(repositoryPath,'HEAD')))) {
       let config=sourceConfig;
@@ -235,6 +236,7 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
         };
         config={repository,build:sourcePreview.build,retainedSceneFingerprint:sourcePreview.retainedSceneFingerprint,shareUnrenderedPreviews:true,roomDrafts};
       }
+      sourceRepository=config.repository;
       sourceAuthoring=createSourceWorkingCopies({store,sql,transaction,...config});
     }
     const service = createProjectService({
@@ -242,6 +244,7 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
       store,
       authorize,
       geometryAssets: {
+        sourceRepository,
         retained: {
           info(hash) {
             const row = blobInfo(hash);

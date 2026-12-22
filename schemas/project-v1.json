@@ -311,6 +311,28 @@
         "$ref": "#/$defs/identifier"
       }
     },
+    "SourceObjectStatus": {"enum":["available","partial","unavailable"]},
+    "SourceObject": {
+      "type":"object",
+      "required":["id","roomId","meshId","nodePath","identity","label","kind","editMode"],
+      "properties":{
+        "id":{"type":"string"},
+        "roomId":{"$ref":"#/$defs/identifier"},
+        "meshId":{"$ref":"#/$defs/identifier"},
+        "nodePath":{"type":"array","items":{"type":"integer","minimum":0}},
+        "nodeId":{"type":"string"},
+        "identity":{"enum":["declared","item","inferred","mesh"]},
+        "sourceId":{"type":"string"},
+        "label":{"type":"string"},
+        "kind":{"type":"string"},
+        "sourcePath":{"type":"string"},
+        "furniturePath":{"type":"string"},
+        "editMode":{"enum":["source","read-only"]},
+        "footprintMm":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},
+        "zRangeMm":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}
+      },
+      "description":"A source geometry locator. nodePath indexes children from the room asset root. Optional bounds enclose the object in level-local coordinates. These IDs are not furniture edit targets."
+    },
     "RoomPreview": {
       "type": "object",
       "required": ["schemaVersion","projectId","roomId","revisionId","mimeType","data"],
@@ -322,12 +344,16 @@
         "mimeType": {"type":"string"},
         "cameraPreset": {"type":"string","enum":["floor-plan","isometric","isometric-reverse"]},
         "frameRevisionId": {"$ref":"#/$defs/identifier"},
-        "data": {"type":"string", "contentEncoding":"base64"}
+        "data": {"type":"string", "contentEncoding":"base64"},
+        "sourceObjectStatus": {"$ref":"#/$defs/SourceObjectStatus"},
+        "sourceFootprintCount": {"type":"integer","minimum":0}
       }
     },
     "RoomContext": {
       "type": "object",
       "properties": {
+        "sourceObjectStatus": {"$ref":"#/$defs/SourceObjectStatus"},
+        "sourceObjects": {"type":"array","items":{"$ref":"#/$defs/SourceObject"}},
         "schemaVersion": {
           "const": 1
         },

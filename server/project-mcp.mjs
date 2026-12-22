@@ -1,3 +1,4 @@
+import {catalogMetadata, mcpVersion} from './mcp-catalog.mjs';
 import { jsonResponse, projectError, projectErrorHeaders, readJsonRequest } from './project-api.mjs';
 
 export const supportedMcpVersions = ['2025-06-18', '2025-03-26'];
@@ -7,6 +8,20 @@ const accepts = (header, type) => header?.split(',').some(part => {
   const [media, ...params] = part.trim().toLowerCase().split(';').map(value => value.trim());
   return (media === type || media === '*/*') && !params.some(p => /^q=0(?:\.0*)?$/.test(p));
 });
+
+// Refresh text and structured results together when a host changes discovery.
+// Leave coordinator errors and HTTP challenges untouched.
+export async function mapMcpDocumentation(response, transform) {
+  if (!(response instanceof Response)) return transform(response);
+  if (!response.ok) return response;
+  const rpc = await response.json();
+  const result = rpc.result;
+  if (result?.structuredContent && !result.isError) {
+    result.structuredContent = transform(result.structuredContent);
+    result.content = [{type:'text',text:JSON.stringify(result.structuredContent)}];
+  }
+  return jsonResponse(rpc);
+}
 
 // Stateless Streamable HTTP: POST requests use JSON responses; unsolicited
 // server streams and session deletion are intentionally unsupported (405).
@@ -35,14 +50,18 @@ export async function handleProjectMcpRequest(request, service) {
         if (typeof params.protocolVersion !== 'string' || !params.capabilities || typeof params.capabilities !== 'object' || Array.isArray(params.capabilities) || typeof params.clientInfo?.name !== 'string' || typeof params.clientInfo?.version !== 'string') return jsonResponse(rpcError(id, -32602, 'initialize requires protocolVersion, capabilities and clientInfo.'));
         return jsonResponse(rpcResult(id, {
           protocolVersion: supportedMcpVersions.includes(params.protocolVersion) ? params.protocolVersion : supportedMcpVersions[0],
-          capabilities: { tools: {} }, serverInfo: { name: 'turnkey-projects', version: '1.0.0' },
-          instructions: service.instructions ?? 'Start with get_model_documentation. Read exact revisions and specify the branch. Typed edits carry a base revision. Exact-state commits and merges require expected heads. When open_working_copy is listed, edit Three.js modules with the source authoring tools and review the pinned preview before publishing.',
+          capabilities: { tools: {} }, serverInfo: { name: 'turnkey-projects', version: mcpVersion },
+          instructions: service.instructions ?? 'Read get_model_documentation and resolve a branch with list_branches. Pass revisionId to get_model_documentation to check editPath before changing a model. Exact-state commits and merges require expected heads. When open_working_copy is listed, edit Three.js modules with the source authoring tools and review the pinned preview before publishing.',
         }));
       }
       case 'ping': return jsonResponse(rpcResult(id, {}));
-      case 'tools/list':
+      case 'tools/list': {
         if (params.cursor !== undefined) return jsonResponse(rpcError(id, -32602, 'This tool list is not paginated; omit cursor.'));
-        return jsonResponse(rpcResult(id, { tools: await service.listTools(request, grant) }));
+        const tools = await service.listTools(request, grant);
+        const _meta = service.catalogScope === 'account'
+          ? await catalogMetadata(tools,'account','app') : await catalogMetadata(tools);
+        return jsonResponse(rpcResult(id, {tools, _meta}));
+      }
       case 'tools/call': {
         if (typeof params.name !== 'string' || (params.arguments !== undefined && (!params.arguments || typeof params.arguments !== 'object' || Array.isArray(params.arguments)))) return jsonResponse(rpcError(id, -32602, 'tools/call requires a tool name and object arguments.'));
         try {

@@ -1,3 +1,5 @@
+import {catalogMetadata,mcpVersion} from '../server/mcp-catalog.mjs';
+import {mapMcpDocumentation} from '../server/project-mcp.mjs';
 import {renderView} from './worker-render.mjs';
 import {withProjectOAuthTools} from '../server/project-oauth.mjs';
 import {validateToolArguments, jsonResponse, readJsonRequest, projectError} from '../server/project-api.mjs';
@@ -21,6 +23,11 @@ export function viewTools(tools) {
   return [...tools.filter(t => t.name !== name), tool];
 }
 
+function projectTool(projectId) {
+  const properties = {...tool.inputSchema.properties,projectId:{type:'string',const:projectId}};
+  return {...tool,inputSchema:{...tool.inputSchema,properties}};
+}
+
 const guide = 'Use render_view with projectId and a saved revisionId. Resolve the branch head with list_branches. '+
   'Scope defaults to house. Use room/<roomId> or level/<levelId> with an ID from get_project_revision. '+
   'Set angle to 0 through 315 degrees in steps of 45, zoom to 1, 1.5 or 2, and width to 640 or 1280. '+
@@ -28,23 +35,24 @@ const guide = 'Use render_view with projectId and a saved revisionId. Resolve th
   'For a floor plan use render_room where available. For a source draft use preview_working_copy with view.includeStill set to true where available.';
 
 // Keep coordinator-specific topics and capabilities, including on older hosts.
-export async function viewDocumentation(response, topic) {
-  if (!response.ok) return response;
-  const rpc = await response.json();
-  const doc = rpc.result?.structuredContent;
-  if (!doc || rpc.result.isError) return jsonResponse(rpc);
-  if (topic === name) {
-    doc.topic = name;
-    doc.text = guide;
-  } else if (topic === 'rooms') {
-    doc.text += ' '+guide;
-  } else if (!topic && Array.isArray(doc.tools) && Array.isArray(doc.topics)) {
-    doc.tools = [...doc.tools.filter(t => t.name !== name), {name,description}];
-    if (!doc.topics.includes(name)) doc.topics.push(name);
-    doc.capabilities = {...doc.capabilities,renderView:true};
-  }
-  rpc.result.content = [{type:'text',text:JSON.stringify(doc)}];
-  return jsonResponse(rpc);
+export function viewDocumentation(response, topic, projectId) {
+  return mapMcpDocumentation(response, doc => {
+    doc.appVersion = mcpVersion;
+    if (topic === 'tool/'+name) {
+      const {inputSchema} = projectId ? projectTool(projectId) : tool;
+      Object.assign(doc,{topic,name,description,inputSchema,text:guide});
+    } else if (topic === name) {
+      doc.topic = name;
+      doc.text = guide;
+    } else if (topic === 'rooms') {
+      doc.text += ' '+guide;
+    } else if (!topic && Array.isArray(doc.tools) && Array.isArray(doc.topics)) {
+      doc.tools = [...doc.tools.filter(t => t.name !== name), {name,description}];
+      if (!doc.topics.includes(name)) doc.topics.push(name);
+      doc.capabilities = {...doc.capabilities,renderView:true};
+    }
+    return doc;
+  });
 }
 
 async function capture(args, render) {
@@ -95,10 +103,9 @@ export async function serveProjectRenderMcp(request, env, projectId, coordinator
     if (!response.ok) return response;
     const rpc = await response.json();
     if (Array.isArray(rpc.result?.tools)) {
-      const [descriptor] = withProjectOAuthTools({listTools:()=>[tool]}).listTools();
-      const properties = {...tool.inputSchema.properties,projectId:{type:'string',const:projectId}};
-      descriptor.inputSchema = {...tool.inputSchema, properties};
+      const [descriptor] = withProjectOAuthTools({listTools:()=>[projectTool(projectId)]}).listTools();
       rpc.result.tools = [...rpc.result.tools.filter(t => t.name !== name), descriptor];
+      rpc.result._meta = {...rpc.result._meta,...await catalogMetadata(rpc.result.tools,'project','app')};
     }
     return jsonResponse(rpc);
   }
@@ -110,9 +117,9 @@ export async function serveProjectRenderMcp(request, env, projectId, coordinator
     return forward(new Request(request.url, {method:'POST',headers,
       body:JSON.stringify({jsonrpc:'2.0',id,method,params:{name:toolName,arguments:fields}})}));
   }
-  if (params.name === 'get_model_documentation' && (!args.topic || ['rooms',name].includes(args.topic))) {
-    const response = args.topic === name ? await call(params.name,{...args,topic:'images'}) : await forward(request);
-    return viewDocumentation(response,args.topic);
+  if (params.name === 'get_model_documentation' && (!args.topic || ['rooms',name,'tool/'+name].includes(args.topic))) {
+    const response = args.topic && args.topic !== 'rooms' ? await call(params.name,{...args,topic:'images'}) : await forward(request);
+    return viewDocumentation(response,args.topic,projectId);
   }
   if (params.name !== name) return forward(request);
   const response = await call('get_project_revision',{projectId:args.projectId,revisionId:args.revisionId});

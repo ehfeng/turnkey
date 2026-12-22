@@ -2,10 +2,11 @@ import { ColorRgb8, Draw, Line, MemoryImage, Point, encodePng } from 'image-in-b
 import { roomToLevel } from '../shared/project-model.mjs';
 import { wallSolids } from '../shared/placement-geometry.mjs';
 import { DesignError } from '../shared/design.mjs';
+import {roomSourceObjects} from './room-source-objects.mjs';
 
 const width = 640, height = 480, margin = 24;
 const colors = {
-  background:new ColorRgb8(251,250,246), floor:new ColorRgb8(231,230,220),
+  background:new ColorRgb8(251,250,246), floor:new ColorRgb8(231,230,220), source:new ColorRgb8(22,125,111),
   wall:new ColorRgb8(50,58,60), backWall:new ColorRgb8(217,222,220), wallOutline:new ColorRgb8(99,113,114),
   window:new ColorRgb8(33,132,171), door:new ColorRgb8(192,133,72), furniture:new ColorRgb8(119,74,120),
 };
@@ -88,14 +89,46 @@ function drawSpatialWall(room,wall,openings,direction,{fill,outline}) {
   }
 }
 
-export function renderRoomPlan({revision,roomId,cameraPreset='floor-plan',frameRevision}) {
+// Source bounds are level-local and axis-aligned in this top-down view.
+function drawSourceFootprints(image,project,sourceObjects) {
+  let count=0;
+  for (const {footprintMm} of sourceObjects) {
+    if (!footprintMm) continue;
+    const [a,,b]=footprintMm.map(project);
+    // Clip large or off-room assemblies before rasterization.
+    if (a.x>=width || b.y>=height || b.x<0 || a.y<0) continue;
+    const x=Math.max(0,a.x), y=Math.max(0,b.y);
+    const endX=Math.min(width-1,b.x), endY=Math.min(height-1,a.y);
+    let visible=false;
+    for (const col of [a.x,b.x]) if (col>=0 && col<width) {
+      Draw.drawLine({image,line:new Line(col,y,col,endY),color:colors.source,thickness:2});
+      visible=true;
+    }
+    for (const row of [a.y,b.y]) if (row>=0 && row<height) {
+      Draw.drawLine({image,line:new Line(x,row,endX,row),color:colors.source,thickness:2});
+      visible=true;
+    }
+    if (visible) count++;
+  }
+  return count;
+}
+
+export function renderRoomPlan({revision,roomId,cameraPreset='floor-plan',frameRevision,geometryAssets}) {
   if (!['floor-plan','isometric','isometric-reverse'].includes(cameraPreset)) throw new DesignError(400,'invalid_camera','Select a supported room camera preset.');
   const direction = cameraPreset==='floor-plan' ? 0 : cameraPreset==='isometric' ? 1 : -1;
   const geometry = roomGeometry(revision,roomId,direction);
   const reference = frameRevision ?? revision;
   const frame = reference===revision ? geometry : roomGeometry(reference,roomId,direction);
   if (frame.room.levelId !== geometry.room.levelId) throw new DesignError(400,'incompatible_camera_frame','The framing revision must place this room on the same level.');
-  const {project,scale} = cameraFrame(frame,direction);
+  const camera = direction || frameRevision ? {cameraPreset,frameRevisionId:reference.id} : {};
+  const draw = inventory => drawRoomPlan(geometry,cameraFrame(frame,direction),direction,camera,inventory);
+  // Workflow previews stay synchronous. The reference revision sets only
+  // framing. Source footprints come from the selected revision's floor plan.
+  if (direction || !geometryAssets) return draw();
+  return roomSourceObjects(revision.state,roomId,geometryAssets,{locators:false}).then(draw);
+}
+
+function drawRoomPlan(geometry,{project,scale},direction,camera,{sourceObjects=[],sourceObjectStatus}={}) {
   const image = new MemoryImage({width,height,numChannels:3});
   Draw.fill({image,color:colors.background});
   const fill = (vertices,color) => Draw.fillPolygon({image,vertices:vertices.map(project),color});
@@ -106,6 +139,7 @@ export function renderRoomPlan({revision,roomId,cameraPreset='floor-plan',frameR
   const outline = (vertices,color,thickness) => vertices.forEach((point,i) => stroke(point,vertices[(i+1)%vertices.length],color,thickness));
   const {room,walls,openings,furniture} = geometry;
   fill(room.polygonMm,colors.floor);
+  const sourceFootprintCount = drawSourceFootprints(image,project,sourceObjects);
   if (direction) {
     outline(room.polygonMm,colors.wallOutline);
     const outlines = [];
@@ -144,8 +178,11 @@ export function renderRoomPlan({revision,roomId,cameraPreset='floor-plan',frameR
   let data = '';
   for (let offset=0;offset<bytes.length;offset+=8192) data += String.fromCharCode(...bytes.subarray(offset,offset+8192));
   return {view:direction?'isometric-schematic':'floor-plan',width,height,mimeType:'image/png',data:btoa(data),
-    ...(direction || frameRevision ? {cameraPreset,frameRevisionId:reference.id} : {}),
+    ...camera,...(sourceObjectStatus?{sourceObjectStatus,sourceFootprintCount}:{}),
     legend:direction
       ? 'Schematic of the typed floor, wall planes and openings. Foreground walls are outlined. Purple boxes show furniture bounds. Dots mark placements with unknown dimensions. Source meshes, finishes and textures are omitted.'
-      : 'Walls are charcoal, windows blue, doors ochre. Purple markers show furniture centers and orientation.'};
+      : 'Walls are charcoal, windows blue, doors ochre. Purple markers show furniture centers and orientation.'+
+        (sourceFootprintCount?' Teal rectangles enclose source objects in level coordinates.':'')+
+        (sourceObjectStatus==='partial'?' Some source geometry could not be outlined.':'')+
+        (sourceObjectStatus==='unavailable'?' Source geometry is unavailable at this revision.':'')};
 }

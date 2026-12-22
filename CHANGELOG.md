@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.26.0
+
+Agents can pass a saved revision to `get_model_documentation` to check how to edit it. Look up any installed schema with `topic: "tool/<name>"`. The tool catalog identifies the serving package and includes a fingerprint. Source projects support reading up to 16 working files in one call.
+
+`get_room_context` now distinguishes movable furniture from identifiable objects built into the room. It reports source paths when known and flags partial or unavailable geometry. Plan and floor-plan `render_room` previews show read-only bounds for supported objects. Isometric schematics still show only typed geometry. New native scenes preserve sliding panels and their facing. Saving furniture with an unknown catalog reference fails before changing the branch head.
+
+Viewer-only comparison defaults keep the displayed revision and prefer recent alternatives touching the same room. Other versions remain selectable. Agents can request the same metadata with `list_branches({includeComparison:true})`.
+
+Merges avoid pairwise comparisons for compatible record orders. New design-request retries reconstruct the response from the saved publication and changes. Existing receipts remain readable. A downgrade to 0.25.0 needs a compatible reader for new receipts.
+
+Upgrade the home and source coordinators and the viewer. Refresh the MCP tool list after upgrading. Previously generated native previews may need rebuilding to recover omitted door details.
+
 ## 0.25.0
 
 MCP clients can now find objects at a saved revision with `find_model_objects`, measure floors, wall faces, openings and planar mesh surfaces with `measure_geometry`, and compare native `render_room` images using the same camera preset and reference revision. Use the existing `add_door` and `add_window` tools to create openings.

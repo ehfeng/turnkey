@@ -1,3 +1,4 @@
+import {unpackGeometryBuffers} from '../shared/geometry-buffers.mjs';
 import {mountReviewNavigation} from '../preview/review-navigation.mjs';
 
 function button(label, action) {
@@ -78,7 +79,7 @@ function stillViewer(url) {
   };
 }
 
-export function mountFallbackReview({host, state, revisionId, onLocation}, renderUrl) {
+export function mountFallbackReview({host, state, revisionId, onLocation, assetBase, assetUrl, fetchAsset=fetch}, renderUrl) {
   const params = new URLSearchParams(location.search);
   if (!params.has('scope') && params.get('room')) params.set('scope','room/'+params.get('room'));
   host.classList.add('review-fallback');
@@ -90,6 +91,13 @@ export function mountFallbackReview({host, state, revisionId, onLocation}, rende
   host.append(tip);
   const navigation = mountReviewNavigation({
     host, state, revisionId, params, onChange:onLocation, showStill:renderUrl && stillViewer(renderUrl),
+    // Read static geometry only. The fallback needs neither textures nor WebGL.
+    async loadPlanAsset(hash) {
+      const response = await fetchAsset(assetUrl?.(hash) ?? assetBase+hash, {credentials:'same-origin'});
+      if (!response.ok) return;
+      const {object,geometries} = unpackGeometryBuffers(await response.json());
+      if (object && Array.isArray(geometries)) return {root:object,resources:new Map(geometries.map(g=>[g.uuid,g]))};
+    },
   });
   return {navigation, restore:next => navigation.navigate(next,{emit:false})};
 }

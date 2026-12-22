@@ -29,6 +29,7 @@ test('the workspace opens exact authored room pixels and saves placements and re
       const chosen = reference && state.boards.memberships?.some(row => row.pinId === reference.id && row.roomId === roomId);
       const sculpture = new THREE.Mesh(new THREE.BoxGeometry(1.5,2,1.5),new THREE.MeshBasicMaterial({color:chosen ? '#0000ff' : '${colors[index]}'}));
       sculpture.position.set(1.5,1,-1.5);
+      if (${index}===0) sculpture.userData.turnkeyObject={id:'plinth',label:'Gallery sculpture',kind:'sculpture'};
       return new THREE.Group().add(sculpture);
     }`);
   }
@@ -66,6 +67,16 @@ test('the workspace opens exact authored room pixels and saves placements and re
       summaries:[...report.roomIds,...(report.shared?[null]:[])].map(roomId=>({roomId,text:'Review the modeled sculpture.'}))});
   }
   const initial=await commitCopy('main',base.revisionId);
+  const context=await mcp('get_room_context',{revisionId:initial.revisionId,roomId:'atrium'});
+  assert.equal(context.sourceObjectStatus,'available');
+  const [sculpture]=context.sourceObjects;
+  assert.equal(sculpture.sourceId,'plinth');
+  assert.equal(sculpture.editMode,'source');
+  assert.equal(sculpture.sourcePath,'rooms/atrium/model/build.mjs');
+  assert.deepEqual(sculpture.footprintMm,[[750,750],[2250,750],[2250,2250],[750,2250]]);
+  const fallback=await mcp('get_room_context',{revisionId:initial.revisionId,roomId:'reading'});
+  assert.equal(fallback.sourceObjects[0].identity,'mesh');
+  assert.equal(fallback.sourceObjects[0].sourcePath,'rooms/reading/model/build.mjs');
   const inspection=await mcp('open_working_copy',{branch:'main',fromRevisionId:initial.revisionId,operationId:'inspect-render'});
   if(process.env.TURNKEY_SOURCE_BROWSER) {
     const response=await fetch(api+'/mcp',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream'},
@@ -78,7 +89,9 @@ test('the workspace opens exact authored room pixels and saves placements and re
     assert.ok(result.content.some(item=>item.type==='image' && item.mimeType==='image/jpeg' && item.data.length>2000));
   }
   await mcp('create_branch',{name:'green',fromRevisionId:initial.revisionId,operationId:'green'});
-  const option=await commitCopy('green',initial.revisionId,{op:'replace',path:'rooms/atrium/model/build.mjs',oldText:'#ff0000',newText:'#00ff00'});
+  const option=await commitCopy('green',initial.revisionId,{op:'replace',path:sculpture.sourcePath,oldText:'#ff0000',newText:'#00ff00'});
+  const branchList=await mcp('list_branches',{includeComparison:true});
+  assert.deepEqual(branchList.branches.find(b=>b.name==='green').comparison.roomIds,['atrium']);
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
     args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
   t.after(()=>browser.close());
@@ -106,8 +119,8 @@ test('the workspace opens exact authored room pixels and saves placements and re
   await renderedColor('#authored-stage iframe',2);
   await page.locator('#room').selectOption('atrium');
   await page.getByRole('button',{name:'Compare options'}).click();
-  await renderedColor('.comparison-card:nth-child(1) iframe',1);
-  await renderedColor('.comparison-card:nth-child(2) iframe',0);
+  await renderedColor('.comparison-card:nth-child(1) iframe',0);
+  await renderedColor('.comparison-card:nth-child(2) iframe',1);
   await page.getByRole('button',{name:'Close comparison'}).click();
   await renderedColor('#authored-stage iframe',0);
   assert.equal(await page.locator('#window-edit').isVisible(),false);

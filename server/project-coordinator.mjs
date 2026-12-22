@@ -130,7 +130,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       }
       const designRequests=mainOwner && createDesignRequests({sql,transaction,store,sourceAuthoring});
       const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools,
-        geometryAssets:{retained,readBuildFile(outputId,path,sha256) {
+        geometryAssets:{retained,sourceRepository:sourceConfig?.repository,readBuildFile(outputId,path,sha256) {
           const key = path === 'manifest.json' ? 'manifests/'+outputId : 'files/'+sha256;
           return env.SOURCE_OUTPUTS?.get('turnkey-source/'+encodeURIComponent(projectId)+'/'+key);
         }},

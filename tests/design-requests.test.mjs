@@ -76,7 +76,7 @@ function fixture(t, {withSource = false, initialBranch = 'main'} = {}) {
   const prepare = request => call('prepare_design_merge', {requestId:request.requestId, expectedRequestVersion:request.version}, owner);
   const accept = (request, plan, context = owner, operationId = 'accept') => call('merge_design_request', {requestId:request.requestId,
     expectedRequestVersion:request.version, expectedHeadRevisionId:plan.headRevisionId, reviewId:plan.reviewId, operationId}, context);
-  return {fork, submit, prepare, accept, execute, call, publish, service, store, current, initial, sourceAuthoring, builds,
+  return {db, fork, submit, prepare, accept, execute, call, publish, service, store, current, initial, sourceAuthoring, builds,
     failOnClose(value) {failClose = value;}, nextDay() {time += 86_400_000;}};
 }
 
@@ -253,4 +253,54 @@ test('source-backed review keeps its build private and commits the revision and 
   assert.equal(state.source.commit, 'a'.repeat(40));
   assert.equal(state.model.walls[0].heightMm, 2800);
   assert.equal(state.viewer.privateLink, '/private-survey.pdf');
+});
+
+test('compact receipts replay the exact historical fork, review and merge after republication', async t => {
+  const {db, store, service, execute, current, prepare, accept, publish} = fixture(t);
+  const {id, state} = store.getRevision(current());
+  for (let i=0; i<200; i++) {
+    const x = 5000 * (i+1);
+    state.model.rooms.push({id:'bay-'+i, name:'Bay '+i, levelId:'mezzanine',
+      polygonMm:[[x,0],[x+4000,0],[x+4000,3500],[x,3500]]});
+  }
+  store.commit({branch:'main', expectedHeadRevisionId:id, operationId:'expand', actor:owner.actor, state});
+  const history = [];
+  async function record(name, args, context = contributor) {
+    const input = {operationId:'write-'+history.length, ...args};
+    const result = await execute(name, input, context);
+    history.push({name, input, context, result});
+    return result;
+  }
+  const {publicationId} = await record('publish_design', {expectedHeadRevisionId:current()}, owner);
+  const {forkId} = await record('fork_design', {publicationId});
+  // An ID can move without a changed property. The replay still needs the original row order.
+  const draft = await record('edit_design_fork', {forkId, expectedVersion:1, edits:[
+    {type:'remove_wall',id:'west'},
+    {type:'add_wall',id:'north',roomIds:['studio'],startMm:[0,3500],endMm:[4000,3500],heightMm:2700,thicknessMm:180},
+    {type:'add_wall',...state.model.walls[0]}, addOpening,
+  ]});
+  assert.deepEqual(draft.state.model.walls.map(row => row.id), ['north','west']);
+  const submission = {forkId, title:'Raise the window', description:'A brighter studio.', changeIds:['openings:awning']};
+  const {requestId} = await record('submit_design_request', {...submission, expectedVersion:2});
+  const prior = {requestId, expectedRequestVersion:1};
+  await record('review_design_request', {...prior, action:'comment', message:'Looks good.'});
+  await record('review_design_request', {...prior, action:'request_changes', message:'Raise the wall.'}, owner);
+  await record('edit_design_fork', {forkId, expectedVersion:2, edits:[{type:'remove_wall',id:'north'}, changeWall]});
+  const revised = await record('submit_design_request', {...submission, ...prior, expectedVersion:3, changeIds:['walls:west']});
+  const plan = await prepare(revised);
+  const merged = await accept(revised, plan);
+  await record('unpublish_design', {publicationId}, owner);
+  await publish(current());
+
+  const {largest} = db.prepare('SELECT MAX(length(result)) AS largest FROM design_request_receipts').get();
+  t.diagnostic('Largest receipt '+largest+' bytes for '+JSON.stringify(draft.base).length+' bytes of published geometry');
+  assert.ok(largest < JSON.stringify(draft.base).length / 5, 'single-object receipts should omit unchanged geometry');
+  const fresh = service();
+  for (const {name, input, context, result} of history)
+    assert.deepEqual(await fresh.execute(name, input, context), result);
+  assert.deepEqual(await accept(revised, plan), merged);
+
+  // Old rows have no envelope or version. Upgrades leave them readable.
+  db.prepare("UPDATE design_request_receipts SET result=? WHERE id='write-2'").run(JSON.stringify(draft));
+  assert.deepEqual(await service().execute('edit_design_fork', history[2].input, contributor), draft);
 });
