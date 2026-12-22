@@ -11,7 +11,7 @@ function image(name) {
 
 export const inlineIcons = browserIcons(image);
 const picture = `<picture class="tk-brand">
-  <source media="(max-width: 820px)" srcset="${image('icon-light.svg')}">
+  <source media="(max-width: 820px)" srcset="${image('mark.svg')}">
   <img src="${image('lockup.svg')}" alt="turnkey.place">
 </picture>`;
 

@@ -64,7 +64,7 @@ async function serveFixture(t,renderUrl) {
     ...scripts.map(file=>['/app/'+file.fileName,['text/javascript', file.code]]),
     ['/app/house.css',['text/css',await readFile(new URL('../hosted/browser.css',import.meta.url))]],
     ['/app/brand.css',['text/css',await readFile(new URL('../preview/brand.css',import.meta.url))]],
-    ...await Promise.all(['icon-light','icon-dark','lockup'].map(async name=>[
+    ...await Promise.all(['mark','icon-light','icon-dark','lockup'].map(async name=>[
       '/app/brand/'+name+'.svg',['image/svg+xml',await readFile(new URL('../preview/brand/'+name+'.svg',import.meta.url))],
     ])),
     [options.reviewDataUrl,['application/json',JSON.stringify(descriptor)]],

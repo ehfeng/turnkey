@@ -21,7 +21,7 @@ async function fixture(t,{outlying=false,archive}={}) {
     .map(file=>['/app/'+file.fileName, file.code]));
   app.set('/app/house.css', await readFile(root+'hosted/browser.css'));
   app.set('/app/brand.css', await readFile(root+'preview/brand.css'));
-  for (const icon of ['icon-light','icon-dark','lockup']) {
+  for (const icon of ['mark','icon-light','icon-dark','lockup']) {
     app.set('/app/brand/'+icon+'.svg', await readFile(root+'preview/brand/'+icon+'.svg'));
   }
   if (archive) app.set('/app/private-view.js', await readFile(root+'hosted/private-view.js'));

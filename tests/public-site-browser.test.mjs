@@ -21,7 +21,7 @@ test('the public demo and MCP guide work without accessing a project', {
   for (const chunk of bundle.output) add(chunk.fileName, Buffer.from(chunk.code));
   for (const file of ['public.css','public-guide.css','living-room.jpg','living-room-b.jpg'])
     add(file, await readFile(root+file));
-  for (const file of ['brand.css','brand/lockup.svg','brand/icon-light.svg','brand/icon-dark.svg','brand/favicon.ico','brand/apple-touch-icon.png'])
+  for (const file of ['brand.css','brand/lockup.svg','brand/mark.svg','brand/icon-light.svg','brand/icon-dark.svg','brand/favicon.ico','brand/apple-touch-icon.png'])
     add(file, await readFile(root+'../preview/'+file));
   const {env, request} = homeApp(t);
   env.APP_ASSETS = createAppAssets(assets);
@@ -42,6 +42,11 @@ test('the public demo and MCP guide work without accessing a project', {
   });
 
   await page.goto(origin);
+  await checkBrandHeader(page);
+  // Some browsers propagate a dark system preference to embedded SVGs even
+  // when the page keeps its light background.
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.locator('header .wordmark img').evaluate(img => img.style.colorScheme = 'dark');
   await checkBrandHeader(page);
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(243, 237, 225)');
   assert.equal(await page.locator('#google-login').evaluate(node => getComputedStyle(node).backgroundColor),'rgb(179, 68, 32)');

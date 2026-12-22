@@ -101,7 +101,7 @@ test('the Worker build embeds app assets while retaining existing archive storag
   assert.equal(onboardingBundle.status,200);
   assert.match(onboardingBundle.headers.get('Content-Type'),/javascript/);
   assert.match(await (await get('/app/brand.css')).text(), /--parchment: #F3EDE1/);
-  for (const name of ['lockup.svg','icon-light.svg','icon-dark.svg','favicon.ico','favicon-16.png','favicon-32.png','apple-touch-icon.png']) {
+  for (const name of ['lockup.svg','mark.svg','icon-light.svg','icon-dark.svg','favicon.ico','favicon-16.png','favicon-32.png','apple-touch-icon.png']) {
     const icon = await get('/app/brand/'+name);
     const type = {svg:'image/svg+xml',ico:'image/x-icon',png:'image/png'}[name.split('.').at(-1)];
     assert.equal(icon.headers.get('Content-Type'),type);

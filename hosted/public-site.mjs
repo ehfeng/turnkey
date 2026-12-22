@@ -93,7 +93,7 @@ function page(request, origin, docs) {
        operatingSystem:'Web', screenshot:image, featureList:['3D home modeling','Furniture placement','Renovation design comparison']};
   const structured = JSON.stringify({'@context':'https://schema.org', ...data}).replaceAll('<','\\u003c');
   const brand = `<a class="wordmark" href="/"><picture>
-  <source media="(max-width: 22rem)" srcset="/app/brand/icon-light.svg">
+  <source media="(max-width: 22rem)" srcset="/app/brand/mark.svg">
   <img src="/app/brand/lockup.svg" width="202" height="32" alt="turnkey.place">
 </picture></a>`;
   const login = signInPath('/');
