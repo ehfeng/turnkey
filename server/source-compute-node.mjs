@@ -7,12 +7,15 @@ import { mkdir,mkdtemp,rm,stat,writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join,dirname } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { createArtifactsGitWorker,fetchArtifactsSource } from './source-git-node.mjs';
+import { createArtifactsGitWorker } from './source-git-node.mjs';
+import { sourceOid } from './source-paths.mjs';
+import { acceptsCheckout,checkoutSource,matchesCheckout } from './source-checkout.mjs';
 import { compileSourceInWorker,sourceBuildFailure } from './authoring-local.mjs';
 import { sourcePreviewOutput } from './authoring-output.mjs';
 import { createSceneRenderer } from './source-render.mjs';
 import { createPartCache } from './source-part-cache.mjs';
 import { createInputAssetCache,writeInputAsset } from './source-asset-cache.mjs';
+import { prepareSourceStill } from './authoring-still.mjs';
 
 const hash=/^[0-9a-f]{64}$/;
 async function json(req) {
@@ -39,6 +42,8 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
     const job=jobs.get(id);
     if(!job) return;
     jobs.delete(id);
+    // A failed concurrent upload can cancel a job while Git is writing.
+    await Promise.allSettled([job.checkout?.pending,job.still?.close()]);
     await rm(job.directory,{recursive:true,force:true});
   }
   const server=createServer(async(req,res)=>{
@@ -54,7 +59,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
         // Attachments arrive separately by digest. Resolve only this request's job.
         if(input.operation==='edit'&&input.args?.edits?.some(e=>e?.op==='attach')) {
           const job=jobs.get(input.attachmentJob);
-          if(!job || job.assetScope || job.renderOutputId || job.repositoryId!==input.repositoryId) return send(400,{error:'Unverified attachment job.'});
+          if(!job || job.assetScope || job.renderOutputId || job.checkoutCommit || job.repositoryId!==input.repositoryId) return send(400,{error:'Unverified attachment job.'});
           const {readFile}=await import('node:fs/promises');
           const writer=createArtifactsGitWorker({allowedRemote:remoteAllowed,resolveAttachment:async(id,sha)=>hash.test(sha)?readFile(join(job.directory,'blobs',sha)):null});
           return send(200,await writer(input));
@@ -75,8 +80,11 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
       if(!match) return send(404,{error:'Unknown compute operation.'});
       const [,id,action]=match;
       if(!action&&req.method==='POST') {
-        const {repositoryId,cacheOwner,retainedAssets,renderOutputId}=await json(req);
+        const {repositoryId,cacheOwner,retainedAssets,renderOutputId,checkoutCommit,runtimeDigest:expected}=await json(req);
         if(typeof repositoryId!=='string' || !Object.hasOwn(remotes,repositoryId)) return send(403,{error:'Unknown source repository.'});
+        if(checkoutCommit!==undefined && (!sourceOid(checkoutCommit) || renderOutputId!==undefined ||
+            typeof cacheOwner!=='string' || !hash.test(cacheOwner) || !hash.test(runtimeDigest) || runtimeDigest!==expected))
+          return send(400,{error:'Invalid checkout job.'});
         if(renderOutputId!==undefined && (typeof renderOutputId!=='string' || !hash.test(renderOutputId) ||
             typeof cacheOwner!=='string' || !hash.test(cacheOwner) || retainedAssets!==undefined))
           return send(400,{error:'Invalid render job.'});
@@ -85,7 +93,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
             new Set(retainedAssets).size!==retainedAssets.length)) return send(400,{error:'Invalid retained input inventory.'});
         if(jobs.has(id)) return send(409,{error:'Job already exists.'});
         const directory=await mkdtemp(join(tmpdir(),'turnkey-build-'));
-        const job={directory,repositoryId,renderOutputId,cacheOwner};
+        const job={directory,repositoryId,renderOutputId,cacheOwner,checkoutCommit};
         try {
           const blobs=join(directory,'blobs');
           await mkdir(blobs,{mode:0o700});
@@ -96,7 +104,9 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           if(jobs.has(id)) return send(409,{error:'Job already exists.'});
           job.expires=Date.now()+ttlMs;
           jobs.set(id,job);
-          return send(201,{id,...(job.missing?{missingAssets:[...job.missing]}:{})});
+          if(renderOutputId) job.still=prepareSourceStill();
+          return send(201,{id,...(job.missing?{missingAssets:[...job.missing]}:{}),
+            ...(checkoutCommit?{checkoutCommit,runtimeDigest}:{})});
         } finally {
           if(jobs.get(id)!==job) await rm(directory,{recursive:true,force:true});
         }
@@ -106,6 +116,19 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
       if(!job || job.expires<Date.now()) return send(404,{error:'Source job expired.'});
       job.expires=Date.now()+ttlMs;
       const {directory}=job;
+      if(action==='checkout'&&req.method==='POST') {
+        const input=await json(req);
+        if(jobs.get(id)!==job || !acceptsCheckout(job,input) || input.runtimeDigest!==runtimeDigest ||
+            !remoteAllowed(job.repositoryId,input.remote)) return send(409,{error:'Invalid checkout binding.'});
+        const pending=checkoutSource(directory,input,url=>remoteAllowed(job.repositoryId,url));
+        job.checkout={pending,cleanBuild:input.cleanBuild===true,ready:false};
+        try {
+          await pending;
+          if(jobs.get(id)!==job) return send(409,{error:'Source job cancelled.'});
+          job.checkout.ready=true;
+          return send(200,{id,commit:job.checkoutCommit,runtimeDigest});
+        } catch(error) {return send(200,{...sourceBuildFailure(error),runtimeDigest});}
+      }
       if(action?.startsWith('assets/')&&req.method==='PUT') {
         const sha=action.slice(7);
         if(!hash.test(sha)) return send(400,{error:'Invalid digest.'});
@@ -117,19 +140,22 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
             await assets.remember(job.assetScope,sha,path,size);
             job.missing.delete(sha);
           }
-        } catch(error) {await clear(id);throw error;}
+        } catch(error) {if(jobs.get(id)===job) await clear(id);throw error;}
         return send(200,{sha});
       }
       if(action==='build'&&req.method==='POST') {
-        const {repositoryId,remote,token,commit,state,view={},draftPreview=false,cacheOwner,cleanBuild,draftRoomId,draftDetail}=await json(req);
-        if(job.renderOutputId || job.repositoryId!==repositoryId || !remoteAllowed(repositoryId,remote) || job.building) return send(409,{error:'Invalid job binding.'});
+        const input=await json(req);
+        const {repositoryId,remote,commit,state,view={},draftPreview=false,cacheOwner,cleanBuild,draftRoomId,draftDetail}=input;
+        if(jobs.get(id)!==job || job.renderOutputId || job.repositoryId!==repositoryId || !remoteAllowed(repositoryId,remote) ||
+            job.building || !matchesCheckout(job,input)) return send(409,{error:'Invalid job binding.'});
         if(job.assetScope && (job.cacheOwner!==cacheOwner || cleanBuild || job.missing.size))
           return send(409,{error:'Invalid retained input binding.'});
         job.building=true;
+        const capture=view.includeStill===true ? prepareSourceStill() : null;
+        job.still=capture;
         try {
           const repositoryPath=join(directory,'source.git'),blobRoot=join(directory,'blobs');
-          await mkdir(repositoryPath,{mode:0o700});
-          await fetchArtifactsSource(repositoryPath,{remote,token,commit},url=>remoteAllowed(repositoryId,url));
+          if(!job.checkout) await checkoutSource(directory,input,url=>remoteAllowed(repositoryId,url));
           // A clean build executes the same plan but neither reads nor populates the cache.
           const scope=incrementalPolicy.length && cleanBuild!==true && typeof cacheOwner==='string' &&
             hash.test(cacheOwner) && hash.test(runtimeDigest) ? JSON.stringify([repositoryId,runtimeDigest,cacheOwner]) : null;
@@ -145,11 +171,12 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           }
           if(!cleanBuild && draftPreview) scenes.remember({repositoryId,cacheOwner,outputId:output.outputId},files);
           job.ready=true;
-          const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(files,view.roomId,view.orbitDeg) : null;
+          const still=await capture?.capture(files,view.roomId,view.orbitDeg);
           if(partCache && compiled.strictValidated && !output.diagnostics?.length) await parts.promote(scope,partCache,compiled.partCacheUpdates);
           const validation=compiled.strictValidated ? {strictValidated:true} : {draftPreview:true,...(compiled.draftRoomId?{draftRoomId:compiled.draftRoomId}:{})};
           return send(200,{status:'ready',...validation,...(still?{still}:{}),...output,runtimeDigest,profile:compiled.profile});
         } catch(error) {return send(200,{...sourceBuildFailure(error),runtimeDigest});}
+        finally {await capture?.close();}
       }
       if(action?.startsWith('output/')&&req.method==='GET'&&job.ready) {
         const name=action.slice(7);

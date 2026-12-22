@@ -33,6 +33,7 @@ jobs:
             tests/source-plan-browser.test.mjs \
             tests/native-saved-scene.test.mjs \
             tests/public-site-browser.test.mjs \
+            tests/onboarding-browser.test.mjs \
             tests/standalone-floor-walkthrough-browser.test.mjs \
             tests/review-sconce-browser.test.mjs \
             tests/review-furniture-browser.test.mjs \
@@ -45,8 +46,8 @@ jobs:
             /^# fail 0$/ { noFailures = 1 }
             /^# skipped 0$/ { noSkips = 1 }
             END {
-              if (passed < 24 || !noFailures || !noSkips) {
-                print "Expected at least 24 browser tests to pass with no failures or skips." > "/dev/stderr"
+              if (passed < 26 || !noFailures || !noSkips) {
+                print "Expected at least 26 browser tests to pass with no failures or skips." > "/dev/stderr"
                 exit 1
               }
             }

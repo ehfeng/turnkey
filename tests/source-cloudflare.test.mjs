@@ -1,11 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {createCloudflareSourceHost,serveCloudflareSourcePreview} from '../server/source-cloudflare.mjs';
+import {createCloudflareSourceHost,serveCloudflareSourcePreview,sourceHostFromBindings} from '../server/source-cloudflare.mjs';
 import {SourceCompute} from '../server/source-container.mjs';
 import {createSourceComputeServer} from '../server/source-compute-node.mjs';
 
 const digest=value=>createHash('sha256').update(value).digest('hex');
+test('bindings explicitly opt into private prewarm and send no project data or credentials',async()=>{
+  const requests=[];
+  const compute={async fetch(req){requests.push(req);return Response.json({ok:true});}};
+  const env={SOURCE_PROJECT_ID:'orchard',SOURCE_ARTIFACTS:{},SOURCE_REPOSITORY_NAME:'loft',SOURCE_REPOSITORY_ID:'studio',
+    SOURCE_RUNTIME_SHA256:digest('runtime'),SOURCE_COMPUTE:{get:()=>compute,idFromName:name=>name},
+    SOURCE_OUTPUTS:{put(){}},SOURCE_INITIAL_COMMIT:'c'.repeat(40),SOURCE_PREVIEW_ORIGIN:'https://preview.invalid',
+    SOURCE_PREVIEW_SECRET:'secret'.repeat(8)};
+  const host=()=>sourceHostFromBindings({env,projectId:'orchard',retained:{get(){}}});
+  for(const option of [undefined,false,'true']) {
+    env.SOURCE_PREWARM=option;
+    assert.equal(host().prewarm,undefined);
+  }
+  env.SOURCE_PREWARM=true;
+  const target=host();
+  assert.equal(requests.length,0);
+  await target.prewarm();
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].url,'http://private-compute/prewarm');
+  assert.equal(requests[0].method,'POST');
+  assert.equal(requests[0].body,null);
+  assert.equal(requests[0].headers.has('authorization'),false);
+});
+
 test('private source preview binds a retained inventory to an authorized actor, output and isolated origin',async()=>{
   const secret='p'.repeat(48);
   const storage=new Map();

@@ -53,12 +53,25 @@ exec "${executable}" -c protocol.allow=never -c protocol.file.allow=always -c "u
   async function build(cacheOwner,options) {
     const url='/jobs/'+randomUUID();
     const reuse=cacheOwner && !options.cleanBuild;
-    const start=await request(url,{repositoryId,...(reuse?{cacheOwner,retainedAssets:[assetRevision]}:{})});
+    const start=await request(url,{repositoryId,...(reuse?{cacheOwner,retainedAssets:[assetRevision],checkoutCommit:commit,runtimeDigest}:{})});
     try {
       assert.deepEqual(start.missingAssets,reuse ? (seeded.has(cacheOwner)?[]:[assetRevision]) : undefined);
-      if(!reuse || start.missingAssets.length) await request(url+'/assets/'+assetRevision,bytes,'PUT');
+      const source={repositoryId,remote,commit,cacheOwner},upload=()=>request(url+'/assets/'+assetRevision,bytes,'PUT');
+      const parallel=reuse && start.missingAssets.length;
+      if(parallel) {
+        assert.equal(start.checkoutCommit,commit);
+        assert.equal(start.runtimeDigest,runtimeDigest);
+        const checkout=(changes={})=>request(url+'/checkout',{...source,token:'test',runtimeDigest,...changes});
+        for(const changes of [{commit:baselineCommit},{cacheOwner:digest('outsider')},{runtimeDigest:digest('old')},{remote:remote+'/other'}])
+          await assert.rejects(checkout(changes),/Invalid checkout binding/);
+        const [receipt]=await Promise.all([checkout(),upload()]);
+        assert.deepEqual(receipt,{id:start.id,commit,runtimeDigest});
+        await assert.rejects(checkout(),/Invalid checkout binding/);
+        for(const changes of [{commit:baselineCommit},{cacheOwner:digest('outsider')},{prepared:false},{token:'unexpected'}])
+          await assert.rejects(request(url+'/build',{...source,prepared:true,...changes}),/Invalid job binding/);
+      } else if(!reuse) await upload();
       if(reuse) seeded.add(cacheOwner);
-      const result=await request(url+'/build',{repositoryId,remote,token:'test',commit,state,cacheOwner,...options});
+      const result=await request(url+'/build',{...source,...(parallel?{prepared:true}:{token:'test'}),state,...options});
       assert.equal(result.status,'ready',JSON.stringify(result.diagnostics));
       return result;
     } finally {await request(url,null,'DELETE');}

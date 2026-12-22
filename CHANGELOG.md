@@ -1,10 +1,16 @@
 # Changelog
 
-## 0.32.0
+## 0.33.0
 
 The viewer shows keyboard hints beside the controls they operate. The first successful use fades that action’s hint away. Hover or focus the control for a reminder, or choose **Show hints** to bring them all back. Touch-first devices start with hints hidden until keyboard use.
 
 This viewer-only release adds no global shortcuts and leaves MCP tools, permissions and project formats unchanged.
+
+## 0.32.0
+
+Hosted source compilers can restore a clean Debian snapshot with Git, certificates and optional Chromium. Each start still checks the pinned Turnkey archive. The hosted template can start a compiler in the background when an editor opens a working copy. Unused starts expire after two minutes. The first real request switches to the usual twenty-minute idle timeout.
+
+The compiler can fetch the pinned commit during asset uploads, and prepare a fresh sandboxed browser during a build that requests a still or a cold scene transfer. These changes are internal to the coordinator and compiler. Existing MCP tools, arguments, authorizations and project formats are unchanged. See the [hosted source upgrade instructions](templates/hosted-source/README.md#compiler-startup).
 
 ## 0.31.4
 

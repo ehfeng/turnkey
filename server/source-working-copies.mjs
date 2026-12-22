@@ -46,7 +46,7 @@ async function readSourceBatch(repository,commit,paths,limit) {
   return files;
 }
 
-export function createSourceWorkingCopies({store, sql, transaction, repository, build, renderStill, runtimeDigest, retainedSceneFingerprint,
+export function createSourceWorkingCopies({store, sql, transaction, repository, build, renderStill, prewarm, waitUntil, runtimeDigest, retainedSceneFingerprint,
   shareUnrenderedPreviews=false,roomDrafts=false,draftDetail,makeId=()=>crypto.randomUUID()}) {
   const projectId=store.projectId;
   if (!repository?.id || !sourceOid(repository.initialCommit) || typeof build !== 'function') throw new TypeError('A project-scoped Git repository and verified build provider are required.');
@@ -146,8 +146,18 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     }
     return false;
   }
-  function open(input,ctx) {
-    return mutate('open',input,ctx,async owner=>{
+  // A startup hint carries no project data or Git credentials. Ordinary work
+  // always takes the normal readiness path, even if the hint fails or expires.
+  let warming, lastHint=-Infinity;
+  function warmCompute() {
+    if(!prewarm || !waitUntil || warming || Date.now()-lastHint<60_000) return;
+    lastHint=Date.now();
+    warming=Promise.resolve().then(()=>prewarm()).catch(()=>{}).finally(()=>{warming=null;});
+    try {waitUntil(warming);} catch {} // A closed request cannot prevent an edit.
+  }
+  async function open(input,ctx) {
+    let created=false;
+    const result=await mutate('open',input,ctx,async owner=>{
       const base=store.getRevision(input.fromRevisionId);
       if(base.completeness!=='complete') error(409,'incomplete_revision','An incomplete imported revision must be reconstructed before editing.');
       // Only the host can register a migration binding for this immutable base.
@@ -157,9 +167,12 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       return ()=>{
         const head=selectHead(input.branch);
         if (!head || !onAncestry(input.fromRevisionId,head)) error(409,'divergent_base','Choose a revision on the selected branch ancestry.');
+        created=true;
         return newDraft(owner,input.branch,base.id,{commit,baseCommit:commit,inputs,changedPaths:[]});
       };
     });
+    if(created) warmCompute();
+    return result;
   }
   async function edit(input,ctx) {
     return mutate('edit',input,ctx,async owner=>{
@@ -315,6 +328,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   // receipt. A null response asks for the older combined build path.
   async function renderPreview(scene,{roomId,orbitDeg},cacheOwner,reused) {
     try {
+      warmCompute();
       const image=await renderStill({outputId:scene.outputId,roomId,orbitDeg,cacheOwner});
       if(image===null) return null;
       const {data,mimeType,width,height}=image;
@@ -370,6 +384,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       state??=workingState(row,v);
       const share=draftPreview && shareUnrenderedPreviews && !cleanBuild && !draftRoomId;
       const published=share && !options.includeStill && input.draftVersion===0 ? await publishedPreview(row,state) : null;
+      if(!published) warmCompute();
       const {strictValidated,...raw}=published ?? await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,
         draftVersion:input.draftVersion,view:draftRoomId?{...options,roomId:draftRoomId}:options,cacheOwner,cleanBuild});
       if(!['ready','failed','pending'].includes(raw?.status)) throw new Error('The source builder returned an invalid build result.');
