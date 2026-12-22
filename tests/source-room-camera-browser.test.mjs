@@ -35,6 +35,72 @@ test('the room JPEG shows the same opposite side as its viewer URL', {
   assert.ok(b > 220 && r < 30 && g < 30,'the blue side is visible in the captured JPEG');
 });
 
+const stillTest={skip:!process.env.TURNKEY_SOURCE_BROWSER};
+function stillFixture(script,overlay='') {
+  return new Map([['index.html',Buffer.from(`<!doctype html><style>body{margin:0}</style>
+    <main><canvas width="640" height="480"></canvas></main>
+    <p id="status">Loading design…</p>${overlay}
+    <script>
+      const canvas=document.querySelector('canvas'),notice=document.getElementById('status');
+      const brush=canvas.getContext('2d');
+      ${script}
+    </script>`)]]);
+}
+
+test('the whole-house JPEG reads the fitted WebGL frame',stillTest,async()=>{
+  const {decodeJpg}=await import('image-in-browser');
+  const {files}=await galleryPreview();
+  const still=await captureSourceStill(files);
+  const image=decodeJpg({data:Buffer.from(still.data,'base64')});
+  const {r,g,b}=image.getPixel(320,240);
+  assert.deepEqual([image.width,image.height],[640,480]);
+  assert.ok(r>=252 && g<=3 && b<=3,'the front of the panel is red');
+});
+
+test('still capture waits for ready pixels without animation frames or a stable element',stillTest,async()=>{
+  const {decodeJpg}=await import('image-in-browser');
+  const files=stillFixture(`
+    window.requestAnimationFrame=()=>0;
+    canvas.animate([{transform:'translateX(0)'},{transform:'translateX(1000px)'}],
+      {duration:500,iterations:Infinity});
+    setTimeout(()=>{
+      brush.fillStyle='white';
+      brush.fillRect(0,0,640,480);
+      notice.hidden=true;
+    },100);
+  `);
+  const still=await captureSourceStill(files);
+  assert.deepEqual([still.mimeType,still.width,still.height],['image/jpeg',640,480]);
+  const image=decodeJpg({data:Buffer.from(still.data,'base64')});
+  for (const x of [8,320,631]) {
+    const {r,g,b}=image.getPixel(x,240);
+    assert.deepEqual([r,g,b],[255,255,255]);
+  }
+});
+
+test('draft and placement warnings stay visible over the rendered scene',stillTest,async()=>{
+  const {decodeJpg}=await import('image-in-browser');
+  const files=stillFixture(`
+    brush.fillStyle='blue';
+    brush.fillRect(0,0,640,480);
+    notice.hidden=true;
+  `,`<aside class="draft-label" style="position:fixed;inset:0 50% 50% 0;background:red"></aside>
+     <details class="placement-issues" style="position:fixed;inset:50% 0 0 50%;background:lime"></details>`);
+  const still=await captureSourceStill(files);
+  const image=decodeJpg({data:Buffer.from(still.data,'base64')});
+  assert.deepEqual([image.width,image.height],[640,480]);
+  assert.ok(image.getPixel(160,120).r>250);
+  assert.ok(image.getPixel(480,360).g>250);
+  assert.ok(image.getPixel(480,120).b>250);
+});
+
+test('failed previews and invalid or empty canvases never return JPEGs',stillTest,async()=>{
+  await assert.rejects(captureSourceStill(stillFixture("notice.textContent='Preview unavailable. Private builder detail';")),
+    error=>error.message.includes('Preview unavailable.') && !error.message.includes('Private builder detail'));
+  await assert.rejects(captureSourceStill(stillFixture('canvas.width=600;notice.hidden=true;')),/Invalid preview canvas/);
+  await assert.rejects(captureSourceStill(stillFixture('notice.hidden=true;')),/Empty preview canvas/);
+});
+
 test('a room preview can show the other side of retained geometry without dragging', {
   skip: !process.env.PLAYWRIGHT_MODULE,
 }, async t => {

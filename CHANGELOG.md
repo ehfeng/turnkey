@@ -6,6 +6,12 @@ The public homepage, MCP guide, viewer, Versions, design requests and account pa
 
 This is a viewer-only release. Project models, permissions, MCP tools and schemas are unchanged. Account consent pages and newly generated standalone previews pick up the new templates when their respective services upgrade. Saved previews retain their original appearance.
 
+## 0.23.1
+
+The source compute Worker now allows 33 seconds between its first and last readiness probes. It still checks the runtime digest before forwarding requests. Full-house stills capture the rendered canvas without waiting for additional animation frames.
+
+For hosted projects, deploy the compute Worker and pin the updated runtime on both the coordinator and the compiler. Existing MCP calls, including `preview_working_copy` with `view.includeStill`, and project formats are unchanged.
+
 ## 0.23.0
 
 Visitors to the [hosted homepage](docs/hosted-worker.md#public-homepage-and-mcp-guide) can try two furniture layouts in a sample room before signing in. The demo runs in the browser and never opens a real project. Returning members still go straight to their selected home.
