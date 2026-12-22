@@ -41,7 +41,11 @@ export class SourceCompute {
     const probe=async()=>{
       try {
         const result=await port.fetch('http://compute/health');
-        return result.ok && (await result.json()).runtimeDigest===digest;
+        if(!result.ok) {
+          await result.body?.cancel();
+          return false;
+        }
+        return (await result.json()).runtimeDigest===digest;
       } catch {return false;}
     };
     if(container.running && (await container.inspect())?.labels?.runtime!==runtime) await container.destroy();
@@ -63,10 +67,13 @@ export class SourceCompute {
     let stopped=null;
     void server.output().then(output=>{stopped='exit '+output.exitCode+' '+new TextDecoder().decode(output.stderr).slice(-1200);},
       error=>{stopped=error.message;});
-    for(let i=0;i<40;i++) {
+    // Poll quickly for the first two seconds, then allow a slower cold
+    // start without increasing the number of container requests.
+    const probes=40;
+    for(let i=0;i<probes;i++) {
       if(stopped) throw new Error('Source compute stopped during startup: '+stopped);
       if(await probe()) return port;
-      await new Promise(resolve=>setTimeout(resolve,250));
+      if(i+1<probes) await new Promise(resolve=>setTimeout(resolve,i<8?250:1000));
     }
     throw new Error('Source compute did not pass its readiness check.');
   }
