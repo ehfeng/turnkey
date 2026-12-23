@@ -43,6 +43,8 @@ Check the [production OAuth redirect URI](https://developers.openai.com/plugins/
 
 Deploy the directory and connect the account endpoint in the dashboard. Check that the consent screen names ChatGPT and grants access only to the intended account. Confirm tool discovery after authorization. Changing the setting requires a new registration for the new callback. Keep the existing value while that listing is in use. This setting does not add a callback to any project issuer.
 
+Keep sending the exact account MCP URL as `resource` during authorization and code exchange. If the registered client for this exact callback omits the field, the account issuer uses its single `/mcp` endpoint as the [default resource](https://www.rfc-editor.org/rfc/rfc8707.html#section-2). Explicit values must match exactly. The consent form always submits the resolved URL. Project issuers and clients registered with the shared ChatGPT callback still require the parameter.
+
 ## Browser caching
 
 Each visit resolves the requested branch, checkpoint or revision on the server. The HTML stays uncached and preloads published scenes and available review information. In 3D, measured floors and walls can appear before detailed models and lighting controls. Plan and wall links wait for the project's measurement units and wall labels.
