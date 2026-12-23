@@ -61,10 +61,10 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       return task;
     }
 
-    open(projectId,home) {
+    open(projectId,home,homeStorage) {
       if (!namespace(this.env).idFromName(projectId).equals(this.ctx.id)) return null;
       if (this.runtime) return this.runtime;
-      const {storage} = this.ctx, {sql} = storage, env=this.env, objects=bucket(env);
+      const {storage} = this.ctx, {sql} = storage, env=this.env, objects=homeStorage?.assets ?? bucket(env);
       const transaction=fn=>storage.transactionSync(fn);
       const auth=async (request,context)=>{
         const grant=await authorize(request,{...context,env});
@@ -119,7 +119,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
           return hub.notify(event);
         }});
       const ctx=this.ctx;
-      const previews=home && createNativePreviews({store,sql,retained,bucket:env.SOURCE_OUTPUTS});
+      const previews=home && createNativePreviews({store,sql,retained,bucket:homeStorage?.outputs ?? env.SOURCE_OUTPUTS});
       const sourceConfig=createSourceAuthoring?.({env,projectId,sql,transaction,store,retained});
       const sourceAuthoring=sourceConfig && createSourceWorkingCopies({store,projectId,sql,transaction,...sourceConfig,
         waitUntil:ctx.waitUntil?.bind(ctx)});

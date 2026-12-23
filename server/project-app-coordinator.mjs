@@ -71,6 +71,7 @@ export function createProjectAppCoordinator(DurableObject, options) {
     #home;
     #pending=new Set();
     #purge;
+    #storage;
     constructor(ctx,env) {
       super(ctx,env);
       this.#project=new Project(ctx,env);
@@ -121,11 +122,72 @@ export function createProjectAppCoordinator(DurableObject, options) {
         {bucket:this.#env.SOURCE_OUTPUTS,marker:marker+'outputs',roots:['turnkey-source']},
       ];
     }
+    // A failed upload or preview can leave private bytes before any successful
+    // object is registered. Pin each bucket before its first write. On a cold
+    // start, never mint a replacement witness for a previously pinned bucket.
+    #homeStorage(id) {
+      if (this.#storage) return this.#storage;
+      this.#sql.exec('CREATE TABLE IF NOT EXISTS project_storage_bindings(project TEXT NOT NULL,marker TEXT PRIMARY KEY,proof TEXT NOT NULL)');
+      // Record pre-upgrade evidence before an upload sweep or preview retry
+      // can replace it. Empty homes can retry even if the first marker failed.
+      const prior=(table,column)=>[...this.#sql.exec("SELECT 1 FROM sqlite_master WHERE name=?",table)].length &&
+        [...this.#sql.exec('SELECT '+column+' AS value FROM '+table+' WHERE project=? LIMIT 1',id)][0]?.value;
+      const initialProof=outputs=>{
+        if (outputs) {
+          const prefix='turnkey-source/'+id+'/';
+          const preview=prior('project_native_previews','output');
+          if (preview) return prefix+'manifests/'+preview;
+          return prior('project_revisions','id') ? prefix+'files/' : '';
+        }
+        const blob=prior('project_retained_blobs','sha256');
+        return blob ? 'projects/'+id+'/blobs/'+blob : prior('project_uploads','physical_key') || '';
+      };
+      const wrap=({bucket,marker,roots})=>{
+        const [row]=this.#sql.exec('SELECT proof FROM project_storage_bindings WHERE project=? AND marker=?',id,marker);
+        if (!row && (!bucket?.put || !bucket.list)) return bucket;
+        const proof=row?.proof ?? initialProof(roots.includes('turnkey-source'));
+        if (!row) this.#sql.exec('INSERT INTO project_storage_bindings VALUES(?,?,?)',id,marker,proof);
+        let verified;
+        const verify=async ()=>{
+          if (!bucket?.list) throw Error('Home storage unavailable.');
+          if (proof) {
+            const found=proof.endsWith('/') ? (await listedKeys(bucket,proof,1)).length : await hasObject(bucket,proof);
+            if (!found) throw Error('Home storage unavailable.');
+          }
+          if (proof!==marker) {
+            await bucket.put(marker,'');
+            if (!await hasObject(bucket,marker)) throw Error('Home storage unavailable.');
+            this.#sql.exec('UPDATE project_storage_bindings SET proof=marker WHERE project=? AND marker=?',id,marker);
+          }
+        };
+        const mutate=method=>async (...args)=>{
+          verified??=verify().catch(error=>{verified=undefined;throw error;});
+          await verified;
+          return bucket[method](...args);
+        };
+        return {
+          get:(...args)=>bucket.get(...args),list:(...args)=>bucket.list(...args),
+          ...(bucket?.head && {head:(...args)=>bucket.head(...args)}),
+          put:mutate('put'),delete:mutate('delete'),
+        };
+      };
+      const [assets,outputs]=this.#buckets(id).map(wrap);
+      return this.#storage={assets,outputs};
+    }
     async #storageMatches(id) {
       if (this.#home.deleted || this.#home.stage==='cleared') return true;
       if (this.#home.stage==='purging') {
         for (const {bucket,marker} of this.#buckets(id)) if (!await hasObject(bucket,marker)) return false;
         return true;
+      }
+      // Older homes may have only registered objects. When an interrupted
+      // legacy build has no manifest we cannot trust an empty output bucket.
+      const bindings=[...this.#sql.exec("SELECT 1 FROM sqlite_master WHERE name='project_storage_bindings'")].length
+        ? [...this.#sql.exec('SELECT marker,proof FROM project_storage_bindings WHERE project=?',id)] : [];
+      const buckets=this.#buckets(id);
+      for (const {marker,proof} of bindings) {
+        const target=buckets.find(item=>item.marker===marker);
+        if (!target || proof.endsWith('/') || (proof && !await hasObject(target.bucket,proof))) return false;
       }
       // Check a registered object from each kind of storage before trusting an
       // empty listing. New and uninitialized homes can have no objects yet.
@@ -134,6 +196,8 @@ export function createProjectAppCoordinator(DurableObject, options) {
       const upload=first("SELECT physical_key FROM project_uploads WHERE project=? AND status='ready' LIMIT 1");
       const blob=first('SELECT sha256 FROM project_retained_blobs WHERE project=? LIMIT 1');
       const preview=first('SELECT output FROM project_native_previews WHERE project=? LIMIT 1');
+      if (!preview && !bindings.some(row=>row.marker===buckets[1].marker) &&
+          first('SELECT 1 FROM project_revisions WHERE project=? LIMIT 1')) return false;
       return (!upload || await hasObject(assets,upload.physical_key)) &&
         (!blob || await hasObject(assets,'projects/'+id+'/blobs/'+blob.sha256)) &&
         (!preview || await hasObject(outputs,'turnkey-source/'+id+'/manifests/'+preview.output));
@@ -162,7 +226,7 @@ export function createProjectAppCoordinator(DurableObject, options) {
       const prefix='turnkey-source/'+projectId+'/renders/v1/';
       if (this.#id()!==projectId || !this.#home || !path.startsWith(prefix) ||
           !/^[a-f0-9]{64}\/\d{1,3}-[\d.]+\.jpg$/.test(path.slice(prefix.length))) return false;
-      await this.#track(this.#env.SOURCE_OUTPUTS.put(path,bytes,{httpMetadata:{contentType:'image/jpeg'}}));
+      await this.#track(this.#homeStorage(projectId).outputs.put(path,bytes,{httpMetadata:{contentType:'image/jpeg'}}));
       return true;
     }
     async purgeHome(projectId) {
@@ -229,7 +293,9 @@ export function createProjectAppCoordinator(DurableObject, options) {
     #published() {return this.#home?.publicBranches ?? publicBranches(this.#env.PUBLIC_BRANCHES);}
     #runtime() {
       const id=this.#id();
-      return id ? this.#project.open(id,this.#home) : null;
+      if (!id) return null;
+      const storage=this.#home && !options.bucket ? this.#homeStorage(id) : undefined;
+      return this.#project.open(id,this.#home,storage);
     }
     fetch(request) {return this.#runtime()?this.#track(this.#project.fetch(request)):missing();}
     alarm() {if (this.#runtime()) return this.#track(this.#project.alarm());}
