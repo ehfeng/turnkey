@@ -365,7 +365,7 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
     const token = /^Bearer ([\w-]{43})$/i.exec(authorization ?? '')?.[1];
     const row = token && tokenRow(await sha(token));
     if (row?.kind !== 'access' || row.spent || isReviewerSubject(row.subject) || !row.scope.split(' ').includes('turnkey:read')) return null;
-    return {subject:row.subject, grantId:row.grant_id, account, chatgpt:row.client.startsWith('chatgpt.')};
+    return {subject:row.subject, grantId:row.grant_id, account, chatgpt:/^chatgpt(?:-[\w-]+)?\./.test(row.client)};
   }
   function eventGrantActive({subject, grantId}) {
     if (isReviewerSubject(subject)) return false;

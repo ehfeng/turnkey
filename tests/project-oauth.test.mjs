@@ -376,6 +376,7 @@ test('only the account issuer accepts the single configured ChatGPT directory ca
   assert.equal((await f.exchange(client,chatgpt,code)).status,400);
   const grant=await (await account(uri).exchange(client,uri,code)).json();
   assert.equal((await f.verify(grant.access_token)).actor.id,'google-42');
+  assert.equal((await f.server.eventGrant('Bearer '+grant.access_token)).chatgpt,true);
 });
 
 test('enabling a directory callback preserves stable ChatGPT account clients and refresh grants',async t=>{
