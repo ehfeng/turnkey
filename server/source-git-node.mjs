@@ -58,6 +58,12 @@ export function createGitSourceRepository({directory,id,initialCommit,entrypoint
       if (textResult(await git(['cat-file','-t',ref],{allowFailure:true}))!=='tree') throw projectError(404,'source_not_found','Directory was not found.');
       return entries((await git(['ls-tree','-z',ref])).bytes).map(({path,type,oid,mode})=>({name:path,type,oid,mode}));
     },
+    async recordsIndependent(state,previousRecords) {
+      const {compileSourceInWorker}=await import('./authoring-local.mjs');
+      const result=await compileSourceInWorker({repositoryPath:directory,sourceCommit:assertCommit(state.source.commit),
+        inspectRecords:true,state,previousRecords});
+      return result.independent===true;
+    },
     async changes(base,tip) {
       return (await git(['diff','--name-only','-z','--no-renames',assertCommit(base),assertCommit(tip),'--'])).bytes.toString().split('\0').filter(Boolean);
     },
@@ -100,7 +106,7 @@ export function createArtifactsGitWorker({allowedRemote,resolveAttachment}) {
     const url=new URL(remote);
     if(url.protocol!=='https:' || url.username || url.password || url.search || url.hash ||
        !(await allowedRemote(repositoryId,remote)) || typeof token!=='string' || /[\r\n]/.test(token)) throw new Error('Unexpected Artifacts remote or credential.');
-    if(!['edit','merge','changes'].includes(operation)) throw new Error('Unsupported Git worker operation.');
+    if(!['edit','merge','changes','inspectRecords'].includes(operation)) throw new Error('Unsupported Git worker operation.');
     const directory=await mkdtemp(join(tmpdir(),'turnkey-artifacts-'));
     try {
       await runGit(directory,['init','--bare']);
@@ -114,6 +120,10 @@ export function createArtifactsGitWorker({allowedRemote,resolveAttachment}) {
       await runGit(directory,['fetch','--no-tags',remote,...new Set(commits)],{env});
       const repo=createGitSourceRepository({id:repositoryId,directory,initialCommit:args.base,
         attachment:resolveAttachment && (sha=>resolveAttachment(repositoryId,sha))});
+      if(operation==='inspectRecords') {
+        if(args.state.source.commit!==args.base) throw Error('Mismatched inspection commit.');
+        return {commit:args.base,independent:await repo.recordsIndependent(args.state,args.previousRecords)};
+      }
       if(operation==='changes') return await repo.changes(args.base,args.tip);
       const result=operation==='edit' ? await repo.edit(args.base,args.edits) : await repo.merge(args.base,args.target,args.tip);
       const next=operation==='edit' ? result : result.commit;

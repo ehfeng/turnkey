@@ -58,6 +58,25 @@ test('a missing furniture asset cannot replace a working native revision', async
   assert.deepEqual((await scene(head)).design.instances, []);
 });
 
+test('a native record revision reuses the retained scene until geometry changes', async t => {
+  const {call,scene,revisionId,env} = await newHome(t);
+  const writes = t.mock.method(env.SOURCE_OUTPUTS,'put');
+  const measured = await call('add_measurement',{
+    branch:'main',baseRevisionId:revisionId,operationId:'measure',
+    record:{id:'shelf-width',roomId:'library',classification:'measured',original:{value:94,unit:'in'},normalizedMm:2387.6},
+  });
+  assert.ok(measured.revisionId,JSON.stringify(measured));
+  assert.notEqual(measured.revisionId,revisionId);
+  assert.deepEqual(await scene(measured.revisionId),await scene(revisionId));
+  assert.equal(writes.mock.callCount(),0);
+  const door = await call('add_door',{
+    branch:'main',baseRevisionId:measured.revisionId,operationId:'open',
+    id:'entry',wallId:'library-wall-0',offsetMm:1200,widthMm:900,heightMm:2050,sillMm:0,
+  });
+  assert.ok(writes.mock.callCount()>0);
+  assert.equal((await scene(door.revisionId)).model.openings[0].id,'entry');
+});
+
 test('a saved inline door retains its facing from MCP through the hosted 3D scene', async t => {
   const {call,scene,revisionId} = await newHome(t);
   const door = await call('add_door',{

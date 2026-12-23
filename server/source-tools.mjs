@@ -32,7 +32,7 @@ export function sourceWorkingTools(service, workingEditSchema) {
       includeStill:{type:'boolean',description:'Return a rendered image of the house or selected room. Camera changes can reuse the compiled scene.'},
       cleanBuild:{type:'boolean',description:'Rebuild the full scene at original detail without using a previous build.'}
     },additionalProperties:false}},Object.keys(version)],
-    ['review_working_copy','review',true,'Review the complete design at full detail before publication. A validated full preview can be reused. A room draft requires a full build and can have a different output ID. Returns affected rooms, shared changes, any advisory renderWarnings, a viewer URL and a separate report ID.',{...version,
+    ['review_working_copy','review',true,'Review the complete design at full detail before publication. A validated full preview can be reused. Record-only reviews return reusedGeometry when the accepted scene is verified and independent of the changed values. A room draft requires a full build and can have a different output ID. Returns affected rooms, shared changes, any advisory renderWarnings, a viewer URL and a separate report ID.',{...version,
       cleanBuild:{type:'boolean',description:'Run a fresh strict review with every part rebuilt.'}},Object.keys(version)],
     ['reconcile_working_copy','reconcile',true,'Merge a pinned working version onto the current branch head into a separate working copy.',{...version,ontoRevisionId:id,operationId:id}],
     ['commit_working_copy','commit',true,'Publish the verified design, review ID, intent and room summaries at its exact expected branch head.',{...mutation,expectedHeadRevisionId:id,reportId:id,...summaryFields}],

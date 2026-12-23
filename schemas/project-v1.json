@@ -379,11 +379,12 @@
       "properties":{"wallId":{"$ref":"#/$defs/identifier"},"side":{"enum":["left","right"]}},
       "description":"Side of the wall when looking from its start to its end. The local negative-y face of the asset mounts against this surface."
     },
+    "PlacementPoint": {"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}},
     "PlacementBox": {
       "type":"object","required":["minMm","maxMm"],
       "properties":{
-        "minMm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}},
-        "maxMm":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}
+        "minMm":{"$ref":"#/$defs/PlacementPoint"},
+        "maxMm":{"$ref":"#/$defs/PlacementPoint"}
       }
     },
     "PlacementEnvelope": {
@@ -475,14 +476,48 @@
           "description": "Optional single cuboid matching the dimensions in asset-local x, y, z millimetres. Defaults to floor support with the origin centered on the bottom face.",
           "properties": {
             "support": {"enum": ["floor", "wall"]},
-            "minMm": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
-            "maxMm": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}
+            "minMm": {"$ref": "#/$defs/PlacementPoint"},
+            "maxMm": {"$ref": "#/$defs/PlacementPoint"}
           },
           "required": ["support", "minMm", "maxMm"],
           "additionalProperties": false
         }
       },
       "required": ["type", "id", "name", "widthMm", "depthMm", "heightMm"],
+      "additionalProperties": false
+    },
+    "UpdateCatalogAsset": {
+      "type": "object",
+      "description": "Replace collision and support metadata for one existing catalog ID (instance.assetRevision). This preserves the mesh and every placement. Native measured boxes must keep their single cuboid bounds.",
+      "properties": {
+        "type": {"const": "update_catalog_asset"},
+        "id": {"$ref": "#/$defs/identifier"},
+        "placementEnvelope": {
+          "type": "object",
+          "description": "Measured bounds in asset-local x, y, upward z millimetres. Omit solids to replace a subdivision with one enclosing cuboid. Source review checks the bounds against the mesh.",
+          "properties": {
+            "support": {"enum": ["floor", "wall"]},
+            "minMm": {"$ref": "#/$defs/PlacementPoint"},
+            "maxMm": {"$ref": "#/$defs/PlacementPoint"},
+            "solids": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "minMm": {"$ref": "#/$defs/PlacementPoint"},
+                  "maxMm": {"$ref": "#/$defs/PlacementPoint"}
+                },
+                "required": ["minMm", "maxMm"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["support", "minMm", "maxMm"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["type", "id", "placementEnvelope"],
       "additionalProperties": false
     },
     "AddWall": {

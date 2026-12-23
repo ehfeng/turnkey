@@ -1,5 +1,5 @@
 import { DesignError, normalizeDesignSnapshot, requiredDesignString } from './design.mjs';
-import { validateProjectModel } from './project-model.mjs';
+import { validateProjectModel, validateProjectRecords } from './project-model.mjs';
 export { DesignError as ProjectError };
 export const PROJECT_SCHEMA_VERSION = 1;
 export const projectError = (status, code, message, details = {}) => new DesignError(status, code, message, { schemaVersion: 1, documentationTopic: 'project-history', ...details });
@@ -27,7 +27,14 @@ export function canonical(value) {
 }
 export const copy = value => JSON.parse(canonical(value));
 export const equal = (a, b) => canonical(a) === canonical(b);
-export function normalizeProjectState(value, { completeness = 'complete' } = {}) {
+// Compare the complete candidate to a trusted revision, including optional
+// components and source provenance. Never infer this from the edit name.
+export function recordsOnly(state,parent) {
+  if (!parent?.model) return false;
+  const {records,...inputs}=state, {records:prior,...base}=parent;
+  return !equal(records??null,prior??null) && equal(inputs,base);
+}
+export function normalizeProjectState(value, { completeness = 'complete', validatedParent } = {}) {
   const state = copy(value);
   if (!state || Array.isArray(state) || typeof state !== 'object') throw projectError(400, 'invalid_state', 'Expected a project state object.');
   if (!state.model || state.repository != null) {
@@ -53,7 +60,8 @@ export function normalizeProjectState(value, { completeness = 'complete' } = {})
     } else if (v && typeof v === 'object') for (const [key, child] of Object.entries(v)) ids(child, path + '/' + key);
   }
   ids(state, '');
-  if (state.model) validateProjectModel(state.model,state.records,state.design??undefined,state.catalog);
+  if (recordsOnly(state,validatedParent)) validateProjectRecords(state.model,state.records);
+  else if (state.model) validateProjectModel(state.model,state.records,state.design??undefined,state.catalog);
   return state;
 }
 

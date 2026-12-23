@@ -9,6 +9,7 @@ import {designOwner, projectDesignTools} from './design-request-tools.mjs';
 import { createProjectAssetService, createProjectUploadRegistry, storeProjectImage } from './project-assets.mjs';
 import {withProjectOAuthTools} from './project-oauth.mjs';
 import {createNativePreviews, nativeRenderer, validateNativePreview} from './project-native-preview.mjs';
+import {recordsOnly} from '../shared/project.mjs';
 import {homePath} from '../shared/project-links.mjs';
 import { handleProjectMcpRequest } from './project-mcp.mjs';
 import { branchSubscriptionRoute, createBranchSubscriptions } from './branch-subscriptions.mjs';
@@ -104,7 +105,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
             if (state.viewer?.renderer!==nativeRenderer || parent && parent.viewer?.renderer!==nativeRenderer) {
               throw Object.assign(Error('Keep the project renderer.'),{status:400,code:'invalid_renderer'});
             }
-            validateNativePreview(state,retained);
+            if (!recordsOnly(state,parent)) validateNativePreview(state,retained);
           }
           const build=state.viewer?.buildId, old=parent?.viewer?.buildId;
           if ((build && build!==old && !viewer.has(build)) || (old && !build && context.kind!=='project.reverted')) {

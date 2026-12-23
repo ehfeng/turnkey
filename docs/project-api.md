@@ -184,6 +184,14 @@ For a new room on an existing level, these three edits create its measured footp
 ]
 ```
 
+To correct a collision envelope, send one `update_catalog_asset` edit per distinct catalog ID in `apply_project_edits` (native) or `edit_working_model` (source). Use the `assetRevision` shared by the affected placements. The edit replaces the complete envelope and preserves the mesh, asset identity and instance poses. Native measured boxes use the envelope for rendering and must keep their single cuboid bounds.
+
+```json
+{"type":"update_catalog_asset","id":"reading-light","placementEnvelope":{"support":"wall","minMm":[-60,0,-90],"maxMm":[60,85,90]}}
+```
+
+Use the measured asset-local bounds in millimeters. Omitting `solids` removes any previous subdivisions. For a source draft, preview and review the new version. Strict review verifies bounds against the mesh and checks contacts and collisions for the resulting placements. When the published revision includes room or shared geometry fingerprints, review rejects an envelope-only edit that changes them with `catalog_render_changed`. Check for builders that draw the mesh from its collision metadata.
+
 For a group of source files, call `read_working_files` with `workingCopyId`, `draftVersion` and `paths` (1–16 distinct relative paths). The response includes the exact `sourceCommit` and `files` in request order. Each entry includes its path and byte length. Small files include UTF-8 text or a `binary` flag. For entries marked `readIndividually`, use `read_working_file` with line ranges. Each batch entry has a 16 KiB budget including JSON escaping and metadata.
 
 ## Inspect objects in a saved room

@@ -76,7 +76,8 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           const writer=createArtifactsGitWorker({allowedRemote:remoteAllowed,resolveAttachment:async(id,sha)=>hash.test(sha)?readFile(join(job.directory,'blobs',sha)):null});
           return send(200,await writer(input));
         }
-        return send(200,await git(input));
+        const result=await git(input);
+        return send(200,input.operation==='inspectRecords' ? {...result,runtimeDigest} : result);
       }
       if(path==='/render' && req.method==='POST') {
         const input=await json(req),job=jobs.get(input.jobId);

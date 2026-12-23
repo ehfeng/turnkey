@@ -192,8 +192,8 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   }
   function publish(input,state,parents,type='project.revision_committed',extra={},allowIncompleteParent=false,eventDetails={}) {
     checkWriter(input.branch,input.actor);
-    state=normalizeProjectState(state);
     const parent=getRevision(parents[0]); if(!allowIncompleteParent) assertComplete(parent);
+    state=normalizeProjectState(state,{validatedParent:parent.completeness==='complete' ? parent.state : undefined});
     const mergeSource=parents[1] ? getRevision(parents[1]).state : undefined;
     validate(state,parent.state,{...extra,kind:type,parentRevisionIds:parents},mergeSource);
     const id=makeId();
@@ -307,7 +307,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     checkHead(branch,expectedHeadRevisionId);
     const parent=getRevision(expectedHeadRevisionId);
     assertComplete(parent);
-    validate(normalizeProjectState(state),parent.state,{kind:'project.revision_committed',parentRevisionIds:[parent.id]});
+    validate(normalizeProjectState(state,{validatedParent:parent.state}),parent.state,{kind:'project.revision_committed',parentRevisionIds:[parent.id]});
   }
   function commit(input) {return operation('commit',input,op=>{
     checkHead(op.branch,op.expectedHeadRevisionId);
@@ -517,7 +517,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const merged=sourcePreparation?.merged ?? mergeProjectStates(baseState,target.state,source.state,resolutions);
     let validation={valid:false,errors:[]};
     if(!merged.conflicts.length) {
-      try {merged.candidate=normalizeProjectState(merged.candidate);validate(merged.candidate,target.state,{kind:'merge-preview',sourceRevisionId:source.id,baseRevisionId:base.id},source.state);validation={valid:true,errors:[]};}
+      try {merged.candidate=normalizeProjectState(merged.candidate,{validatedParent:target.state});validate(merged.candidate,target.state,{kind:'merge-preview',sourceRevisionId:source.id,baseRevisionId:base.id},source.state);validation={valid:true,errors:[]};}
       catch(error) {validation={valid:false,errors:[{code:error.code??'validation_failed',message:error.message,details:error.details??{}}]};}
     }
     const plan={schemaVersion:1,id:makeId(),projectId,createdAt:now(),actor:op.actor,operationId:op.operationId,previousPlanId,...details,

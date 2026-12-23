@@ -4,7 +4,7 @@ import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypt
 import { link,mkdir,mkdtemp,readdir,readFile,rename,rm,writeFile } from 'node:fs/promises';
 import { dirname,join } from 'node:path';
 import { sourcePreviewOutput } from './authoring-output.mjs';
-import { verifiedInventory } from './source-inventory.mjs';
+import { sceneFingerprintWithRecords, verifiedInventory } from './source-inventory.mjs';
 import { historicalPreviewStyle } from '../shared/preview-typography.mjs';
 import { previewTypography } from './preview-typography-node.mjs';
 
@@ -140,18 +140,31 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
     const {files}=JSON.parse(await readFile(join(root,outputId,'manifest.json'),'utf8'));
     return verifiedInventory(outputId,files);
   }
+  async function verifyFiles(outputId,entries,files) {
+    for (const [name,hash] of entries) {
+      const bytes=await readFile(join(root,outputId,name));
+      if (createHash('sha256').update(bytes).digest('hex')!==hash) return false;
+      files?.set(name,bytes);
+    }
+    return true;
+  }
   return {
+    async verifyRetainedPreview({outputId,sceneFingerprint}) {
+      const entries=await inventory(outputId);
+      return new Map(entries).get('scene.json')===sceneFingerprint && verifyFiles(outputId,entries);
+    },
     async retainedSceneFingerprint(outputId) {
       try{return new Map(await inventory(outputId)).get('scene.json');}catch{return null;}
+    },
+    async retainedSceneWithRecords({outputId,sceneFingerprint},records) {
+      if (new Map(await inventory(outputId)).get('scene.json')!==sceneFingerprint) return null;
+      const body=await readFile(join(root,outputId,'scene.json'));
+      return sceneFingerprintWithRecords({body,size:body.length},sceneFingerprint,records);
     },
     async renderStill({outputId,roomId,orbitDeg}) {
       const start=performance.now(),files=new Map();
       try {
-        for(const [name,hash] of await inventory(outputId)) {
-          const bytes=await readFile(join(root,outputId,name));
-          if(createHash('sha256').update(bytes).digest('hex')!==hash) throw Error('Preview file digest mismatch.');
-          files.set(name,bytes);
-        }
+        if (!await verifyFiles(outputId,await inventory(outputId),files)) throw Error('Preview file digest mismatch.');
       } catch(error) {
         if(error.code==='ENOENT') return null;
         throw error;

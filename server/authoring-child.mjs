@@ -67,22 +67,28 @@ try {
     }
   };
   const changedPathsSince=baseline=>git(['diff','--no-renames','--name-only','-z',baseline,sourceCommit,'--']).toString().split('\0').filter(Boolean);
-  const partCache=workerData.partCache && openPartCache(workerData.partCache);
-  const result = await compileSourceScene({state,read,draftPreview,changedPathsSince,onStage,onProfile,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
-    draftRoomId:workerData.draftRoomId,draftDetail:workerData.draftDetail,
-    partCache,incrementalPolicy:workerData.incrementalPolicy,runtimeDigest:workerData.runtimeDigest,
-    readAsset:hash => readFile(join(blobRoot,hash))});
-  if(partCache) result.partCacheUpdates=partCache.updates();
-  onStage('Return compiled geometry');
-  // The worker is finished with the geometry. Transfer whole owned buffers
-  // once, leaving pooled or partial views to normal structured cloning.
-  const transfers=new Set();
-  for(const bytes of result.blobs.values()) {
-    const buffer=bytes.buffer;
-    if(buffer instanceof ArrayBuffer && bytes.byteOffset===0 && bytes.byteLength===buffer.byteLength &&
-       !isMarkedAsUntransferable(buffer)) transfers.add(buffer);
+  if (workerData.inspectRecords) {
+    const {recordsIndependent}=await import('./source-record-inputs.mjs');
+    const independent=await recordsIndependent({state,previousRecords:workerData.previousRecords,read,changedPathsSince});
+    send({result:{independent}});
+  } else {
+    const partCache=workerData.partCache && openPartCache(workerData.partCache);
+    const result = await compileSourceScene({state,read,draftPreview,changedPathsSince,onStage,onProfile,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
+      draftRoomId:workerData.draftRoomId,draftDetail:workerData.draftDetail,
+      partCache,incrementalPolicy:workerData.incrementalPolicy,runtimeDigest:workerData.runtimeDigest,
+      readAsset:hash => readFile(join(blobRoot,hash))});
+    if(partCache) result.partCacheUpdates=partCache.updates();
+    onStage('Return compiled geometry');
+    // The worker is finished with the geometry. Transfer whole owned buffers
+    // once, leaving pooled or partial views to normal structured cloning.
+    const transfers=new Set();
+    for(const bytes of result.blobs.values()) {
+      const buffer=bytes.buffer;
+      if(buffer instanceof ArrayBuffer && bytes.byteOffset===0 && bytes.byteLength===buffer.byteLength &&
+         !isMarkedAsUntransferable(buffer)) transfers.add(buffer);
+    }
+    send({result},[...transfers]);
   }
-  send({result},[...transfers]);
 } catch (error) {
   send({error:String(error.message).slice(0,2048),kind:error.kind,details:error.details});
 }

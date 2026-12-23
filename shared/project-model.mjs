@@ -155,22 +155,81 @@ export function calibratedPlanPoint(calibration, u, v) {
 
 // Each relational problem identifies all records that must agree. Merge review uses the
 // same checks as publication, so a resolution can retain or restore a dependency.
-export function modelRelationships(model, records = {}, design = {instances:[]}, catalog) {
+function relationshipTables(model,records,collections=groups) {
   if (!record(model) || model.schemaVersion !== 1) invalid('/model/schemaVersion','Expected model schema version 1.');
   if (!record(records)) invalid('/records','Expected a records object.');
   if (model.placementValidationVersion!==undefined && model.placementValidationVersion!==1) invalid('/model/placementValidationVersion','Supported placement validation version is 1.');
   const tables = {};
-  for (const group of groups) tables[group] = indexed(model[group] ?? (['finishes','meshes','calibrations'].includes(group) ? [] : null), '/model/'+group);
+  for (const group of collections) tables[group] = indexed(model[group] ?? (['finishes','meshes','calibrations'].includes(group) ? [] : null), '/model/'+group);
   for (const group of recordGroups) tables[group] = indexed(records[group] ?? [], '/records/'+group);
-  const assets = indexed(catalog?.assets ?? [], '/catalog/assets');
-  for (const asset of assets.values()) {
-    if (asset.widthMm!=null&&!positive(asset.widthMm) || asset.depthMm!=null&&!positive(asset.depthMm) || asset.offsetMm!=null&&!point(asset.offsetMm)) invalid('/catalog/assets/'+asset.id,'Asset footprint dimensions must be positive millimeters, with optional center offset.');
-    if (asset.placementEnvelope!==undefined && !validPlacementEnvelope(asset.placementEnvelope)) invalid('/catalog/assets/'+asset.id+'/placementEnvelope','Provide floor or wall support and finite solid bounds in asset-local millimetres.');
-  }
   const problems = [];
   const add = (kind,message,entities,details={}) => problems.push({kind,message,entities,...details});
   function references(group, id, field, destination, value) {
     if (!tables[destination].has(value)) add('missing_reference',field+' must identify a retained '+destination+' record.',[ref(group,id),ref(destination,value)],{field});
+  }
+  return {tables,add,references,problems};
+}
+
+function checkRecords(tables,add,references) {
+  // Boundary attachments are the model's incoming references to evidence.
+  for (const wall of tables.walls.values()) {
+    for (const {evidenceId,id} of wall.boundaryAttachments??[]) {
+      if (evidenceId!==undefined && !tables.evidence.has(evidenceId)) add('missing_reference','The cited boundary evidence must identify a retained project evidence record.',
+        [ref('walls',wall.id),ref('evidence',evidenceId)],{field:'boundaryAttachments',attachmentId:id,evidenceId});
+    }
+  }
+  for (const group of recordGroups) for (const row of tables[group].values()) {
+    for (const field of ['objectIds','affectedObjectIds']) if (row[field]!=null && (!Array.isArray(row[field]) || !row[field].every(text))) invalid('/records/'+group+'/'+row.id+'/'+field,'Expected stable record IDs.');
+    if (row.roomId!=null) references(group,row.id,'roomId','rooms',row.roomId);
+    for (const [field,destination] of [['roomIds','rooms'],['evidenceIds','evidence']]) {
+      if (row[field]==null) continue;
+      if (!Array.isArray(row[field]) || !row[field].every(text)) invalid('/records/'+group+'/'+row.id+'/'+field,'Expected stable record IDs.');
+      for (const id of row[field]) references(group,row.id,field,destination,id);
+    }
+    for (const field of ['supersedesId','supersededById']) if (row[field]!=null) {
+      references(group,row.id,field,group,row[field]);
+      const linked=tables[group].get(row[field]), inverse=field==='supersedesId'?'supersededById':'supersedesId';
+      if (linked && (linked[inverse]!==row.id || linked.id===row.id)) add('incompatible_supersession','The correction and preceding record must refer to each other.',[ref(group,row.id),ref(group,linked.id)],{field});
+    }
+  }
+  for (const permit of tables.permits.values()) {
+    const release=permit.frozenRelease;
+    if (release!=null && (!text(release.revisionId) || !Array.isArray(release.artifacts) || !release.artifacts.length || release.artifacts.some(file=>!record(file)||!/^[a-f0-9]{64}$/.test(file.sha256)))) {
+      invalid('/records/permits/'+permit.id+'/frozenRelease','A frozen release pins an exact design revision and the SHA-256 digest of each deliverable.');
+    }
+  }
+  const answers = new Map();
+  for (const decision of tables.decisions.values()) {
+    if (!text(decision.questionId) || !['accepted','proposed','superseded'].includes(decision.status) || !text(decision.choice)) invalid('/records/decisions/'+decision.id,'A decision requires a stable questionId, status, and choice.');
+    if (decision.status!=='accepted') continue;
+    if (!answers.has(decision.questionId)) answers.set(decision.questionId,[]);
+    answers.get(decision.questionId).push(decision);
+  }
+  for (const [questionId, accepted] of answers) {
+    if (new Set(accepted.map(d=>d.choice)).size>1) add('contradictory_decisions','Accepted decisions give mutually exclusive answers to the same question.',accepted.map(d=>ref('decisions',d.id)),{questionId});
+  }
+  for (const r of tables.measurements.values()) {
+    if (!['measured','reported','inferred','assumed'].includes(r.classification)) invalid('/records/measurements/'+r.id+'/classification','Identify the source of this measurement or estimate.');
+    if (r.normalizedMm!=null&&!Number.isFinite(r.normalizedMm)) invalid('/records/measurements/'+r.id+'/normalizedMm','Use finite millimeters or null for an unknown measurement.');
+  }
+}
+
+export function recordRelationships(model,records={}) {
+  const {tables,add,references,problems}=relationshipTables(model,records,['rooms','walls']);
+  checkRecords(tables,add,references);
+  return problems;
+}
+
+export function validateProjectRecords(model,records) {
+  rejectIssues(recordRelationships(model,records));
+}
+
+export function modelRelationships(model, records = {}, design = {instances:[]}, catalog) {
+  const {tables,add,references,problems}=relationshipTables(model,records);
+  const assets = indexed(catalog?.assets ?? [], '/catalog/assets');
+  for (const asset of assets.values()) {
+    if (asset.widthMm!=null&&!positive(asset.widthMm) || asset.depthMm!=null&&!positive(asset.depthMm) || asset.offsetMm!=null&&!point(asset.offsetMm)) invalid('/catalog/assets/'+asset.id,'Asset footprint dimensions must be positive millimeters, with optional center offset.');
+    if (asset.placementEnvelope!==undefined && !validPlacementEnvelope(asset.placementEnvelope)) invalid('/catalog/assets/'+asset.id+'/placementEnvelope','Provide floor or wall support and finite solid bounds in asset-local millimetres.');
   }
   for (const level of tables.levels.values()) {
     if (!text(level.name) || !Number.isFinite(level.elevationMm)) invalid('/model/levels/'+level.id,'A level requires a name and elevationMm.');
@@ -200,8 +259,6 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
         }
         if (evidenceId!==undefined) {
           if (!text(evidenceId)) invalid(path+'/'+id+'/evidenceId','Supply a retained evidence record ID.');
-          if (!tables.evidence.has(evidenceId)) add('missing_reference','The cited boundary evidence must identify a retained project evidence record.',
-            [ref('walls',wall.id),ref('evidence',evidenceId)],{field:'boundaryAttachments',attachmentId:id,evidenceId});
         }
         const room=tables.rooms.get(roomId);
         if (!wall.roomIds.includes(roomId) || !boundaryContainsSpan(wall,room?.polygonMm,attachment)) {
@@ -289,40 +346,7 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
   }
   problems.push(...placementRelationships({design,assets,rooms:tables.rooms,walls:tables.walls,openings:byWall,roomToLevel,
     requireEnvelopes:model.placementValidationVersion===1}));
-  for (const group of recordGroups) for (const row of tables[group].values()) {
-    for (const field of ['objectIds','affectedObjectIds']) if (row[field]!=null && (!Array.isArray(row[field]) || !row[field].every(text))) invalid('/records/'+group+'/'+row.id+'/'+field,'Expected stable record IDs.');
-    if (row.roomId!=null) references(group,row.id,'roomId','rooms',row.roomId);
-    for (const [field,destination] of [['roomIds','rooms'],['evidenceIds','evidence']]) {
-      if (row[field]==null) continue;
-      if (!Array.isArray(row[field]) || !row[field].every(text)) invalid('/records/'+group+'/'+row.id+'/'+field,'Expected stable record IDs.');
-      for (const id of row[field]) references(group,row.id,field,destination,id);
-    }
-    for (const field of ['supersedesId','supersededById']) if (row[field]!=null) {
-      references(group,row.id,field,group,row[field]);
-      const linked=tables[group].get(row[field]), inverse=field==='supersedesId'?'supersededById':'supersedesId';
-      if (linked && (linked[inverse]!==row.id || linked.id===row.id)) add('incompatible_supersession','The correction and preceding record must refer to each other.',[ref(group,row.id),ref(group,linked.id)],{field});
-    }
-  }
-  for (const permit of tables.permits.values()) {
-    const release=permit.frozenRelease;
-    if (release!=null && (!text(release.revisionId) || !Array.isArray(release.artifacts) || !release.artifacts.length || release.artifacts.some(file=>!record(file)||!/^[a-f0-9]{64}$/.test(file.sha256)))) {
-      invalid('/records/permits/'+permit.id+'/frozenRelease','A frozen release pins an exact design revision and the SHA-256 digest of each deliverable.');
-    }
-  }
-  const answers = new Map();
-  for (const decision of tables.decisions.values()) {
-    if (!text(decision.questionId) || !['accepted','proposed','superseded'].includes(decision.status) || !text(decision.choice)) invalid('/records/decisions/'+decision.id,'A decision requires a stable questionId, status, and choice.');
-    if (decision.status!=='accepted') continue;
-    if (!answers.has(decision.questionId)) answers.set(decision.questionId,[]);
-    answers.get(decision.questionId).push(decision);
-  }
-  for (const [questionId, accepted] of answers) {
-    if (new Set(accepted.map(d=>d.choice)).size>1) add('contradictory_decisions','Accepted decisions give mutually exclusive answers to the same question.',accepted.map(d=>ref('decisions',d.id)),{questionId});
-  }
-  for (const r of tables.measurements.values()) {
-    if (!['measured','reported','inferred','assumed'].includes(r.classification)) invalid('/records/measurements/'+r.id+'/classification','Identify the source of this measurement or estimate.');
-    if (r.normalizedMm!=null&&!Number.isFinite(r.normalizedMm)) invalid('/records/measurements/'+r.id+'/normalizedMm','Use finite millimeters or null for an unknown measurement.');
-  }
+  checkRecords(tables,add,references);
   return problems;
 }
 
@@ -332,13 +356,17 @@ const renderablePlacementIssues = new Set(['placement_bounds','invalid_support',
 // (missing references, invalid geometry, etc.) always stop the build.
 export function validateProjectModel(model, records, design, catalog, draftDiagnostics) {
   const issues = modelRelationships(model,records,design,catalog);
+  rejectIssues(issues,draftDiagnostics);
+  return model;
+}
+
+function rejectIssues(issues,draftDiagnostics) {
   const issue = draftDiagnostics ? issues.find(item => !renderablePlacementIssues.has(item.kind)) : issues[0];
   if (issue) {
     const [{component,group,id}] = issue.entities;
     invalid('/'+component+'/'+group+'/@'+id+(issue.field?'/'+issue.field:''),issue.message,{...issue,documentationTopic:group==='openings'?'wall_openings':'model'});
   }
   if (draftDiagnostics) draftDiagnostics.push(...issues);
-  return model;
 }
 
 function requireModel(state) {
@@ -462,6 +490,30 @@ export const modelEditTypes = {
       return [id];
     },
   },
+  update_catalog_asset: {
+    component:'catalog',
+    dependencies:(state,edit)=>state.catalog?.assets?.find(asset=>asset.id===edit.id)??null,
+    apply(state,edit) {
+      requireModel(state);
+      checkFields(edit,['type','id','placementEnvelope']);
+      const {id,placementEnvelope}=edit;
+      requiredDesignString(id,'catalog asset ID',1024);
+      const asset=state.catalog?.assets?.find(item=>item.id===id);
+      if (!asset) invalid('/operations/id','Unknown catalog asset ID.',{assetRevision:id});
+      if (!validPlacementEnvelope(placementEnvelope) ||
+          Object.keys(placementEnvelope).some(key=>!['support','minMm','maxMm','solids'].includes(key)) ||
+          placementEnvelope.solids?.some(box=>Object.keys(box).some(key=>!['minMm','maxMm'].includes(key)))) {
+        invalid('/operations/placementEnvelope','Supply floor or wall support, finite asset-local bounds and optional solid boxes contained within those bounds.');
+      }
+      // A native measured box uses the envelope itself as its visible mesh.
+      if (asset.format==='turnkey-measured-box' && !asset.sha256 &&
+          (placementEnvelope.solids || ['minMm','maxMm'].some(key=>placementEnvelope[key].some((v,i)=>v!==asset.placementEnvelope?.[key]?.[i])))) {
+        invalid('/operations/placementEnvelope','Keep the existing single cuboid bounds for a native measured box.');
+      }
+      asset.placementEnvelope=structuredClone(placementEnvelope);
+      return [id];
+    },
+  },
   add_evidence:appendRecord('evidence'),
   add_measurement:appendRecord('measurements'),
   record_decision:appendRecord('decisions'),
@@ -569,17 +621,24 @@ function applyOperations(state,operations,immutable,draftDiagnostics) {
   requireModel(state);
   if (!Array.isArray(operations) || !operations.length || operations.length>100) invalid('/operations','Supply 1–100 typed edits.');
   const next=immutable ? {...state} : structuredClone(state);
+  let recordsOnly=true;
   for (const edit of operations) {
     if (!record(edit) || !text(edit.type)) invalid('/operations','Supply typed edit objects.');
     const descriptor=Object.hasOwn(modelEditTypes,edit.type) ? modelEditTypes[edit.type] : null;
     const component=descriptor ? descriptor.component??'model' : 'design';
     if (!descriptor && !['place_furniture','move_furniture','remove_furniture'].includes(edit.type)) invalid('/operations/type','Unsupported model edit: '+edit.type);
+    if (component!=='records') recordsOnly=false;
     if (immutable && next[component]===state[component]) next[component]=structuredClone(state[component]);
     if (descriptor) descriptor.apply(next,edit);
     else editFurniture(next,edit);
   }
-  next.design=normalizeDesignSnapshot(next.design);
-  validateProjectModel(next.model,next.records,next.design,next.catalog,draftDiagnostics);
+  // A working copy may contain outstanding geometry issues. Review will
+  // still require a strict build if anything affecting the scene has changed.
+  if (recordsOnly && (immutable || draftDiagnostics)) validateProjectRecords(next.model,next.records);
+  else {
+    next.design=normalizeDesignSnapshot(next.design);
+    validateProjectModel(next.model,next.records,next.design,next.catalog,draftDiagnostics);
+  }
   return immutable ? retainState(next) : next;
 }
 export function applyImmutableModelOperations(state,operations) {
