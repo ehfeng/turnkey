@@ -155,8 +155,10 @@ export function createAccountMcpService({authenticate:authorize, projectService,
   }
 
   return {authenticate, listTools, execute, catalogScope:'account',
-    instructions:(publicDesign?'For a shared design URL, take its projectId and read get_model_documentation with topic design_requests, even without membership. For your own homes, ':'')+
-      'Start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. '+
+    instructions:'Turnkey plans digital home designs. It cannot place orders, process payments or arrange delivery. '+
+      'Do not request payment details or shipping addresses for Turnkey. It cannot book contractors or control physical devices. '+
+      (publicDesign?'For a shared design URL, take its projectId and read get_model_documentation with topic design_requests, even without membership. ':'')+
+      'For your own designs, start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. '+
       (createHome ? 'For an explicitly requested new project use create_home when listed, then refresh tools and read setup with the returned projectId. ' : '')+
       (manageHome ? 'For owner operations use list_homes with includeArchived when available. For permanent deletion call prepare_delete_home and give the owner the approvalUrl. Wait for them to approve in Turnkey before calling delete_home. ' : '')+
       'Pass the selected projectId to get_model_documentation and every project tool. Available tools may differ by home. Use list_branches with includeAccess to check permissions. For an empty project read the setup topic. Otherwise pass revisionId to get_model_documentation to check editPath. Check the expected heads before committing or merging.',

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.41.2
+
+The account MCP instructions now explain that Turnkey can plan furniture layouts but cannot place orders, arrange delivery, handle payments, book contractors or control devices. Assistants should never collect payment or shipping details for Turnkey. Deploy the account app and rescan the directory listing. Tool schemas, permissions and the project coordinators are unchanged.
+
 ## 0.41.1
 
 The signed-out homepage introduces renovation planning with an interactive sample apartment. **Move the sofa** switches layouts and **Put it back** restores the original. This change is browser-only. The demo has no MCP access.

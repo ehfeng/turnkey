@@ -63,7 +63,10 @@ const content = async response => (await (await response).json()).result.structu
 test('account discovery uses one catalog per backend and keeps home IDs out of cached schemas', async () => {
   const {rpc, call, calls, homes} = fixture();
   const init = await rpc('owner','initialize',{clientInfo:{name:'test',version:'1'},protocolVersion:'2025-06-18',capabilities:{}});
-  assert.match((await init.json()).result.instructions, /list_homes/);
+  const {instructions} = (await init.json()).result;
+  assert.match(instructions, /cannot place orders, process payments or arrange delivery/);
+  assert.match(instructions, /Do not request payment details or shipping addresses/);
+  assert.match(instructions, /list_homes/);
   homes.owner.push({id:'loft-03',name:'Loft',slug:'loft'});
   const {tools,_meta} = (await (await rpc('owner','tools/list')).json()).result;
   assert.equal(_meta['turnkey.place/catalog'].scope,'account');
