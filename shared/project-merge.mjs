@@ -1,5 +1,5 @@
-import { canonical, copy, projectError } from './project.mjs';
-import { modelRelationships } from './project-model.mjs';
+import { canonical, copy, projectError, recordsOnly } from './project.mjs';
+import { modelRelationships, recordRelationships } from './project-model.mjs';
 const absent = Symbol('absent');
 const same = (a,b) => a === absent || b === absent ? a === b : canonical(a) === canonical(b);
 const object = v => v && v !== absent && typeof v === 'object' && !Array.isArray(v);
@@ -107,7 +107,9 @@ export function mergeProjectStates(base, target, source, resolutions = {}, {chec
   const candidate = copy(merge(base,target,source,[]));
   if (candidate.model && checkRelationships) {
     const groups = [];
-    for (const issue of modelRelationships(candidate.model,candidate.records,candidate.design,candidate.catalog)) {
+    const issues=recordsOnly(candidate,target) ? recordRelationships(candidate.model,candidate.records) :
+      modelRelationships(candidate.model,candidate.records,candidate.design,candidate.catalog);
+    for (const issue of issues) {
       const entities = new Map(issue.entities.map(entity=>[canonical(entity),entity]));
       const group = {entities, issues:[issue]};
       for (let i=groups.length-1;i>=0;i--) {

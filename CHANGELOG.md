@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.37.0
+
+A measurement correction can reuse the last accepted geometry even when a newer placement check would flag an unrelated asset. The revision keeps its own records, evidence, review and history. Source builders that read changed values, uncertain dependencies and changes to geometry or collision inputs still require a verified build.
+
+Use `update_catalog_asset` in `edit_working_model` or `apply_project_edits` to replace an asset’s `placementEnvelope`. Omit `solids` to use the measured enclosing box. The operation preserves the asset ID, mesh and instance poses. Preview and review source changes to verify the new envelope and contacts.
+
+Upgrade the private source compiler and project coordinator together, including the self-service coordinator for native homes. Refresh the hosted app and MCP tool discovery. See [hosted authoring](docs/hosted-authoring.md#record-only-revisions) for host support and fallback behavior.
+
 ## 0.36.0
 
 Home owners can use the account MCP to rename a home, change its URL, archive it or restore it. Call `list_homes` with `includeArchived: true` to see roles and recover archived homes. An archive suspends access while keeping revisions and files.

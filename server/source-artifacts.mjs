@@ -47,6 +47,11 @@ export function createArtifactsSourceRepository({artifacts, name, id, initialCom
     }),
     edit:(base,edits)=>run('edit',{base,edits},'write'),
     merge:(base,target,tip)=>run('merge',{base,target,tip},'write'),
+    async recordsIndependent(state,previousRecords) {
+      const base=state.source.commit;
+      const result=await run('inspectRecords',{base,state,previousRecords},'read');
+      return result?.commit===base && result.independent===true;
+    },
     changes:(base,tip)=>run('changes',{base,tip},'read')
   };
 }

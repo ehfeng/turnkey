@@ -1,9 +1,9 @@
 // SQLite owns draft visibility and accepted design heads. Write immutable Git
 // objects and render outputs first; recheck each precondition inside the final
 // synchronous transaction after the asynchronous preparation has completed.
-import { canonical, equal, hasProjectSource, normalizeProjectState, projectError } from '../shared/project.mjs';
-import { mergeProjectStates } from '../shared/project-merge.mjs';
-import { applyModelOperations, modelRelationships } from '../shared/project-model.mjs';
+import { canonical, equal, hasProjectSource, normalizeProjectState, recordsOnly, projectError } from '../shared/project.mjs';
+import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
+import { applyModelOperations, modelRelationships, validateProjectRecords } from '../shared/project-model.mjs';
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
 import { searchSourceFiles } from './source-search.mjs';
 import { editorIdentity } from './project-api.mjs';
@@ -20,13 +20,31 @@ export function guardSourcePublication(authoring,state,parent,context) {
   }
 }
 function enforcePhysicalCoverage(state) {
-  return state.model ? {...state,model:{...state.model,placementValidationVersion:1}} : state;
+  if (!state.model || state.model.placementValidationVersion===1) return state;
+  // Use the same key order before and after the store persists a first
+  // build. A subsequent clean check compares serialized scene bytes.
+  const model={...state.model,placementValidationVersion:1};
+  return {...state,model:Object.fromEntries(Object.keys(model).sort().map(key=>[key,model[key]]))};
 }
 function builtState(state,ready) {
   if (ready.draftRoomId!==undefined || ready.draftPreview || ready.diagnostics?.length) error(409,'placement_validation_failed','A strict build is required for publication.',{diagnostics:ready.diagnostics??[]});
   const {outputId,viewerUrl,roomFingerprints,sharedFingerprint,spatial,runtimeDigest,sceneFingerprint}=ready;
   if(typeof outputId!=='string' || !outputId || typeof viewerUrl!=='string' || !viewerUrl) throw new Error('A verified source build must return its output ID and viewer URL.');
   return {...state,source:{...state.source,build:{outputId,viewerUrl,...(roomFingerprints?{roomFingerprints}:{}),...(sharedFingerprint?{sharedFingerprint}:{}),...(spatial?{spatial}:{}),...(runtimeDigest?{runtimeDigest}:{}),...(sceneFingerprint?{sceneFingerprint}:{})}}};
+}
+
+// Builders receive the catalog and could use collision metadata to change
+// visible meshes. Compare published geometry fingerprints, since scene.json
+// itself necessarily changes when it includes a replacement envelope.
+function verifyEnvelopeRender(before,after,diff) {
+  const prior=before.source?.build, current=after.source.build;
+  const changed=['roomFingerprints','sharedFingerprint'].some(key=>
+    prior?.[key]!=null && !equal(prior[key],current[key]??null));
+  if (!changed) return;
+  const edits=(diff??diffProjectStates(before,after)).filter(({path})=>!/^\/source\/build(?:\/|$)/.test(path));
+  if (edits.length && edits.every(({path})=>/^\/catalog\/assets\/@[^/]+\/placementEnvelope(?:\/|$)/.test(path))) {
+    error(409,'catalog_render_changed','A collision-only edit must preserve rendered geometry. Check whether a source builder uses placementEnvelope to draw the scene.');
+  }
 }
 
 // Adapters may read multiple paths in a single repository session, omitting
@@ -47,7 +65,7 @@ async function readSourceBatch(repository,commit,paths,limit) {
   return files;
 }
 
-export function createSourceWorkingCopies({store, sql, transaction, repository, build, renderStill, prewarm, waitUntil, runtimeDigest, retainedSceneFingerprint, verifyRetainedPreview, previewInputScope,
+export function createSourceWorkingCopies({store, sql, transaction, repository, build, renderStill, prewarm, waitUntil, runtimeDigest, retainedSceneFingerprint, retainedSceneWithRecords, verifyRetainedPreview, previewInputScope,
   shareUnrenderedPreviews=false,roomDrafts=false,draftDetail,makeId=()=>crypto.randomUUID()}) {
   const projectId=store.projectId;
   if (!repository?.id || !sourceOid(repository.initialCommit) || typeof build !== 'function') throw new TypeError('A project-scoped Git repository and verified build provider are required.');
@@ -111,10 +129,11 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   const baseInputs=(row,v)=>({...store.getRevision(row.base).state,...v.inputs});
   const describe=(row,v)=>({workingCopyId:row.id,branch:row.branch,baseRevisionId:row.base,draftVersion:row.version,sourceCommit:v.commit,changedPaths:v.changedPaths,
     entrypoints:entrypoints(baseInputs(row,v)),selection:v.selection??null});
-  function workingState(row,v) {
+  function workingInputs(row,v) {
     const state=baseInputs(row,v);
-    return enforcePhysicalCoverage({...state,source:{repositoryId:repository.id,commit:v.commit,entrypoints:entrypoints(state)}});
+    return {...state,source:{repositoryId:repository.id,commit:v.commit,entrypoints:entrypoints(state)}};
   }
+  const workingState=(row,v)=>enforcePhysicalCoverage(workingInputs(row,v));
   function saved(operationId,payload) {
     const prior=first('SELECT request,result FROM source_receipts WHERE project=? AND operation=?',operationId);
     if (!prior) return;
@@ -294,6 +313,32 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     } catch {return;} // A missing or unreadable manifest requires a fresh build.
     return {...saved,status:'ready',draftPreview:true,profile:{reusedBuildFrom:'revision'}};
   }
+  // The artifact belongs to an accepted revision, even across a compiler
+  // upgrade. Reuse its exact provenance, never issue a new build attestation.
+  // Recheck availability on commit and keep it out of the strict build cache.
+  const independentVersions=new Set();
+  async function recordArtifact(base,state,verify,versionKey) {
+    const saved=base.source?.build;
+    if (!saved?.outputId || !saved.sceneFingerprint || !saved.viewerUrl || !verify ||
+        !recordsOnly({...state,source:{...state.source,build:saved}},base)) return;
+    validateProjectRecords(state.model,state.records);
+    const binding=state.importProvenance?.sourceBindings;
+    const capturedOnly=binding?.version===1 && Array.isArray(binding.parts) &&
+      binding.baselineCommit===state.source.commit && !binding.pendingPlacements?.length;
+    try {
+      // Draft versions pin both inputs and the base revision. Cache only
+      // the dependency decision, never the presence of the retained files.
+      if (!capturedOnly && !independentVersions.has(versionKey)) {
+        if (await repository.recordsIndependent?.(state,base.records)!==true) return;
+        if (versionKey) {
+          independentVersions.add(versionKey);
+          if (independentVersions.size>128) independentVersions.delete(independentVersions.values().next().value);
+        }
+      }
+      if (await verify(saved)===true) return saved;
+    } catch { /* Uncertain dependencies or missing files require a strict build. */ }
+  }
+  const inherited=Symbol('accepted record-only artifact');
   const buildViewKey=(draftPreview,view,cleanBuild=false,draftRoomId)=>canonical({draftPreview,view,
     ...buildRuntime,...(draftRoomId?{draftRoomId,...(draftDetail?{draftDetail}:{})}:{}),...(cleanBuild?{cleanRequest:makeId()}:{})});
   const strictView=buildViewKey(false,{});
@@ -387,6 +432,22 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       try{return await task;} finally{building.delete(key);}
     }
     const verify=previewVerifier(verifyRetainedPreview);
+    if (!cleanBuild && !draftRoomId && Object.hasOwn(v.inputs,'records') &&
+        !cachedBuild(row,input.draftVersion,strictView) && !cachedBuild(row,input.draftVersion,cleanEvidence)) {
+      // Compare before upgrading the validation version. A records edit
+      // must not stamp a legacy model as having passed newer geometry checks.
+      const inputs=workingInputs(row,v);
+      const saved=await recordArtifact(store.getRevision(row.base).state,inputs,verify,keyFor(row.base));
+      if (saved) {
+        const scene={...saved,status:'ready',draftVersion:input.draftVersion,previewId:makeId(),
+          profile:{reusedBuildFrom:'revision'},...(draftPreview?{draftPreview:true}:{[inherited]:{...inputs,source:{...inputs.source,build:saved}}})};
+        if (!requestedView.includeStill) return scopedPreview(scene,requestedView);
+        if (renderStill) {
+          const rendered=await renderPreview(scene,requestedView,cacheOwner,false);
+          if (rendered) return rendered;
+        }
+      }
+    }
     async function compile(viewKey,options) {
       state??=workingState(row,v);
       const share=draftPreview && shareUnrenderedPreviews && !cleanBuild && !draftRoomId;
@@ -462,15 +523,28 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(ready.status!=='ready') error(409,'source_build_incomplete','A successful build is required for review.',{
       status:ready.status,diagnostics:ready.diagnostics??[],...(ready.profile?{profile:ready.profile}:{})
     });
-    const prior=priorForBuild();
+    let prior=priorForBuild();
     if(prior?.rebuildMismatch) rejectMismatch();
+    // A fresh build serializes the latest records into scene.json. Compare
+    // the geometry against the inherited scene with exactly those records.
+    if (prior?.reusedGeometry && prior.outputId!==ready.outputId) {
+      let expected;
+      try {expected=await retainedSceneWithRecords?.(prior,workingState(row,v).records);}
+      catch { /* A damaged historical scene cannot attest to a match. */ }
+      if (!expected || expected!==ready.sceneFingerprint) markMismatch(row,input.draftVersion,v.commit);
+      prior=priorForBuild();
+      if (prior?.rebuildMismatch) rejectMismatch();
+    }
     const cached=cachedBuild(row,input.draftVersion,strictView);
-    if((prior?.outputId && prior.outputId!==ready.outputId) || (cached && cached.outputId!==ready.outputId)) {
+    if((prior?.outputId && !prior.reusedGeometry && prior.outputId!==ready.outputId) || (cached && cached.outputId!==ready.outputId)) {
       markMismatch(row,input.draftVersion,v.commit);
     }
-    const state=builtState(workingState(row,v),ready);
-    const report=reviewDesignChanges(store.getRevision(row.base).state,state);
-    report.diagnostics=state.model ? modelRelationships(state.model,state.records,state.design,state.catalog) : [];
+    const state=ready[inherited] ?? builtState(workingState(row,v),ready);
+    const base=store.getRevision(row.base).state, diff=diffProjectStates(base,state);
+    verifyEnvelopeRender(base,state,diff);
+    const report=reviewDesignChanges(base,state,diff);
+    if (ready[inherited]) report.reusedGeometry=true;
+    report.diagnostics=state.model && !ready[inherited] ? modelRelationships(state.model,state.records,state.design,state.catalog) : [];
     if (ready.renderWarnings?.length) report.renderWarnings=ready.renderWarnings;
     report.sourceCommit=v.commit;
     report.outputId=ready.outputId;
@@ -480,6 +554,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       ON CONFLICT(project,draft,version) DO UPDATE SET id=excluded.id,document=excluded.document
       WHERE ? OR json_extract(source_reports.document,'$.runtimeDigest') IS NOT json_extract(excluded.document,'$.runtimeDigest')
         OR json_extract(source_reports.document,'$.session') IS NOT json_extract(excluded.document,'$.session')
+        OR json_extract(source_reports.document,'$.reusedGeometry') IS NOT json_extract(excluded.document,'$.reusedGeometry')
         OR json_extract(source_reports.document,'$.sourceCommit') IS NOT json_extract(excluded.document,'$.sourceCommit')
         OR json_extract(source_reports.document,'$.outputId') IS NOT json_extract(excluded.document,'$.outputId')`,
       projectId,row.id,input.draftVersion,reportId,canonical({...report,...buildRuntime}),input.cleanBuild?1:0);
@@ -501,7 +576,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   function guard(state,parent,context) {
     if (!hasProjectSource(state) && !hasProjectSource(parent)) return;
     if (approved===canonical(state)) return;
-    if(context.kind==='project.merged' && (!runtimeDigest || state.source?.build?.runtimeDigest===runtimeDigest) &&
+    if(context.kind==='project.merged' && (!runtimeDigest || state.source?.build?.runtimeDigest===runtimeDigest || recordsOnly(state,parent)) &&
       first('SELECT 1 FROM source_merge_builds WHERE project=? AND plan=? AND candidate=?',context.mergePlanId,canonical(state))) return;
     if (parent && equal(state,parent)) return;
     error(409,'source_build_required','Publish source and model changes from a verified working copy.');
@@ -544,14 +619,26 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
         (target.importProvenance?.sourceBindings?.baselineCommit ??
           (sourceOid(target.repository?.commit) && target.repository.commit===seed ? seed : await repository.historicalCommit?.(desired.id)));
       if(!sourceOid(historical)) error(409,'source_history_unbound','Bind this historical design to its retained source commit before restoring it.');
-      const state=enforcePhysicalCoverage({...target,source:{repositoryId:repository.id,commit:historical,entrypoints:entrypoints(target)}});
+      const inputs={...target,source:{repositoryId:repository.id,commit:historical,entrypoints:entrypoints(target)}};
+      if (recordsOnly(target,parent) && await recordArtifact(parent,inputs,previewVerifier(verifyRetainedPreview))) {
+        return ()=>withApproval(target,()=>store.revert(input));
+      }
+      const state=enforcePhysicalCoverage(inputs);
       const ready=await build({projectId,repositoryId:repository.id,sourceCommit:historical,state,workingCopyId:'restore-'+input.operationId,draftVersion:0,view:{},draftPreview:false});
       if(ready?.status!=='ready') error(409,'source_build_incomplete','The restored design needs a verified build.',{diagnostics:ready?.diagnostics??[]});
       const candidate=builtState(state,ready);
       if (target.source && target.source.build?.outputId!==ready.outputId) {
         // Viewer code may have upgraded since this revision. Compare the
         // frozen serialized scene, which pins every material and mesh digest.
-        const oldScene=target.source.build?.sceneFingerprint ?? await retainedSceneFingerprint?.(target.source.build?.outputId);
+        let oldScene=target.source.build?.sceneFingerprint ?? await retainedSceneFingerprint?.(target.source.build?.outputId);
+        // Only an immutable revision that inherited its parent's exact build
+        // can have newer records than the scene. Keep every other field pinned.
+        const [parentId]=desired.parentRevisionIds;
+        if (oldScene && oldScene!==ready.sceneFingerprint && retainedSceneWithRecords && parentId &&
+            recordsOnly(desired.components,store.getRevision(parentId,{includeState:false}).components)) {
+          try {oldScene=await retainedSceneWithRecords(target.source.build,target.records);}
+          catch {oldScene=null;}
+        }
         if(!oldScene || oldScene!==ready.sceneFingerprint) error(409,'source_rebuild_mismatch','The rebuilt scene differs from the historical revision.');
       }
       const diagnostics=candidate.model ? modelRelationships(candidate.model,candidate.records,candidate.design,candidate.catalog) : [];
@@ -630,10 +717,13 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       let preview={status:'not-generated',revisionIds:[targetId,sourceId]};
       if(!merged.conflicts.length) {
         const selectedSource=sourceChoice ? {base,target,source}[sourceChoice.choice].source : target.source??source.source;
-        const state=enforcePhysicalCoverage({...merged.candidate,source:{repositoryId:repository.id,commit:gitMerge.commit,entrypoints:entrypoints({...merged.candidate,source:selectedSource})}});
-        const ready=await build({projectId,repositoryId:repository.id,sourceCommit:gitMerge.commit,state,view:{},draftPreview:false,workingCopyId:'merge-'+input.operationId,draftVersion:0});
+        const inputs={...merged.candidate,source:{repositoryId:repository.id,commit:gitMerge.commit,entrypoints:entrypoints({...merged.candidate,source:selectedSource})}};
+        const saved=await recordArtifact(target,inputs,previewVerifier(verifyRetainedPreview));
+        const state=saved ? inputs : enforcePhysicalCoverage(inputs);
+        const ready=saved ? {...saved,status:'ready'} : await build({projectId,repositoryId:repository.id,sourceCommit:gitMerge.commit,state,view:{},draftPreview:false,workingCopyId:'merge-'+input.operationId,draftVersion:0});
         if(ready?.status!=='ready') error(409,'source_build_incomplete','The merged design needs a successful verified build.',{status:ready?.status??'failed',diagnostics:ready?.diagnostics??[]});
-        merged.candidate=builtState(state,ready);
+        merged.candidate=saved ? {...state,source:target.source} : builtState(state,ready);
+        verifyEnvelopeRender(target,merged.candidate);
         preview={status:'ready',viewerUrl:ready.viewerUrl,outputId:ready.outputId,revisionIds:[targetId,sourceId]};
       } else merged.candidate.source=target.source??source.source;
       return ()=>withApproval(merged.candidate,()=>{

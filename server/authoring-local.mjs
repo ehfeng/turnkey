@@ -4,7 +4,7 @@ import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypt
 import { link,mkdir,mkdtemp,readdir,readFile,rename,rm,writeFile } from 'node:fs/promises';
 import { dirname,join } from 'node:path';
 import { sourcePreviewOutput } from './authoring-output.mjs';
-import { verifiedInventory } from './source-inventory.mjs';
+import { sceneFingerprintWithRecords, verifiedInventory } from './source-inventory.mjs';
 import { historicalPreviewStyle } from '../shared/preview-typography.mjs';
 import { previewTypography } from './preview-typography-node.mjs';
 
@@ -141,8 +141,22 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
     return verifiedInventory(outputId,files);
   }
   return {
+    async verifyRetainedPreview({outputId,sceneFingerprint}) {
+      const files=await inventory(outputId);
+      if (new Map(files).get('scene.json')!==sceneFingerprint) return false;
+      for (const [name,hash] of files) {
+        const bytes=await readFile(join(root,outputId,name));
+        if (createHash('sha256').update(bytes).digest('hex')!==hash) return false;
+      }
+      return true;
+    },
     async retainedSceneFingerprint(outputId) {
       try{return new Map(await inventory(outputId)).get('scene.json');}catch{return null;}
+    },
+    async retainedSceneWithRecords({outputId,sceneFingerprint},records) {
+      if (new Map(await inventory(outputId)).get('scene.json')!==sceneFingerprint) return null;
+      const body=await readFile(join(root,outputId,'scene.json'));
+      return sceneFingerprintWithRecords({body,size:body.length},sceneFingerprint,records);
     },
     async renderStill({outputId,roomId,orbitDeg}) {
       const start=performance.now(),files=new Map();

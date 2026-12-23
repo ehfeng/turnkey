@@ -7,7 +7,7 @@ const toolkit=new Set(['three','turnkey/frame','turnkey/doors','turnkey/surface-
 
 // Follow actual module imports so editing a shared relative helper rebuilds
 // every bound part that uses it, even when the helper was added after import.
-function dependencies(entry,read,imports,cache) {
+export function dependencies(entry,read,imports,cache) {
   const alias='project/'+entry;
   const start=Object.hasOwn(imports,alias)?sourcePath(imports[alias]):entry;
   const result=new Set(),queue=[start];
@@ -79,7 +79,7 @@ function wallSourceKey(part,read,imports,cache,commit) {
 // A migration maps a captured native part to one editable source entry and
 // pins the starting Git tree. Existing parts stay in their measured frames.
 export async function retainedPartJobs({state,preview,readAsset,changedPathsSince,read,imports={},describePart,
-  parseDocument=JSON.parse,deferDocuments=false,draftRoom}) {
+  parseDocument=JSON.parse,deferDocuments=false,draftRoom,entriesOnly=false}) {
   const binding=state.importProvenance?.sourceBindings;
   if (!binding && !state.importProvenance?.meshInventory) return null;
   if (binding?.version!==1 || !sourceOid(binding.baselineCommit) || !Array.isArray(binding.parts) ||
@@ -113,6 +113,11 @@ export async function retainedPartJobs({state,preview,readAsset,changedPathsSinc
     const paths=[...changed].filter(p=>inputs.has(p));
     if (!paths.length && !poseChanged && !(uncertain && changed.size)) continue;
     for (const p of paths) affected.add(p);
+    // Selection is complete. All scoped variants call the same entry.
+    if (entriesOnly) {
+      jobs.push({path,method:'editRetainedPart'});
+      continue;
+    }
     const authored=binding.presentationAssets?.[hash]??hash;
     if(!/^[a-f0-9]{64}$/.test(authored)) throw Error('Invalid captured presentation asset for '+part.id);
     const bytes=await readAsset(authored);

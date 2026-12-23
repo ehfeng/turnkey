@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { createProjectStore } from '../server/project-store.mjs';
 import { createGitSourceRepository } from '../server/source-git-node.mjs';
+import { createCloudflareSourceHost } from '../server/source-cloudflare.mjs';
 import { createSourceWorkingCopies,guardSourcePublication } from '../server/source-working-copies.mjs';
 import { createProjectService, handleProjectRequest } from '../server/project-api.mjs';
 import { handleProjectMcpRequest } from '../server/project-mcp.mjs';
@@ -748,6 +749,48 @@ test('only operator-registered historical bindings can adopt a legacy revision',
   const state=store.getRevision(accepted.revisionId).state;
   assert.deepEqual(state.importProvenance.sourceBindings,metadata);
   assert.equal(state.source.commit,metadata.baselineCommit);
+});
+
+test('restoring a record-only revision accepts the new records and rejects any changed scene geometry',async t=>{
+  const digest=text=>createHash('sha256').update(text).digest('hex');
+  const oldScene=JSON.stringify({model:{mesh:digest('vessel')},records:{}});
+  const files={'index.html':digest('html'),'scene.json':digest(oldScene),'viewer.css':digest('css'),'viewer.js':digest('js')};
+  const outputId=digest(JSON.stringify(files));
+  let storedScene=oldScene;
+  const hosted=createCloudflareSourceHost({
+    projectId:'moss',id:'fixture',name:'fixture',artifacts:{},initialCommit:'a'.repeat(40),
+    previewOrigin:'https://preview.invalid',previewSecret:'s'.repeat(32),retained:{get(){}},compute:{fetch(){}},
+    bucket:{put(){},async get(path) {
+      if (path==='turnkey-source/moss/manifests/'+outputId) return Response.json({files});
+      if (path==='turnkey-source/moss/files/'+files['scene.json']) return {size:storedScene.length,body:new Response(storedScene).body};
+    }},
+  });
+  const {call,base,store,repository,accept}=await fixture(t,(id,_preview,_view,{state})=>{
+    const model={mesh:digest(id==='restore-drift'?'drift':'vessel')};
+    const sceneFingerprint=digest(JSON.stringify({model,records:state.records??{}}));
+    return state.records ? {sceneFingerprint} : {sceneFingerprint,outputId};
+  },undefined,{verifyRetainedPreview:async()=>true,retainedSceneWithRecords:hosted.retainedSceneWithRecords});
+  repository.recordsIndependent=async()=>true;
+  const open=(fromRevisionId,operationId)=>call('open_working_copy',{branch:'main',fromRevisionId,operationId});
+  const initial=await accept(await open(base,'start'),'initial');
+  const draft=await open(initial.revisionId,'second');
+  const record={id:'diameter',roomId:'observatory',normalizedMm:300,classification:'measured'};
+  const measured=await accept(await call('edit_working_model',{workingCopyId:draft.workingCopyId,
+    expectedDraftVersion:0,operationId:'measure',edits:[{type:'add_measurement',record}]}),'accept-measurement');
+  const target=store.getRevision(measured.revisionId).state;
+  assert.equal(target.source.build.outputId,outputId);
+  const next=await open(measured.revisionId,'third');
+  const current=await accept(await call('edit_working_files',{workingCopyId:next.workingCopyId,expectedDraftVersion:0,
+    operationId:'edit',edits:[{op:'write',path:'design/vessel.mjs',text:'export const segments=16;'}]}),'publish-edit');
+  const restore=operationId=>call('revert_revision',{branch:'main',revisionId:measured.revisionId,
+    expectedHeadRevisionId:current.revisionId,operationId,intent:'Restore survey',summaries:[{roomId:'observatory',text:'Restore the vessel.'}]});
+  await assert.rejects(restore('drift'),/source_rebuild_mismatch/);
+  storedScene=oldScene+' ';
+  await assert.rejects(restore('damaged'),/source_rebuild_mismatch/);
+  storedScene=oldScene;
+  const restored=store.getRevision((await restore('exact')).revisionId).state;
+  assert.deepEqual(restored.records,{measurements:[record]});
+  assert.notEqual(restored.source.build.sceneFingerprint,target.source.build.sceneFingerprint);
 });
 
 test('a restored head retains its source entrypoints when the host has no project-specific defaults',async t=>{
