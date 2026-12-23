@@ -6,12 +6,14 @@ const PITCH_LIMIT = MathUtils.degToRad(85);
 const DRAG_THRESHOLD = 6; // CSS pixels
 const LOOK_SPEED = 0.005; // radians per CSS pixel
 const TRAVEL_MS = 1000;
-const WALK_SPEED = 1.2; // metres per second
-const WASD_SPEED = WALK_SPEED * 2;
+const WALK_SPEED = 2.4; // metres per second
+const MAX_WALK_STEP = 0.06; // metres between collision checks
 const MAX_KEY_FRAME_SECONDS = 0.05;
 const TURN_SPEED = Math.PI / 2; // radians per second
 const EXIT_KEY = shortcutKeys('walk.exit');
-const WALK_KEYS = new Set(['walk.move','walk.strafe','walk.turn']
+export const walkShortcuts = ['walk.move', 'walk.strafe', 'walk.turn', 'walk.tilt'];
+export const walkLabel = 'Walkthrough. Use W and S to walk, A and D to strafe, Left and Right to turn, and Up and Down to tilt the view. Click the floor to move or a bed or couch to sit. Drag to look around. Press Escape to exit.';
+const WALK_KEYS = new Set(walkShortcuts
   .flatMap(id => shortcutKeys(id).split(' '))
   .map(key => key.length === 1 ? 'Key'+key : key));
 
@@ -110,9 +112,14 @@ export function createWalkControls(canvas, {
 
   function rotate(camera, yaw, pitch = 0) {
     rotation.setFromQuaternion(camera.quaternion, 'YXZ');
-    rotation.y += yaw;
-    rotation.x = MathUtils.clamp(rotation.x + pitch, -PITCH_LIMIT, PITCH_LIMIT);
-    camera.quaternion.setFromEuler(rotation);
+    const nextPitch = MathUtils.clamp(rotation.x + pitch, -PITCH_LIMIT, PITCH_LIMIT);
+    const tilted = Math.abs(nextPitch - rotation.x) > 1e-10;
+    if (yaw || tilted) {
+      rotation.y += yaw;
+      rotation.x = nextPitch;
+      camera.quaternion.setFromEuler(rotation);
+    }
+    return tilted;
   }
 
   function turn(dx, dy) {
@@ -125,25 +132,24 @@ export function createWalkControls(canvas, {
 
   function moveWithKeys(keys, seconds) {
     const yaw = Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'));
-    const forward = Number(keys.has('ArrowUp') || keys.has('KeyW')) - Number(keys.has('ArrowDown') || keys.has('KeyS'));
+    const pitch = Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown'));
+    const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
     const strafe = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
-    if (!seconds || (!yaw && !forward && !strafe)) return;
+    if (!seconds || (!yaw && !pitch && !forward && !strafe)) return;
     const camera = getCamera();
     const focusDistance = camera.position.distanceTo(target);
-    if (yaw) {
-      rotate(camera, yaw * TURN_SPEED * seconds);
-      learnShortcut('walk.turn');
-    }
+    const angle = TURN_SPEED * seconds;
+    const tilted = (yaw || pitch) && rotate(camera, yaw * angle, pitch * angle);
+    if (yaw) learnShortcut('walk.turn');
+    if (pitch && tilted) learnShortcut('walk.tilt');
+    let moved = false;
     if (forward || strafe) {
       const { x, z } = camera.getWorldDirection(direction);
       direction.set(x * forward - z * strafe, 0, z * forward + x * strafe).normalize();
-      const movingWithWasd = strafe !== 0 || (forward !== 0 && (keys.has('KeyW') || keys.has('KeyS')));
-      const distance = (movingWithWasd ? WASD_SPEED : WALK_SPEED) * seconds;
-      // Keep collision probes within the existing arrow-step distance.
-      const steps = Math.ceil(distance / (WALK_SPEED * MAX_KEY_FRAME_SECONDS));
+      const distance = WALK_SPEED * seconds;
+      const steps = Math.ceil(distance / MAX_WALK_STEP);
       const stride = distance / steps;
       const advance = steps > 1 && prepareWalk ? prepareWalk(camera.position, direction, stride, steps) : walkPosition;
-      let moved = false;
       for (let i = 0; i < steps; i++) {
         proposed.copy(camera.position).addScaledVector(direction, stride);
         const position = advance?.(camera.position, proposed);
@@ -151,11 +157,10 @@ export function createWalkControls(canvas, {
         camera.position.copy(position);
         moved = true;
       }
-      if (!moved && !yaw) return;
       if (moved && forward) learnShortcut('walk.move');
       if (moved && strafe) learnShortcut('walk.strafe');
     }
-    updatePose(camera, focusDistance, true);
+    if (yaw || tilted || moved) updatePose(camera, focusDistance, true);
   }
 
   function clearGesture() {

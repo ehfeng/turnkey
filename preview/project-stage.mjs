@@ -14,6 +14,7 @@ import { enableFloorPicking } from './floor-picking.mjs';
 import { createRenderScheduler } from './render-scheduler.mjs';
 import { createReviewFixtures } from './review-fixtures.mjs';
 import { createWalkView } from './walk-view.mjs';
+import { walkLabel, walkShortcuts } from './walk-controls.mjs';
 import { createDoorControls } from './door-controls.mjs';
 import {lightingBackground, lightingBlur, stillOrigin} from './still-lighting.mjs';
 import {applyRoomEnvironments,roomEnvironmentTextures} from './room-environment.mjs';
@@ -208,7 +209,6 @@ export function createProjectStage(container, options = {}) {
   });
   const navigation = options.floorNavigation ? document.createElement('button') : null;
   const walkKeys = navigation && document.createElement('div');
-  const movement = ['walk.move', 'walk.strafe', 'walk.turn'];
   const walkView = options.floorNavigation ? createWalkView({
     canvas, scene, camera, controls, escapeTarget: options.escapeTarget,
     canSteer: () => !disposed && !endPick && !fixtures?.claimed && !container.hasAttribute('data-review-measuring'),
@@ -254,7 +254,7 @@ export function createProjectStage(container, options = {}) {
     });
     walkKeys.className = 'tk-walk-keys tk-hint-group';
     walkKeys.hidden = true;
-    walkKeys.append(...movement.map(id => keyHint(id)));
+    walkKeys.append(...walkShortcuts.map(id => keyHint(id)));
     container.append(navigation, walkKeys);
     canvas.tabIndex = 0;
   }
@@ -274,13 +274,13 @@ export function createProjectStage(container, options = {}) {
         navigation.classList.remove('tk-key-owner');
         navigation.removeAttribute('aria-keyshortcuts');
       }
-      const keys = walking ? movement : options.overviewShortcuts ?? [];
+      const keys = walking ? walkShortcuts : options.overviewShortcuts ?? [];
       shortcutHelp(canvas, keys);
       if (keys.length) canvas.setAttribute('aria-keyshortcuts', keys.map(id => shortcutKeys(id)).join(' '));
       else canvas.removeAttribute('aria-keyshortcuts');
     }
     let hint = '3D design. Drag to orbit.';
-    if (walking) hint = 'Walkthrough. Use W and S or Up and Down to walk, A and D to strafe, and Left and Right to turn. WASD moves twice as fast. Click the floor to move or a bed or couch to sit. Drag to look around. Press Escape to exit.';
+    if (walking) hint = walkLabel;
     else if (displayedState && focused && walkView.available) hint = 'Click the floor to enter the walkthrough.';
     else if (floorFocus && !focused) hint = 'Click a floor to isolate it. Drag to orbit.';
     if (doors.available && (walking || focused || !floorFocus)) hint += ' Click a door or closet panel to open or close it.';

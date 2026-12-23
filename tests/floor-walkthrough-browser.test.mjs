@@ -50,7 +50,7 @@ async function openPreview(t, files) {
   return { page, frame, canvas, project };
 }
 
-test('the source preview walks by click, arrows and WASD and sits on a sofa and bed', {
+test('the source preview looks around with arrows, walks by click and WASD and sits on a sofa and bed', {
   skip: !process.env.PLAYWRIGHT_MODULE,
 }, async t => {
   const levels = [
@@ -133,7 +133,7 @@ test('the source preview walks by click, arrows and WASD and sits on a sofa and 
   await exit.waitFor();
   assert.ok(await exit.locator('kbd').isVisible(), 'clicking Exit does not teach Escape');
   const hints = frame.locator('.tk-walk-keys');
-  assert.deepEqual(await hints.locator('kbd').allTextContents(), ['W','S','↑','↓','A','D','←','→']);
+  assert.deepEqual(await hints.locator('kbd').allTextContents(), ['W','S','A','D','←','→','↑','↓']);
   await page.waitForFunction(() => Math.abs(window.pose.position[1] - 5) < 0.001);
   let pose = await page.evaluate(() => window.pose);
   const heading = ({ target, position }) => new Vector3(...target).sub(new Vector3(...position)).normalize();
@@ -166,12 +166,13 @@ test('the source preview walks by click, arrows and WASD and sits on a sofa and 
     pose = await page.evaluate(() => window.pose);
     return new Vector3(...pose.position).distanceTo(new Vector3(...start));
   }
-  const arrowStep = await tapDistance('ArrowDown', 'ArrowDown');
+  for (const [key, code] of [['s', 'KeyS'], ['w', 'KeyW']]) {
+    const step = await tapDistance(key, code);
+    assert.ok(Math.abs(step - .08) < 1e-6, `Expected an 8 cm ${key} step, measured ${step} m`);
+  }
   assert.ok(await hints.locator('[data-tk-shortcut="walk.move"]').isHidden());
+  assert.ok(await hints.locator('[data-tk-shortcut="walk.tilt"]').isVisible());
   assert.equal(await frame.locator('.tk-key-ghost').count(), 0, 'reduced motion skips the animation');
-  const wasdStep = await tapDistance('s', 'KeyS');
-  assert.ok(Math.abs(arrowStep - .04) < 1e-6, `Expected the existing arrow step, measured ${arrowStep} m`);
-  assert.ok(Math.abs(wasdStep - 2 * arrowStep) < 1e-6, `Expected twice the arrow step, measured ${wasdStep} m`);
 
   const up = new Vector3(0, 1, 0);
   const forward = heading(pose).setY(0).normalize();
@@ -179,7 +180,6 @@ test('the source preview walks by click, arrows and WASD and sits on a sofa and 
   const right = forward.clone().cross(up);
   const left = right.clone().negate();
   for (const [key, direction] of [
-    ['ArrowDown', backward], ['ArrowUp', forward],
     ['s', backward], ['w', forward], ['a', left], ['d', right],
   ]) {
     const position = pose.position;
@@ -207,6 +207,17 @@ test('the source preview walks by click, arrows and WASD and sits on a sofa and 
     pose = await page.evaluate(() => window.pose);
     assert.deepEqual(pose.position, position);
     assert.ok(Math.abs(heading(pose).y - initialHeading.y) < 1e-6);
+  }
+  assert.ok(await hints.locator('[data-tk-shortcut="walk.tilt"]').isVisible());
+  for (const [key, sign] of [['ArrowUp', 1], ['ArrowDown', -1]]) {
+    const { position, target } = pose;
+    const bearing = heading(pose).setY(0).normalize();
+    await page.keyboard.press(key);
+    await page.waitForFunction(({ y, sign }) => (window.pose.target[1] - y) * sign > 1e-4,
+      { y: target[1], sign }, { timeout: 5000 });
+    pose = await page.evaluate(() => window.pose);
+    assert.deepEqual(pose.position, position);
+    assert.ok(heading(pose).setY(0).normalize().distanceTo(bearing) < 1e-6);
   }
   assert.ok(await hints.isHidden(), 'the whole group disappears once learned');
   await page.keyboard.press('Escape');

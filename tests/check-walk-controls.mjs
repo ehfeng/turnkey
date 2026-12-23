@@ -303,29 +303,79 @@ test('held arrows use one steering action and stop when focus or steering is los
     return complete;
   } });
   const original = camera.position.clone();
+  const look = () => camera.getWorldDirection(new Vector3());
+  const initial = look();
   assert.ok(!key('keydown', 'ArrowUp').defaultPrevented);
   controls.start({ entered: true });
   assert.ok(!key('keydown', 'ArrowUp', { target: {} }).defaultPrevented);
   assert.ok(!key('keydown', 'ArrowUp', { ctrlKey: true }).defaultPrevented);
-  closeTo(camera.position, original);
+  closeTo(look(), initial);
 
   assert.ok(key('keydown', 'ArrowUp').defaultPrevented);
   assert.ok(advance(100));
   key('keydown', 'ArrowUp', { repeat: true });
   assert.equal(actions.length, 1);
-  assert.ok(camera.position.z < original.z);
-  const moved = camera.position.clone();
+  const tilted = look();
+  assert.ok(tilted.y > initial.y);
   canvas.fire('blur');
   assert.equal(advance(100), false);
   await actions[0];
-  closeTo(camera.position, moved);
+  closeTo(look(), tilted);
 
   key('keydown', 'ArrowDown');
   state.steer = false;
-  const beforeLoss = camera.position.clone();
+  const beforeLoss = look();
+  assert.ok(beforeLoss.y < tilted.y);
   assert.equal(advance(100), false);
   await actions[1];
-  closeTo(camera.position, beforeLoss);
+  closeTo(look(), beforeLoss);
+  closeTo(camera.position, original);
+});
+
+test('vertical arrows tilt in place at 90 degrees per second, cancel each other and stop at ±85 degrees', () => {
+  let probes = 0;
+  const { camera, controls, target, advance, key } = fixture({
+    walkPosition() { probes++; return null; },
+  });
+  controls.start({ entered: true });
+  const start = camera.position.clone();
+  const focusDistance = start.distanceTo(target);
+  const look = () => camera.getWorldDirection(new Vector3());
+  const pitch = () => Math.asin(look().y) * 180 / Math.PI;
+  key('keydown', 'ArrowUp');
+  const initial = pitch();
+  advance(50);
+  assert.ok(Math.abs(pitch() - initial - 90 * 0.05) < 1e-8);
+  const tilted = look();
+  key('keydown', 'ArrowDown');
+  advance(50);
+  closeTo(look(), tilted);
+  key('keyup', 'ArrowDown');
+  for (let i = 0; i < 40; i++) advance(50);
+  assert.ok(Math.abs(pitch() - 85) < 1e-8);
+  key('keyup', 'ArrowUp');
+  key('keydown', 'ArrowDown');
+  for (let i = 0; i < 40; i++) advance(50);
+  assert.ok(Math.abs(pitch() + 85) < 1e-8);
+  assert.equal(probes, 0, 'looking around does not probe for a walkable position');
+  closeTo(camera.position, start);
+  closeTo(target, start.clone().addScaledVector(look(), focusDistance));
+  key('keyup', 'ArrowDown');
+  assert.equal(advance(50), false);
+});
+
+test('a blocked step still lets the user tilt the view', () => {
+  const { camera, controls, target, advance, key } = fixture({ walkPosition: () => null });
+  controls.start({ entered: true });
+  const start = camera.position.clone(), initial = target.clone();
+  key('keydown', 'w');
+  key('keydown', 'ArrowUp');
+  advance(50);
+  closeTo(camera.position, start);
+  assert.ok(target.y > initial.y);
+  closeTo(target, start.clone().addScaledVector(camera.getWorldDirection(new Vector3()), start.distanceTo(initial)));
+  key('keyup', 'ArrowUp');
+  key('keyup', 'w');
 });
 
 test('a tap still steps after the lease arrives, but a queued tap is discarded on exit', async () => {
@@ -335,8 +385,8 @@ test('a tap still steps after the lease arrives, but a queued tap is discarded o
   });
   controls.start({ entered: true });
   const original = camera.position.clone();
-  key('keydown', 'ArrowUp');
-  key('keyup', 'ArrowUp');
+  key('keydown', 'w');
+  key('keyup', 'w');
   closeTo(camera.position, original);
   grant();
   assert.ok(camera.position.z < original.z);
@@ -344,7 +394,7 @@ test('a tap still steps after the lease arrives, but a queued tap is discarded o
   await complete;
 
   const moved = camera.position.clone();
-  key('keydown', 'ArrowUp');
+  key('keydown', 'w');
   controls.stop();
   grant();
   await complete;
@@ -355,7 +405,7 @@ test('WASD strafes relative to the view and combines with arrow keys at walking 
   const { camera, controls, advance, key } = fixture();
   controls.start({ entered: true });
   camera.lookAt(camera.position.clone().add(new Vector3(1, -1, -1)));
-  const orientation = camera.quaternion.clone();
+  const initial = camera.getWorldDirection(new Vector3());
   const forward = new Vector3(1, 0, -1).normalize();
   const right = new Vector3(1, 0, 1).normalize();
 
@@ -364,9 +414,11 @@ test('WASD strafes relative to the view and combines with arrow keys at walking 
   const start = camera.position.clone();
   advance(40);
   const step = camera.position.clone().sub(start);
-  closeTo(step.clone().normalize(), forward);
+  closeTo(step, forward.clone().multiplyScalar(2.4 * 0.04));
+  assert.ok(camera.getWorldDirection(new Vector3()).y > initial.y);
 
   key('keyup', 'ArrowUp');
+  const orientation = camera.quaternion.clone();
   advance(40);
   closeTo(camera.position, start.clone().addScaledVector(step, 2));
 
@@ -385,7 +437,7 @@ test('WASD strafes relative to the view and combines with arrow keys at walking 
   assert.equal(advance(40), false);
 });
 
-test('WASD doubles arrow movement and checks for obstacles along each step', () => {
+test('W and S walk in opposite directions at 2.4 m/s and check for obstacles along each step', () => {
   let obstacleZ = -Infinity;
   const probes = [];
   const { camera, controls, advance, key } = fixture({
@@ -396,19 +448,15 @@ test('WASD doubles arrow movement and checks for obstacles along each step', () 
   });
   controls.start({ entered: true });
   const start = camera.position.clone();
-  key('keydown', 'ArrowUp');
-  key('keyup', 'ArrowUp');
-  const afterArrow = camera.position.clone();
-  const arrowStep = afterArrow.clone().sub(start);
-  assert.ok(Math.abs(arrowStep.length() - 0.04) < 1e-8);
-
+  key('keydown', 's');
+  key('keyup', 's');
+  closeTo(camera.position, start.clone().add(new Vector3(0, 0, 2.4 / 30)));
   key('keydown', 'w');
-  closeTo(camera.position, afterArrow.addScaledVector(arrowStep, 2));
-  const beforeObstacle = camera.position.clone();
-  obstacleZ = beforeObstacle.z - 0.07;
+  closeTo(camera.position, start);
+  obstacleZ = start.z - 0.07;
   advance(50);
-  closeTo(camera.position, beforeObstacle.addScaledVector(arrowStep, 1.5));
-  assert.equal(probes.length, 5);
+  closeTo(camera.position, start.clone().add(new Vector3(0, 0, -0.06)));
+  assert.equal(probes.length, 6);
   assert.ok(probes.every(distance => distance <= 0.06 + 1e-8));
   key('keyup', 'w');
 });

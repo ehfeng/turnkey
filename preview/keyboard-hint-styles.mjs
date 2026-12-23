@@ -76,5 +76,10 @@ export const keyboardHintStyles = `
     pointer-events: none;
   }
   :root:not([data-tk-keyboard]) .tk-walk-keys, .tk-walk-keys[hidden] { display: none; }
-  @media (max-width: 520px) { [data-review-walking] > .tk-walk-keys { bottom: 6.5rem; } }
+  @media (max-width: 520px) {
+    [data-review-walking] > .tk-walk-keys { bottom: 6.5rem; column-gap: .6rem; }
+  }
+  @media (max-width: 370px) {
+    .tk-walk-keys { max-width: min(14rem, 100% - 1.5rem); }
+  }
 `;

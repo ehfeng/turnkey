@@ -29,7 +29,8 @@ test('shortcut alternatives and platform modifiers expand for assistive technolo
   assert.equal(shortcutKeys('furniture.redo',true),'Meta+Shift+Z');
   assert.equal(shortcutKeys('furniture.redo',false),'Control+Shift+Z');
   assert.equal(shortcutKeys('camera.orbit'),'Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown');
-  assert.equal(shortcutKeys('walk.move'),'W S ArrowUp ArrowDown');
+  assert.equal(shortcutKeys('walk.move'),'W S');
+  assert.equal(shortcutKeys('walk.tilt'),'ArrowUp ArrowDown');
   assert.equal(shortcutKeys('walk.strafe'),'A D');
 });
 
