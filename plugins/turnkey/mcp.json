@@ -9,6 +9,8 @@
           "auth": {
             "type": "oauth",
             "client": { "mode": "dcr" },
+            "resource": "https://turnkey.place/mcp",
+            "authorizationServerBase": "https://turnkey.place/oauth/account",
             "authorizationUrl": "https://turnkey.place/oauth/account/authorize",
             "tokenUrl": "https://turnkey.place/oauth/account/token",
             "registrationUrl": "https://turnkey.place/oauth/account/register",

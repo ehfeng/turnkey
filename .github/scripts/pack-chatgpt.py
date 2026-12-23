@@ -3,7 +3,7 @@ import argparse
 import json
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 root = Path(__file__).resolve().parents[2]
@@ -36,8 +36,15 @@ if entry['url'] != remote['url'] or entry['type'] != remote['type']:
     parser.error('The directory and registry must use the same account server')
 auth = entry['extensions']['com.openai']['auth']
 if (auth.get('type') != 'oauth' or auth.get('client') != {'mode': 'dcr'} or
-        set(auth) != {'type', 'client', 'authorizationUrl', 'tokenUrl', 'registrationUrl', 'baseScopes', 'defaultScopes'}):
+        set(auth) != {'type', 'client', 'resource', 'authorizationServerBase', 'authorizationUrl',
+                      'tokenUrl', 'registrationUrl', 'baseScopes', 'defaultScopes'}):
     parser.error('Expected public OAuth discovery settings only')
+issuer = urljoin(entry['url'], '/oauth/account')
+if auth['resource'] != entry['url'] or auth['authorizationServerBase'] != issuer:
+    parser.error('OAuth resource and issuer must match the account MCP endpoint')
+if (auth['authorizationUrl'], auth['tokenUrl'], auth['registrationUrl']) != (
+        issuer + '/authorize', issuer + '/token', issuer + '/register'):
+    parser.error('OAuth endpoints must match the account issuer')
 
 missing = []
 for group, keys in {

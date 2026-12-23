@@ -31,7 +31,7 @@ npm run pack:chatgpt -- --require-metadata
 
 The Python 3 packer writes to `dist/` and marks incomplete archives `-draft.zip`. Strict mode checks publication fields locally. The portal still needs to validate the package, links, authentication and tools. Neither command submits a release. OpenAI [requires OAuth metadata](https://developers.openai.com/plugins/deploy/submission#configure-authentication-for-submission) in the server's `extensions.com.openai.auth`. The generic Agent Plugins 1.0 MCP schema currently rejects this extension. Preserve it for OpenAI and check the saved server settings in the portal.
 
-Before connecting, compare the proposed OAuth redirect URI in the saved listing with the [home directory configuration](hosted-worker.md#chatgpt-directory-sign-in). A per-app address must match exactly.
+Before connecting, compare the proposed OAuth redirect URI in the saved listing with the [home directory configuration](hosted-worker.md#chatgpt-directory-sign-in). A per-app address must match exactly. Check that the saved OAuth settings include the account MCP URL as `resource` and the account issuer as `authorizationServerBase`. Turnkey requires the resource in both the authorization request and the code exchange. A replacement ZIP can leave the saved connection unchanged. Inspect the MCP configuration in the dashboard after each upload.
 
 ## Walkthrough and evidence
 

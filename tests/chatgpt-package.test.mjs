@@ -72,13 +72,24 @@ test('the directory upload contains only public listing data, the account server
     if (link.hash) assert.ok(html.includes('id="'+link.hash.slice(1)+'"'),key);
   }
   const metadata = await (await request('/.well-known/oauth-authorization-server/oauth/account')).json();
+  // Connect uses the packaged OAuth settings. Pin the resource and issuer to
+  // the same values advertised by account discovery, including both paths.
+  // https://developers.openai.com/plugins/build/plugins#oauth-configuration-reference
+  // https://developers.openai.com/plugins/build/auth#echo-the-resource-parameter-throughout-the-oauth-flow
+  const protectedResource = await (await request('/.well-known/oauth-protected-resource/mcp')).json();
+  assert.deepEqual(protectedResource.authorization_servers,[metadata.issuer]);
   const mcp = JSON.parse(extract('mcp.json'));
   const [{type, url}] = registry.remotes;
+  const resource = protectedResource.resource.replace(origin,new URL(url).origin);
+  const authorizationServerBase = metadata.issuer.replace(origin,new URL(url).origin);
+  assert.equal(resource,'https://turnkey.place/mcp');
+  assert.equal(authorizationServerBase,'https://turnkey.place/oauth/account');
   const endpoint = name => metadata[name+'_endpoint'].replace(origin, new URL(url).origin);
   assert.deepEqual(mcp, {
     $schema:'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
     mcpServers:{turnkey:{type, url, extensions:{'com.openai':{auth:{
-      type:'oauth', client:{mode:'dcr'}, baseScopes:['turnkey:read'], defaultScopes:['turnkey:read','turnkey:write'],
+      type:'oauth', client:{mode:'dcr'}, resource, authorizationServerBase,
+      baseScopes:['turnkey:read'], defaultScopes:['turnkey:read','turnkey:write'],
       authorizationUrl:endpoint('authorization'), tokenUrl:endpoint('token'), registrationUrl:endpoint('registration'),
     }}}}},
   });
@@ -106,6 +117,18 @@ test('publication checks reject missing facts and private configuration but acce
   publication.countries = [];
   await save();
   assert.ok(pack().trim().endsWith('turnkey-'+plugin.version+'.zip'));
+  const serverFile = join(dir,'plugins/turnkey/mcp.json');
+  const server = JSON.parse(await readFile(serverFile));
+  const auth = server.mcpServers.turnkey.extensions['com.openai'].auth;
+  for (const [field,wrong] of [['resource','https://turnkey.place/api/mcp'],
+    ['authorizationServerBase','https://turnkey.place/oauth']]) {
+    const saved = auth[field];
+    auth[field] = wrong;
+    await writeFile(serverFile,JSON.stringify(server));
+    assert.throws(pack,/OAuth resource and issuer must match/,field);
+    auth[field] = saved;
+  }
+  await writeFile(serverFile,JSON.stringify(server));
   plugin.extensions['com.openai'].apps = './.app.json';
   await save();
   assert.throws(pack, /Private app bindings/);
