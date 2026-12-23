@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.39.0
+
+An optional [reviewer sign-in](docs/reviewer-setup.md) gives independent reviewers read-only access to a synthetic Maple House. They use the same account OAuth and MCP endpoints. Their grants cannot reach other homes, manage accounts, access shared design requests or subscribe to events. The sample link opens an authenticated summary with measurements from the saved project. Normal Google sign-in and existing MCP permissions remain available.
+
+Deploy the account app before enabling the reviewer credential on the updated home directory. Keep it disabled when rolling back. No new MCP tool, keyboard shortcut or viewer deployment is required.
+
 ## 0.38.0
 
 Signed-in users can delete their Turnkey account from the account menu. This browser-only action requires a separate confirmation. Resolve sole ownership first, including archived homes. Shared homes and their history stay available to other members. Accounts tied to the original external project may need operator help.

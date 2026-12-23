@@ -1,6 +1,9 @@
 import {createProjectDirectory} from './project-directory.mjs';
 import {deletionPage} from './home-deletion-page.mjs';
 import {accountSessionDigest, createGoogleAccounts} from './account-google.mjs';
+import {createReviewerAuth} from './reviewer-auth.mjs';
+import {ensureReviewerHome} from './reviewer-home.mjs';
+import {isReviewerHomeId, isReviewerSubject} from '../shared/reviewer.mjs';
 import {createAccountOAuth, createProjectOAuth, forgetAccountOAuth, forgetProjectOAuth} from './project-oauth.mjs';
 import {connectorPath, homeDeletionPath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 
@@ -12,6 +15,7 @@ export function createHomeDirectory(DurableObject) {
   return class HomeDirectory extends DurableObject {
     #directory;
     #accounts;
+    #reviewer;
     #env;
     #storage;
     #connector;
@@ -34,6 +38,16 @@ export function createHomeDirectory(DurableObject) {
       });
       this.#accounts = createGoogleAccounts({...this.#storage, origin:env.IDENTITY_ORIGIN,
         clientId:env.GOOGLE_CLIENT_ID, clientSecret:env.GOOGLE_CLIENT_SECRET, invitations:this.#directory});
+      this.#reviewer = createReviewerAuth({...this.#storage, env,
+        account:request => this.#accounts.account(request),
+        ensureHome:() => this.#reviewerHome(),
+        forgetGrants:subject => {
+          // A viewer-only installation may never have started either issuer.
+          const {sql} = this.#storage;
+          const [exists] = sql.exec("SELECT 1 FROM sqlite_master WHERE name='turnkey_oauth_grants'");
+          if (exists) forgetAccountOAuth(sql,subject);
+        },
+      });
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS home_reviews (room TEXT PRIMARY KEY, project TEXT, selector TEXT, access TEXT)');
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS account_profiles (subject TEXT PRIMARY KEY NOT NULL, display_name TEXT NOT NULL)');
       this.#storage.sql.exec(`CREATE TABLE IF NOT EXISTS account_deletion_requests (
@@ -45,6 +59,22 @@ export function createHomeDirectory(DurableObject) {
     #coordinator(id) {
       const namespace = this.#env.PROJECTS;
       return namespace.get(namespace.idFromName(id));
+    }
+
+    #reviewerHome() {
+      return ensureReviewerHome({sql:this.#storage.sql,env:this.#env});
+    }
+
+    // Only the synthetic viewer can consume this session. The caller cannot
+    // choose a coordinator, a project slug or an account subject.
+    async reviewerSession(request) {
+      const {origin,pathname} = new URL(request.url);
+      if (request.method !== 'GET' || origin !== this.#env.IDENTITY_ORIGIN || pathname !== '/auth/reviewer/home' ||
+          await this.#accounts.account(request)) return null;
+      const editor = await this.#reviewer.session(request);
+      if (!editor) return null;
+      const project = await this.#reviewerHome();
+      return editor.isCurrent() ? {reviewer:true,subject:editor.subject,project} : null;
     }
 
     getAccountSession(hash) {
@@ -63,6 +93,7 @@ export function createHomeDirectory(DurableObject) {
       return !upgraded;
     }
     #browserAccess(subject, credential) {
+      if (isReviewerSubject(subject)) return false;
       if (credential === undefined) return this.#allowsUnboundWrites();
       if (typeof credential?.legacyProjectId === 'string')
         return Boolean(this.membership(subject, credential.legacyProjectId));
@@ -113,14 +144,19 @@ export function createHomeDirectory(DurableObject) {
     }
     projectById(id) { return this.#directory.projectById(id); }
     projectBySlug(slug) { return this.#directory.projectBySlug(slug); }
-    homes(subject) { return this.#directory.homes(subject); }
-    defaultHome(subject) { return this.#directory.defaultHome(subject); }
-    membership(subject, id) { return this.#directory.membership(subject, id); }
-    registerHome(input) { return this.#directory.registerHome(input); }
+    homes(subject) { return isReviewerSubject(subject) ? [] : this.#directory.homes(subject); }
+    defaultHome(subject) { return isReviewerSubject(subject) ? null : this.#directory.defaultHome(subject); }
+    membership(subject, id) { return isReviewerSubject(subject) ? null : this.#directory.membership(subject, id); }
+    registerHome(input) {
+      if (Array.isArray(input?.members) && input.members.some(member=>isReviewerSubject(member?.subject)))
+        throw Error('Reserved account identifier.');
+      return this.#directory.registerHome(input);
+    }
     revoke(subject, id) { return this.#directory.revoke(subject, id); }
 
     async changeHome(subject, action, input, credential) {
       try {
+        if (isReviewerSubject(subject)) return {status:403,code:'access_denied',error:'This sample is read-only.'};
         if (action === 'select' && !this.#browserAccess(subject, credential))
           return {status:403, code:'access_denied', error:'Sign in to continue.'};
         if (action === 'select') return {project:this.#directory.selectHome(subject, input.id)};
@@ -179,16 +215,20 @@ export function createHomeDirectory(DurableObject) {
       return row && {projectId:row.project, selector:JSON.parse(row.selector), access:row.access};
     }
 
-    async #oauthEditor(request) {
+    async #oauthEditor(request, allowReviewer=false) {
       const digest = await accountSessionDigest(request);
       const editor = digest && this.#accounts.getAccountSession(digest);
+      if (!editor && allowReviewer) return this.#reviewer.session(request);
       return editor && {...editor, isCurrent:() => this.#accounts.getAccountSession(digest)?.subject === editor.subject};
     }
 
     #accountOAuth() {
       return this.#connector ??= createAccountOAuth({...this.#storage, origin:this.#env.IDENTITY_ORIGIN,
         localCallbackPort:this.#env.MCP_LOCAL_CALLBACK_PORT,
-        getEditor:req => this.#oauthEditor(req), homes:subject => this.homes(subject), signInUrl:signInPath});
+        getEditor:req => this.#oauthEditor(req,true), homes:subject => this.homes(subject),
+        reviewerActive:async subject => await this.#reviewer.sync() === subject && this.#reviewer.current(subject),
+        signInUrl:path => this.#reviewer.enabled()
+          ? '/auth/reviewer?'+new URLSearchParams({returnTo:path}) : signInPath(path)});
     }
 
     // Private RPC. An account grant is distinct from every project grant.
@@ -197,6 +237,12 @@ export function createHomeDirectory(DurableObject) {
         {headers:authorization ? {Authorization:authorization} : {}});
       try {
         const grant = await this.#accountOAuth().authorize(request, action);
+        if (isReviewerSubject(grant.actor.id)) {
+          const project = await this.#reviewerHome();
+          if (!this.#reviewer.current(grant.actor.id)) return {status:401,code:'invalid_token',message:'Sign in again.'};
+          return {...grant, reviewer:true, canWrite:false, canManageHomes:false,
+            supportsHomeCreation:false, supportsHomeManagement:false, homes:[project]};
+        }
         return {...grant, supportsHomeCreation:true, supportsHomeManagement:true};
       } catch (error) {
         if (![401,403].includes(error.status)) throw error;
@@ -215,12 +261,14 @@ export function createHomeDirectory(DurableObject) {
     // These private calls keep the bearer token in the directory. The project
     // rechecks the grant and current membership for each delivery.
     async bindEventGrant(authorization, projectId, account) {
+      if (isReviewerHomeId(projectId)) return null;
       const project = this.projectById(projectId);
       if (!project) return null;
       const issuer = account ? this.#accountOAuth() : this.#oauth(project);
       return issuer.eventGrant(authorization);
     }
     eventAccess(identity, projectId) {
+      if (isReviewerHomeId(projectId) || isReviewerSubject(identity.subject)) return null;
       // Mirror the app's project list here to withdraw account access from
       // already-open streams and scheduled deliveries independently of the app.
       const binding = this.#env.DESIGN_REQUEST_PROJECTS;
@@ -253,6 +301,7 @@ export function createHomeDirectory(DurableObject) {
       const {origin, pathname} = new URL(request.url);
       if (origin !== this.#env.IDENTITY_ORIGIN) return notFound();
       if (pathname === homeDeletionPath) return deletionPage(request, this.#accounts, this.#directory);
+      if (pathname === '/auth/reviewer' || pathname === '/auth/reviewer/sign-out') return this.#reviewer.handle(request);
       if (pathname.startsWith('/auth/')) return this.#accounts.handle(request);
       if (this.#accountOAuth().matches(pathname)) return this.#accountOAuth().handle(request);
       const match = /^\/(?:\.well-known\/oauth-protected-resource\/api\/projects\/([\w-]+)\/mcp|\.well-known\/oauth-authorization-server\/oauth\/projects\/([\w-]+)|oauth\/projects\/([\w-]+)\/(\w+))$/.exec(pathname);

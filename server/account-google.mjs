@@ -1,4 +1,5 @@
 import {accountBrand, browserBrand} from '../shared/browser-brand.mjs';
+import {isReviewerSubject} from '../shared/reviewer.mjs';
 
 const sessionName = '__Host-turnkey-account';
 const legacyName = '__Host-turnkey-editor';
@@ -60,7 +61,7 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
 
   function getAccountSession(digest) {
     const [session] = run('SELECT subject FROM account_sessions WHERE digest=? AND expires>?', digest, now());
-    return session ? {subject:session.subject} : null;
+    return session && !isReviewerSubject(session.subject) ? {subject:session.subject} : null;
   }
   async function account(request) {
     const digest = await accountSessionDigest(request);
@@ -101,7 +102,7 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
     });
     if (!profile.ok) return null;
     const {sub, email, email_verified} = await profile.json();
-    if (typeof sub !== 'string' || !/^[\x21-\x7e]{1,255}$/.test(sub)) return null;
+    if (typeof sub !== 'string' || !/^[\x21-\x7e]{1,255}$/.test(sub) || isReviewerSubject(sub)) return null;
     const address = email_verified === true && typeof email === 'string' && email.trim().toLowerCase();
     return {subject:sub, emailHash:address ? hex(await hash(address)) : null};
   }

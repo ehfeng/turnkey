@@ -1,4 +1,5 @@
 import {suggestSlug, validSlug} from '../shared/project-slug.mjs';
+import {isReviewerHomeId} from '../shared/reviewer.mjs';
 
 function fail(status, code, message, suggestion) {
   throw Object.assign(new Error(message), {status, code, suggestion});
@@ -159,6 +160,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
           fail(409, 'registration_conflict', 'Check the existing project registration.');
         return project(existing);
       }
+      if (isReviewerHomeId(id)) fail(409, 'registration_conflict', 'That project ID is reserved.');
       checkSlug(slug, name);
       run('INSERT INTO homes VALUES (?,?,?,?,1)', id, name, slug, branches);
       for (const {subject, role} of members) addMember(subject, id, role);

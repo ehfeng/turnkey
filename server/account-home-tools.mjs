@@ -47,8 +47,9 @@ const ownerTools = [
 const reserved = new Set([listHomes,createHomeTool,...ownerTools].map(tool=>tool.name));
 export const isHomeTool = tool => reserved.has(tool);
 
-function homeSummary(home, request) {
-  return {projectId:home.id, name:home.name, slug:home.slug, url:new URL(homePath(home), request.url).href};
+function homeSummary(home, request, reviewer = false) {
+  const path = reviewer ? '/auth/reviewer/home' : homePath(home);
+  return {projectId:home.id, name:home.name, slug:home.slug, url:new URL(path, request.url).href};
 }
 
 // Directory deployments can lag behind the account app. The same capability
@@ -67,7 +68,7 @@ export function accountHomeTools({createHome,manageHome,authenticate}) {
     if (!tool) throw new DesignError(404,'unsupported_tool','This home operation is unavailable on this host.');
     validateToolArguments(args, tool.inputSchema);
     if (toolName === 'list_homes' && !args.includeArchived)
-      return {homes:grant.homes.map(home => homeSummary(home, request))};
+      return {homes:grant.homes.map(home => homeSummary(home, request, grant.reviewer === true))};
     if (toolName === 'update_home' && args.name === undefined && args.slug === undefined)
       throw new DesignError(400,'invalid_arguments','Supply a new name, slug or both.');
     if (toolName !== 'list_homes' && grant.canWrite !== true) {

@@ -1,6 +1,7 @@
 import {serveWorkspaceAsset} from './worker-workspace.mjs';
 import {fetchAccountPage} from './worker-account-page.mjs';
 import {accountDeletionPage} from './account-deletion-page.mjs';
+import {reviewerHomePage} from './reviewer-page.mjs';
 import {onboardingPage,designRequestsPage} from './browser-page.mjs';
 import {landingPage, publicResource, isLandingVisit} from './public-site.mjs';
 import {connectorPath, homePath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
@@ -205,6 +206,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       if (resource) return resource;
     }
     if (url.origin !== env.IDENTITY_ORIGIN) return missing();
+    if (pathname === '/auth/reviewer/home') return reviewerHomePage(request, env, directory);
     if (pathname === '/auth/delete-account')
       return accountDeletionPage(request, directory, {
         contact:env.PUBLIC_POLICIES?.approved === true ? env.PUBLIC_POLICIES.contact : undefined,

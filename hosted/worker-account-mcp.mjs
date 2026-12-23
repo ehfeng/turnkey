@@ -5,14 +5,22 @@ import {renderView} from './worker-render.mjs';
 import {viewTools, viewDocumentation, renderViewImage} from './worker-render-mcp.mjs';
 import {projectStorage} from './worker-homes.mjs';
 import {connectorPath} from '../shared/project-links.mjs';
+import {isReviewerHomeId,isReviewerSubject} from '../shared/reviewer.mjs';
+import {DesignError} from '../shared/design.mjs';
 
 // The directory verifies the bearer token. Only the resulting subject and
 // scope cross the private binding to a coordinator, never a cookie or token.
 export function serveAccountMcp(request, env, directory, render = renderView) {
-  const service = createAccountMcpService({
+  const options = {
     async authenticate(req, action) {
       const grant = await directory.authorizeAccount(req.headers.get('Authorization'), action);
       if (!grant.actor) throw Object.assign(new Error(grant.message), grant);
+      if (grant.reviewer || isReviewerSubject(grant.actor.id) || grant.homes?.some(home=>isReviewerHomeId(home.id))) {
+        if (grant.reviewer !== true || !isReviewerSubject(grant.actor.id) || grant.canWrite !== false ||
+            grant.canManageHomes !== false || grant.homes?.length !== 1 || !isReviewerHomeId(grant.homes[0].id) ||
+            grant.homes[0].id === env.PROJECT_ID)
+          throw new DesignError(403,'forbidden','Invalid reviewer permissions.');
+      }
       return grant;
     },
     createHome:env.ALLOW_CREATION === true
@@ -29,7 +37,7 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
       const {coordinator}=projectStorage(env,args.projectId);
       return coordinator.productionDesignRequest(name,args,identity);
     } : undefined,
-    projectService(projectId, {actor, canWrite}) {
+    projectService(projectId, {actor, canWrite, reviewer}) {
       const original = projectId === env.PROJECT_ID;
       const namespace = original ? env.PROJECTS : env.HOME_PROJECTS ?? env.PROJECTS;
       const coordinator = namespace.get(namespace.idFromName(projectId));
@@ -39,14 +47,14 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
         const headers = new Headers({'Content-Type':'application/json', Accept:'application/json, text/event-stream'});
         // The app terminates modern routing and forwards an independent
         // tools-only RPC that also works with older coordinators.
-        for (const key of ['Origin','X-Turnkey-Editor']) {
+        for (const key of reviewer ? ['Origin'] : ['Origin','X-Turnkey-Editor']) {
           if (request.headers.has(key)) headers.set(key, request.headers.get(key));
         }
         headers.set('MCP-Protocol-Version','2025-06-18');
         const forwarded = new Request(env.IDENTITY_ORIGIN+path, {method:'POST', headers,
           body:JSON.stringify({jsonrpc:'2.0', id, method, params})});
         const response = await coordinator.productionMcp(forwarded, {actorId:actor.id, canWrite});
-        if (response.status !== 403 || canWrite) return response;
+        if (response.status !== 403 || canWrite || reviewer) return response;
         const denied = new Response(response.body, response);
         denied.headers.set('WWW-Authenticate', 'Bearer resource_metadata="'+env.IDENTITY_ORIGIN+
           '/.well-known/oauth-protected-resource/mcp", error="insufficient_scope", scope="turnkey:read turnkey:write"');
@@ -72,7 +80,13 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
         },
       };
     },
-  });
+  };
+  const service = createAccountMcpService(options);
+  // Public designs and events can reach projects outside the membership list.
+  // A reviewer has only the isolated project, even on hosts with those features.
+  service.forGrant = grant => grant.reviewer === true
+    ? createAccountMcpService({authenticate:options.authenticate, projectService:options.projectService})
+    : service;
   if (env.DESIGN_REQUEST_PROJECTS?.length) {
     service.events=designEventEndpoint({
       origins:env.MCP_EVENT_WEBHOOK_ORIGINS,

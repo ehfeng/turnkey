@@ -44,13 +44,13 @@
               "description": "Check account discovery in a fresh chat signed in to the demo account. Its only active home is Maple House.",
               "prompt": "Which homes can I open in Turnkey? Give me a link to each one.",
               "tools_triggered": "list_homes",
-              "expected_behavior": "Call list_homes with includeArchived omitted or false. Show Maple House with the exact URL from homes. Do not return archived homes or create a project."
+              "expected_behavior": "Call list_homes with no arguments. Show Maple House with the exact URL from homes. Do not return archived homes or create a project."
             },
             {
               "description": "Check effective access to the saved design in the demo account. Maple House has an initialized main branch.",
               "prompt": "Can I edit the main branch of Maple House? Just check my access without changing anything.",
               "tools_triggered": "list_homes, list_branches",
-              "expected_behavior": "Resolve Maple House with list_homes. Pass its projectId and includeAccess=true to list_branches. Report whether the main branch allows edits according to its canEdit value. Do not attempt a write to check permissions."
+              "expected_behavior": "Resolve Maple House with list_homes. Pass its projectId and includeAccess=true to list_branches. Check canEdit on main and report that this reviewer has read-only access when it is false. Do not attempt a write to check permissions."
             },
             {
               "description": "Inspect the room inventory in the demo account. The main branch of Maple House contains named rooms on a saved floor plan.",

@@ -1,37 +1,19 @@
-# Prepare the Maple House reviewer account
+# Review Turnkey with Maple House
 
-Turnkey signs people in with Google. Set up an organization-controlled Google identity exclusively for this review. Sign in to the [Turnkey account site](https://turnkey.place/) in an isolated browser profile. Leave the home list empty. Keep personal projects, email and files out of the account.
+## Instructions for the reviewer
 
-Before sharing access, try the entire sign-in from a second clean profile. Reviewers need independent access without the operator’s phone, mailbox, approval or private network. If the identity provider challenges a new sign-in, resolve that with the account administrator before submitting. Keep the existing sign-in protections in place. Supply credentials and login steps only in the submission portal’s secure reviewer fields.
+1. Open [reviewer sign-in](https://turnkey.place/auth/reviewer) in a fresh browser profile. Enter the credentials from the private review fields. You do not need Google, a phone or an email code.
+2. Check that the only home shown is **Maple House**. Return to the Turnkey connection in the same browser. If you started from the plugin, expand **Reviewer sign-in** under the Google button and sign in there instead.
+3. On the consent page check for **read-only access to the synthetic Maple House sample**, then allow the connection. If a personal account or broader permissions appear, cancel and restart in a clean profile.
+4. Run the [review cases](chatgpt-plugin.md#walkthrough-and-evidence) in fresh chats. The main branch reports `canEdit: false`. Entry contains Study (12 m²) and Reading nook (6 m²). The latest saves are **Add a study window** and **Add a reading nook**, newest first.
+5. To end the browser session, use **Sign out of reviewer access** on the [sample page](https://turnkey.place/auth/reviewer/home). To end the plugin authorization, disconnect Turnkey in the client.
 
-## Create the sample home
+## Operator setup
 
-Start from a checkout of this repository with Node 22.12 or newer. Test the entire workflow locally without an external login first.
+This optional login is disabled by default. Deploy the account app with reviewer restrictions before enabling the matching home directory and native coordinator. Keep the original project and native home storage separate. The private directory binding must expose `reviewerSession`. No viewer or compute changes are required.
 
-```sh
-node --test tests/chatgpt-review*.test.mjs
-```
+Generate a random 32-byte credential encoded as unpadded base64url. Keep the 43-character value in private credential storage. Configure only the lowercase hexadecimal SHA-256 digest of that exact string as `REVIEWER_PASSWORD_SHA256` on the home directory. Use a fresh credential on rotation. Never use a human password. Keep the credential and digest out of Git, build artifacts, logs, screenshots and URLs. Enter the username `reviewer`, password, login URL and instructions only in the private portal fields.
 
-Use an authorized OAuth client for the **dedicated reviewer identity** to obtain a short-lived account access token. Approve `turnkey:read`, `turnkey:write` and home management for the target account endpoint. A compatible CLI client can use the host’s [configured local OAuth callback](hosted-worker.md#enable-mcp-events). Use the access token for this resource only. The seed script cannot create a Google login or grant access on its own.
+The directory provisions the isolated sample on first login. It grants no account membership. Browser access expires after eight hours. The account issuer limits OAuth access to `turnkey:read` even when a client requests both scopes. The native project catalog can include write operations, which the coordinator denies. Account management, public design and event tools are unavailable in this role. Use a separate authorized scan account with representative synthetic homes to check the full catalog before submission.
 
-In a temporary terminal, supply the access token as `TURNKEY_REVIEW_TOKEN` through a secret manager or a hidden prompt. Keep credentials out of chat, command arguments, recordings, Git and the plugin archive. The following example uses zsh. Check the endpoint matches the identity you authorized. Choose an unused URL slug and keep it the same on every command.
-
-```zsh
-export TURNKEY_REVIEW_MCP_URL=https://turnkey.place/mcp
-read -rs 'TURNKEY_REVIEW_TOKEN?Reviewer access token: '
-echo
-export TURNKEY_REVIEW_TOKEN
-node .github/scripts/seed-chatgpt-review.mjs --seed-empty-account maple-review
-node .github/scripts/seed-chatgpt-review.mjs --verify maple-review
-unset TURNKEY_REVIEW_TOKEN TURNKEY_REVIEW_MCP_URL
-```
-
-The first command creates one private **Maple House** only if the account has no homes, including archived homes reported by the directory. It checks ownership and confirms the new project has no branches before uploading the synthetic plan. It initializes the study, adds the reading nook, adds the study window and verifies all five read workflows. The second command runs only the read checks. Revoke the setup client’s [grant](project-api.md#disconnect-an-mcp-client) after use.
-
-If setup stops partway through, inspect the dedicated account. Writes are separate operations and the script does not erase or overwrite a previous home. A repeat seed stops when a home exists. For an unavailable slug on an empty account, choose another slug. For an already populated account, use `--verify` and investigate any failed checks before continuing.
-
-## Verify in ChatGPT
-
-Connect the submitted Turnkey plugin using the same reviewer identity. Confirm **Maple House** is the only home, that **main** permits editing and that the rooms on **Entry** are Study (12 m²) and Reading nook (6 m²). The two newest revision notes should be **Add a study window** and **Add a reading nook**, in that order. Rehearse the [eight review cases](chatgpt-plugin.md#walkthrough-and-evidence) in fresh chats. These checks are separate from the local test and the command-line verification.
-
-Keep the account and data available throughout review. The reviewer signs in through Turnkey and grants the plugin its own authorization. The reviewer never needs the setup token.
+Run `node --test tests/reviewer-*.test.mjs tests/chatgpt-review.test.mjs` with `PLAYWRIGHT_MODULE=playwright-core` and Chromium installed. Verify production in a clean profile and test tool selection in the intended host. Preserve access during review and subsequent checks. To revoke reviewer access, remove or replace the digest on the directory and verify the old session and token fail. Update the private review fields for any new credential before resubmission. Disable access before rolling back to a build without reviewer restrictions.
