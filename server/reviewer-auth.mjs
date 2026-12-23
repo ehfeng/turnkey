@@ -63,7 +63,7 @@ function page(destination, status=200) {
     '<body data-onboarding="consent"><main class="home-content"><h1>'+title+'</h1>'+normal+
     (oauth?'<details class="reviewer-login"'+(error?' open':'')+'><summary>Reviewer sign-in</summary>':'')+
     (error?'<p role="alert">'+error+'</p>':'')+
-    (status === 409 ? '' : '<p>Reviewer access is read-only and limited to the synthetic Maple House sample.</p>'+form)+
+    (status === 409 ? '' : '<p>Reviewers can see only the synthetic Maple House sample. The original is read-only. If you allow edits, they apply only to a temporary copy.</p>'+form)+
     (oauth?'</details>':'')+
     '</main></body></html>', {status,headers:{...headers,'Content-Type':'text/html; charset=utf-8',
       'Content-Security-Policy':"default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",

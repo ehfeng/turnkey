@@ -5,7 +5,7 @@ import {renderView} from './worker-render.mjs';
 import {viewTools, viewDocumentation, renderViewImage} from './worker-render-mcp.mjs';
 import {projectStorage} from './worker-homes.mjs';
 import {connectorPath} from '../shared/project-links.mjs';
-import {isReviewerHomeId,isReviewerSubject} from '../shared/reviewer.mjs';
+import {isReviewerCopyId,isReviewerHomeId,isReviewerSubject} from '../shared/reviewer.mjs';
 import {DesignError} from '../shared/design.mjs';
 
 // The directory verifies the bearer token. Only the resulting subject and
@@ -16,9 +16,9 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
       const grant = await directory.authorizeAccount(req.headers.get('Authorization'), action);
       if (!grant.actor) throw Object.assign(new Error(grant.message), grant);
       if (grant.reviewer || isReviewerSubject(grant.actor.id) || grant.homes?.some(home=>isReviewerHomeId(home.id))) {
-        if (grant.reviewer !== true || !isReviewerSubject(grant.actor.id) || grant.canWrite !== false ||
+        if (grant.reviewer !== true || !isReviewerSubject(grant.actor.id) || grant.canWrite !== isReviewerCopyId(grant.homes?.[0]?.id) ||
             grant.canManageHomes !== false || grant.homes?.length !== 1 || !isReviewerHomeId(grant.homes[0].id) ||
-            grant.homes[0].id === env.PROJECT_ID)
+            grant.homes[0].id === env.PROJECT_ID || grant.homes[0].id === env.SOURCE_PROJECT_ID)
           throw new DesignError(403,'forbidden','Invalid reviewer permissions.');
       }
       return grant;
@@ -38,6 +38,7 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
       return coordinator.productionDesignRequest(name,args,identity);
     } : undefined,
     projectService(projectId, {actor, canWrite, reviewer}) {
+      const copy = reviewer === true && isReviewerCopyId(projectId);
       const original = projectId === env.PROJECT_ID;
       const namespace = original ? env.PROJECTS : env.HOME_PROJECTS ?? env.PROJECTS;
       const coordinator = namespace.get(namespace.idFromName(projectId));
@@ -53,6 +54,7 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
         headers.set('MCP-Protocol-Version','2025-06-18');
         const forwarded = new Request(env.IDENTITY_ORIGIN+path, {method:'POST', headers,
           body:JSON.stringify({jsonrpc:'2.0', id, method, params})});
+        if (copy) return coordinator.reviewerCopyMcp(forwarded, {projectId,actorId:actor.id});
         const response = await coordinator.productionMcp(forwarded, {actorId:actor.id, canWrite});
         if (response.status !== 403 || canWrite || reviewer) return response;
         const denied = new Response(response.body, response);
@@ -66,13 +68,13 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
           const response = await rpc('tools/list', {}, 1);
           const tools = response.ok && (await response.json()).result?.tools;
           if (!Array.isArray(tools)) throw Error('The project catalog is unavailable.');
-          return env.BROWSER ? viewTools(tools) : tools;
+          return !copy && env.BROWSER ? viewTools(tools) : tools;
         },
         async execute(name, args, _request, id) {
-          if (env.BROWSER && name === 'render_view') {
+          if (!copy && env.BROWSER && name === 'render_view') {
             return renderViewImage(id, args, (revisionId, options) => render(env, projectId, coordinator, revisionId, options));
           }
-          if (env.BROWSER && name === 'get_model_documentation' && (!args.topic || ['rooms','render_view','tool/render_view'].includes(args.topic))) {
+          if (!copy && env.BROWSER && name === 'get_model_documentation' && (!args.topic || ['rooms','render_view','tool/render_view'].includes(args.topic))) {
             const query = args.topic && args.topic !== 'rooms' ? {...args,topic:'images'} : args;
             return viewDocumentation(await rpc('tools/call', {name,arguments:query}, id), args.topic);
           }

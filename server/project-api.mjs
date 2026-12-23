@@ -1,4 +1,5 @@
 import {hasProjectSource} from '../shared/project.mjs';
+import {isReviewerCopyId,isReviewerSubject} from '../shared/reviewer.mjs';
 import { DesignError } from '../shared/design.mjs';
 import { sourceWorkingTools } from './source-tools.mjs';
 import { measureGeometryTool } from './measure-geometry.mjs';
@@ -44,6 +45,10 @@ export function createBearerProjectAuthorizer({ verifyToken, projectId, resource
     const actor = { id: claims.sub, ...(typeof claims.iss === 'string' ? { issuer: claims.iss } : {}) };
     if (!includeWriteAccess) return { actor };
     const canWrite = scopes.has('turnkey:write');
+    if (canWrite && isReviewerSubject(actor.id)) {
+      if (!isReviewerCopyId(claims.reviewerCopyId)) unauthorized();
+      return {actor,canWrite,reviewerCopyId:claims.reviewerCopyId};
+    }
     return { actor, canWrite, ...(canWrite && claims.canManageHomes === true && {canManageHomes:true}) };
   };
 }

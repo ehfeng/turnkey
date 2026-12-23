@@ -20,19 +20,26 @@ export function setupArguments(assetId,{roomId='studio',levelId='entry'}={}) {
 // Two saved edits after setup make the history and measurement examples
 // identical in the isolated reviewer project and the operator's fixture CLI.
 // Use stable operation IDs and inputs so a lost acknowledgment is replayable.
-export async function seedMapleHouse(projectId, call) {
-  const asset = await call('upload_project_image', {projectId, imageBase64:pngBase64});
-  const setup = setupArguments(asset.id, {roomId:'maple-study', levelId:'maple-entry'});
-  const initial = await call('initialize_project', {projectId, ...setup});
-  const save = (baseRevisionId, operationId, message, edit) => call('apply_project_edits',
-    {projectId, branch:'main', baseRevisionId, operationId, message, edits:[edit]});
-  const room = await save(initial.revisionId, 'add-nook', 'Add a reading nook', {
+export function mapleHouseInputs(assetId) {
+  const setup = setupArguments(assetId, {roomId:'maple-study', levelId:'maple-entry'});
+  const nook = {operationId:'add-nook', message:'Add a reading nook', edits:[{
     type:'add_room', id:'maple-nook', name:'Reading nook', levelId:'maple-entry', originMm:[4000,0],
     polygonMm:[[4000,0],[6000,0],[6000,3000],[4000,3000]],
-  });
-  const window = await save(room.revisionId, 'add-window', 'Add a study window', {
+  }]};
+  const window = {operationId:'add-window', message:'Add a study window', edits:[{
     type:'add_window', id:'maple-window', wallId:'maple-study-wall-0',
     offsetMm:500, widthMm:1000, heightMm:900, sillMm:800,
-  });
-  return {projectId, previous:room.revisionId, head:window.revisionId};
+  }]};
+  return {setup,nook,window};
+}
+
+export async function seedMapleHouse(projectId, call) {
+  const asset = await call('upload_project_image', {projectId, imageBase64:pngBase64});
+  const {setup,nook,window} = mapleHouseInputs(asset.id);
+  const initial = await call('initialize_project', {projectId, ...setup});
+  const save = (baseRevisionId, change) => call('apply_project_edits',
+    {projectId, branch:'main', baseRevisionId, ...change});
+  const room = await save(initial.revisionId, nook);
+  const final = await save(room.revisionId, window);
+  return {projectId, previous:room.revisionId, head:final.revisionId};
 }

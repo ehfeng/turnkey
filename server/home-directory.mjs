@@ -3,7 +3,7 @@ import {deletionPage} from './home-deletion-page.mjs';
 import {accountSessionDigest, createGoogleAccounts} from './account-google.mjs';
 import {createReviewerAuth} from './reviewer-auth.mjs';
 import {ensureReviewerHome} from './reviewer-home.mjs';
-import {isReviewerHomeId, isReviewerSubject} from '../shared/reviewer.mjs';
+import {isReviewerCopyId, isReviewerHomeId, isReviewerSubject} from '../shared/reviewer.mjs';
 import {createAccountOAuth, createProjectOAuth, forgetAccountOAuth, forgetProjectOAuth} from './project-oauth.mjs';
 import {connectorPath, homeDeletionPath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 
@@ -239,6 +239,18 @@ export function createHomeDirectory(DurableObject) {
       try {
         const grant = await this.#accountOAuth().authorize(request, action);
         if (isReviewerSubject(grant.actor.id)) {
+          // Copy IDs come solely from the directory’s verified OAuth grant.
+          // Never send a write-capable grant to the shared seed coordinator.
+          if (grant.canWrite || grant.reviewerCopyId !== undefined) {
+            const id = grant.reviewerCopyId;
+            if (grant.canWrite !== true || !isReviewerCopyId(id) || !this.#reviewer.current(grant.actor.id) ||
+                id === this.#env.PROJECT_ID || id === this.#env.SOURCE_PROJECT_ID ||
+                [...this.#storage.sql.exec('SELECT 1 FROM homes WHERE id=? UNION ALL SELECT 1 FROM deleted_homes WHERE id=?',id,id)].length)
+              return {status:403,code:'access_denied',message:'Invalid reviewer copy.'};
+            return {actor:grant.actor,reviewer:true,canWrite:true,canManageHomes:false,
+              supportsHomeCreation:false,supportsHomeManagement:false,
+              homes:[{id,name:'Maple House',slug:'review-maple-house',publicBranches:[]}]};
+          }
           const project = await this.#reviewerHome();
           if (!this.#reviewer.current(grant.actor.id)) return {status:401,code:'invalid_token',message:'Sign in again.'};
           return {...grant, reviewer:true, canWrite:false, canManageHomes:false,
