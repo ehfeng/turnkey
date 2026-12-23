@@ -40,9 +40,21 @@ export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEven
     const db = new DatabaseSync(':memory:');
     t.after(() => db.close());
     const {sql, transaction} = nodeDesignStorage(db);
+    let alarm = null, pending = Promise.resolve();
     return {id, waitUntil:work => tasks.push(work),
+      blockConcurrencyWhile(fn) {
+        const task = pending.then(fn);
+        pending = task.catch(()=>{});
+        return task;
+      },
       // https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#deletealarm
-      storage:{sql, transactionSync:transaction, getAlarm:async () => null, setAlarm:async () => {}, deleteAlarm:async () => {}}};
+      storage:{sql, transactionSync:transaction, getAlarm:async () => alarm, setAlarm:async at => {alarm=at;},
+        deleteAlarm:async () => {alarm=null;},
+        // https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#deleteall
+        deleteAll:async () => transaction(()=>{
+          for (const {name} of sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'"))
+            sql.exec('DROP TABLE "' + name.replaceAll('"','""') + '"');
+        })}};
   }
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     if (url === 'https://oauth2.googleapis.com/token')
@@ -75,7 +87,8 @@ export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEven
   };
 }
 
-export async function connectRpc(request, cookie, path = '/mcp', scope = 'turnkey:read turnkey:write') {
+export async function connectRpc(request, cookie, path = '/mcp', scope = 'turnkey:read turnkey:write',
+  callback = 'https://chatgpt.com/connector_platform_oauth_redirect') {
   const resource = origin+path;
   const challenge = await request(resource);
   assert.equal(challenge.status, 401);
@@ -85,7 +98,6 @@ export async function connectRpc(request, cookie, path = '/mcp', scope = 'turnke
   const issuer = doc.authorization_servers[0];
   const server = await (await request('/.well-known/oauth-authorization-server'+issuer.slice(origin.length))).json();
   assert.equal(server.issuer, issuer);
-  const callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
   const registration = await request(server.registration_endpoint, {method:'POST', headers:{'Content-Type':'application/json'},
     body:JSON.stringify({redirect_uris:[callback],token_endpoint_auth_method:'none'})});
   const {client_id} = await registration.json();

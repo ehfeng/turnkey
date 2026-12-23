@@ -1,5 +1,5 @@
 import {connectorPath} from '../shared/project-links.mjs';
-import {isReviewerHomeId} from '../shared/reviewer.mjs';
+import {isReviewerSeedId} from '../shared/reviewer.mjs';
 import {seedMapleHouse} from './maple-house.mjs';
 
 const actorId = 'turnkey:reviewer-seed';
@@ -16,7 +16,7 @@ function allocate(sql,env) {
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL, head TEXT)`);
   const [saved] = sql.exec('SELECT id,head FROM reviewer_home WHERE singleton=1');
   const id = saved ? saved.id : 'turnkey-reviewer-'+crypto.randomUUID();
-  requireSeed(isReviewerHomeId(id) && id !== env.PROJECT_ID && id !== env.SOURCE_PROJECT_ID);
+  requireSeed(isReviewerSeedId(id) && id !== env.PROJECT_ID && id !== env.SOURCE_PROJECT_ID);
   const [taken] = sql.exec('SELECT 1 FROM homes WHERE id=? UNION ALL SELECT 1 FROM deleted_homes WHERE id=?',id,id);
   requireSeed(!taken);
   // No await before recording the allocation. Concurrent attempts on this

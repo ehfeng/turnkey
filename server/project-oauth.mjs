@@ -2,7 +2,7 @@
 // canonical origin, allowed local callback port and existing membership system.
 import {readOAuthBody} from './oauth-body.mjs';
 import {browserBrand} from '../shared/browser-brand.mjs';
-import {isReviewerSubject} from '../shared/reviewer.mjs';
+import {isReviewerCopyId,isReviewerSubject} from '../shared/reviewer.mjs';
 import {createBearerProjectAuthorizer, createProjectResourceMetadata} from './project-api.mjs';
 
 const hostedClients = new Map([
@@ -15,6 +15,7 @@ const scopes = ['turnkey:read','turnkey:write'];
 // base64url ID, so existing grants keep their original design-only writes.
 const homeConsentVersion = 'homes-v1';
 const homeGrantPrefix = homeConsentVersion+'.';
+const reviewerCopyPrefix = 'reviewer-copy-v1.';
 const properties = { 'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff' };
 const rand = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
 const encoder = new TextEncoder();
@@ -139,6 +140,8 @@ function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='
     run('CREATE TABLE IF NOT EXISTS turnkey_oauth_keys(realm TEXT PRIMARY KEY, secret TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS turnkey_oauth_grants(realm TEXT, id TEXT, client TEXT, subject TEXT, scope TEXT, expires INTEGER, PRIMARY KEY(realm,id))');
     run('CREATE TABLE IF NOT EXISTS turnkey_oauth_tokens(realm TEXT, digest TEXT, grant_id TEXT, kind TEXT, data TEXT, expires INTEGER, spent INTEGER DEFAULT 0, PRIMARY KEY(realm,digest))');
+    if (account && chatgptCallback)
+      run('CREATE TABLE IF NOT EXISTS turnkey_reviewer_consents(digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)');
     run('CREATE INDEX IF NOT EXISTS turnkey_oauth_grant_tokens ON turnkey_oauth_tokens(realm,grant_id)');
     if(!first('SELECT 1 FROM turnkey_oauth_keys WHERE realm=?',realm)) run('INSERT INTO turnkey_oauth_keys VALUES(?,?)',realm,rand());
   });
@@ -214,11 +217,21 @@ function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='
         if(post || (issuerPath && editor)) invalid('access_denied',account?'Sign in to your Turnkey account.':'Sign in as an invited project editor.',403);
         return redirect(signInUrl(url.pathname+url.search));
       }
-      // A broad client request never grants more than read access to this
-      // sample. Bind the consent to its identity so changing accounts between
-      // GET and POST cannot turn a sample approval into a personal grant.
-      const write=!reviewer && scope.split(' ').includes('turnkey:write');
-      const reviewerConsent=reviewer ? await sign('reviewer-consent:'+editor.subject+':'+challenge) : null;
+      const wantsWrite=scope.split(' ').includes('turnkey:write');
+      const write=!reviewer && wantsWrite;
+      const copy=reviewer && wantsWrite && directoryDefault(c)===target;
+      let reviewerConsent=null, copyDigest;
+      if (copy) {
+        // A previously displayed read-only consent cannot authorize a copy.
+        // Keep only a digest of this approval, never the client's state or nonce.
+        reviewerConsent=post ? single(fields,'reviewer_consent') : rand();
+        if (!reviewerConsent) invalid('access_denied','Open the copy consent page again.',403);
+        copyDigest=await sign(JSON.stringify([reviewerCopyPrefix,reviewerConsent,editor.subject,c.id,target,scope,challenge,state||'']));
+        if (!post) {
+          run('DELETE FROM turnkey_reviewer_consents WHERE expires<=?',now());
+          run('INSERT INTO turnkey_reviewer_consents VALUES(?,?)',copyDigest,now()+600000);
+        }
+      } else if (reviewer) reviewerConsent=await sign('reviewer-consent:'+editor.subject+':'+challenge);
       if(!post) {
         // Render only recognized fields. Neither the client name nor the
         // requested permissions are accepted as human-readable caller input.
@@ -227,6 +240,9 @@ function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='
         if(reviewer) data.reviewer_consent=reviewerConsent;
         const hidden=Object.entries(data).map(([k,v])=>'<input type="hidden" name="'+k+'" value="'+escape(v)+'">').join('');
         const rights=write?'view designs, edit working copies and save revisions':'view designs and their history';
+        const permission=copy ? 'to edit new branches on a separate disposable copy of the synthetic Maple House sample'
+          : reviewer ? 'read-only access to the synthetic Maple House sample'
+          : 'to '+(account?'list your homes and ':'')+rights+' in '+escape(consentName);
         const page = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Connect ${c.name} · turnkey.place</title>
@@ -234,8 +250,9 @@ ${issuerPath ? browserBrand : ''}
 <link rel="stylesheet" href="${issuerPath ? '/app/house.css' : '/google-login.css'}">
 ${issuerPath ? '<body data-onboarding="consent"><main class="home-content">' : '<main>'}
 <h1>Connect ${c.name}</h1>
-<p>Allow ${c.name} ${reviewer?'read-only access to the synthetic Maple House sample':'to '+(account?'list your homes and ':'')+rights+' in '+escape(consentName)}?</p>
-${reviewer ? '<p>This connection cannot access personal homes, make changes or manage homes. Access ends when the reviewer credential is disabled or replaced.</p>' : ''}
+<p>Allow ${c.name} ${permission}?</p>
+${copy ? '<p>Each connection gets its own copy. Only new branches can be edited. The main branch is read-only. The copy resets after 24 hours.</p>' : ''}
+${reviewer ? '<p>This connection cannot access personal homes or manage homes. Access ends when the reviewer credential is disabled or replaced.</p>' : ''}
 ${account && write ? '<p>This also lets the assistant create new homes where enabled and rename, archive or restore homes you own. Permanent deletion of a managed home requires your explicit confirmation.</p>' : ''}
 <p>This connection can stay active for up to 90 days.</p>
 <form method="post" action="${endpoints}/authorize">${hidden}
@@ -246,18 +263,24 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
         return new Response(page,{headers:{...properties,'Referrer-Policy':'strict-origin','Content-Type':'text/html; charset=utf-8',
           'Content-Security-Policy':"default-src 'none'; style-src 'self'; " + (issuerPath ? "font-src 'self'; img-src 'self'; " : "") + "frame-ancestors 'none'; base-uri 'none'"}});
       }
-      if(single(fields,'decision')!=='allow') return callback({error:'access_denied'});
-      if(account && single(fields,'reviewer_consent')!==reviewerConsent)
+      if(single(fields,'decision')!=='allow') {
+        if (copy) run('DELETE FROM turnkey_reviewer_consents WHERE digest=?',copyDigest);
+        return callback({error:'access_denied'});
+      }
+      if(account && !copy && single(fields,'reviewer_consent')!==reviewerConsent)
         invalid('access_denied','Open the consent page again after switching accounts.',403);
       // A form opened before the expanded consent was shown can still post.
       const homeConsent=account && write && single(fields,'consent_version')===homeConsentVersion;
-      const grant=(homeConsent ? homeGrantPrefix : '')+rand(),code=rand(),digest=await sha(code);
+      const grant=copy ? reviewerCopyPrefix+crypto.randomUUID() : (homeConsent ? homeGrantPrefix : '')+rand();
+      const code=rand(),digest=await sha(code);
       transaction(()=>{
         // Consent can race account deletion while computing the code digest.
         if(editor.isCurrent && !editor.isCurrent()) invalid('access_denied','Sign in again.',403);
+        if (copy && !first('DELETE FROM turnkey_reviewer_consents WHERE digest=? AND expires>? RETURNING 1',copyDigest,now()))
+          invalid('access_denied','Open the copy consent page again.',403);
         clean();
         run('INSERT INTO turnkey_oauth_grants VALUES(?,?,?,?,?,?)',realm,grant,c.id,editor.subject,
-          reviewer?'turnkey:read':scope,now()+90*86400000);
+          reviewer && !copy ? 'turnkey:read' : scope,now()+90*86400000);
         token(digest,grant,'code',challenge,300000);
       });
       return callback({code});
@@ -307,9 +330,10 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
       if(!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || await sha(verifier)!==row.data || single(form,'redirect_uri')!==c.redirect) invalid('invalid_grant','Code verification failed.');
     }
     const wanted=single(form,'scope');
-    // Some clients repeat the original broader scopes in the token request.
-    // Validate them but issue only the sample's actual read scope.
-    if(wanted!==null && requestedScopes(wanted)!==row.scope && !isReviewerSubject(row.subject))
+    // Read-only sample clients can repeat the original broader scopes.
+    // A refresh or exchange can never upgrade such a grant to a writable copy.
+    const sample=isReviewerSubject(row.subject) && row.scope==='turnkey:read';
+    if(wanted!==null && requestedScopes(wanted)!==row.scope && !sample)
       invalid('invalid_scope','Reconnect to change the granted permissions.');
     if(!account && isReviewerSubject(row.subject)) invalid('invalid_grant','Invalid authorization.');
     if(!await isMember(row.subject)) {transaction(()=>revoke(row.grant_id));invalid('invalid_grant','Project membership has ended.');}
@@ -334,7 +358,13 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
     if(!await isMember(row.subject)) {transaction(()=>revoke(row.grant_id));return null;}
     // The trusted Google subject is also the browser editor's durable identity.
     const reviewer=isReviewerSubject(row.subject);
-    return {sub:row.subject,aud:[...targets.keys()],projects:[projectId],scope:reviewer?'turnkey:read':row.scope,
+    let reviewerCopyId;
+    if (reviewer && row.grant_id.startsWith(reviewerCopyPrefix)) {
+      reviewerCopyId='turnkey-reviewer-copy-'+row.grant_id.slice(reviewerCopyPrefix.length);
+      if (!isReviewerCopyId(reviewerCopyId) || !directoryDefault(await client(row.client))) return null;
+    }
+    return {sub:row.subject,aud:[...targets.keys()],projects:[projectId],scope:reviewer && !reviewerCopyId?'turnkey:read':row.scope,
+      ...(reviewerCopyId && {reviewerCopyId}),
       canManageHomes:account && !reviewer && row.grant_id.startsWith(homeGrantPrefix)};
   }
   // The app first authorizes the MCP request, then calls the directory again

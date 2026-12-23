@@ -35,7 +35,7 @@ Before connecting, compare the proposed OAuth redirect URI in the saved listing 
 
 ## Walkthrough and evidence
 
-Use the [dedicated reviewer sign-in](reviewer-setup.md) to provision and verify the read-only Maple House sample. The public sample apartment has no project ID. Automated tests exercise the five positive workflows over OAuth. Verify tool selection separately in the intended host with the saved submission.
+Use the [dedicated reviewer sign-in](reviewer-setup.md) to verify the Maple House sample. The directory connection allows edits only on new branches of a disposable copy. Its main branch stays read-only. The public sample apartment has no project ID. Automated tests exercise the five positive workflows over OAuth. Verify tool selection separately in the intended host with the saved submission.
 
 In a new chat for each case, show the connected Turnkey plugin, ask the exact prompts from `review.test_cases` and show the returned evidence. Record the installed version and avoid displaying sign-in secrets.
 

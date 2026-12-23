@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.41.0
+
+The [reviewer login](docs/reviewer-setup.md) can grant the configured ChatGPT listing a separate Maple House copy for each connection. Reviewers can use `create_branch` and `apply_project_edits` on alternatives. The main plan stays read-only. Copies reset after 24 hours. Existing grants and personal accounts are unchanged.
+
+Deploy the account app before the home directory and native coordinators. No change to the viewer or compute service is required.
+
 ## 0.40.0
 
 In walkthroughs, ↑ and ↓ now tilt the view up and down. Use ← and → to turn and WASD to move at the same speed as before. This change is viewer-only and leaves MCP tools unchanged.

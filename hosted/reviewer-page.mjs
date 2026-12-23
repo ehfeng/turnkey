@@ -1,12 +1,12 @@
 import {accountBrand, browserBrand} from '../shared/browser-brand.mjs';
-import {isReviewerHomeId,isReviewerSubject} from '../shared/reviewer.mjs';
+import {isReviewerSeedId,isReviewerSubject} from '../shared/reviewer.mjs';
 import {connectorPath} from '../shared/project-links.mjs';
 
 const headers = {'Cache-Control':'private, no-store', 'X-Robots-Tag':'noindex, nofollow',
   'Referrer-Policy':'strict-origin', 'X-Content-Type-Options':'nosniff',
   'Content-Security-Policy':"default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"};
 
-// Read the same revision as the connector. Neither a URL parameter nor a
+// Always read the original sample. Neither a URL parameter nor a
 // browser-supplied identity can select a different coordinator or revision.
 async function floorAreas(env, {subject, project:{id:projectId}}) {
   const namespace = env.HOME_PROJECTS ?? env.PROJECTS;
@@ -39,14 +39,14 @@ export async function reviewerHomePage(request, env, directory) {
       {headers:{Cookie:request.headers.get('Cookie') ?? ''}}));
     if (!session) return new Response(null,{status:303,headers:{...headers,Location:login}});
     if (session.reviewer !== true || !isReviewerSubject(session.subject) ||
-        !isReviewerHomeId(session.project?.id) || session.project.id === env.PROJECT_ID)
+        !isReviewerSeedId(session.project?.id) || session.project.id === env.PROJECT_ID)
       return new Response(null,{status:403,headers});
     const [study,nook,total] = await floorAreas(env,session);
     const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
       <title>Maple House · turnkey.place</title>${browserBrand}<link rel="stylesheet" href="/app/house.css">
       <body data-onboarding="consent">${accountBrand}<main class="home-content">
         <h1>Maple House</h1>
-        <p>Signed in as a reviewer. You have read-only access to this sample home.</p>
+        <p>This sample stays read-only. If you allow edits when connecting Turnkey, you can try them on a separate copy in the plugin. The copy resets after 24 hours.</p>
         <figure class="reviewer-plan">
           <figcaption>Entry · ${total} m²</figcaption>
           <div>Study<strong>${study} m²</strong></div>

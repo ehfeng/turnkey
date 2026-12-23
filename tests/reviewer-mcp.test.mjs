@@ -83,3 +83,85 @@ test('the sample page uses the private session and live measurements, fails clos
   assert.equal((await request(page,options)).status,503);
   await app.settle();
 });
+
+test('directory reviewers can edit alternatives only in their own 24-hour Maple House copy',async t=>{
+  const app = homeApp(t);
+  const {env,request,directory} = app;
+  env.SOURCE_PROJECT_ID = 'original';
+  env.BROWSER = {};
+  const callback = env.MCP_CHATGPT_CALLBACK = 'https://chatgpt.com/connector/oauth/Review_a-12Z';
+  const cookie = await signIn(app);
+  const connect = (scope='turnkey:read turnkey:write') => connectRpc(request,cookie,'/mcp',scope,callback);
+  const seed = await connect('turnkey:read');
+  const first = await connect(), second = await connect();
+  const check = rpc => verifyMapleHouse(rpc,origin,'review-maple-house',{reviewer:true});
+  const original = await check(seed);
+  const {projectId,head,catalog} = await check(first);
+  const other = await check(second);
+  assert.match(projectId,/^turnkey-reviewer-copy-/);
+  assert.equal(new Set([original.projectId,projectId,other.projectId]).size,3);
+  assert.deepEqual([...catalog].filter(([,a])=>!a.readOnlyHint).map(([name])=>name).sort(),
+    ['apply_project_edits','create_branch']);
+  for (const name of ['delete_home','upload_project_image','publish_design','render_view','create_home','get_public_design'])
+    assert.equal(catalog.has(name),false);
+  const call = async (rpc,name,args={}) => {
+    const res = await rpc('tools/call',{name,arguments:{projectId,...args}});
+    assert.equal(res.status,200,name);
+    return (await res.json()).result.structuredContent;
+  };
+  const create = {name:'window-option',fromRevisionId:head,operationId:'branch-1'};
+  for (const id of [original.projectId,other.projectId,'original']) {
+    const denied = await call(first,'create_branch',{...create,projectId:id});
+    assert.equal(denied.error.code,'project_not_found');
+  }
+  assert.equal((await call(second,'list_branches')).error.code,'project_not_found');
+  assert.equal((await call(seed,'list_branches')).error.code,'project_not_found');
+  const docs = await call(first,'get_model_documentation',{revisionId:head});
+  assert.deepEqual(docs.accountTools.map(row=>row.name),['list_homes']);
+  assert.deepEqual(new Set(docs.tools.map(row=>row.name)),new Set([...catalog.keys()].filter(name=>name!=='list_homes')));
+  const edit = {branch:create.name,baseRevisionId:head,operationId:'edit-1',message:'Raise study window',
+    edits:[{type:'edit_opening',id:'maple-window',sillMm:900}]};
+  assert.equal((await first('tools/call',{name:'apply_project_edits',arguments:{projectId,...edit,branch:'main'}})).status,403);
+  assert.equal((await call(first,'create_branch',create)).error,undefined);
+  const change = await call(first,'apply_project_edits',edit);
+  assert.ok(change.revisionId && change.revisionId!==head);
+  app.restart(projectId);
+  const branches = async () => (await call(first,'list_branches',{includeAccess:true})).branches;
+  const edited = (await branches()).find(row=>row.name===create.name);
+  assert.equal(edited.canEdit,true);
+  assert.equal(edited.headRevisionId,change.revisionId);
+  assert.equal((await check(first)).head,head);
+  assert.equal((await check(second)).head,other.head);
+  assert.equal((await check(seed)).head,original.head);
+  assert.equal((await request('/api/projects/'+projectId+'/branches',{headers:{Cookie:cookie}})).status,404);
+  assert.equal(directory.projectById(projectId),null);
+  const storage = app.storage(projectId);
+  const alarm = await storage.getAlarm();
+  const project = id => env.PROJECTS.get(env.PROJECTS.idFromName(id));
+  const actorId = storage.sql.exec('SELECT subject FROM reviewer_copy')[0].subject;
+  const forward = (id,subject=actorId) => project(id).reviewerCopyMcp(
+    new Request(origin+'/api/projects/'+projectId+'/mcp',{method:'POST'}),{projectId,actorId:subject});
+  assert.equal((await forward(original.projectId)).status,404);
+  assert.equal((await forward(other.projectId)).status,404);
+  assert.equal((await forward(projectId,'owner')).status,404);
+  assert.equal((await forward(projectId,'turnkey:reviewer:different')).status,404);
+  assert.throws(()=>project(projectId).provisionProject({id:projectId,slug:'other'}),/Invalid project registration/);
+  assert.ok(alarm>Date.now()+23*3600000 && alarm<=Date.now()+24*3600000);
+  const coordinator = env.PROJECTS.get(env.PROJECTS.idFromName(projectId));
+  await coordinator.alarm();
+  assert.equal((await branches()).length,2);
+  // A delayed alarm cannot extend access. A fresh copy replaces prior edits.
+  storage.sql.exec('UPDATE reviewer_copy SET expires=0');
+  const reset = await branches();
+  assert.deepEqual(reset.map(row=>row.name),['main']);
+  assert.notEqual(reset[0].headRevisionId,head);
+  // When idle, the alarm clears the private SQLite store on its own.
+  storage.sql.exec('UPDATE reviewer_copy SET expires=0');
+  app.restart(projectId);
+  await env.PROJECTS.get(env.PROJECTS.idFromName(projectId)).alarm();
+  assert.deepEqual(storage.sql.exec("SELECT 1 FROM sqlite_master WHERE name IN ('reviewer_copy','project_revisions')"),[]);
+  await first.revoke();
+  assert.equal((await first('tools/list')).status,401);
+  assert.equal((await check(second)).head,other.head);
+  await app.settle();
+});

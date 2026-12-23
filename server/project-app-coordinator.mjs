@@ -1,3 +1,5 @@
+import {isReviewerCopyId,isReviewerSubject} from '../shared/reviewer.mjs';
+import {reviewerCopyLifetime} from './reviewer-copy-lifetime.mjs';
 import {createProjectCoordinator} from './project-coordinator.mjs';
 import {retainProjectInventory} from './project-inventory.mjs';
 import {validSlug} from '../shared/project-slug.mjs';
@@ -69,6 +71,7 @@ export function createProjectAppCoordinator(DurableObject, options) {
     #sql;
     #env;
     #home;
+    #copies;
     #pending=new Set();
     #purge;
     #storage;
@@ -81,11 +84,12 @@ export function createProjectAppCoordinator(DurableObject, options) {
         singleton INTEGER PRIMARY KEY CHECK(singleton=1),document TEXT NOT NULL)`);
       const row=[...this.#sql.exec('SELECT document FROM project_registration')][0];
       if (row) this.#home=JSON.parse(row.document);
+      this.#copies=reviewerCopyLifetime(ctx,env,()=>Boolean(this.#home));
     }
     // Only private directory RPCs provision a home. Its name must match the
     // actual Durable Object ID, including after an isolate restart.
     provisionProject({id,slug,publicBranches:branches=[]}) {
-      if (typeof id!=='string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id) ||
+      if (typeof id!=='string' || isReviewerCopyId(id) || !/^[a-zA-Z0-9_-]{1,128}$/.test(id) ||
           typeof slug!=='string' || !validSlug(slug) ||
           !this.#env.PROJECTS.idFromName(id).equals(this.#project.ctx.id)) throw Error('Invalid project registration.');
       const home={id,slug,publicBranches:publicBranches(branches)};
@@ -298,7 +302,12 @@ export function createProjectAppCoordinator(DurableObject, options) {
       return this.#project.open(id,this.#home,storage);
     }
     fetch(request) {return this.#runtime()?this.#track(this.#project.fetch(request)):missing();}
-    alarm() {if (this.#runtime()) return this.#track(this.#project.alarm());}
+    alarm() {
+      const cleanup = !this.#home && this.#copies.alarm();
+      if (cleanup) return cleanup;
+      if (this.#runtime()) return this.#track(this.#project.alarm());
+    }
+    reviewerCopyMcp(request, grant) {return this.#copies.serve(request,grant);}
     firstModelStatus(revisionId) {
       return this.#runtime()?.previews?.status(revisionId) ?? {state:'unavailable'};
     }
@@ -357,6 +366,7 @@ export function createProjectAppCoordinator(DurableObject, options) {
       const projectId = this.#id();
       const url = new URL(request.url);
       if (!projectId || typeof actorId !== 'string' || !actorId || typeof canWrite !== 'boolean' ||
+          (isReviewerSubject(actorId) && canWrite) ||
           request.method !== 'POST' || request.headers.has('Upgrade') ||
           url.pathname !== '/api/projects/'+encodeURIComponent(projectId)+'/mcp' ||
           (this.#env.IDENTITY_ORIGIN && url.origin !== this.#env.IDENTITY_ORIGIN)) return missing();

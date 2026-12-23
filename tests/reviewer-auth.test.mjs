@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
 import test from 'node:test';
 import {createHomeDirectory} from '../server/home-directory.mjs';
-import {isReviewerHomeId,isReviewerSubject} from '../shared/reviewer.mjs';
+import {isReviewerCopyId,isReviewerSeedId,isReviewerSubject} from '../shared/reviewer.mjs';
 import {homeApp,origin} from './fixtures/home-app.mjs';
 
 const entry = '/auth/reviewer', home = entry+'/home';
@@ -28,19 +28,21 @@ const signIn = async (request,password,returnTo) => {
 };
 
 // Use the hosted public client contract, with a different PKCE verifier per flow.
-async function oauth(request,project,redirect_uri='https://chatgpt.com/connector_platform_oauth_redirect',{omitResource=false}={}) {
+const listing = 'https://chatgpt.com/connector/oauth/Review_a-12Z';
+const bothScopes = 'turnkey:read turnkey:write';
+async function oauth(request,project,redirect_uri='https://chatgpt.com/connector_platform_oauth_redirect',
+  {omitResource=false,scope=bothScopes}={}) {
   const issuer = project ? '/oauth/projects/'+project : '/oauth/account';
   const target = omitResource ? {} : {resource:origin+(project ? '/api/projects/'+project+'/mcp' : '/mcp')};
   const registration = await request(issuer+'/register',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({redirect_uris:[redirect_uri],token_endpoint_auth_method:'none'})});
   assert.equal(registration.status,201);
   const {client_id} = await registration.json(), code_verifier = random();
-  const scope = 'turnkey:read turnkey:write';
   const query = new URLSearchParams({client_id,...target,redirect_uri,scope,response_type:'code',
     code_challenge:createHash('sha256').update(code_verifier).digest('base64url'),code_challenge_method:'S256'});
   const path = issuer+'/authorize?'+query;
-  const consent = async Cookie => {
-    const response = await request(path,{headers:{Cookie}});
+  const consent = async (Cookie,loginPath=path) => {
+    const response = await request(loginPath,{headers:{Cookie}});
     assert.equal(response.status,200);
     const html = await response.text(), form = new URLSearchParams();
     for (const [,name,value] of html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g))
@@ -58,17 +60,17 @@ async function oauth(request,project,redirect_uri='https://chatgpt.com/connector
   const issue = body => request(issuer+'/token',post({client_id,...target,scope,...body}));
   return {path,consent,approve,
     exchange:code=>issue({code,code_verifier,redirect_uri,grant_type:'authorization_code'}),
-    refresh:refresh_token=>issue({refresh_token,grant_type:'refresh_token'})};
+    refresh:(refresh_token,requested=scope)=>issue({refresh_token,grant_type:'refresh_token',scope:requested}),
+    revoke:token=>request(issuer+'/revoke',post({client_id,token}))};
 }
 
 // https://developers.openai.com/plugins/build/auth#redirect-url
 for (const omitResource of [false,true]) test('the ChatGPT directory callback retains read-only reviewer access '+
   (omitResource ? 'without resource' : 'with an explicit resource'),async t=>{
   const {settle,env,request,directory} = homeApp(t);
-  const uri = 'https://chatgpt.com/connector/oauth/Review_a-12Z';
-  env.MCP_CHATGPT_CALLBACK = uri;
+  env.MCP_CHATGPT_CALLBACK = listing;
   const password = newPassword(env);
-  const flow = await oauth(request,undefined,uri,{omitResource});
+  const flow = await oauth(request,undefined,listing,{omitResource,scope:'turnkey:read'});
   const login = new URL((await request(flow.path)).headers.get('Location'),origin);
   assert.equal(login.pathname,entry);
   const resume = login.searchParams.get('returnTo');
@@ -86,13 +88,109 @@ for (const omitResource of [false,true]) test('the ChatGPT directory callback re
   assert.equal(response.get('iss'),origin+'/oauth/account');
   const tokens = await (await flow.exchange(response.get('code'))).json();
   assert.equal(tokens.scope,'turnkey:read');
-  const fresh = await (await flow.refresh(tokens.refresh_token)).json();
+  const fresh = await (await flow.refresh(tokens.refresh_token,bothScopes)).json();
   assert.equal(fresh.scope,'turnkey:read');
   const auth = 'Bearer '+fresh.access_token;
   const grant = await directory.authorizeAccount(auth,'read');
   assert.equal(grant.reviewer,true);
   assert.deepEqual(grant.homes.map(h=>h.name),['Maple House']);
+  assert.ok(isReviewerSeedId(grant.homes[0].id));
   assert.equal((await directory.authorizeAccount(auth,'write')).status,403);
+  await settle();
+});
+
+test('each listing write approval gets an isolated disposable copy that survives refresh and respects revocation',async t=>{
+  const {settle,env,request,directory,directoryStorage:{sql}} = homeApp(t);
+  env.MCP_CHATGPT_CALLBACK = listing;
+  const cookie = await signIn(request,newPassword(env));
+  const viewer = await directory.reviewerSession(browser(cookie));
+  const flow = await oauth(request,undefined,listing,{omitResource:true});
+  async function connect() {
+    const {form,html} = await flow.consent(cookie);
+    assert.match(html,/separate disposable copy of the synthetic Maple House sample/);
+    assert.match(html,/Only new branches can be edited\. The main branch is read-only/);
+    assert.match(html,/resets after 24 hours/);
+    assert.match(html,/cannot access personal homes or manage homes/);
+    assert.match(html,/up to 90 days/);
+    assert.equal(form.has('consent_version'),false);
+    const response = await flow.approve(cookie,form);
+    assert.ok(response.has('code'));
+    assert.equal((await flow.approve(cookie,form)).get('error'),'access_denied');
+    const tokens = await (await flow.exchange(response.get('code'))).json();
+    assert.equal(tokens.scope,bothScopes);
+    return tokens;
+  }
+  async function copy(token) {
+    const auth='Bearer '+token;
+    const grant=await directory.authorizeAccount(auth,'write');
+    assert.equal(grant.actor.id,viewer.subject);
+    assert.equal(grant.reviewer,true);
+    assert.equal(grant.canWrite,true);
+    for (const key of ['canManageHomes','supportsHomeCreation','supportsHomeManagement'])
+      assert.equal(grant[key],false);
+    assert.equal(grant.homes.length,1);
+    const id=grant.homes[0].id;
+    assert.ok(isReviewerCopyId(id));
+    assert.notEqual(id,viewer.project.id);
+    assert.deepEqual(await directory.authorizeAccount(auth,'read'),grant);
+    assert.equal(await directory.bindEventGrant(auth,id,true),null);
+    assert.equal(directory.membership(viewer.subject,id),null);
+    return id;
+  }
+  const a=await connect(), id=await copy(a.access_token);
+  const b=await connect();
+  assert.notEqual(await copy(b.access_token),id);
+  const fresh=await (await flow.refresh(a.refresh_token)).json();
+  assert.equal(fresh.scope,bothScopes);
+  assert.equal(await copy(fresh.access_token),id);
+  assert.equal((await flow.revoke(fresh.refresh_token)).status,200);
+  assert.equal((await directory.authorizeAccount('Bearer '+fresh.access_token,'read')).status,401);
+  assert.ok(await copy(b.access_token));
+  newPassword(env);
+  assert.equal((await directory.authorizeAccount('Bearer '+b.access_token,'write')).status,401);
+  assert.equal((await (await flow.refresh(b.refresh_token)).json()).error,'invalid_grant');
+  assert.equal(sql.exec('SELECT 1 FROM turnkey_oauth_grants WHERE subject=?',viewer.subject).length,0);
+  await settle();
+});
+
+test('a listing copy requires its own fresh consent bound to the reviewer, client, scopes, resource and PKCE',async t=>{
+  const {settle,env,request,login,directoryStorage:{sql}} = homeApp(t);
+  env.MCP_CHATGPT_CALLBACK = listing;
+  const cookie = await signIn(request,newPassword(env)), owner = await login('owner');
+  const flow = await oauth(request,undefined,listing);
+  const second = await oauth(request,undefined,listing);
+  const {form} = await flow.consent(cookie);
+  const params = new URL(flow.path,origin);
+  params.searchParams.set('scope','turnkey:read');
+  const read = await flow.consent(cookie,params.href);
+  assert.match(read.html,/read-only access to the synthetic Maple House sample/);
+  const altered = async (key,value,expected='access_denied')=>{
+    const changed = new URLSearchParams(form);
+    if (value===null) changed.delete(key);
+    else changed.set(key,value);
+    const rejected = await flow.approve(cookie,changed);
+    assert.equal(rejected.get('error'),expected,key);
+    assert.equal(rejected.has('code'),false);
+  };
+  // The prior read-only signature for the same reviewer and PKCE cannot grant writes.
+  await altered('reviewer_consent',read.form.get('reviewer_consent'));
+  await altered('reviewer_consent',null);
+  await altered('client_id',new URL(second.path,origin).searchParams.get('client_id'));
+  await altered('scope',bothScopes+' offline_access');
+  await altered('scope','turnkey:read');
+  await altered('resource',origin+'/api/mcp','invalid_target');
+  await altered('code_challenge',random());
+  await altered('state','something-else');
+  assert.equal((await flow.approve(owner,form)).get('error'),'access_denied');
+  assert.equal((await flow.approve(cookie,(await flow.consent(owner)).form)).get('error'),'access_denied');
+  const cancelled = new URLSearchParams(form);
+  cancelled.set('decision','deny');
+  assert.equal((await flow.approve(cookie,cancelled)).get('error'),'access_denied');
+  assert.equal((await flow.approve(cookie,form)).get('error'),'access_denied');
+  const expired = (await flow.consent(cookie)).form;
+  sql.exec('UPDATE turnkey_reviewer_consents SET expires=0');
+  assert.equal((await flow.approve(cookie,expired)).get('error'),'access_denied');
+  assert.equal(sql.exec('SELECT 1 FROM turnkey_oauth_grants').length,0);
   await settle();
 });
 
@@ -169,7 +267,7 @@ test('reviewer sessions are hashed, expire, sign out independently and never ide
   const password = newPassword(env);
   const cookie = await signIn(request,password);
   const {subject,project} = await directory.reviewerSession(browser(cookie));
-  assert.ok(isReviewerSubject(subject) && isReviewerHomeId(project.id));
+  assert.ok(isReviewerSubject(subject) && isReviewerSeedId(project.id));
   const [{digest}] = sql.exec('SELECT digest FROM reviewer_sessions');
   assert.ok(digest===hash(cookie.split('=')[1]));
   for (const table of ['account_sessions','account_profiles','homes','home_members','home_preferences'])
