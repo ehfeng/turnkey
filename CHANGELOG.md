@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.41.1
+
+The signed-out homepage introduces renovation planning with an interactive sample apartment. **Move the sofa** switches layouts and **Put it back** restores the original. This change is browser-only. The demo has no MCP access.
+
 ## 0.41.0
 
 The [reviewer login](docs/reviewer-setup.md) can grant the configured ChatGPT listing a separate Maple House copy for each connection. Reviewers can use `create_branch` and `apply_project_edits` on alternatives. The main plan stays read-only. Copies reset after 24 hours. Existing grants and personal accounts are unchanged.

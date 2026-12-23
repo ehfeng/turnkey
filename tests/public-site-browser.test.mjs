@@ -88,7 +88,12 @@ test('the public demo and MCP guide work without accessing a project', {
   const outside = page.locator('#google-login');
   assert.equal(await floor.inputValue(),'');
   const initial = await canvas.screenshot();
-  await page.getByText('Try the demo').click();
+  await outside.focus();
+  await page.keyboard.press('Tab');
+  const moveSofa = button('Move the sofa');
+  assert.ok(await moveSofa.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Space');
+  assert.ok(await button('Put it back').isVisible());
   assert.equal(await button('Layout B').getAttribute('aria-pressed'),'true');
   assert.ok(!initial.equals(await canvas.screenshot()));
   await canvas.focus();
@@ -115,6 +120,7 @@ test('the public demo and MCP guide work without accessing a project', {
   assert.equal(await dimensions.isVisible(), false);
   assert.deepEqual(await plan.locator('.tk-dimensions text').allTextContents(),exterior);
   await button('Layout A').press('Space');
+  assert.ok(await moveSofa.isVisible());
   assert.notEqual(await sofa.getAttribute('points'),alternate);
   await button('Measure distance').click();
   assert.equal(await plan.locator('[aria-keyshortcuts="Enter"]').count(),0,'Enter cannot interrupt a measurement');
@@ -198,7 +204,7 @@ test('the public demo and MCP guide work without accessing a project', {
   await page.setViewportSize({width:320,height:660});
   await page.addInitScript(() => Object.defineProperty(window,'WebGL2RenderingContext',{value:undefined}));
   await page.reload();
-  await button('Layout B').click();
+  await moveSofa.click();
   assert.equal(await page.locator('#demo img').getAttribute('src'), '/app/living-room-b.jpg');
   assert.equal(await canvas.isVisible(), false);
   await checkBrandHeader(page);
@@ -206,7 +212,8 @@ test('the public demo and MCP guide work without accessing a project', {
   // A stacked drawing can be taller than the screen. The focused layout
   // should remain visible even when the demo is using its backup stills.
   await page.setViewportSize({width:700,height:420});
-  await page.getByText('Try the demo').press('Enter');
+  await button('Put it back').press('Enter');
+  assert.ok(await moveSofa.isVisible());
   assert.ok(await button('Layout A').evaluate(node=>{
     const box=node.getBoundingClientRect();
     return node===document.activeElement && box.top>=0 && box.bottom<=innerHeight+1;

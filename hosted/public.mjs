@@ -42,8 +42,9 @@ async function prepareDemo(demo) {
   }
 
   // Both layouts also work as stills without WebGL or on a slow connection.
-  document.querySelector('a[href="#demo"]').addEventListener('click', event => {
-    event.preventDefault();
+  const moveSofa = demo.querySelector('[data-move-sofa]');
+  moveSofa.hidden = false;
+  moveSofa.addEventListener('click', () => {
     const alternate = demo.querySelector('[data-layout][aria-pressed="false"]');
     alternate.click();
     alternate.focus({preventScroll:true});
@@ -56,6 +57,7 @@ async function prepareDemo(demo) {
         option.setAttribute('aria-pressed', String(option === button));
       if (room) room.setLayout(layout);
       else showPoster();
+      moveSofa.textContent = layout ? 'Put it back' : 'Move the sofa';
       status.textContent = layouts[layout];
     });
   }

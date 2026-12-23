@@ -61,7 +61,7 @@ test('signed-out landing pages explain Turnkey before JavaScript or login', asyn
     assert.match(response.headers.get('Vary'), /Cookie/i);
     assert.doesNotMatch(response.headers.get('X-Robots-Tag') ?? '', /noindex/i);
     const html = await response.text();
-    assert.match(html, /<title>3D Home Design[^<]* · turnkey\.place<\/title>/);
+    assert.match(html, /<title>3D Renovation Planner · turnkey\.place<\/title>/);
     assert.match(html, /<meta [^>]*name="description"[^>]*>/);
     assert.ok(html.includes('rel="canonical" href="'+origin+'/"'));
     assert.ok(html.includes('property="og:url" content="'+origin+'/"'));

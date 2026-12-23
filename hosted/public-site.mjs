@@ -15,7 +15,7 @@ export function isLandingVisit(params) {
 
 const guide = '/docs/mcp';
 const apartment = '/demo/apartment';
-const summary = 'Build a 3D model of your home from floor plans and measurements. Try furniture layouts and compare renovation options with ChatGPT or Claude.';
+const summary = 'Plan a home renovation in 3D. Compare floor plans, finishes and furniture layouts.';
 const infoPaths = new Set([guide, guide+'/', apartment, apartment+'/', '/robots.txt', '/sitemap.xml', '/llms.txt']);
 
 function send(request, body, type, headers = {}) {
@@ -97,7 +97,7 @@ function page(request, origin, {docs = false, landing = false, policies, policy}
   const links = policies?.approved === true ? '<a href="/docs/privacy">Privacy</a><a href="/docs/terms">Terms</a>' : '';
   const canonical = origin + (policy ? '/docs/'+policy : docs ? guide : '/');
   const image = origin + '/app/living-room.jpg';
-  const title = article ? article.title+' · turnkey.place' : docs ? 'MCP setup guide for ChatGPT and Claude · turnkey.place' : '3D Home Design and Renovation Planning with AI · turnkey.place';
+  const title = article ? article.title+' · turnkey.place' : docs ? 'MCP setup guide for ChatGPT and Claude · turnkey.place' : '3D Renovation Planner · turnkey.place';
   const description = article ? article.title+' for Turnkey and connected assistants.' : docs ? 'Connect ChatGPT or Claude to the Turnkey MCP server. Check access to your homes, review measurements and try a new furniture layout.' : summary;
   const data = docs
     ? {'@type':'TechArticle', headline:title, url:canonical, description}
@@ -105,6 +105,7 @@ function page(request, origin, {docs = false, landing = false, policies, policy}
        operatingSystem:'Web', screenshot:image, featureList:['3D home modeling','Furniture placement','Renovation design comparison']};
   const structured = JSON.stringify({'@context':'https://schema.org', ...data}).replaceAll('<','\\u003c');
   const brand = `<a class="wordmark" href="/">${wordmark}</a>`;
+  const guideLink = '<a href="/docs/mcp">MCP guide</a>';
   const login = signInPath('/');
   const response = send(request, `<!doctype html>
 <html lang="en"><head>
@@ -130,12 +131,11 @@ ${article ? '' : '<script type="module" src="/app/public.js"></script>'}
 <header class="mast wrap">${brand}
 <nav aria-label="Main">
 ${docs ? '<a class="sign-in" href="/">Open Turnkey <span aria-hidden="true">↗</span></a>' :
-  `<a class="steps-link" href="#how-it-works">How it works</a>
-<a href="/docs/mcp">MCP guide</a>
+  `${guideLink}
 <a class="sign-in" rel="nofollow" href="${login}">Sign in <span aria-hidden="true">↗</span></a>`}
 </nav></header>
 <main>${article ? article.html : docs ? guideContent(origin, policies) : homeContent(login)}</main>
-<footer class="foot wrap">${brand}${links}<a href="/docs/mcp">MCP guide</a><a href="https://github.com/ehfeng/turnkey">GitHub <span aria-hidden="true">↗</span></a></footer>
+<footer class="foot wrap">${brand}${links}${docs ? guideLink : ''}<a href="https://github.com/ehfeng/turnkey">GitHub <span aria-hidden="true">↗</span></a></footer>
 </body></html>`, 'text/html', {
     'Referrer-Policy':'no-referrer',
     'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'",
