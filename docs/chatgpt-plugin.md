@@ -7,7 +7,7 @@ Maintain one directory listing named **Turnkey** with the account server at `htt
 | Change | Release path | When users receive it |
 | --- | --- | --- |
 | Compatible change to a result or implementation | Deploy the affected services | The next call to the updated service |
-| Tool name, schema, description, annotation or shared server instructions | Deploy to the same endpoint with the same authentication | After OpenAI's daily scan and automated checks, or request **Rescan** under **MCPs** |
+| Tool name, schema, description, annotation or shared server instructions | Deploy to the same endpoint with the same authentication | After OpenAI detects the change in a periodic scan and approves it. Use **Rescan** under **MCPs** to request an earlier check. |
 | Listing, icon or bundled skills | Increment `plugins/turnkey/plugin.json` and update release notes. Upload the complete ZIP **on the existing listing**, review and publish | Publication replaces the previous plugin package |
 | URL or authentication | Stage, connect, scan and publish an MCP update on that listing | OAuth users must reconnect when prompted, even for a URL-only change |
 
@@ -17,8 +17,8 @@ The main workflow deploys the app Worker. Pin and upgrade [affected project coor
 
 ## Prepare the first submission
 
-1. Review the listing, starter prompts and eight cases in [plugin.json](../plugins/turnkey/plugin.json). Match the publisher to the verified individual in the portal. The listing targets all available countries and declares no purchases. Check the setup guide identifies the publisher and both support and privacy addresses work. Use the public guide’s support link once verified. Never request private floor plans in a public issue.
-2. Review the [policy drafts and retention audit](privacy-and-retention.md). Supply published HTTPS privacy and terms pages as `interface.privacyPolicyURL` and `interface.termsOfServiceURL`. Confirm the operator, support contact, data use, service providers, access to shared designs, retention, deletion and backup practices before publishing policies. Cover Google sign-in, plans, images and revision history. Explain how users revoke access.
+1. Review the listing, starter prompts and eight cases in [plugin.json](../plugins/turnkey/plugin.json). Match the publisher to the verified individual in the portal. The listing targets all available countries and declares no purchases. Check the [support section](https://turnkey.place/docs/mcp#support) identifies the publisher and that both mail addresses work. Keep private floor plans out of public issues.
+2. Open the [privacy policy](https://turnkey.place/docs/privacy) and [terms](https://turnkey.place/docs/terms) while signed out. Check the published wording against the [retention audit](privacy-and-retention.md) and current service configuration. Recheck data use, providers, shared designs, backups, account deletion and access revocation whenever the service changes.
 3. Prepare a dedicated account with only synthetic data. Keep the scan account populated with representative homes for all supported coordinator types. An empty account or unavailable coordinator can omit project tools. Confirm reviewers can sign in independently without personal Google access, MFA approval or a private network. Store credentials only in the portal's secure reviewer fields.
 4. Rehearse and record the walkthrough below. Check playback without signing in, then set `review.demo_recording_url`. Keep credentials and private information off screen.
 5. Run the checks below from the repository root. The package version is independent of the npm and registry versions. The build adds the existing 1024 px icon to the two manifests. CI retains the ZIP in the **turnkey-chatgpt** artifact on pushes to main and release tags. Extract the artifact wrapper before upload.

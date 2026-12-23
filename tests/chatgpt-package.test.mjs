@@ -53,7 +53,24 @@ test('the directory upload contains only public listing data, the account server
 
   // OpenAI requires explicit registration and token endpoints even with discovery.
   // https://developers.openai.com/plugins/deploy/submission#configure-authentication-for-submission
-  const {request} = homeApp(t);
+  const {request,env} = homeApp(t);
+  // Exercise the exact public URLs from the archive on a signed-out fixture.
+  // The app serves these routes only after the operator enables the pages.
+  env.PUBLIC_POLICIES = {approved:true, operator:listing.developerName, contact:'privacy@studio.example',
+    support:'help@studio.example', effectiveDate:'2026-12-22', retention:'Example retention.', terms:'Example terms.'};
+  for (const [key,expected] of [
+    ['websiteURL','id="mcp-url"'],['supportURL','mailto:help@studio.example'],
+    ['privacyPolicyURL','mailto:privacy@studio.example'],['termsOfServiceURL','Terms of use'],
+  ]) {
+    const link = new URL(listing[key]);
+    assert.equal(link.origin,new URL(registry.remotes[0].url).origin);
+    const response = await request(link.pathname + link.search);
+    assert.equal(response.status,200);
+    const html = await response.text();
+    assert.ok(html.includes(expected),key);
+    assert.ok(html.includes(listing.developerName),key);
+    if (link.hash) assert.ok(html.includes('id="'+link.hash.slice(1)+'"'),key);
+  }
   const metadata = await (await request('/.well-known/oauth-authorization-server/oauth/account')).json();
   const mcp = JSON.parse(extract('mcp.json'));
   const [{type, url}] = registry.remotes;

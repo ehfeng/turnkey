@@ -19,7 +19,9 @@
         "longDescription": "Turn a floor plan and measurements into a 3D model of your home. Check how much flooring you need, see whether a sofa fits or compare two layouts side by side. Save alternatives on separate branches and review them before merging changes.\n\nSign in to Turnkey with Google. Read access covers your current and future homes. With write access, you can also make changes where you have permission. Available tools depend on the home and your access.",
         "category": "Creativity",
         "websiteURL": "https://turnkey.place/docs/mcp",
-        "supportURL": "https://github.com/ehfeng/turnkey/issues",
+        "supportURL": "https://turnkey.place/docs/mcp#support",
+        "privacyPolicyURL": "https://turnkey.place/docs/privacy",
+        "termsOfServiceURL": "https://turnkey.place/docs/terms",
         "logo": "./assets/turnkey.png",
         "composerIcon": "./assets/turnkey.png",
         "defaultPrompt": [
