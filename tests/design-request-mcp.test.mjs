@@ -38,6 +38,31 @@ async function fixture(t,sendEventWebhook) {
   return {owner,connect,published,revisionId,request,settle,directory,env};
 }
 
+test('MCP distinguishes public snapshots and contributor messages from private fork edits', async t=>{
+  const {owner,connect}=await fixture(t);
+  for (const client of [owner,await connect('collaborator',scoped)]) {
+    const {tools}=(await (await client.rpc('tools/list')).json()).result;
+    for (const [name,readOnlyHint,destructiveHint,openWorldHint] of [
+      ['get_public_design',true,false,true],
+      ['publish_design',false,true,true],
+      ['unpublish_design',false,true,true],
+      ['fork_design',false,false,true],
+      ['get_design_fork',true,false,false],
+      ['edit_design_fork',false,true,false],
+      ['preview_design_request',true,false,false],
+      ['submit_design_request',false,true,true],
+      ['review_design_request',false,true,true],
+      ['prepare_design_merge',false,false,false],
+      ['merge_design_request',false,true,false],
+    ]) {
+      const {annotations}=tools.find(tool=>tool.name===name);
+      assert.equal(annotations.readOnlyHint,readOnlyHint,name);
+      assert.equal(annotations.destructiveHint,destructiveHint,name);
+      assert.equal(annotations.openWorldHint,openWorldHint,name);
+    }
+  }
+});
+
 test('account MCP signs in an outsider, selects a subset, requests revisions and accepts exactly what was reviewed',async t=>{
   const {owner,connect,published,revisionId,settle}=await fixture(t);
   const visitor=await connect('visitor');

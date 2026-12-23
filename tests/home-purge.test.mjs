@@ -118,6 +118,125 @@ test('deletion checks registered files before confirmation and again after a bin
   for (const bucket of [assets,outputs]) assert.deepEqual((await bucket.list({prefix:''})).objects,[]);
 });
 
+test('interrupted first preview cannot orphan a private scene after output rebinding',async t=>{
+  const {id,call,env,directory,restart,storage,settle,request,login,coordinator}=await fixture(t);
+  const outputs=env.SOURCE_OUTPUTS;
+  const write=outputs.put.bind(outputs);
+  t.mock.method(outputs,'put',async (key,...args)=>{
+    if (key.includes('/manifests/')) throw Error('Interrupted first manifest');
+    return write(key,...args);
+  });
+  const image=await call('upload_project_image',{imageBase64:pngBase64});
+  await call('initialize_project',setupArguments(image.id,{roomId:'library',levelId:'attic'}));
+  await settle();
+  const prefix='turnkey-source/'+id+'/files/';
+  const {objects:[scene]}=await outputs.list({prefix});
+  assert.equal((await (await outputs.get(scene.key)).json()).model.rooms[0].id,'library');
+  assert.equal(storage(id).sql.exec('SELECT * FROM project_native_previews').length,0);
+  const pending=await directory.changeHome('jo','prepare_delete_home',{projectId:id});
+  const response=await request('/auth/confirm-home-deletion?'+new URLSearchParams({projectId:id,requestId:pending.requestId}),{
+    method:'POST',headers:{Origin:origin,Cookie:await login('jo')},
+    body:new URLSearchParams({decision:'approve',confirmationText:'DELETE /'+pending.slug}),
+  });
+  assert.equal(response.status,200);
+  const remove=()=>directory.changeHome('jo','delete_home',pending);
+  env.SOURCE_OUTPUTS=env.PROJECT_ASSETS;
+  restart(id);
+  assert.equal((await remove()).code,'purge_failed');
+  assert.equal(await coordinator().homeDeletionSupported(id),false);
+  assert.ok(await outputs.get(scene.key));
+  env.SOURCE_OUTPUTS=outputs;
+  restart(id);
+  assert.deepEqual(await remove(),{projectId:id,deleted:true});
+  assert.deepEqual((await outputs.list({prefix:''})).objects,[]);
+});
+
+test('a lost inventory acknowledgement leaves verifiable evidence for deletion',async t=>{
+  const {id,env,coordinator,storage,restart}=await fixture(t);
+  const assets=env.PROJECT_ASSETS;
+  const bytes=new TextEncoder().encode(JSON.stringify({schemaVersion:1,files:{'review.json':{}}}));
+  const sha256=createHash('sha256').update(bytes).digest('hex');
+  const put=assets.put.bind(assets);
+  t.mock.method(assets,'put',async (key,...args)=>{
+    await put(key,...args);
+    if (key.endsWith(sha256)) throw Error('Lost acknowledgement');
+  });
+  const retain=()=>coordinator().retainProjectInventory({kind:'review',sha256,bytes});
+  await assert.rejects(retain(),/Lost acknowledgement/);
+  assert.equal(storage(id).sql.exec('SELECT * FROM project_retained_blobs').length,0);
+  assert.ok(await assets.get('projects/'+id+'/blobs/'+sha256));
+  env.PROJECT_ASSETS=env.SOURCE_OUTPUTS;
+  restart(id);
+  await assert.rejects(retain(),/Home storage unavailable/);
+  assert.deepEqual((await env.SOURCE_OUTPUTS.list({prefix:''})).objects,[]);
+  assert.equal(await coordinator().homeDeletionSupported(id),false);
+  env.PROJECT_ASSETS=assets;
+  restart(id);
+  assert.equal(await coordinator().homeDeletionSupported(id),true);
+  assert.deepEqual(await coordinator().purgeHome(id),{projectId:id,deleted:true});
+  assert.deepEqual((await assets.list({prefix:''})).objects,[]);
+});
+
+test('older homes need output evidence when they already have revisions',async t=>{
+  const {id,env,coordinator,storage,restart,call,settle}=await fixture(t);
+  const image=await call('upload_project_image',{imageBase64:pngBase64});
+  await call('initialize_project',setupArguments(image.id,{roomId:'hall',levelId:'upper'}));
+  await settle();
+  const {sql}=storage(id);
+  sql.exec('DROP TABLE project_storage_bindings');
+  for (const bucket of [env.PROJECT_ASSETS,env.SOURCE_OUTPUTS])
+    await bucket.delete((await bucket.list({prefix:'turnkey-purge/'+id+'/'})).objects.map(o=>o.key));
+  restart(id);
+  assert.equal(await coordinator().homeDeletionSupported(id),true);
+  const [{revision}]=sql.exec('SELECT revision FROM project_native_previews');
+  sql.exec('DELETE FROM project_native_previews');
+  sql.exec('DROP TABLE project_storage_bindings');
+  const outputs=env.SOURCE_OUTPUTS;
+  env.SOURCE_OUTPUTS=env.PROJECT_ASSETS;
+  restart(id);
+  assert.equal(await coordinator().homeDeletionSupported(id),false);
+  assert.equal((await coordinator().retryFirstModel(revision)).state,'failed');
+  assert.equal(await coordinator().homeDeletionSupported(id),false);
+  env.SOURCE_OUTPUTS=outputs;
+  restart(id);
+  assert.equal((await coordinator().retryFirstModel(revision)).state,'ready');
+  assert.equal(await coordinator().homeDeletionSupported(id),true);
+});
+
+test('an upload sweep cannot erase legacy evidence after a bucket change',async t=>{
+  const {id,env,coordinator,storage,restart,call}=await fixture(t);
+  await call('upload_project_image',{imageBase64:pngBase64});
+  const {sql}=storage(id);
+  const assets=env.PROJECT_ASSETS;
+  sql.exec('DROP TABLE project_storage_bindings');
+  await assets.delete('turnkey-purge/'+id+'/assets');
+  sql.exec('UPDATE project_uploads SET expires=0');
+  env.PROJECT_ASSETS=env.SOURCE_OUTPUTS;
+  restart(id);
+  assert.equal(await coordinator().homeDeletionSupported(id),false);
+  await assert.rejects(coordinator().alarm(),/Home storage unavailable/);
+  restart(id);
+  assert.equal(await coordinator().homeDeletionSupported(id),false);
+  assert.equal((await assets.list({prefix:'uploads/'+id+'/'})).objects.length,1);
+  env.PROJECT_ASSETS=assets;
+  restart(id);
+  await coordinator().alarm();
+  assert.equal(await coordinator().homeDeletionSupported(id),true);
+  assert.equal((await assets.list({prefix:'uploads/'+id+'/'})).objects.length,0);
+});
+
+test('failure before a first preview marker still allows recovery after restart',async t=>{
+  const {id,env,coordinator,restart,call,settle}=await fixture(t);
+  const failure=t.mock.method(env.SOURCE_OUTPUTS,'put',async ()=>{throw Error('Storage offline');});
+  const image=await call('upload_project_image',{imageBase64:pngBase64});
+  const {revisionId}=await call('initialize_project',setupArguments(image.id,{roomId:'lab',levelId:'entry'}));
+  await settle();
+  failure.mock.restore();
+  restart(id);
+  assert.equal(await coordinator().homeDeletionSupported(id),true);
+  assert.equal((await coordinator().retryFirstModel(revisionId)).state,'ready');
+});
+
 test('interrupted purge requires the original buckets even after registered uploads are gone',async t=>{
   const {id,call,env,coordinator,restart}=await fixture(t);
   const {PROJECT_ASSETS:assets,SOURCE_OUTPUTS:outputs}=env;

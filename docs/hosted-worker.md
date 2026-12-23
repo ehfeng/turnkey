@@ -10,10 +10,11 @@ The homepage uses the project viewer to show two layouts of a synthetic apartmen
 
 After deployment, check `/robots.txt`, `/sitemap.xml` and `/llms.txt` on the canonical HTTPS origin. The sitemap should list only `/` and `/docs/mcp`. Verify the sample apartment, guide and discovery files are identical with and without a session, and keep private home names, links and IDs out of public examples. Submit the sitemap in Google Search Console and Bing Webmaster Tools.
 
-Two optional settings serve verification files on the HTTPS identity origin. Set them for the production build and deploy before verifying the property. Keep the values out of source control and leave the files available for repeat checks.
+These optional settings serve verification files on the HTTPS identity origin. Set them for the production build and deploy before verifying the property. Keep the values out of source control and leave the files available for repeat checks.
 
 - For a [Google Search Console URL-prefix property](https://support.google.com/webmasters/answer/9008080), set the environment variable `TURNKEY_GOOGLE_VERIFICATION_FILE` to the supplied filename (`google`, 16 lowercase hex digits and `.html`). Check the file at the root and select **Verify** in the owner's account.
 - For [IndexNow](https://www.indexnow.org/documentation), generate 16 random bytes as 32 lowercase hex digits. Store them as the production secret `TURNKEY_INDEXNOW_KEY`. Confirm the matching root-level text file serves that key, then submit only changed public URLs. The build embeds the proof in the server-side Worker. Keep the filename out of public links and logs.
+- For [OpenAI plugin domain verification](https://developers.openai.com/plugins/deploy/submission#domain-verification-details), set the production GitHub Actions variable `TURNKEY_OPENAI_APPS_CHALLENGE` to the exact token supplied by the portal. After deployment, check that `/.well-known/openai-apps-challenge` returns only that token as plain text on the verified host. If another plugin already uses this path, keep its token and select a different eligible origin in the portal.
 
 ### MCP Registry
 
@@ -182,6 +183,8 @@ Verify the canonical URL and the original revision and room links first. Enable 
 
 ## Home management
 
+As of 0.38.0, deploy the directory and native coordinator before moving all public app traffic to the matching release. After the first [account deletion](privacy-and-retention.md#deleting-an-account), the directory requires current write credentials from the app. Older versions of the app will fail to save profiles and create or select homes. Keep that protection in any rollback.
+
 Pin the same release for the self-service project coordinator, home directory and account app. Upgrade them in that order. The coordinator supplies the current revision link, accepts private render cache writes and verifies and purges native storage. The directory verifies owner roles, holds confirmations and manages project access. The app supplies the account MCP catalog and routes. The viewer and source compiler need no new controls. Refresh the client's tools and reconnect the account to approve home management. Existing grants retain their design permissions. The creation switch only controls new homes.
 
 Use a disposable staging home and the [owner workflow](project-api.md#manage-a-home-as-its-owner) to test rename, archive, restore and confirmed deletion. Verify the account catalog version and the selected coordinator version separately. Check that a read-only grant and an editor cannot manage the home. With an older directory the app hides management tools. An incompatible coordinator blocks deletion at preparation. After using archive or deletion, keep all three services on compatible versions. Older directories can expose inactive memberships and older apps can bypass archive checks on legacy routes.
@@ -190,7 +193,7 @@ Archiving blocks new access through Turnkey and suspends project credentials. Re
 
 Permanent deletion is available for self-service homes with verified native storage. It removes the coordinator’s SQLite data, scheduled alarm, project uploads, retained assets, saved previews and render cache, along with directory records and project-specific OAuth credentials. It keeps opaque ID and retry records to prevent accidental recreation. Account grants, other homes and shared assets remain intact. Externally registered homes and separate source repositories require their operator's storage workflow. Independent backups, provider recovery history and copies already delivered to clients are outside the purge.
 
-Both storage bindings need list, put and delete access. Check the binding identities before enabling deletion. The coordinator checks a registered upload, retained blob and preview manifest when available. A home with no registered files offers no historical evidence for this check. Temporary markers verify that retries continue in the same buckets.
+Both storage bindings need list, put and delete access. Check the binding identities before enabling deletion. The coordinator checks a registered upload, retained blob and preview manifest when available. The coordinator writes persistent markers under `turnkey-purge/<projectId>/` before the first native storage mutation in each bucket. Exclude these markers from lifecycle cleanup. They are removed during deletion. For older homes it checks available storage evidence before creating markers. A legacy revision without a manifest requires a successful preview retry using the original output files. If no files can be verified, stop and investigate the original storage bindings. See the [retention review](privacy-and-retention.md).
 
 If cleanup fails the home stays inaccessible. Check the coordinator deployment and bucket permissions, then resume the deletion through MCP. Do not restore a partially purged home. If the last owner was revoked while the home was inactive, a trusted operator can use the directory module’s internal `addMember(subject, id, 'owner')` after verifying ownership. This leaves the home inactive. No MCP or web route can assign ownership.
 

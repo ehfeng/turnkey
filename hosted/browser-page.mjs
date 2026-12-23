@@ -43,6 +43,7 @@ function accountMenu(base, {signOutUrl, displayName}) {
   return `<details class="account-menu"><summary><span>Account</span></summary>
 <div>${profile}<button type="button" data-sign-out="${escape(localPath(signOutUrl, base))}">Sign out</button>
 <a href="/">Home</a>
+${signOutUrl === '/auth/sign-out' ? '<a class="account-delete" href="/auth/delete-account">Delete account…</a>' : ''}
 <p class="home-error" role="alert" data-sign-out-error></p></div></details>`;
 }
 

@@ -30,6 +30,31 @@ function agent(service) {
   return {call, list:() => rpc('tools/list')};
 }
 
+test('project MCP distinguishes additive writes from edits that can delete or overwrite',async ()=>{
+  const service=createProjectService({
+    store:{projectId,updateBoards(){},deleteBranch(){},createCheckpoint(){},applyEdits(){}},
+    authorize:()=>({actor:'editor'}),
+    sourceAuthoring:{projectId},
+    boardTools:{uploadFloorPlan(){}},
+  });
+  const {tools}=await agent(service).list();
+  for (const tool of tools) {
+    for (const key of ['readOnlyHint','destructiveHint','openWorldHint'])
+      assert.equal(typeof tool.annotations[key],'boolean',tool.name+' '+key);
+    if (tool.annotations.readOnlyHint) assert.equal(tool.annotations.destructiveHint,false,tool.name);
+  }
+  const additive=['create_branch','create_design_checkpoint','prepare_merge','resolve_merge_conflicts',
+    'open_working_copy','upload_floor_plan','save_pins','assign_pin_room'];
+  const destructive=['delete_branch','commit_merge','revert_revision','apply_project_edits',
+    'edit_working_files','edit_working_model','commit_working_copy','assign_board_pins','attach_pin_image'];
+  for (const name of [...additive,...destructive]) {
+    const {annotations}=tools.find(tool=>tool.name===name);
+    assert.equal(annotations.readOnlyHint,false,name);
+    assert.equal(annotations.destructiveHint,destructive.includes(name),name);
+    assert.equal(annotations.openWorldHint,false,name);
+  }
+});
+
 test('internal calls are unavailable through MCP, including guessed tool names and documentation topics', async () => {
   const writes = [];
   const commit = {branch:'main',expectedHeadRevisionId:'r1',operationId:'replace',state:{}};

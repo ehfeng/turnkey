@@ -106,10 +106,11 @@ async function checkPackage(archive) {
   const requiredFiles = [
     'index.html', 'design.html', 'preview/viewer.mjs', 'preview/project-workspace.mjs',
     'preview/keyboard-hints.mjs', 'preview/keyboard-hint-styles.mjs', 'preview/keyboard-shortcuts.mjs',
-    'docs/keyboard-shortcuts.md',
+    'docs/keyboard-shortcuts.md', 'hosted/public-policies.mjs',
     'schemas/project-v1.json', 'hosted/worker.mjs', 'hosted/build-worker.mjs',
     'server/design-request-events.mjs', 'server/design-event-delivery.mjs', 'server/design-event-mcp.mjs',
     'server/account-home-tools.mjs', 'server/home-deletion-page.mjs', 'hosted/worker-account-mcp.mjs',
+    'hosted/account-deletion-page.mjs',
     'server/mcp-event-webhooks.mjs', 'server/mcp-event-stream.mjs',
     'server/source-container-os.mjs', 'server/source-checkout.mjs', 'server/authoring-still.mjs',
     'server/source-preview-reuse.mjs', 'server/source-record-inputs.mjs', 'server/source-three-math.mjs', 'server/project-object-sizes.mjs',
@@ -155,9 +156,10 @@ async function checkPackage(archive) {
     // Exercise the installed account Worker and coordinators with synthetic
     // homes, real OAuth and SQLite, and an in-process webhook receiver.
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
-    const smokeTests=['account-connector.test.mjs','account-home-management.test.mjs','home-purge.test.mjs',
+    const smokeTests=['chatgpt-review.test.mjs','account-connector.test.mjs','account-home-management.test.mjs','home-purge.test.mjs',
+      'account-deletion.test.mjs','account-deletion-page.test.mjs',
       'archived-home-revocation.test.mjs','design-request-mcp.test.mjs','source-os-workflow.test.mjs','source-container-snapshots.test.mjs'];
-    for (const path of [...smokeTests,'fixtures/native-home.mjs','fixtures/home-app.mjs']) {
+    for (const path of [...smokeTests,'fixtures/maple-house.mjs','fixtures/native-home.mjs','fixtures/home-app.mjs']) {
       await copyFile(join('tests',path),join(installed,'tests',path));
     }
     execFileSync(process.execPath,['--test',...smokeTests.map(path=>join('tests',path))],{cwd:installed,stdio:'inherit'});

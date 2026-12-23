@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "turnkey": {
+      "type": "streamable-http",
+      "url": "https://turnkey.place/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "client": { "mode": "dcr" },
+            "authorizationUrl": "https://turnkey.place/oauth/account/authorize",
+            "tokenUrl": "https://turnkey.place/oauth/account/token",
+            "registrationUrl": "https://turnkey.place/oauth/account/register",
+            "baseScopes": ["turnkey:read"],
+            "defaultScopes": ["turnkey:read", "turnkey:write"]
+          }
+        }
+      }
+    }
+  }
+}

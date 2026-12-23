@@ -99,6 +99,10 @@ export const workingEditSchema = {
   type:'object', required:['type'], oneOf:[...operationSchemas.values()],
 };
 
+// Preparing or resolving a plan adds a new immutable record. Only committing
+// that plan applies the resolutions to the target branch.
+const additiveWrites = new Set(['create_branch','create_design_checkpoint','prepare_merge','resolve_merge_conflicts']);
+
 export function projectToolsForEditTypes(editTypes) {
   return tools.map(([name, description, inputSchema, mutates]) => {
     if (name === 'apply_project_edits' && editTypes?.length) {
@@ -110,7 +114,7 @@ export function projectToolsForEditTypes(editTypes) {
       inputSchema = {...inputSchema, properties:{...properties, edits}};
     }
     return {name,description,inputSchema,mutates,
-      annotations:{readOnlyHint:!mutates, destructiveHint:mutates, idempotentHint:true, openWorldHint:false}};
+      annotations:{readOnlyHint:!mutates, destructiveHint:mutates && !additiveWrites.has(name), idempotentHint:true, openWorldHint:false}};
   });
 }
 export const projectTools = projectToolsForEditTypes([...operationSchemas.keys()]);

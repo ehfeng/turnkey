@@ -16,7 +16,7 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
       return grant;
     },
     createHome:env.ALLOW_CREATION === true
-      ? (subject, input) => directory.changeHome(subject, 'createFromMcp', input)
+      ? (subject, input) => directory.changeHome(subject, 'createFromMcp', input, request.headers.get('Authorization'))
       : undefined,
     manageHome:(subject, action, input) => directory.changeHome(subject, action, input),
     // The original home may have source authoring tools. All other homes run

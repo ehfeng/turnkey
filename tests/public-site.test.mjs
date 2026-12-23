@@ -9,10 +9,12 @@ const paths = ['/', ...resources];
 
 test('ownership checks serve only configured files on the HTTPS account host', async t => {
   const {env, request} = homeApp(t);
-  const key = '1a'.repeat(16), file = 'google'+'b2'.repeat(8)+'.html';
+  const key = '1a'.repeat(16), file = 'google'+'b2'.repeat(8)+'.html', challenge = 'example-challenge_v2=';
   for (const [name, value, path, type, body] of [
     ['INDEXNOW_KEY', key, '/'+key+'.txt', 'text/plain', key],
     ['GOOGLE_VERIFICATION_FILE', file, '/'+file, 'text/html', 'google-site-verification: '+file],
+    // https://developers.openai.com/plugins/deploy/submission#domain-verification-details
+    ['OPENAI_APPS_CHALLENGE', challenge, '/.well-known/openai-apps-challenge', 'text/plain', challenge],
   ]) {
     assert.equal((await request(path)).status, 404);
     env[name] = value;
@@ -25,9 +27,10 @@ test('ownership checks serve only configured files on the HTTPS account host', a
     assert.equal((await request(path, {method:'POST'})).status, 405);
     assert.equal((await request('https://other.example'+path)).status, 404);
     assert.equal((await request(origin.replace('https:', 'http:')+path)).status, 404);
-    assert.equal((await request(path.replace(/[12]/, '9'))).status, 404);
+    const fixedPath = name === 'OPENAI_APPS_CHALLENGE';
+    assert.equal((await request(fixedPath ? path+'/' : path.replace(/[12]/, '9'))).status, 404);
     for (const page of paths) assert.ok(!(await (await request(page)).text()).includes(value), page);
-    env[name] = value.replace(/[12]/, 'X');
+    env[name] = fixedPath ? value+'\nsecond' : value.replace(/[12]/, 'X');
     assert.equal((await request(path.replace(value, env[name]))).status, 404);
     delete env[name];
   }
@@ -189,4 +192,36 @@ test('the transparent public wordmark reads turnkey and fits the shortened lette
   assert.match(svg,/<text [^>]*>turnkey<\/text>/);
   assert.match(svg,/viewBox="0 0 132 32"/);
   assert.doesNotMatch(svg,/turnkey\.place|<rect/);
+});
+
+test('policy pages require configured publication and never interpolate private home data or HTML', async t => {
+  const {request,env,login} = homeApp(t);
+  const cookie = await login('private-user');
+  const pages = ['/docs/privacy','/docs/terms'];
+  for (const path of pages) assert.equal((await request(path)).status,404);
+  assert.doesNotMatch(await (await request('/')).text(), /docs\/privacy/);
+  assert.doesNotMatch(await (await request('/docs/mcp')).text(), /mailto:|id="support"/);
+  env.PUBLIC_POLICIES = {approved:true, operator:'Studio <script>void(0)</script>', contact:'privacy@studio.example',
+    support:'help@studio.example', effectiveDate:'2026-11-01', retention:'Sample retention policy.', terms:'Sample terms.'};
+  const guide = await (await request('/docs/mcp')).text();
+  assert.match(guide, /id="support"/);
+  assert.match(guide, /Studio &lt;script&gt;/);
+  assert.match(guide, /mailto:help@studio.example/);
+  assert.match(guide, /mailto:privacy@studio.example/);
+  for (const path of pages) {
+    const response = await request(path);
+    assert.equal(response.status,200);
+    const body = await response.text();
+    assert.equal(await (await request(path,{headers:{Cookie:cookie}})).text(),body);
+    assert.ok(body.includes('href="'+origin+path+'"'));
+    assert.ok(body.includes('Studio &lt;script&gt;'));
+    assert.ok(body.includes('mailto:privacy@studio.example'));
+    assert.ok(body.includes(path.endsWith('privacy') ? 'href="/auth/delete-account"' : 'mailto:help@studio.example'));
+    assert.doesNotMatch(body, /private-user|<script>|For review|Draft/);
+    assert.equal((await request(path+'/')).headers.get('Location'),origin+path);
+    assert.equal((await request(path,{method:'POST'})).status,405);
+    assert.equal((await request('https://elsewhere.example'+path)).status,404);
+    assert.equal(await (await request(path,{method:'HEAD'})).text(),'');
+    for (const ref of ['/','/docs/mcp']) assert.ok((await (await request(ref)).text()).includes('href="'+path+'"'));
+  }
 });

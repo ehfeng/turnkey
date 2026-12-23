@@ -39,7 +39,9 @@ export function sourceWorkingTools(service, workingEditSchema) {
   ];
   return definitions.map(([name,method,mutates,description,fields,required=Object.keys(fields)])=>({
     name,mutates,description,inputSchema:{type:'object',properties:{projectId:id,...fields},required:['projectId',...required],additionalProperties:false},
-    annotations:{readOnlyHint:!mutates,destructiveHint:name==='commit_working_copy',idempotentHint:true,openWorldHint:false},
+    annotations:{readOnlyHint:!mutates,
+      destructiveHint:['edit_working_files','set_working_inputs','edit_working_model','commit_working_copy'].includes(name),
+      idempotentHint:true,openWorldHint:false},
     execute:(input,ctx)=>service[method](input,ctx)
   }));
 }

@@ -140,13 +140,25 @@ test('the Worker build embeds app assets while retaining existing archive storag
     newProjectCoordinator:{script:'orchard-homes',className:'Coordinator'},
   };
   const combinedApp=workerConfig(combined);
+  const publicPolicies={approved:true, operator:'Sample Studio',contact:'privacy@studio.example',
+    effectiveDate:'2026-11-01',retention:'Sample retention details.',terms:'Sample service terms.'};
+  const published=workerConfig({...combined,redirectHome:true,publicPolicies});
+  assert.equal(published.vars.PUBLIC_POLICIES.operator,publicPolicies.operator);
+  assert.equal(combinedApp.vars.PUBLIC_POLICIES,undefined);
+  for (const invalid of [{approved:false},{contact:'missing'},{contact:undefined},{support:'help@example.test?bcc=spam'},
+    {retention:''},{effectiveDate:'2026-02-30'}])
+    assert.throws(()=>workerConfig({...combined,redirectHome:true,publicPolicies:{...publicPolicies,...invalid}}),/polic/i);
   const indexNowKey = 'a'.repeat(32), googleVerificationFile = 'google0123456789abcdef.html';
   assert.equal(combinedApp.vars.INDEXNOW_KEY, undefined);
   assert.equal(combinedApp.vars.GOOGLE_VERIFICATION_FILE, undefined);
-  const verified = workerConfig({...combined, redirectHome:true, indexNowKey, googleVerificationFile});
+  assert.equal(combinedApp.vars.OPENAI_APPS_CHALLENGE, undefined);
+  const openaiAppsChallenge = 'example-challenge_v2=';
+  const verified = workerConfig({...combined, redirectHome:true, indexNowKey, googleVerificationFile, openaiAppsChallenge});
   const configured = localWorkerConfig(verified,{config:legacy}).vars;
   assert.equal(configured.INDEXNOW_KEY, indexNowKey);
   assert.equal(configured.GOOGLE_VERIFICATION_FILE, googleVerificationFile);
+  assert.equal(configured.OPENAI_APPS_CHALLENGE, openaiAppsChallenge);
+  assert.throws(()=>workerConfig({...combined,openaiAppsChallenge:'first\nsecond'}), /openaiAppsChallenge/);
   assert.throws(()=>workerConfig({...combined,indexNowKey:'abc'}), /indexNowKey/);
   assert.throws(()=>workerConfig({...combined,googleVerificationFile:'other.html'}), /googleVerificationFile/);
   const enabled=workerConfig({...combined,browserRun:true});

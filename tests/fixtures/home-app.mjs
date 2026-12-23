@@ -57,7 +57,8 @@ export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEven
     return projects.get(id.name);
   }};
   const Directory = createHomeDirectory(class {});
-  const directory = new Directory(context(idFromName('homes')), env);
+  const directoryContext = context(idFromName('homes'));
+  const directory = new Directory(directoryContext, env);
   env.HOME_DIRECTORY = {idFromName, get:() => directory};
   const request = (path, init) => fetchProject(new Request(new URL(path, origin), init), env);
   async function login(subject, returnTo = '/') {
@@ -68,7 +69,7 @@ export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEven
     assert.equal(result.headers.get('Location'), returnTo);
     return result.headers.getSetCookie()[0].split(';')[0];
   }
-  return {directory, env, request, login, settle:() => Promise.all(tasks),
+  return {directory, directoryStorage:directoryContext.storage, env, request, login, settle:() => Promise.all(tasks),
     storage:id => contexts.get(id).storage,
     restart:id => projects.delete(id),
   };
