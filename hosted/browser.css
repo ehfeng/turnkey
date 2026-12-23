@@ -106,6 +106,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 .account-menu:has(.account-profile) { --menu-width: 17rem; }
 .account-menu button { width: 100%; min-height: var(--control-height); text-align: start; }
 .account-menu a { display: flex; align-items: center; min-height: var(--control-height); padding-inline: .6rem; }
+.account-menu .account-delete { color: var(--terracotta); border-top: 1px solid var(--linen); }
 .account-menu .home-error { margin: .5rem 0 0; }
 .account-profile { display: grid; gap: .5rem; padding-bottom: .75rem; margin-bottom: .75rem; border-bottom: 1px solid var(--linen); }
 .account-profile label { display: grid; gap: .35rem; font-weight: 600; }
@@ -415,6 +416,8 @@ body[data-onboarding] .house-header { margin-bottom: 2rem; }
 .home-primary:hover { background: var(--espresso); }
 .home-content form .home-primary { margin-top: .4rem; }
 [data-onboarding=consent] .home-content p { overflow-wrap: anywhere; }
+body.account-deletion { padding-top: 1rem; }
+.account-blockers { overflow-wrap: anywhere; margin-bottom: 0; padding-left: 1.25rem; }
 [data-onboarding=consent] form { gap: .5rem; }
 [data-onboarding=consent] .home-secondary { margin-top: 0; min-height: 2.75rem; border: none; background: transparent; }
 .home-content button:disabled, #home-list button:disabled, .account-menu button:is(:disabled,[aria-disabled=true]) { opacity: .65; cursor: progress; }

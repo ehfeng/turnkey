@@ -1,5 +1,6 @@
 import {serveWorkspaceAsset} from './worker-workspace.mjs';
 import {fetchAccountPage} from './worker-account-page.mjs';
+import {accountDeletionPage} from './account-deletion-page.mjs';
 import {onboardingPage,designRequestsPage} from './browser-page.mjs';
 import {landingPage, publicResource, isLandingVisit} from './public-site.mjs';
 import {connectorPath, homePath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
@@ -29,7 +30,12 @@ const answer = (value, status = 200) => Response.json(value, {status, headers:pr
 const canRead = request => ['GET','HEAD'].includes(request.method);
 const unavailable = () => answer({error:'Project unavailable.'}, 404);
 
-async function changeAccountProfile(request, directory, user) {
+// Recheck the authority at the point of mutation, even if the account
+// was removed while the request body was in flight.
+const writeCredential = (request, env, user) => user.legacyEditor
+  ? {legacyProjectId:env.PROJECT_ID} : accountSessionDigest(request);
+
+async function changeAccountProfile(request, env, directory, user) {
   if (request.method !== 'POST') return new Response(null, {status:405, headers:{...privateHeaders, Allow:'POST'}});
   if (!user?.subject || request.headers.get('Origin') !== new URL(request.url).origin)
     return answer({error:'Sign in to save your display name.'}, 403);
@@ -41,7 +47,9 @@ async function changeAccountProfile(request, directory, user) {
   if (displayName === null || displayName.length > REVIEW_NAME_MAX_LENGTH || /[\x00-\x1f\x7f-\x9f]/.test(value))
     return answer({error:`Enter a display name of up to ${REVIEW_NAME_MAX_LENGTH} characters without line breaks or control characters.`}, 400);
   try {
-    await directory.setAccountDisplayName(user.subject, displayName);
+    const credential = await writeCredential(request, env, user);
+    if (await directory.setAccountDisplayName(user.subject, displayName, credential) === false)
+      return answer({error:'Sign in to save your display name.'}, 403);
   } catch {
     return answer({error:'Could not save your display name. Try again.'}, 503);
   }
@@ -57,6 +65,8 @@ async function designRequests(request,env,directory,current) {
   const url=new URL(request.url);
   const id=url.searchParams.get('projectId');
   if (url.searchParams.getAll('projectId').length!==1 || !env.DESIGN_REQUEST_PROJECTS.includes(id)) return unavailable();
+  if (current?.legacyEditor && !await directory.membership(current.subject,env.PROJECT_ID))
+    return canRead(request) ? redirect(signInPath(url.pathname+url.search)) : answer({error:'Sign in to continue.'},403);
   const project=await directory.projectById(id);
   if (!project) return unavailable();
   const {coordinator}=projectStorage(env,id);
@@ -105,7 +115,8 @@ async function changeHome(request, env, directory, user) {
   const creating = pathname === '/api/homes';
   if (creating && env.ALLOW_CREATION !== true) return unavailable();
   if (!creating && (pathname !== '/api/homes/select' || typeof input.id !== 'string')) return unavailable();
-  const result = await directory.changeHome(user.subject, creating ? 'create' : 'select', input);
+  const credential = await writeCredential(request, env, user);
+  const result = await directory.changeHome(user.subject, creating ? 'create' : 'select', input, credential);
   if (result.error) return answer({error:result.error, suggestion:result.suggestion}, result.status);
   return answer({url:homePath(result.project)});
 }
@@ -194,7 +205,12 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       if (resource) return resource;
     }
     if (url.origin !== env.IDENTITY_ORIGIN) return missing();
-    if (pathname === '/api/account/profile') return changeAccountProfile(request, directory, await user());
+    if (pathname === '/auth/delete-account')
+      return accountDeletionPage(request, directory, {
+        contact:env.PUBLIC_POLICIES?.approved === true ? env.PUBLIC_POLICIES.contact : undefined,
+        legacyProjectId:legacyConnector ? originalId : undefined,
+      });
+    if (pathname === '/api/account/profile') return changeAccountProfile(request, env, directory, await user());
     if (pathname==='/design-requests' && searchParams.has('projectId') && env.DESIGN_REQUEST_PROJECTS?.length)
       return designRequests(request,env,directory,await user());
     if (legacyConnector && scopedConnectorRoute(pathname, originalId)) return missing();
@@ -213,6 +229,8 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
         const afterLogin = publicSite ? signInPath('/') : signInUrl;
         return onboardingPage(request, {state:'sign-in', signInUrl:afterLogin});
       }
+      if (legacyConnector && current.legacyEditor && !await directory.membership(current.subject,originalId))
+        return redirect(signInUrl);
       if (root) {
         const preferred = await directory.defaultHome(current.subject);
         if (preferred) return redirect(homePath(preferred));
