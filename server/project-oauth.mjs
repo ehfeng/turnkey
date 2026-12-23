@@ -2,6 +2,7 @@
 // canonical origin, allowed local callback port and existing membership system.
 import {readOAuthBody} from './oauth-body.mjs';
 import {browserBrand} from '../shared/browser-brand.mjs';
+import {isReviewerSubject} from '../shared/reviewer.mjs';
 import {createBearerProjectAuthorizer, createProjectResourceMetadata} from './project-api.mjs';
 
 const hostedClients = new Map([
@@ -69,16 +70,17 @@ export function createProjectOAuth(config) {
 // An account grant authenticates a subject, even when they have no homes.
 // It never grants project membership. Resolve homes from the trusted directory
 // on every use so invitations and revocations take effect without a new login.
-export function createAccountOAuth({origin,sql,transaction,getEditor,homes,signInUrl,now,localCallbackPort}) {
+export function createAccountOAuth({origin,sql,transaction,getEditor,homes,signInUrl,now,localCallbackPort,reviewerActive}) {
   if (typeof homes !== 'function') throw TypeError('Supply the account home lookup.');
   const issuerPath='/oauth/account';
   const server=createOAuth({origin,sql,transaction,getEditor,signInUrl,now,localCallbackPort,
     resourcePath:'/mcp',resourceName:'Turnkey',issuerPath,projectId:issuerPath,
-    consentName:'all homes you can access now or in the future',isMember:()=>true},true);
+    consentName:'all homes you can access now or in the future',
+    isMember:async subject=>!isReviewerSubject(subject) || await reviewerActive?.(subject)===true},true);
   return {...server,async authorize(request,action='read') {
     if (action!=='read' && action!=='write') throw TypeError('Expected a read or write operation.');
     const grant=await server.authorize(request,{projectId:issuerPath,action});
-    return {...grant,homes:await homes(grant.actor.id)};
+    return {...grant,homes:isReviewerSubject(grant.actor.id) ? [] : await homes(grant.actor.id)};
   }};
 }
 
@@ -190,16 +192,24 @@ function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='
       const challenge=single(fields,'code_challenge');
       if(single(fields,'code_challenge_method')!=='S256' || !/^[\w-]{43}$/.test(challenge??'')) invalid('invalid_request','Supply an S256 PKCE challenge.');
       const editor=await getEditor(request);
+      const reviewer=account && editor?.reviewer===true && isReviewerSubject(editor.subject);
+      if (!reviewer && (editor?.reviewer || isReviewerSubject(editor?.subject)))
+        invalid('access_denied','This connection cannot use a sample identity.',403);
       if(typeof editor?.subject!=='string' || !editor.subject || !await isMember(editor.subject)) {
         if(post || (issuerPath && editor)) invalid('access_denied',account?'Sign in to your Turnkey account.':'Sign in as an invited project editor.',403);
         return redirect(signInUrl(url.pathname+url.search));
       }
-      const write=scope.split(' ').includes('turnkey:write');
+      // A broad client request never grants more than read access to this
+      // sample. Bind the consent to its identity so changing accounts between
+      // GET and POST cannot turn a sample approval into a personal grant.
+      const write=!reviewer && scope.split(' ').includes('turnkey:write');
+      const reviewerConsent=reviewer ? await sign('reviewer-consent:'+editor.subject+':'+challenge) : null;
       if(!post) {
         // Render only recognized fields. Neither the client name nor the
         // requested permissions are accepted as human-readable caller input.
         const data={client_id:c.id,redirect_uri:c.redirect,response_type:'code',resource:target,scope,code_challenge:challenge,code_challenge_method:'S256',...(state?{state}:{})};
         if(account && write) data.consent_version=homeConsentVersion;
+        if(reviewer) data.reviewer_consent=reviewerConsent;
         const hidden=Object.entries(data).map(([k,v])=>'<input type="hidden" name="'+k+'" value="'+escape(v)+'">').join('');
         const rights=write?'view designs, edit working copies and save revisions':'view designs and their history';
         const page = `<!doctype html><html lang="en"><meta charset="utf-8">
@@ -209,7 +219,8 @@ ${issuerPath ? browserBrand : ''}
 <link rel="stylesheet" href="${issuerPath ? '/app/house.css' : '/google-login.css'}">
 ${issuerPath ? '<body data-onboarding="consent"><main class="home-content">' : '<main>'}
 <h1>Connect ${c.name}</h1>
-<p>Allow ${c.name} to ${account?'list your homes and ':''}${rights} in ${escape(consentName)}?</p>
+<p>Allow ${c.name} ${reviewer?'read-only access to the synthetic Maple House sample':'to '+(account?'list your homes and ':'')+rights+' in '+escape(consentName)}?</p>
+${reviewer ? '<p>This connection cannot access personal homes, make changes or manage homes. Access ends when the reviewer credential is disabled or replaced.</p>' : ''}
 ${account && write ? '<p>This also lets the assistant create new homes where enabled and rename, archive or restore homes you own. Permanent deletion of a managed home requires your explicit confirmation.</p>' : ''}
 <p>This connection can stay active for up to 90 days.</p>
 <form method="post" action="${endpoints}/authorize">${hidden}
@@ -221,6 +232,8 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
           'Content-Security-Policy':"default-src 'none'; style-src 'self'; " + (issuerPath ? "font-src 'self'; img-src 'self'; " : "") + "frame-ancestors 'none'; base-uri 'none'"}});
       }
       if(single(fields,'decision')!=='allow') return callback({error:'access_denied'});
+      if(account && single(fields,'reviewer_consent')!==reviewerConsent)
+        invalid('access_denied','Open the consent page again after switching accounts.',403);
       // A form opened before the expanded consent was shown can still post.
       const homeConsent=account && write && single(fields,'consent_version')===homeConsentVersion;
       const grant=(homeConsent ? homeGrantPrefix : '')+rand(),code=rand(),digest=await sha(code);
@@ -228,7 +241,8 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
         // Consent can race account deletion while computing the code digest.
         if(editor.isCurrent && !editor.isCurrent()) invalid('access_denied','Sign in again.',403);
         clean();
-        run('INSERT INTO turnkey_oauth_grants VALUES(?,?,?,?,?,?)',realm,grant,c.id,editor.subject,scope,now()+90*86400000);
+        run('INSERT INTO turnkey_oauth_grants VALUES(?,?,?,?,?,?)',realm,grant,c.id,editor.subject,
+          reviewer?'turnkey:read':scope,now()+90*86400000);
         token(digest,grant,'code',challenge,300000);
       });
       return callback({code});
@@ -278,7 +292,11 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
       if(!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || await sha(verifier)!==row.data || single(form,'redirect_uri')!==c.redirect) invalid('invalid_grant','Code verification failed.');
     }
     const wanted=single(form,'scope');
-    if(wanted!==null && requestedScopes(wanted)!==row.scope) invalid('invalid_scope','Reconnect to change the granted permissions.');
+    // Some clients repeat the original broader scopes in the token request.
+    // Validate them but issue only the sample's actual read scope.
+    if(wanted!==null && requestedScopes(wanted)!==row.scope && !isReviewerSubject(row.subject))
+      invalid('invalid_scope','Reconnect to change the granted permissions.');
+    if(!account && isReviewerSubject(row.subject)) invalid('invalid_grant','Invalid authorization.');
     if(!await isMember(row.subject)) {transaction(()=>revoke(row.grant_id));invalid('invalid_grant','Project membership has ended.');}
     const access=rand(),next=rand(),[accessHash,nextHash]=await Promise.all([sha(access),sha(next)]);
     const success=transaction(()=>{
@@ -297,11 +315,12 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
   async function verifyToken(raw) {
     if(!/^[\w-]{43}$/.test(raw))return null;
     const row=tokenRow(await sha(raw));
-    if(row?.kind!=='access' || row.spent) return null;
+    if(row?.kind!=='access' || row.spent || (!account && isReviewerSubject(row.subject))) return null;
     if(!await isMember(row.subject)) {transaction(()=>revoke(row.grant_id));return null;}
     // The trusted Google subject is also the browser editor's durable identity.
-    return {sub:row.subject,aud:[...targets.keys()],projects:[projectId],scope:row.scope,
-      canManageHomes:account && row.grant_id.startsWith(homeGrantPrefix)};
+    const reviewer=isReviewerSubject(row.subject);
+    return {sub:row.subject,aud:[...targets.keys()],projects:[projectId],scope:reviewer?'turnkey:read':row.scope,
+      canManageHomes:account && !reviewer && row.grant_id.startsWith(homeGrantPrefix)};
   }
   // The app first authorizes the MCP request, then calls the directory again
   // to create the home. Recheck at the actual write, after both async digests.
@@ -310,14 +329,14 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
     const digest = raw && await sha(raw);
     return () => {
       const row = digest && tokenRow(digest);
-      return account && row?.kind === 'access' && !row.spent && row.subject === subject &&
+      return account && !isReviewerSubject(subject) && row?.kind === 'access' && !row.spent && row.subject === subject &&
         row.grant_id.startsWith(homeGrantPrefix) && row.scope.split(' ').includes('turnkey:write');
     };
   }
   // Older trusted workers checked canWrite and canManageHomes on the exact
   // grant but forwarded only the resulting subject to the private create RPC.
   function hasCreationGrant(subject) {
-    return account && Boolean(first(`SELECT 1 FROM turnkey_oauth_grants g JOIN turnkey_oauth_tokens t
+    return account && !isReviewerSubject(subject) && Boolean(first(`SELECT 1 FROM turnkey_oauth_grants g JOIN turnkey_oauth_tokens t
       ON g.realm=t.realm AND g.id=t.grant_id WHERE g.realm=? AND g.subject=? AND g.id GLOB ?
       AND instr(' '||g.scope||' ',' turnkey:write ')>0 AND g.expires>? AND t.expires>?
       AND t.spent=0 AND t.kind='access' LIMIT 1`,realm,subject,homeGrantPrefix+'*',now(),now()));
@@ -337,10 +356,11 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
   async function eventGrant(authorization) {
     const token = /^Bearer ([\w-]{43})$/i.exec(authorization ?? '')?.[1];
     const row = token && tokenRow(await sha(token));
-    if (row?.kind !== 'access' || row.spent || !row.scope.split(' ').includes('turnkey:read')) return null;
+    if (row?.kind !== 'access' || row.spent || isReviewerSubject(row.subject) || !row.scope.split(' ').includes('turnkey:read')) return null;
     return {subject:row.subject, grantId:row.grant_id, account, chatgpt:row.client.startsWith('chatgpt.')};
   }
   function eventGrantActive({subject, grantId}) {
+    if (isReviewerSubject(subject)) return false;
     return Boolean(first(`SELECT 1 FROM turnkey_oauth_grants g JOIN turnkey_oauth_tokens t
       ON g.realm=t.realm AND g.id=t.grant_id WHERE g.realm=? AND g.id=? AND g.subject=?
       AND g.expires>? AND t.expires>? AND t.spent=0 AND t.kind IN ('access','refresh') LIMIT 1`,
