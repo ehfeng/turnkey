@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {pngBase64, setupArguments} from './native-home.mjs';
+import {seedMapleHouse} from '../../server/maple-house.mjs';
+import {isReviewerHomeId} from '../../shared/reviewer.mjs';
 
 async function call(rpc, name, args = {}) {
   const response = await rpc('tools/call', {name, arguments:args});
@@ -26,23 +27,10 @@ export async function mapleHouse(rpc, slug = 'maple') {
     throw Error('Could not verify ownership of the new Maple House.');
   const {branches} = await call(rpc, 'list_branches', {projectId});
   if (!Array.isArray(branches) || branches.length) throw Error('Expected a new home with no branches.');
-  const asset = await call(rpc, 'upload_project_image', {projectId, imageBase64:pngBase64});
-  const setup = setupArguments(asset.id, {roomId:'maple-study', levelId:'maple-entry'});
-  const initial = await call(rpc, 'initialize_project', {projectId, ...setup});
-  const save = (baseRevisionId, operationId, message, edit) => call(rpc, 'apply_project_edits',
-    {projectId, branch:'main', baseRevisionId, operationId, message, edits:[edit]});
-  const room = await save(initial.revisionId, 'add-nook', 'Add a reading nook', {
-    type:'add_room', id:'maple-nook', name:'Reading nook', levelId:'maple-entry', originMm:[4000,0],
-    polygonMm:[[4000,0],[6000,0],[6000,3000],[4000,3000]],
-  });
-  const window = await save(room.revisionId, 'add-window', 'Add a study window', {
-    type:'add_window', id:'maple-window', wallId:'maple-study-wall-0',
-    offsetMm:500, widthMm:1000, heightMm:900, sillMm:800,
-  });
-  return {projectId, previous:room.revisionId, head:window.revisionId};
+  return seedMapleHouse(projectId, (name,args) => call(rpc,name,args));
 }
 
-export async function verifyMapleHouse(rpc, origin, slug) {
+export async function verifyMapleHouse(rpc, origin, slug, {reviewer = false} = {}) {
   const {tools} = (await (await rpc('tools/list')).json()).result;
   const catalog = new Map(tools.map(tool => [tool.name,tool.annotations]));
   for (const tool of tools) {
@@ -57,10 +45,12 @@ export async function verifyMapleHouse(rpc, origin, slug) {
   const {homes} = await read('list_homes');
   const {projectId} = homes[0];
   assert.ok(projectId);
-  assert.deepEqual(homes, [{projectId, name:'Maple House', slug, url:origin+'/'+slug}]);
+  if (reviewer) assert.ok(isReviewerHomeId(projectId));
+  const url = origin + (reviewer ? '/auth/reviewer/home' : '/'+slug);
+  assert.deepEqual(homes, [{projectId, name:'Maple House', slug, url}]);
   const {branches} = await read('list_branches', {projectId, includeAccess:true});
   const main = branches.find(branch => branch.name === 'main');
-  assert.equal(main.canEdit, true);
+  assert.equal(main.canEdit, !reviewer);
   assert.ok(main.headRevisionId);
 
   const revision = {projectId, revisionId:main.headRevisionId};
