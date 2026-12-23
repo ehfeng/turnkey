@@ -110,7 +110,8 @@ async function checkPackage(archive) {
     'schemas/project-v1.json', 'hosted/worker.mjs', 'hosted/build-worker.mjs',
     'server/design-request-events.mjs', 'server/design-event-delivery.mjs', 'server/design-event-mcp.mjs',
     'server/account-home-tools.mjs', 'server/home-deletion-page.mjs', 'hosted/worker-account-mcp.mjs',
-    'hosted/account-deletion-page.mjs',
+    'hosted/account-deletion-page.mjs', 'hosted/reviewer-page.mjs', 'server/reviewer-auth.mjs',
+    'server/reviewer-home.mjs', 'server/maple-house.mjs', 'shared/reviewer.mjs',
     'server/mcp-event-webhooks.mjs', 'server/mcp-event-stream.mjs',
     'server/source-container-os.mjs', 'server/source-checkout.mjs', 'server/authoring-still.mjs',
     'server/source-preview-reuse.mjs', 'server/source-record-inputs.mjs', 'server/source-three-math.mjs', 'server/project-object-sizes.mjs',
@@ -158,6 +159,7 @@ async function checkPackage(archive) {
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
     const smokeTests=['chatgpt-review.test.mjs','account-connector.test.mjs','account-home-management.test.mjs','home-purge.test.mjs',
       'account-deletion.test.mjs','account-deletion-page.test.mjs',
+      'reviewer-home.test.mjs','reviewer-auth.test.mjs','reviewer-mcp.test.mjs',
       'archived-home-revocation.test.mjs','design-request-mcp.test.mjs','source-os-workflow.test.mjs','source-container-snapshots.test.mjs'];
     for (const path of [...smokeTests,'fixtures/maple-house.mjs','fixtures/native-home.mjs','fixtures/home-app.mjs']) {
       await copyFile(join('tests',path),join(installed,'tests',path));

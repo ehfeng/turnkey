@@ -101,6 +101,8 @@ export async function handleProjectMcpRequest(request, service) {
   let id = null;
   try {
     const grant = await service.authenticate(request, 'read', 'mcp');
+    // Choose the same capabilities for initialization, discovery and execution.
+    if (service.forGrant) service = service.forGrant(grant);
     if (request.method !== 'POST') return jsonResponse(rpcError(null, -32000, 'This MCP endpoint accepts POST only.'), 405, { Allow: 'POST' });
     const accept = request.headers.get('Accept');
     if (!accepts(accept, 'application/json') || !accepts(accept, 'text/event-stream')) return jsonResponse(rpcError(null, -32000, 'Accept must include application/json and text/event-stream.'), 406);

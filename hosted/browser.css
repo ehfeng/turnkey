@@ -416,6 +416,20 @@ body[data-onboarding] .house-header { margin-bottom: 2rem; }
 .home-primary:hover { background: var(--espresso); }
 .home-content form .home-primary { margin-top: .4rem; }
 [data-onboarding=consent] .home-content p { overflow-wrap: anywhere; }
+.reviewer-login { margin-top: 1.25rem; }
+.reviewer-login summary { cursor: pointer; color: var(--slate); }
+.home-content form[action="/auth/reviewer"] { margin-top: .5rem; }
+.reviewer-plan {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  margin: 1.5rem 0 .5rem; text-align: center;
+}
+.reviewer-plan figcaption { grid-column: 1 / -1; margin-bottom: .5rem; text-align: left; font-family: var(--mono); }
+.reviewer-plan div {
+  display: grid; align-content: center; min-height: 8rem; padding: .5rem .25rem; overflow-wrap: anywhere;
+  border: 2px solid var(--espresso); background: var(--paper); font-size: .9375rem;
+}
+.reviewer-plan div + div { border-left: 0; }
+.reviewer-plan strong { color: var(--terracotta); font-size: 1.125rem; }
 body.account-deletion { padding-top: 1rem; }
 .account-blockers { overflow-wrap: anywhere; margin-bottom: 0; padding-left: 1.25rem; }
 [data-onboarding=consent] form { gap: .5rem; }

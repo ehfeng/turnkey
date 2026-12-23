@@ -33,14 +33,14 @@ The Python 3 packer writes to `dist/` and marks incomplete archives `-draft.zip`
 
 ## Walkthrough and evidence
 
-Follow the [reviewer setup guide](reviewer-setup.md) to seed and verify the synthetic Maple House account. Put just that active home in the demo account. The public sample apartment has no project ID. The automated test exercises the five positive workflows over OAuth. It does not test ChatGPT's tool selection or run against the saved submission.
+Use the [dedicated reviewer sign-in](reviewer-setup.md) to provision and verify the read-only Maple House sample. The public sample apartment has no project ID. Automated tests exercise the five positive workflows over OAuth. Verify tool selection separately in the intended host with the saved submission.
 
 In a new chat for each case, show the connected Turnkey plugin, ask the exact prompts from `review.test_cases` and show the returned evidence. Record the installed version and avoid displaying sign-in secrets.
 
 | Prompt topic | Show in the recording |
 | --- | --- |
 | Accessible homes | The Maple House link from `list_homes` |
-| Permission to edit | The main branch's edit permission without a write |
+| Permission to edit | Main reports `canEdit: false` for the reviewer, checked without a write |
 | Room inventory | Entry contains Study and Reading nook |
 | Flooring | Study 12 m² and Reading nook 6 m², totaling 18 m² |
 | Last two saves | The window edit followed by the reading nook edit, with dates |
