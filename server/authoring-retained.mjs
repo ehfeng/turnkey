@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { sourcePath,sourceOid } from './source-paths.mjs';
+import { sourcePath,sourceOid,readSourceText } from './source-paths.mjs';
 import { parseFurniture, resolveFurniture } from '../lib/furniture.mjs';
 import { posix } from 'node:path';
 import { parseAst } from 'vite';
@@ -7,7 +7,7 @@ const toolkit=new Set(['three','turnkey/frame','turnkey/doors','turnkey/surface-
 
 // Follow actual module imports so editing a shared relative helper rebuilds
 // every bound part that uses it, even when the helper was added after import.
-export function dependencies(entry,read,imports,cache) {
+export function dependencies(entry,read,imports,cache,keepTree=false) {
   const alias='project/'+entry;
   const start=Object.hasOwn(imports,alias)?sourcePath(imports[alias]):entry;
   const result=new Set(),queue=[start];
@@ -19,9 +19,12 @@ export function dependencies(entry,read,imports,cache) {
     if (path.endsWith('.json')) continue;
     if (!cache.has(path)) {
       const bytes=read(path),children=[];
-      let dynamic=false;
+      let dynamic=false,tree;
       if (bytes) {
-        const tree=parseAst(bytes.toString('utf8'));
+        const text=keepTree ? readSourceText(bytes) : bytes.toString('utf8');
+        // Preserve the usual dependency walk for ambiguous inputs, but
+        // never use malformed text as evidence of record independence.
+        tree=parseAst(text??bytes.toString('utf8'));
         function visit(node) {
           if (!node || typeof node!=='object') return;
           if (['ImportDeclaration','ExportNamedDeclaration','ExportAllDeclaration','ImportExpression'].includes(node.type)) {
@@ -42,8 +45,9 @@ export function dependencies(entry,read,imports,cache) {
           for (const value of Object.values(node)) if (Array.isArray(value)) value.forEach(visit); else visit(value);
         }
         visit(tree);
+        if (!text) tree=undefined;
       }
-      cache.set(path,{children,dynamic});
+      cache.set(path,keepTree ? {children,dynamic,tree} : {children,dynamic});
     }
     const {children,dynamic}=cache.get(path);
     uncertain||=dynamic;
@@ -79,14 +83,14 @@ function wallSourceKey(part,read,imports,cache,commit) {
 // A migration maps a captured native part to one editable source entry and
 // pins the starting Git tree. Existing parts stay in their measured frames.
 export async function retainedPartJobs({state,preview,readAsset,changedPathsSince,read,imports={},describePart,
-  parseDocument=JSON.parse,deferDocuments=false,draftRoom,entriesOnly=false}) {
+  parseDocument=JSON.parse,deferDocuments=false,draftRoom,entriesOnly=false,graphs}) {
   const binding=state.importProvenance?.sourceBindings;
   if (!binding && !state.importProvenance?.meshInventory) return null;
   if (binding?.version!==1 || !sourceOid(binding.baselineCommit) || !Array.isArray(binding.parts) ||
       typeof changedPathsSince!=='function') throw Error('This captured project requires verified source bindings and its baseline Git tree before it can be built.');
   const changed=new Set((await changedPathsSince(binding.baselineCommit)).map(path=>sourcePath(path)));
   const affected=new Set(),jobs=[],targets=new Set();
-  const cache=new Map();
+  const cache=graphs??new Map();
   const wallGraphs=new Map();
   const meshParts=describePart ? new Map(binding.parts.filter(part=>part.kind==='mesh').map(part=>[part.id,part])) : null;
   const selected=draftRoom ? binding.parts.filter(part=>
@@ -107,7 +111,7 @@ export async function retainedPartJobs({state,preview,readAsset,changedPathsSinc
     const poseChanged=pendingPlacements.some(item=>(item.positionMm && JSON.stringify(item.positionMm)!==JSON.stringify(row.positionMm??[0,0,0])) ||
       (item.yawDeg!=null && item.yawDeg!==(row.yawDeg??0)) || (row.roomId && item.roomId && item.roomId!==row.roomId));
     if (!changed.size && !poseChanged) continue;
-    const path=sourcePath(part.path), {inputs,uncertain}=dependencies(path,read,imports,cache);
+    const path=sourcePath(part.path), {inputs,uncertain}=dependencies(path,read,imports,cache,entriesOnly);
     for(const extra of part.inputs??[]) inputs.add(sourcePath(extra));
     if (part.furniturePath) inputs.add(sourcePath(part.furniturePath));
     const paths=[...changed].filter(p=>inputs.has(p));

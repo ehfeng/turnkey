@@ -753,7 +753,9 @@ test('only operator-registered historical bindings can adopt a legacy revision',
 
 test('restoring a record-only revision accepts the new records and rejects any changed scene geometry',async t=>{
   const digest=text=>createHash('sha256').update(text).digest('hex');
-  const oldScene=JSON.stringify({model:{mesh:digest('vessel')},records:{}});
+  // The first build of an older revision appended its validation version
+  // after the room input and before generated mesh data.
+  const oldScene=JSON.stringify({model:{rooms:[],placementValidationVersion:1,mesh:digest('vessel')},records:{}});
   const files={'index.html':digest('html'),'scene.json':digest(oldScene),'viewer.css':digest('css'),'viewer.js':digest('js')};
   const outputId=digest(JSON.stringify(files));
   let storedScene=oldScene;
@@ -766,8 +768,8 @@ test('restoring a record-only revision accepts the new records and rejects any c
     }},
   });
   const {call,base,store,repository,accept}=await fixture(t,(id,_preview,_view,{state})=>{
-    const model={mesh:digest(id==='restore-drift'?'drift':'vessel')};
-    const sceneFingerprint=digest(JSON.stringify({model,records:state.records??{}}));
+    const model={placementValidationVersion:1,rooms:[],mesh:digest(id==='restore-drift'?'drift':'vessel')};
+    const sceneFingerprint=digest(state.records ? JSON.stringify({model,records:state.records}) : oldScene);
     return state.records ? {sceneFingerprint} : {sceneFingerprint,outputId};
   },undefined,{verifyRetainedPreview:async()=>true,retainedSceneWithRecords:hosted.retainedSceneWithRecords});
   repository.recordsIndependent=async()=>true;

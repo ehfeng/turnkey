@@ -22,7 +22,7 @@ const measurement = (id, value, evidence) => ({
   normalizedMm:Math.round(value*254)/10, evidenceIds:[evidence],
 });
 
-async function fixture(t,{legacy=false}={}) {
+async function fixture(t,{legacy=false,omitEntrypoints=false,host={}}={}) {
   const mesh = new Mesh(new BoxGeometry(0.1,0.1,0.1));
   mesh.position.set(0,0.05,-0.05);
   mesh.updateMatrix();
@@ -49,7 +49,14 @@ async function fixture(t,{legacy=false}={}) {
   };
   if (legacy) delete scene.model.placementValidationVersion;
   const retained = {read:()=>null,changedPathsSince:()=>[]};
-  const repository = {id:'abbey',initialCommit:'c'.repeat(40)};
+  const repository = {id:'abbey',initialCommit:'c'.repeat(40),
+    async merge(base,target,tip) {
+      assert.equal(base,target);
+      assert.equal(target,tip);
+      return {commit:target};
+    },
+    async changes(){return [];},
+  };
   const outputs = new Map(), builds = [], checks = [];
   async function retain(compiled,runtimeDigest) {
     const output = await sourcePreviewOutput(compiled);
@@ -65,6 +72,7 @@ async function fixture(t,{legacy=false}={}) {
   const state = {...scene,viewer:{},boards:{},
     importProvenance:{sourceBindings:{version:1,baselineCommit:repository.initialCommit,parts:[]}},
     source:{repositoryId:repository.id,commit:repository.initialCommit,entrypoints:[],build:saved}};
+  if (omitEntrypoints) delete state.source.entrypoints;
   const runtimeDigest = digest('current runtime');
   const service = project(t,state,{repository,runtimeDigest,
     async verifyRetainedPreview({outputId,sceneFingerprint}) {
@@ -84,6 +92,7 @@ async function fixture(t,{legacy=false}={}) {
         return {status:'failed',diagnostics:[error.details??{message:error.message}]};
       }
     },
+    ...host,
   });
   return {...service,builds,checks,outputs};
 }
@@ -165,14 +174,71 @@ test('MCP accepts measured shelf corrections against the retained scene despite 
   assert.equal(builds.length,0);
 });
 
-test('a correction preserves the validation version of a legacy accepted model',async t=>{
-  const {open,edit,review,commit,builds,state}=await fixture(t,{legacy:true});
+for (const [field,options] of [['validation version',{legacy:true}],['entrypoints',{omitEntrypoints:true}]]) {
+  test('a correction preserves a legacy revision with no '+field+' field',async t=>{
+    const {open,edit,review,commit,builds,state}=await fixture(t,options);
+    const draft=await edit(await open('open'),'record',[
+      {type:'add_measurement',supersedesId:'width',record:measurement('corrected',94,'survey')},
+    ]);
+    const saved=await commit(draft,await review(draft),'save');
+    assert.deepEqual(saved.state.model,state.model);
+    assert.deepEqual(saved.state.source,state.source);
+    assert.equal(builds.length,0);
+  });
+}
+
+test('reconciling independent legacy corrections preserves both readings without upgrading geometry',async t=>{
+  const {open,edit,review,commit,call,builds,state}=await fixture(t,{legacy:true});
+  const width=await edit(await open('first'),'width',[
+    {type:'add_measurement',supersedesId:'width',record:measurement('width-2',94,'survey')},
+  ]);
+  const height=await edit(await open('second'),'height',[
+    {type:'add_measurement',supersedesId:'height',record:measurement('height-2',96,'survey')},
+  ]);
+  const first=await commit(width,await review(width),'publish-width');
+  const reconciled=await call('reconcile_working_copy',{workingCopyId:height.workingCopyId,draftVersion:height.draftVersion,
+    ontoRevisionId:first.id,operationId:'reconcile'});
+  const saved=await commit(reconciled,await review(reconciled),'publish-height');
+  assert.deepEqual(saved.parentRevisionIds,[first.id]);
+  assert.deepEqual(saved.state.source,state.source);
+  assert.deepEqual(saved.state.model,state.model);
+  assert.deepEqual(Object.fromEntries(saved.state.records.measurements.filter(m=>m.supersedesId)
+    .map(m=>[m.supersedesId,m.original.value])),{width:94,height:96});
+  assert.equal(builds.length,0);
+});
+
+test('a divergent clean preview finishing during retained verification blocks the in-flight commit',async t=>{
+  const checking=Promise.withResolvers(),resume=Promise.withResolvers();
+  let pause=false;
+  const {open,edit,review,commit,call,store,base}=await fixture(t,{host:{
+    async verifyRetainedPreview() {
+      if (pause) {
+        checking.resolve();
+        await resume.promise;
+      }
+      return true;
+    },
+    async retainedSceneWithRecords(){return digest('expected scene with updated records');},
+    async build() {
+      return {status:'ready',strictValidated:true,runtimeDigest:digest('current runtime'),viewerUrl:'/different',
+        outputId:digest('different output'),sceneFingerprint:digest('changed mesh')};
+    },
+  }});
   const draft=await edit(await open('open'),'record',[
     {type:'add_measurement',supersedesId:'width',record:measurement('corrected',94,'survey')},
   ]);
-  const saved=await commit(draft,await review(draft),'save');
-  assert.deepEqual(saved.state.model,state.model);
-  assert.equal(builds.length,0);
+  const report=await review(draft);
+  assert.equal(report.reusedGeometry,true);
+  pause=true;
+  const pending=commit(draft,report,'save');
+  await Promise.race([checking.promise,pending.then(()=>assert.fail('A commit must verify the retained preview again.'))]);
+  try {
+    const clean=await call('preview_working_copy',{workingCopyId:draft.workingCopyId,draftVersion:draft.draftVersion,
+      view:{cleanBuild:true}});
+    assert.equal(clean.sceneFingerprint,digest('changed mesh'));
+  } finally {resume.resolve();}
+  await assert.rejects(pending,/source_rebuild_mismatch|stale_review/);
+  assert.equal(store.listBranches()[0].headRevisionId,base);
 });
 
 test('record-only edits still reject missing evidence and forged correction links',async t=>{
@@ -297,7 +363,7 @@ for (const consumes of [false,true]) {
   });
 }
 
-test('strict review rejects a builder that changes visible material on a collision-only edit',async t=>{
+test('strict review rejects a visible material change from an envelope edit, even with records or legacy defaults',async t=>{
   const bounds = {minMm:[-50,-50,0],maxMm:[50,50,100]};
   const envelope = {support:'floor',...bounds};
   const state = {
@@ -318,25 +384,35 @@ test('strict review rejects a builder that changes visible material on a collisi
       return lamp;
     }`,
   };
-  const {open,edit,review,commit,store} = project(t,state,{
+  const host = {
     repository:{id:'abbey',initialCommit:'a'.repeat(40)},
     async build({state}) {
       const result = await compileSourceScene({state,read:path=>files[path]?Buffer.from(files[path]):null});
       const {outputId,roomFingerprints,sharedFingerprint} = await sourcePreviewOutput(result);
       return {status:'ready',outputId,viewerUrl:'/preview/'+outputId,roomFingerprints,sharedFingerprint};
     },
-  });
+  };
+  const {open,edit,review,commit,store} = project(t,state,host);
   const initial = await open('first');
   const baseline = await commit(initial,await review(initial),'publish');
   const adjusted = await edit(await open('adjust',baseline.id),'adjust-bounds',[
     {type:'update_catalog_asset',id:'lamp',placementEnvelope:{...envelope,minMm:[-50.1,-50,0],solids:[bounds]}},
   ]);
   assert.deepEqual((await review(adjusted)).diagnostics,[]);
-  const changed = await edit(await open('second',baseline.id),'enclose',[
-    {type:'update_catalog_asset',id:'lamp',placementEnvelope:envelope},
-  ]);
+  const enclose = {type:'update_catalog_asset',id:'lamp',placementEnvelope:envelope};
+  const changed = await edit(await open('second',baseline.id),'enclose',[enclose]);
   await assert.rejects(review(changed),/catalog_render_changed/);
+  const measured = await edit(changed,'measure',[
+    {type:'add_measurement',record:{id:'sill',roomId:'atelier',classification:'measured',normalizedMm:950}},
+  ]);
+  await assert.rejects(review(measured),/catalog_render_changed/);
   assert.equal(store.listBranches()[0].headRevisionId,baseline.id);
-  const mixed = await edit(changed,'move',[{type:'move_furniture',id:'light',pose:{xMm:1500}}]);
+  const historical = structuredClone(baseline.state);
+  delete historical.model.placementValidationVersion;
+  delete historical.source.entrypoints;
+  const legacy = project(t,historical,host);
+  const corrected = await legacy.edit(await legacy.open('historical'),'enclose',[enclose]);
+  await assert.rejects(legacy.review(corrected),/catalog_render_changed/);
+  const mixed = await edit(measured,'move',[{type:'move_furniture',id:'light',pose:{xMm:1500}}]);
   assert.deepEqual((await review(mixed)).diagnostics,[]);
 });

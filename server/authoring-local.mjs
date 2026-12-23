@@ -140,15 +140,18 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
     const {files}=JSON.parse(await readFile(join(root,outputId,'manifest.json'),'utf8'));
     return verifiedInventory(outputId,files);
   }
+  async function verifyFiles(outputId,entries,files) {
+    for (const [name,hash] of entries) {
+      const bytes=await readFile(join(root,outputId,name));
+      if (createHash('sha256').update(bytes).digest('hex')!==hash) return false;
+      files?.set(name,bytes);
+    }
+    return true;
+  }
   return {
     async verifyRetainedPreview({outputId,sceneFingerprint}) {
-      const files=await inventory(outputId);
-      if (new Map(files).get('scene.json')!==sceneFingerprint) return false;
-      for (const [name,hash] of files) {
-        const bytes=await readFile(join(root,outputId,name));
-        if (createHash('sha256').update(bytes).digest('hex')!==hash) return false;
-      }
-      return true;
+      const entries=await inventory(outputId);
+      return new Map(entries).get('scene.json')===sceneFingerprint && verifyFiles(outputId,entries);
     },
     async retainedSceneFingerprint(outputId) {
       try{return new Map(await inventory(outputId)).get('scene.json');}catch{return null;}
@@ -161,11 +164,7 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
     async renderStill({outputId,roomId,orbitDeg}) {
       const start=performance.now(),files=new Map();
       try {
-        for(const [name,hash] of await inventory(outputId)) {
-          const bytes=await readFile(join(root,outputId,name));
-          if(createHash('sha256').update(bytes).digest('hex')!==hash) throw Error('Preview file digest mismatch.');
-          files.set(name,bytes);
-        }
+        if (!await verifyFiles(outputId,await inventory(outputId),files)) throw Error('Preview file digest mismatch.');
       } catch(error) {
         if(error.code==='ENOENT') return null;
         throw error;

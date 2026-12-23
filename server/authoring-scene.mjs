@@ -222,9 +222,9 @@ function sourceJobs({captured,rooms,manifest,preview,read,draftRoom}) {
   return jobs;
 }
 
-export async function sourceEntries({state,read,changedPathsSince}) {
+export async function sourceEntries({state,read,changedPathsSince,graphs}) {
   const manifest=JSON.parse(read('turnkey.source.json')?.toString('utf8') ?? '{}');
-  const captured=await retainedPartJobs({state,preview:state,read,changedPathsSince,imports:manifest.imports??{},entriesOnly:true});
+  const captured=await retainedPartJobs({state,preview:state,read,changedPathsSince,imports:manifest.imports??{},entriesOnly:true,graphs});
   return {manifest,jobs:sourceJobs({captured,rooms:state.model.rooms,manifest,preview:state,read})};
 }
 

@@ -41,7 +41,14 @@ function verifyEnvelopeRender(before,after,diff) {
   const changed=['roomFingerprints','sharedFingerprint'].some(key=>
     prior?.[key]!=null && !equal(prior[key],current[key]??null));
   if (!changed) return;
-  const edits=(diff??diffProjectStates(before,after)).filter(({path})=>!/^\/source\/build(?:\/|$)/.test(path));
+  // Review supplies missing legacy defaults. Neither those defaults nor
+  // accompanying records establish an intentional change to a rendered mesh.
+  const edits=(diff??diffProjectStates(before,after)).filter(({path})=>{
+    if (/^\/(records|source\/build)(?:\/|$)/.test(path)) return false;
+    if (path==='/model/placementValidationVersion' && before.model?.placementValidationVersion===undefined) return false;
+    if (path==='/source/entrypoints' && !before.source.entrypoints?.length) return false;
+    return true;
+  });
   if (edits.length && edits.every(({path})=>/^\/catalog\/assets\/@[^/]+\/placementEnvelope(?:\/|$)/.test(path))) {
     error(409,'catalog_render_changed','A collision-only edit must preserve rendered geometry. Check whether a source builder uses placementEnvelope to draw the scene.');
   }
@@ -319,8 +326,11 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   const independentVersions=new Set();
   async function recordArtifact(base,state,verify,versionKey) {
     const saved=base.source?.build;
-    if (!saved?.outputId || !saved.sceneFingerprint || !saved.viewerUrl || !verify ||
-        !recordsOnly({...state,source:{...state.source,build:saved}},base)) return;
+    if (!saved?.outputId || !saved.sceneFingerprint || !saved.viewerUrl || !verify) return;
+    // Older revisions omit entrypoints. Compare the effective list but
+    // publish the exact original source component, including its defaults.
+    if (!recordsOnly({...state,source:{...state.source,build:saved}},
+        {...base,source:{...base.source,entrypoints:entrypoints(base)}})) return;
     validateProjectRecords(state.model,state.records);
     const binding=state.importProvenance?.sourceBindings;
     const capturedOnly=binding?.version===1 && Array.isArray(binding.parts) &&
@@ -348,6 +358,10 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   function cachedBuild(row,draftVersion,view) {
     const prior=first('SELECT result FROM source_builds WHERE project=? AND draft=? AND version=? AND view=?',row.id,draftVersion,view);
     return prior && JSON.parse(prior.result);
+  }
+  function hasBuildEvidence(row,version) {
+    return first('SELECT 1 FROM source_builds WHERE project=? AND draft=? AND version=? AND view IN (?,?) LIMIT 1',
+      row.id,version,strictView,cleanEvidence);
   }
   const rejectMismatch=()=>error(409,'source_rebuild_mismatch','The builds differ for this exact draft.');
   function markMismatch(row,draftVersion,sourceCommit) {
@@ -433,14 +447,16 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     }
     const verify=previewVerifier(verifyRetainedPreview);
     if (!cleanBuild && !draftRoomId && Object.hasOwn(v.inputs,'records') &&
-        !cachedBuild(row,input.draftVersion,strictView) && !cachedBuild(row,input.draftVersion,cleanEvidence)) {
+        !hasBuildEvidence(row,input.draftVersion)) {
       // Compare before upgrading the validation version. A records edit
       // must not stamp a legacy model as having passed newer geometry checks.
-      const inputs=workingInputs(row,v);
-      const saved=await recordArtifact(store.getRevision(row.base).state,inputs,verify,keyFor(row.base));
-      if (saved) {
+      const inputs=workingInputs(row,v),base=store.getRevision(row.base).state;
+      const saved=await recordArtifact(base,inputs,verify,keyFor(row.base));
+      // A concurrent clean build takes precedence even if it finished
+      // while checking the retained inventory.
+      if (saved && !hasBuildEvidence(row,input.draftVersion)) {
         const scene={...saved,status:'ready',draftVersion:input.draftVersion,previewId:makeId(),
-          profile:{reusedBuildFrom:'revision'},...(draftPreview?{draftPreview:true}:{[inherited]:{...inputs,source:{...inputs.source,build:saved}}})};
+          profile:{reusedBuildFrom:'revision'},...(draftPreview?{draftPreview:true}:{[inherited]:{...inputs,source:base.source}})};
         if (!requestedView.includeStill) return scopedPreview(scene,requestedView);
         if (renderStill) {
           const rendered=await renderPreview(scene,requestedView,cacheOwner,false);
@@ -534,6 +550,9 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       if (!expected || expected!==ready.sceneFingerprint) markMismatch(row,input.draftVersion,v.commit);
       prior=priorForBuild();
       if (prior?.rebuildMismatch) rejectMismatch();
+    }
+    if (ready[inherited] && hasBuildEvidence(row,input.draftVersion)) {
+      error(409,'stale_review','A build finished during review. Review the working copy again.');
     }
     const cached=cachedBuild(row,input.draftVersion,strictView);
     if((prior?.outputId && !prior.reusedGeometry && prior.outputId!==ready.outputId) || (cached && cached.outputId!==ready.outputId)) {
@@ -660,7 +679,8 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
         expect(draft(row.id,owner),row.version);
         currentHead(row.branch,row.base);
         const retained=first('SELECT id,document FROM source_reports WHERE project=? AND draft=? AND version=?',row.id,row.version);
-        if (!retained || retained.id!==reportId || JSON.parse(retained.document).rebuildMismatch) {
+        if (!retained || retained.id!==reportId || JSON.parse(retained.document).rebuildMismatch ||
+            (report.reusedGeometry && hasBuildEvidence(row,row.version))) {
           error(409,'stale_review','Review this exact working-copy version again before publishing.');
         }
         beforePublish?.();
@@ -673,6 +693,8 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       };
     });
   }
+  // Merge repository history separately from structured project inputs.
+  const side=({source,...inputs})=>inputs;
   function reconcile(input,ctx) {
     return mutate('reconcile',input,ctx,async owner=>{
       const row=draft(input.workingCopyId,owner),v=version(row,input.draftVersion);
@@ -681,8 +703,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       if (!onAncestry(row.base,input.ontoRevisionId)) error(409,'divergent_base','Reconcile only with a descendant of the draft base.');
       const merged=await repository.merge(v.baseCommit??sourceOf(base),sourceOf(newBase),v.commit);
       if(merged.conflicts?.length) error(409,'source_merge_conflict','Resolve the overlapping source edits.',{conflicts:merged.conflicts});
-      const side=state=>Object.fromEntries(Object.entries(state).filter(([k])=>k!=='source'));
-      const {candidate,conflicts}=mergeProjectStates(side(base),side(newBase),side(workingState(row,v)));
+      const {candidate,conflicts}=mergeProjectStates(side(base),side(newBase),side(workingInputs(row,v)));
       if(conflicts.length) error(409,'draft_merge_conflict','Dependent design records have changed.',{conflicts});
       const inputs=Object.fromEntries(Object.entries(candidate).filter(([key,value])=>!equal(value,newBase[key]??null)));
       const changedPaths=await repository.changes(sourceOf(newBase),merged.commit);
@@ -701,7 +722,6 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(!hasProjectSource(target) && !hasProjectSource(source)) return store[method](input);
     return mutate(method,input,ctx,async ()=>{
       const base=store.getRevision(prior?.baseRevisionId??store.commonBase(targetId,sourceId)).state;
-      const side=state=>Object.fromEntries(Object.entries(state).filter(([key])=>key!=='source'));
       const resolutions={...prior?.resolutions,...input.resolutions};
       const sourceChoice=resolutions['/source/commit'];
       delete resolutions['/source/commit'];

@@ -1,6 +1,4 @@
-import {parseAst} from 'vite';
 import {equal} from '../shared/project.mjs';
-import {readSourceText} from './source-paths.mjs';
 import {dependencies} from './authoring-retained.mjs';
 import {sourceEntries} from './authoring-scene.mjs';
 
@@ -24,10 +22,15 @@ function independent(tree,method,state,previousRecords) {
   if (arg) {
     if (arg.type!=='ObjectPattern') return false;
     for (const prop of arg.properties) {
-      if (prop.type!=='Property' || prop.computed || prop.value.type!=='Identifier') return false;
+      if (prop.type!=='Property' || prop.computed) return false;
+      // Parameter defaults are skipped by safe() below. A literal such as
+      // the room template's empty option cannot read state or arguments.
+      let target=prop.value;
+      if (target.type==='AssignmentPattern' && target.right.type==='Literal') target=target.left;
+      if (target.type!=='Identifier') return false;
       if ((prop.key.name??prop.key.value)==='state') {
         if (binding) return false;
-        binding=prop.value.name;
+        binding=target.name;
       }
     }
   }
@@ -93,25 +96,31 @@ function inert(node) {
 }
 
 export async function recordsIndependent({state,previousRecords,read,changedPathsSince}) {
-  const {manifest,jobs}=await sourceEntries({state,read,changedPathsSince});
+  // Retained job selection already walks imports. Share that graph here,
+  // and keep ordinary room discovery from reading the same Git blob twice.
+  const graphs=new Map(),files=new Map();
+  function readOnce(path) {
+    if (!files.has(path)) files.set(path,read(path));
+    return files.get(path);
+  }
+  readOnce.prefetch=read.prefetch;
+  const {manifest,jobs}=await sourceEntries({state,read:readOnce,changedPathsSince,graphs});
   const {imports={},runtime='quickjs'}=manifest;
-  const graphs=new Map(),trees=new Map();
+  const checked=new Set();
   for (const {path,method} of jobs) {
     // Resolve the same entry as the driver. Browser URL aliases and escaped
     // paths may refer to a different blob than the apparent import.
     if (!['browser','quickjs'].includes(runtime) || Object.hasOwn(imports,'project/'+path)) return false;
     if (runtime==='browser' && (Object.keys(imports).length || !/^[\w./-]+$/.test(path))) return false;
-    const {inputs,uncertain}=dependencies(path,read,imports,graphs);
+    const {inputs,uncertain}=dependencies(path,readOnce,imports,graphs,true);
     if (uncertain) return false;
     for (const name of inputs) {
-      if (trees.has(name) || name.endsWith('.json')) continue;
-      const text=readSourceText(read(name));
-      if (!text) return false;
-      const tree=parseAst(text);
-      if (!tree.body.every(inert)) return false;
-      trees.set(name,tree);
+      if (checked.has(name) || name.endsWith('.json')) continue;
+      if (!graphs.get(name)?.tree?.body.every(inert)) return false;
+      checked.add(name);
     }
-    if (!independent(trees.get(path),method,state,previousRecords)) return false;
+    const tree=graphs.get(path)?.tree;
+    if (!tree || !independent(tree,method,state,previousRecords)) return false;
   }
   return true;
 }

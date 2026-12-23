@@ -24,6 +24,15 @@ export async function verifiedInventory(outputId, files) {
 export async function sceneFingerprintWithRecords(blob,sceneFingerprint,records) {
   const scene=await readGeometryDocument(blob,sceneFingerprint,maxGeometryBytes);
   if (!scene?.document?.model || !Object.hasOwn(scene.document,'records')) return null;
+  // Older compilers appended the validation flag after the sorted model
+  // inputs on the first build. Restore its canonical input position without
+  // moving compiler-generated fields (such as meshes) that follow it.
+  const model=scene.document.model, keys=Object.keys(model);
+  const end=keys.indexOf('placementValidationVersion')+1;
+  if (end) {
+    const ordered=[...keys.slice(0,end).sort(),...keys.slice(end)];
+    scene.document.model=Object.fromEntries(ordered.map(key=>[key,model[key]]));
+  }
   scene.document.records=records??{};
   return digest(scene.document);
 }

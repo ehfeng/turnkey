@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {dependencies} from '../server/authoring-retained.mjs';
 import {recordsIndependent} from '../server/source-record-inputs.mjs';
 import {createCloudflareSourceHost} from '../server/source-cloudflare.mjs';
 
@@ -25,6 +27,35 @@ test('direct builder inputs distinguish unchanged values from changed measuremen
   const builder='export const buildRoom=({THREE})=>new THREE.Group()';
   assert.equal(await check(builder,{}, {runtime:'browser'}),true);
   assert.equal(await check(builder,{}, {imports:{['project/'+path]:'redirect.mjs'}}),false);
+});
+
+test('room template defaults are independent while computed defaults still require a build',async()=>{
+  const template=readFileSync(new URL('../templates/room/model/build.mjs',import.meta.url));
+  assert.equal(await check(template),true);
+  assert.equal(await check('export function buildRoom({state:s=null}) {return s.records.measurements[1]}'),false);
+  assert.equal(await check('export function buildRoom({state, size=state.records.measurements[1]}) {return size}'),false);
+  assert.equal(await check('export function buildRoom({size=arguments[0].state.records}) {return size}'),false);
+});
+
+test('inspection reads shared imports once and normal dependency walks release syntax trees',async()=>{
+  const files={
+    'turnkey.source.json':JSON.stringify({rooms:{alcove:{path},office:{path:'office.mjs'}}}),
+    [path]:'import "./shared.mjs"; export function buildRoom({THREE}) {return new THREE.Group()}',
+    'office.mjs':'import "./shared.mjs"; export function buildRoom({THREE}) {return new THREE.Group()}',
+    'shared.mjs':'export const height=0.9;',
+  };
+  const reads=new Map();
+  const read=key=>{
+    reads.set(key,(reads.get(key)??0)+1);
+    return files[key] ? Buffer.from(files[key]) : null;
+  };
+  assert.equal(await recordsIndependent({state:{model:{rooms:[{id:'alcove'},{id:'office'}]},records},
+    previousRecords,read}),true);
+  for (const key of Object.keys(files)) assert.equal(reads.get(key),1,key);
+  const cache=new Map();
+  dependencies(path,read,{},cache);
+  assert.ok([...cache.values()].every(row=>!Object.hasOwn(row,'tree')));
+  assert.equal(await check(files[path],{'shared.mjs':Buffer.from([47,47,255])}),false);
 });
 
 test('ambiguous access and module side effects require the compiler',async()=>{
