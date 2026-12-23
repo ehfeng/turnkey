@@ -43,13 +43,15 @@ export function createPresencePeer({presence,topic = 'board',acceptSample = boar
   let sequence = 0, accepted = -1;
   let room = null, name, sample = null, disposed = false;
   const candidates = [];
+  // Identities come from the authenticated lobby, never the sample payload.
+  function availability(ok) { onAvailability(ok,self,other?.id); }
   function clearPeer() {
     const old = pc;
     pc = control = motion = null;
     old?.close();
     candidates.length = 0;
     other = null; accepted = -1;
-    onSample(null); onAvailability(false);
+    onSample(null); availability(false);
   }
   function send(reliable) {
     const channel = reliable ? control : motion;
@@ -62,7 +64,7 @@ export function createPresencePeer({presence,topic = 'board',acceptSample = boar
     else { channel.close(); return; }
     channel.onopen = () => {
       if (pc !== connection) return;
-      onAvailability(control?.readyState === 'open'); send(true);
+      availability(control?.readyState === 'open'); send(true);
     };
     channel.onmessage = event => {
       if (pc !== connection || typeof event.data !== 'string' || event.data.length > 4096) return;
@@ -74,15 +76,16 @@ export function createPresencePeer({presence,topic = 'board',acceptSample = boar
       onSample(value && {...value, name:other.name});
     };
     channel.onclose = () => {
-      if (pc === connection && channel === control) { onSample(null); onAvailability(false); }
+      if (pc === connection && channel === control) { onSample(null); availability(false); }
     };
   }
   let signaling = Promise.resolve();
   const off = presence.subscribe(event => {
     if (event.type === 'presence-disconnect' || (event.type === 'presence-left' && other?.id === event.peer)) {
+      if (event.type === 'presence-disconnect') self = null;
       clearPeer(); return;
     }
-    if (event.type === 'presence-self' && event.room === room) { clearPeer(); self = event.id; return; }
+    if (event.type === 'presence-self' && event.room === room) { self = event.id; clearPeer(); return; }
     if (event.type === 'presence-peer' && event.room === room && self && Peer && !pc) {
       other = {id:event.peer, name:event.name};
       let connection;
@@ -91,8 +94,8 @@ export function createPresencePeer({presence,topic = 'board',acceptSample = boar
       connection.ondatachannel = e => { if (pc === connection) attach(e.channel, connection); };
       connection.onconnectionstatechange = () => {
         if (pc !== connection) return;
-        if (connection.connectionState === 'connected') onAvailability(control?.readyState === 'open');
-        else if (['disconnected','failed','closed'].includes(connection.connectionState)) { onSample(null); onAvailability(false); }
+        if (connection.connectionState === 'connected') availability(control?.readyState === 'open');
+        else if (['disconnected','failed','closed'].includes(connection.connectionState)) { onSample(null); availability(false); }
       };
       if (self < other.id) {
         attach(connection.createDataChannel(topic+'-state',{ordered:true}), connection);
@@ -131,8 +134,8 @@ export function createPresencePeer({presence,topic = 'board',acceptSample = boar
   return {
     scope(nextRoom, nextName) {
       if (room === nextRoom && name === nextName) return;
-      sample = null; send(true); clearPeer();
-      room = nextRoom; name = nextName; self = null;
+      sample = null; send(true); self = null; clearPeer();
+      room = nextRoom; name = nextName;
       presence.join(room,name);
     },
     publish(value, reliable = true) { if (!disposed) { sample = value; send(reliable); } },

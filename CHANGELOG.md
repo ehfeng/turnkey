@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.42.0
+
+Live participants appear as colored initials in the top right of shared reviews and project walkthroughs. Select another person to follow their camera. A matching border and name show who is leading. Select the same bubble or the **Following** badge to stop. Room-wide steering still works independently.
+
+This feature is viewer-only. Both participants need an updated viewer. Review rooms use the existing targeted relay. Project walkthroughs retain their two-person, same-room scope. MCP tools and permissions are unchanged.
+
 ## 0.41.2
 
 The account MCP instructions now explain that Turnkey can plan furniture layouts but cannot place orders, arrange delivery, handle payments, book contractors or control devices. Assistants should never collect payment or shipping details for Turnkey. Deploy the account app and rescan the directory listing. Tool schemas, permissions and the project coordinators are unchanged.

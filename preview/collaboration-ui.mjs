@@ -1,5 +1,6 @@
 import { COLLABORATION_PROTOCOL_VERSION } from '../shared/collaboration-protocol.mjs';
 import { createCollaboration } from './collaboration-transport.mjs';
+import { mountCameraPresence } from './camera-presence.mjs';
 import { cursorInSpace, cursorPosition } from './cursor-motion.mjs';
 
 // The invitation secret stays in the URL fragment, so it is not sent with page requests.
@@ -17,6 +18,9 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
   const scene = document.querySelector('#scene');
   const layer = document.querySelector('#collab-cursors');
   let session, state, credentials, pendingView, applyingView = false, gesture = false, actionCount = 0, acquireWaiters = [], connected = false, lastView, lastAppliedView, generation = 0, releasedEpoch = null, viewWaiters = [];
+  const presence = mountCameraPresence({
+    viewport: scene, container: scene, onFollow: id => session?.followCamera(id),
+  });
   const server = new URL(import.meta.env.VITE_COLLAB_SERVER || location.origin);
   const stun = import.meta.env.VITE_COLLAB_STUN_URL ?? stunUrl;
   const iceServers = stun ? [{ urls: stun }] : [];
@@ -101,6 +105,13 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
   function displayState(next) {
     const previous = state;
     state = next;
+    presence.update({ ...next, name: name.value.trim(), hideLease: liveDesign });
+    if (previous && previous.following !== next.following) {
+      // Drop pending poses from the previous camera, including asynchronous scope changes.
+      generation++;
+      pendingView = undefined;
+      finishCameraMotion();
+    }
     if (liveDesign) {
       design.membership(next);
       if (next.design) updateInvite(next.design);
@@ -117,7 +128,9 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
     steering.textContent = next.peerId && holder ? holder.name + ' steering' : '';
     scene.classList.toggle('remote-steering', Boolean(next.peerId && next.lease && !mine));
     members.textContent = (peers ?? []).map(p => `${p.icon || '●'} ${p.name}${p.id === next.peerId ? ' (you)' : ''}`).join(' · ');
-    if (liveDesign && next.peerId) status.textContent = 'Editing the shared furniture draft.';
+    const leader = peers.find(peer => peer.id === next.following);
+    if (leader) status.textContent = `Following ${leader.name}. Select their avatar again to stop.`;
+    else if (liveDesign && next.peerId) status.textContent = 'Editing the shared furniture draft.';
     else if (next.peerId) status.textContent = mine ? 'You are steering the shared view.' : holder ? `${holder.name} is steering the shared view.` : 'View is free. Drag or use the controls to steer.';
     setSteering(liveDesign || Boolean(next.peerId) && (!next.lease || mine));
     if (mine && previous?.lease?.epoch !== next.lease.epoch) finishCameraMotion();
@@ -143,6 +156,7 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
     if (!entry) {
       const element = document.createElement('span');
       element.className = 'collab-cursor';
+      element.style.setProperty('--peer-color', presence.color(from));
       element.classList.toggle('steering', from === state.lease?.peerId);
       element.textContent = `${peer.icon || '●'} ${peer.name || 'Guest'}`;
       element.hidden = true;
@@ -155,7 +169,7 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
   }
   async function receiveView(view, from) {
     lastView = view;
-    pendingView = { view, animate: Boolean(connected && from && state?.lease?.peerId === from) };
+    pendingView = { view, animate: Boolean(connected && from && (state?.following === from || state?.lease?.peerId === from)) };
     if (applyingView) return;
     applyingView = true;
     try {
@@ -165,7 +179,7 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
         await applyView(next.view, () => current === generation, { animate: next.animate });
         if (current === generation) lastAppliedView = next.view;
       }
-      if (state) setSteering(!state.lease || state.lease.peerId === state.peerId);
+      if (state) setSteering(liveDesign || !state.lease || state.lease.peerId === state.peerId);
     } catch (error) { status.textContent = `Could not follow view: ${error.message}`; }
     finally { applyingView = false; for (const resolve of viewWaiters.splice(0)) resolve(); }
   }
@@ -197,13 +211,19 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
       }
       if (liveDesign && !credentials.design) throw new Error('This collaboration service needs a design-enabled room.');
       session = createCollaboration({ ...credentials, revision: __VIEWER_REVISION__, name: displayName, icon: icon.value, signalingUrl: signalingUrl.href, iceServers,
-        onState: displayState, onSnapshot: (view, from) => { if (!liveDesign) return receiveView(view, from); },
+        onState: displayState, readCamera: getView, onCamera: receiveView,
+        onSnapshot: (view, from) => { if (!liveDesign && !state?.following) return receiveView(view, from); },
         onDesign: (data, from) => design?.receive(data, from), onPreview: (instance, from) => design?.receivePreview(instance, from),
         onCursor: displayCursor, onStatus: result => {
           if (result.status === 'connected') {
+            if (incoming && !form.hidden) {
+              if (form.contains(document.activeElement)) panel.querySelector('summary').focus();
+              panel.open = false;
+            }
             connected = true; lastView ??= getView(); form.hidden = true; invite.hidden = copy.hidden = leave.hidden = false;
             form.querySelector('button').disabled = false;
           } else if (result.status === 'error') {
+            if (result.code === 'camera-unavailable') presence.unavailable();
             const message = result.message || 'Connection failed';
             if (result.fatal) { reset(); form.querySelector('button').disabled = false; }
             status.textContent = message;
@@ -282,7 +302,11 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
     }
   }
   function resolveWaiters(value) { for (const resolve of acquireWaiters.splice(0)) resolve(value); }
+  function stopFollowing() {
+    if (state?.following) session.followCamera(null);
+  }
   async function acquire() {
+    stopFollowing();
     while (applyingView) await new Promise(resolve => viewWaiters.push(resolve));
     if (!session || liveDesign) return Promise.resolve(true);
     if (!connected || !state?.peerId || (state.lease && state.lease.peerId !== state.peerId)) return Promise.resolve(false);
@@ -305,7 +329,8 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
     if (down) { down.clientX = event.clientX; down.clientY = event.clientY; }
   }, { capture: true, passive: true });
   scene.addEventListener('pointerdown', event => {
-    if (!session || liveDesign || !event.isTrusted || event.target.closest?.('button')) return;
+    if (!session || !event.isTrusted || event.target.closest?.('button, .tk-presence')) return;
+    if (liveDesign) return stopFollowing();
     event.stopImmediatePropagation(); event.preventDefault();
     gesture = true;
     const target = event.target; target.focus?.({ preventScroll: true });
@@ -325,7 +350,8 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
   window.addEventListener('blur', () => { activePointers.clear(); gesture = false; releaseIfIdle(); });
   scene.addEventListener('lostpointercapture', endGesture);
   scene.addEventListener('wheel', event => {
-    if (!session || liveDesign || !event.isTrusted) return;
+    if (!session || !event.isTrusted || event.target.closest?.('.tk-presence')) return;
+    if (liveDesign) return stopFollowing();
     event.stopImmediatePropagation(); event.preventDefault();
     const target = event.target;
     const init = { bubbles: true, cancelable: true, deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode,
@@ -335,7 +361,9 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
       .finally(() => { actionCount--; releaseIfIdle(); });
   }, { capture: true, passive: false });
   scene.addEventListener('keydown', event => {
-    if (!session || liveDesign || !event.isTrusted || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    if (!session || !event.isTrusted || event.target.tagName !== 'CANVAS' ||
+        !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    if (liveDesign) return stopFollowing();
     event.stopImmediatePropagation(); event.preventDefault();
     const target = event.target;
     const init = { bubbles: true, cancelable: true, key: event.key, code: event.code, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey };
@@ -364,6 +392,9 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
       schedulePointer();
       if (!actionCount || duringAction) { lastView = getView(); session.sendSnapshot(lastView); }
     },
-    render: renderCursors,
+    render() {
+      renderCursors();
+      session?.publishCamera();
+    },
   };
 }

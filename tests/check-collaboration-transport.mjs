@@ -135,3 +135,93 @@ test('design messages use a separately ordered peer channel and reassemble acros
   assert.equal(receiver.design[1].from, 'b');
   assert.equal(receiver.design[1].data.data === long.data, true);
 });
+
+test('following selects just one camera, discards late replies and never steers the room', t => {
+  const cameras = [];
+  let state;
+  const { session, socket } = setup(t, {
+    onState: next => { state = next; },
+    onCamera: (camera, from) => cameras.push([camera, from])
+  });
+  socket.receive({ type: 'peer-joined', peer: { peerId: 'c' } });
+  socket.receive({ type: 'lease', lease: { peerId: 'a', epoch: 'one' } });
+  assert.equal(session.followCamera('unknown'), false);
+  assert.equal(session.followCamera('a'), false);
+  assert.equal(session.followCamera('b'), true);
+  assert.equal(state.following, 'b');
+  assert.equal(socket.sent.at(-2).type, 'lease-release');
+  assert.equal(socket.sent.at(-1).to, 'b');
+  assert.equal(session.requestControl(), false);
+  assert.equal(session.sendSnapshot({}), false);
+  socket.receive({ type: 'lease', lease: null });
+  const first = socket.sent.at(-1).data.request;
+  const pose = (from, request) => socket.receive({ type: 'relay', from, data: { type: 'camera', request, camera: { zoom: 2 } } });
+  pose('c', first);
+  pose('b', first);
+  session.followCamera('c');
+  assert.deepEqual(socket.sent.at(-2), { type: 'relay', to: 'b', data: { type: 'camera-stop', request: first } });
+  session.followCamera('b');
+  const second = socket.sent.at(-1).data.request;
+  pose('b', first);
+  pose('b', second);
+  t.mock.timers.tick(6000);
+  assert.equal(state.following, 'b');
+  socket.receive({ type: 'peer-left', peerId: 'b' });
+  assert.equal(state.following, null);
+  pose('b', second);
+  assert.deepEqual(cameras, [[{ zoom: 2 }, 'b'], [{ zoom: 2 }, 'b']]);
+});
+
+test('only subscribers receive camera changes, including a final pose after congestion', t => {
+  let frame = 0;
+  const { socket, session } = setup(t, { readCamera: () => ({ frame }) });
+  const follow = (from, request) => socket.receive({ type: 'relay', from, data: { type: 'camera-follow', request } });
+  follow('unknown', 2);
+  session.publishCamera();
+  t.mock.timers.tick(50);
+  const packets = () => socket.sent.filter(message => message.type === 'relay');
+  assert.deepEqual(packets(), []);
+  follow('b', 1);
+  t.mock.timers.tick(50);
+  assert.deepEqual(packets(), [{ type: 'relay', to: 'b', data: { type: 'camera', request: 1, camera: { frame: 0 } } }]);
+  socket.bufferedAmount = 100000;
+  for (frame = 1; frame < 30; frame++) session.publishCamera();
+  t.mock.timers.tick(100);
+  assert.equal(packets().length, 1);
+  socket.bufferedAmount = 0;
+  t.mock.timers.tick(50);
+  assert.equal(packets().at(-1).data.camera.frame, 30);
+  session.publishCamera();
+  t.mock.timers.tick(50);
+  assert.equal(packets().length, 2);
+  socket.receive({ type: 'relay', from: 'b', data: { type: 'camera-stop', request: 1 } });
+  frame++;
+  session.publishCamera();
+  t.mock.timers.tick(50);
+  assert.equal(packets().length, 2);
+});
+
+test('follow loops, draft payloads and unsupported cameras are unavailable', t => {
+  const errors = [], cameras = [];
+  let state;
+  const { session, socket } = setup(t, {
+    readCamera: () => ({ draft: 'private' }), onCamera: camera => cameras.push(camera),
+    onState: next => { state = next; }, onStatus: event => { if (event.status === 'error') errors.push(event); }
+  });
+  const subscribe = () => socket.receive({ type: 'relay', from: 'b', data: { type: 'camera-follow', request: 10 } });
+  subscribe();
+  t.mock.timers.tick(50);
+  assert.equal(socket.sent.at(-1).data.camera, null);
+  session.followCamera('b');
+  const request = socket.sent.at(-1).data.request;
+  subscribe();
+  assert.equal(socket.sent.at(-1).data.camera, null);
+  socket.receive({ type: 'relay', from: 'b', data: { type: 'camera', request, camera: { draft: {} } } });
+  assert.deepEqual(cameras, []);
+  assert.equal(state.following, null);
+  session.followCamera('b');
+  t.mock.timers.tick(5000);
+  assert.equal(state.following, null);
+  assert.equal(errors.length, 2);
+  assert.equal(socket.sent.at(-1).data.type, 'camera-stop');
+});

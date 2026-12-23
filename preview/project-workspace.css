@@ -126,6 +126,8 @@ main {
   border: 0;
 }
 .stage-floor-navigation { position: absolute; top: .75rem; left: .75rem; }
+#stage .tk-following { justify-self: end; }
+#stage .tk-presence button:enabled:hover { background: var(--peer); border-color: white; }
 .model-footer { grid-column: 1 / -1; display: flex; }
 .model-footer .tk-show-hints { flex: none; border-radius: 0; border-top: 0; }
 #model-info:not(:empty) + .tk-show-hints { border-left: 0; }
