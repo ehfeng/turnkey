@@ -31,6 +31,8 @@ npm run pack:chatgpt -- --require-metadata
 
 The Python 3 packer writes to `dist/` and marks incomplete archives `-draft.zip`. Strict mode checks publication fields locally. The portal still needs to validate the package, links, authentication and tools. Neither command submits a release. OpenAI [requires OAuth metadata](https://developers.openai.com/plugins/deploy/submission#configure-authentication-for-submission) in the server's `extensions.com.openai.auth`. The generic Agent Plugins 1.0 MCP schema currently rejects this extension. Preserve it for OpenAI and check the saved server settings in the portal.
 
+Before connecting, compare the proposed OAuth redirect URI in the saved listing with the [home directory configuration](hosted-worker.md#chatgpt-directory-sign-in). A per-app address must match exactly.
+
 ## Walkthrough and evidence
 
 Use the [dedicated reviewer sign-in](reviewer-setup.md) to provision and verify the read-only Maple House sample. The public sample apartment has no project ID. Automated tests exercise the five positive workflows over OAuth. Verify tool selection separately in the intended host with the saved submission.

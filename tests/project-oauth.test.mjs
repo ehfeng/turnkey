@@ -333,6 +333,71 @@ test('only fresh account write consent enables home management across token rota
   assert.deepEqual(await project.verify(projectGrant.access_token,'write'),{actor:{id:'google-42'}});
 });
 
+// https://developers.openai.com/plugins/build/auth#redirect-url
+test('only the account issuer accepts the single configured ChatGPT directory callback',async t=>{
+  const base=fixture(t), path='/oauth/account';
+  const uri='https://chatgpt.com/connector/oauth/Sample_9-Xa2';
+  const account=chatgptCallback=>clientFixture(createAccountOAuth({
+    ...base.config,homes:()=>[],chatgptCallback,
+  }),'/mcp',path);
+  const f=account(uri);
+  const registration=await f.register(uri,'client_secret_basic');
+  assert.equal(registration.status,201);
+  const client=await registration.json();
+  assert.equal(client.client_name,'ChatGPT');
+  assert.deepEqual(client.redirect_uris,[uri]);
+  assert.equal((await account().register(uri)).status,400);
+  const project=clientFixture(createProjectOAuth({...base.config,chatgptCallback:uri}));
+  assert.equal((await project.register(uri)).status,400);
+  assert.throws(()=>account(chatgpt),/ChatGPT callback/);
+  const invalid=['',null,123,[uri],uri.replace('https:','http:'),
+    uri.replace('chatgpt.com','chatgpt.com.example'),uri.replace('chatgpt.com','user@chatgpt.com'),
+    uri.replace('chatgpt.com','chatgpt.com:443'),uri.replace('Sample_9-Xa2',''),
+    uri.replace('Sample_9-Xa2','x'.repeat(129)),uri+'/extra',uri+'/',uri+'?x=1',uri+'#frag',uri+'%2f',uri+'\n'];
+  for(const value of invalid) {
+    assert.throws(()=>account(value),/ChatGPT callback/);
+    assert.equal((await (await f.register(value)).json()).error,'invalid_redirect_uri');
+  }
+  const dual=await f.call(path+'/register',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({redirect_uris:[chatgpt,uri]})});
+  assert.equal((await dual.json()).error,'invalid_redirect_uri');
+  assert.equal((await f.register(uri.toLowerCase())).status,400);
+  assert.equal((await f.consent(f.fields(client,chatgpt))).status,400);
+  const callback=new URL((await f.consent(f.fields(client,uri))).headers.get('Location'));
+  assert.equal(callback.origin+callback.pathname,uri);
+  assert.equal(callback.searchParams.get('iss'),origin+path);
+  const code=callback.searchParams.get('code');
+  assert.ok(code);
+  const nextUri=uri+'B', rotated=account(nextUri);
+  assert.equal((await rotated.register(nextUri)).status,201);
+  assert.equal((await rotated.register(uri)).status,400);
+  assert.equal((await rotated.consent(rotated.fields(client,nextUri))).status,401);
+  assert.equal((await rotated.exchange(client,nextUri,code)).status,401);
+  assert.equal((await f.exchange(client,chatgpt,code)).status,400);
+  const grant=await (await account(uri).exchange(client,uri,code)).json();
+  assert.equal((await f.verify(grant.access_token)).actor.id,'google-42');
+});
+
+test('enabling a directory callback preserves stable ChatGPT account clients and refresh grants',async t=>{
+  const base=fixture(t), path='/oauth/account';
+  const account=chatgptCallback=>clientFixture(createAccountOAuth({
+    ...base.config,homes:()=>[],chatgptCallback,
+  }),'/mcp',path);
+  const before=account(),client=await (await before.register(chatgpt)).json();
+  const callback=new URL((await before.consent(before.fields(client,chatgpt))).headers.get('Location'));
+  const grant=await (await before.exchange(client,chatgpt,callback.searchParams.get('code'))).json();
+  const uri='https://chatgpt.com/connector/oauth/Demo_9-Z_5ca';
+  const after=account(uri);
+  assert.equal((await after.register(chatgpt)).status,201);
+  assert.equal((await after.consent(after.fields(client,uri))).status,400);
+  assert.equal((await after.verify(grant.access_token)).actor.id,'google-42');
+  const renewed=await after.post(path+'/token',new URLSearchParams({
+    client_id:client.client_id,grant_type:'refresh_token',refresh_token:grant.refresh_token,resource,
+  }));
+  assert.equal(renewed.status,200);
+  assert.equal((await after.verify((await renewed.json()).access_token)).actor.id,'google-42');
+});
+
 // https://code.claude.com/docs/en/mcp#use-a-fixed-oauth-callback-port
 test('native clients use only the configured localhost port, with consent and PKCE',async t=>{
   const base=fixture(t), uri='http://localhost:41551/callback';

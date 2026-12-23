@@ -225,6 +225,7 @@ export function createHomeDirectory(DurableObject) {
     #accountOAuth() {
       return this.#connector ??= createAccountOAuth({...this.#storage, origin:this.#env.IDENTITY_ORIGIN,
         localCallbackPort:this.#env.MCP_LOCAL_CALLBACK_PORT,
+        chatgptCallback:this.#env.MCP_CHATGPT_CALLBACK,
         getEditor:req => this.#oauthEditor(req,true), homes:subject => this.homes(subject),
         reviewerActive:async subject => await this.#reviewer.sync() === subject && this.#reviewer.current(subject),
         signInUrl:path => this.#reviewer.enabled()

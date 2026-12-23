@@ -70,10 +70,10 @@ export function createProjectOAuth(config) {
 // An account grant authenticates a subject, even when they have no homes.
 // It never grants project membership. Resolve homes from the trusted directory
 // on every use so invitations and revocations take effect without a new login.
-export function createAccountOAuth({origin,sql,transaction,getEditor,homes,signInUrl,now,localCallbackPort,reviewerActive}) {
+export function createAccountOAuth({origin,sql,transaction,getEditor,homes,signInUrl,now,localCallbackPort,chatgptCallback,reviewerActive}) {
   if (typeof homes !== 'function') throw TypeError('Supply the account home lookup.');
   const issuerPath='/oauth/account';
-  const server=createOAuth({origin,sql,transaction,getEditor,signInUrl,now,localCallbackPort,
+  const server=createOAuth({origin,sql,transaction,getEditor,signInUrl,now,localCallbackPort,chatgptCallback,
     resourcePath:'/mcp',resourceName:'Turnkey',issuerPath,projectId:issuerPath,
     consentName:'all homes you can access now or in the future',
     isMember:async subject=>!isReviewerSubject(subject) || await reviewerActive?.(subject)===true},true);
@@ -84,8 +84,16 @@ export function createAccountOAuth({origin,sql,transaction,getEditor,homes,signI
   }};
 }
 
-function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='Turnkey project',consentName=resourceName,sql,transaction,getEditor,isMember,signInUrl,now=Date.now,localCallbackPort}, account=false) {
+function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='Turnkey project',consentName=resourceName,sql,transaction,getEditor,isMember,signInUrl,now=Date.now,localCallbackPort,chatgptCallback}, account=false) {
   const clients=new Map(hostedClients);
+  if (account && chatgptCallback!==undefined) {
+    // Bind the exact callback ID into the signed client ID. A new directory
+    // callback must never receive codes issued to a previous registration.
+    const match=typeof chatgptCallback==='string' &&
+      /^https:\/\/chatgpt\.com\/connector\/oauth\/([A-Za-z0-9_-]{1,128})$/.exec(chatgptCallback);
+    if (!match) throw TypeError('Supply the exact ChatGPT callback URL for this connection.');
+    clients.set('chatgpt-'+match[1],{name:'ChatGPT',redirect:chatgptCallback});
+  }
   // Bind the port into the signed registration, so changing it cannot move
   // existing authorization codes to a different local listener.
   if (localCallbackPort!==undefined) {
