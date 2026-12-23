@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.39.1
+
+The account MCP server can accept the [exact ChatGPT callback for a directory listing](docs/hosted-worker.md#chatgpt-directory-sign-in). Upgrade the home directory and set `MCP_CHATGPT_CALLBACK` if the dashboard supplies a per-app address. Existing clients keep their original callbacks. Project logins, MCP tools and the viewer are unchanged.
+
 ## 0.39.0
 
 An optional [reviewer sign-in](docs/reviewer-setup.md) gives independent reviewers read-only access to a synthetic Maple House. They use the same account OAuth and MCP endpoints. Their grants cannot reach other homes, manage accounts, access shared design requests or subscribe to events. The sample link opens an authenticated summary with measurements from the saved project. Normal Google sign-in and existing MCP permissions remain available.

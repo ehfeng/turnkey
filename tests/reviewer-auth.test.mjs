@@ -28,10 +28,9 @@ const signIn = async (request,password,returnTo) => {
 };
 
 // Use the hosted public client contract, with a different PKCE verifier per flow.
-async function oauth(request,project) {
+async function oauth(request,project,redirect_uri='https://chatgpt.com/connector_platform_oauth_redirect') {
   const issuer = project ? '/oauth/projects/'+project : '/oauth/account';
   const resource = origin+(project ? '/api/projects/'+project+'/mcp' : '/mcp');
-  const redirect_uri = 'https://chatgpt.com/connector_platform_oauth_redirect';
   const registration = await request(issuer+'/register',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({redirect_uris:[redirect_uri],token_endpoint_auth_method:'none'})});
   assert.equal(registration.status,201);
@@ -52,13 +51,39 @@ async function oauth(request,project) {
   const approve = async (Cookie,form) => {
     const response = await request(issuer+'/authorize',post(form,{Cookie}));
     assert.equal(response.status,303);
-    return new URL(response.headers.get('Location')).searchParams;
+    const callback = new URL(response.headers.get('Location'));
+    assert.equal(callback.origin+callback.pathname,redirect_uri);
+    return callback.searchParams;
   };
   const issue = body => request(issuer+'/token',post({client_id,resource,scope,...body}));
   return {path,consent,approve,
     exchange:code=>issue({code,code_verifier,redirect_uri,grant_type:'authorization_code'}),
     refresh:refresh_token=>issue({refresh_token,grant_type:'refresh_token'})};
 }
+
+// https://developers.openai.com/plugins/build/auth#redirect-url
+test('the configured ChatGPT directory callback retains read-only reviewer access after refresh',async t=>{
+  const {settle,env,request,directory} = homeApp(t);
+  const uri = 'https://chatgpt.com/connector/oauth/Review_a-12Z';
+  env.MCP_CHATGPT_CALLBACK = uri;
+  const password = newPassword(env);
+  const flow = await oauth(request,undefined,uri);
+  const cookie = await signIn(request,password,flow.path);
+  const {form,html} = await flow.consent(cookie);
+  assert.match(html,/read-only access to the synthetic Maple House sample/);
+  const response = await flow.approve(cookie,form);
+  assert.equal(response.get('iss'),origin+'/oauth/account');
+  const tokens = await (await flow.exchange(response.get('code'))).json();
+  assert.equal(tokens.scope,'turnkey:read');
+  const fresh = await (await flow.refresh(tokens.refresh_token)).json();
+  assert.equal(fresh.scope,'turnkey:read');
+  const auth = 'Bearer '+fresh.access_token;
+  const grant = await directory.authorizeAccount(auth,'read');
+  assert.equal(grant.reviewer,true);
+  assert.deepEqual(grant.homes.map(h=>h.name),['Maple House']);
+  assert.equal((await directory.authorizeAccount(auth,'write')).status,403);
+  await settle();
+});
 
 test('the optional reviewer page is disabled by default, accepts only same-origin forms and cannot redirect off site',async t=>{
   const {settle,env,request,directoryStorage:{sql}} = homeApp(t);

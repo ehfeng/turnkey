@@ -37,6 +37,12 @@ Check the [account MCP workflow](project-api.md#design-requests) with an account
 
 For a local CLI, optionally set `MCP_LOCAL_CALLBACK_PORT` on the OAuth directory to an integer from 1024 through 65535. This adds exactly `http://localhost:<port>/callback` alongside the hosted redirects. With [Claude Code's fixed callback port](https://code.claude.com/docs/en/mcp#use-a-fixed-oauth-callback-port), for example, use `claude mcp add --transport http --callback-port 41551 turnkey https://courtyard.example/mcp` with port 41551 configured on the server. Enable MCP Events in the client and check discovery after signing in.
 
+### ChatGPT directory sign-in
+
+Check the [production OAuth redirect URI](https://developers.openai.com/plugins/build/auth#redirect-url) in the listing's MCP settings. The shared ChatGPT callback works without extra configuration. If the dashboard shows `https://chatgpt.com/connector/oauth/<id>`, copy that exact URL into `MCP_CHATGPT_CALLBACK` on the private home directory. Use the production listing's ID. Leave the setting absent on hosts without a listing.
+
+Deploy the directory and connect the account endpoint in the dashboard. Check that the consent screen names ChatGPT and grants access only to the intended account. Confirm tool discovery after authorization. Changing the setting requires a new registration for the new callback. Keep the existing value while that listing is in use. This setting does not add a callback to any project issuer.
+
 ## Browser caching
 
 Each visit resolves the requested branch, checkpoint or revision on the server. The HTML stays uncached and preloads published scenes and available review information. In 3D, measured floors and walls can appear before detailed models and lighting controls. Plan and wall links wait for the project's measurement units and wall labels.
