@@ -13,7 +13,7 @@ a { color: inherit; }
 .wrap { width: min(91%, 90rem); margin-inline: auto; }
 .wrap a { display: inline-flex; align-items: center; text-decoration: none; gap: .55rem; }
 .wrap a:hover { color: var(--terracotta); text-decoration: underline; text-underline-offset: .2em; }
-.mast, .mast nav, .foot, .actions, figcaption, .process-heading {
+.mast, .mast nav, .foot, .actions, figcaption {
   display: flex;
   align-items: center;
 }
@@ -29,7 +29,7 @@ a { color: inherit; }
 .wrap .wordmark:hover { text-decoration: none; }
 .mast nav { gap: clamp(1.3rem, 3vw, 2.6rem); }
 .sign-in { padding: .2rem 0 .2rem clamp(1.3rem, 3vw, 2.6rem); border-left: 1px solid var(--rule); }
-.sign-in span, .secondary span { color: var(--terracotta); font-size: 1.2em; }
+.sign-in span { color: var(--terracotta); font-size: 1.2em; }
 .foot { flex-wrap: wrap; border-top: 1px solid var(--espresso); color: var(--slate); }
 .foot img { height: 1.5rem; }
 
@@ -38,17 +38,16 @@ a { color: inherit; }
   --inset: clamp(1.65rem, 3.35vw, 3.45rem);
   display: grid;
   grid-template: "drawing intro" 1fr "drawing layouts" auto / minmax(0, 1.76fr) minmax(22rem, 1fr);
-  border-bottom: 1px solid var(--espresso);
 }
 .intro { grid-area: intro; align-self: center; padding: var(--inset) 0 var(--inset) var(--inset); }
-.intro h1 { font-size: clamp(3.75rem, 5.7vw, 5.75rem); line-height: .99; }
+.intro h1 { font-size: clamp(2.5rem, 3.65vw, 3.75rem); line-height: 1.05; text-wrap: balance; }
 .intro p {
   max-width: 25em;
   color: var(--slate);
   font-size: clamp(1rem, 1.28vw, 1.22rem);
   line-height: 1.5;
   margin-block: 1.3rem 1.75rem;
-  text-wrap: pretty;
+  text-wrap: balance;
 }
 .actions { flex-wrap: wrap; gap: .9rem clamp(.9rem, 1.65vw, 1.6rem); }
 .wrap .primary, .wrap .secondary { font-size: .94rem; font-weight: 500; }
@@ -56,10 +55,10 @@ a { color: inherit; }
   padding: .85rem 1.05rem;
   color: var(--parchment);
   background: var(--terracotta);
-  gap: 1rem;
 }
 .wrap .primary:hover { background: var(--espresso); color: var(--parchment); text-decoration: none; }
-.wrap .secondary { gap: .35rem; }
+.actions .secondary { min-width: 6em; text-align: start; padding: .75rem 0; text-decoration: underline; text-underline-offset: .2em; }
+.actions .secondary:hover { color: var(--terracotta); }
 .drawing {
   grid-area: drawing;
   position: relative;
@@ -156,17 +155,6 @@ figcaption .tk-show-hints {
 .key-plans span::before { content: ''; display: inline-block; width: .52rem; height: .52rem; border: 1px solid currentColor; margin-right: .45rem; }
 .key-plans [aria-pressed=true] span::before { background: currentColor; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.process { padding-block: clamp(2.8rem, 4.7vw, 5rem); }
-.process-heading { justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-.process :is(h2, h3) { line-height: 1.06; }
-.process h2 { font-size: clamp(2.1rem, 3.4vw, 3.3rem); }
-.process ol { list-style: none; margin: 2rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3,1fr); border-top: 1px solid var(--rule); }
-.process li { padding: 1.65rem min(2.5vw, 2.5rem) .2rem; border-left: 1px solid var(--rule); }
-.process li:first-child { padding-left: 0; border-left: none; }
-.process li:last-child { padding-right: 0; }
-.process svg { display: block; margin-left: -.33rem; }
-.process h3 { margin-block: 1.4rem .65rem; font-size: clamp(1.35rem, 2vw, 1.8rem); }
-.process p { color: var(--slate); text-wrap: pretty; }
 @container (max-width: 40rem) {
   .sample-viewer:has([aria-label="Room"]) .tk-review-sheets { padding-top: 6.6rem; }
 }
@@ -203,7 +191,7 @@ figcaption .tk-show-hints {
 @media (max-width: 76rem) {
   .hero { grid-template-columns: minmax(0, 1.57fr) minmax(22rem, 1fr); --inset: 1.8rem; }
   .intro p { margin-block: 1.1rem 1.4rem; }
-  .wrap .primary { padding-inline: .85rem; gap: .6rem; }
+  .wrap .primary { padding-inline: .85rem; }
   .wrap .primary, .wrap .secondary { font-size: .875rem; }
   .actions { gap: 1rem; }
   .key-plans svg { max-width: 6rem; }
@@ -217,7 +205,6 @@ figcaption .tk-show-hints {
   .mast, .foot { gap: 1rem; padding-block: 1rem; font-size: .85rem; }
   .wordmark img { height: 1.5rem; }
   .mast nav { gap: 1rem; }
-  .mast .steps-link { display: none; }
   .wrap .sign-in { gap: .25rem; padding-left: 1rem; }
   .hero {
     grid-template-columns: minmax(0,1fr);
@@ -225,8 +212,7 @@ figcaption .tk-show-hints {
     grid-template-areas: "intro" "drawing" "layouts";
   }
   .intro { padding: 1.8rem 0 1.5rem; }
-  .intro h1 { font-size: clamp(2rem, 10.3vw, 4.15rem); }
-  .intro h1 br { display: none; }
+  .intro h1 { font-size: clamp(2rem, 9vw, 3rem); }
   .intro p { margin-block: .85rem 1.2rem; max-width: 34em; }
   .drawing { border-block: 1px solid var(--rule); }
   .drawing::before, .drawing::after { display: none; }
@@ -237,12 +223,6 @@ figcaption .tk-show-hints {
   .key-plans svg { width: 44%; max-width: 5rem; }
   .key-plans span { font-size: .76rem; white-space: nowrap; }
   .key-plans span::before { width: .38rem; height: .38rem; margin-right: .28rem; }
-  .process { padding-block: 2.3rem; }
-  .process ol { grid-template-columns: 1fr; margin-top: 1.5rem; }
-  .process ol li { display: flex; gap: 1.3rem; padding: 1.5rem 0; border-left: none; }
-  .process ol li + li { border-top: 1px solid var(--rule); }
-  .process svg { width: 21%; flex: none; height: auto; align-self: flex-start; }
-  .process h3 { margin-top: 0; }
 }
 @media (max-width: 29rem) {
   .mast .sign-in span, .foot a span { display: none; }
@@ -251,7 +231,6 @@ figcaption .tk-show-hints {
   .foot a { font-size: .8rem; }
   .wrap .sign-in { padding-left: .75rem; }
   .intro p { font-size: .97rem; }
-  .wrap .actions .secondary { display: none; }
   .drawing { --draft-cell: 18px; }
   figcaption { padding: .7rem .65rem; gap: .55rem; font-size: 1.125rem; }
   figcaption small { font-size: .75rem; }
