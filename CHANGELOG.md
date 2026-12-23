@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.37.1
+
+The public account site can serve approved privacy and terms pages. They stay disabled until the operator supplies reviewed settings. The reviewer setup script creates and verifies a synthetic Maple House on a dedicated empty account. The same test runs against the packaged MCP service.
+
+Managed home deletion now checks storage identity for interrupted writes. Unverified storage can block deletion. Preserve the original storage bindings when upgrading the project coordinator. Read the [retention and rollout notes](docs/privacy-and-retention.md). The MCP tool names, permissions and input schemas are unchanged.
+
 ## 0.37.0
 
 The [ChatGPT directory package](docs/chatgpt-plugin.md) uses the hosted account MCP with OAuth. CI prepares a versioned ZIP for review. The public guide explains directory installation and custom connections. The app Worker can serve an optional OpenAI domain challenge.

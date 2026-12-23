@@ -30,7 +30,7 @@ a { color: inherit; }
 .mast nav { gap: clamp(1.3rem, 3vw, 2.6rem); }
 .sign-in { padding: .2rem 0 .2rem clamp(1.3rem, 3vw, 2.6rem); border-left: 1px solid var(--rule); }
 .sign-in span, .secondary span { color: var(--terracotta); font-size: 1.2em; }
-.foot { border-top: 1px solid var(--espresso); color: var(--slate); }
+.foot { flex-wrap: wrap; border-top: 1px solid var(--espresso); color: var(--slate); }
 .foot img { height: 1.5rem; }
 
 /* The drawing and its schedule share one ruled sheet. */

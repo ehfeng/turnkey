@@ -193,3 +193,28 @@ test('the transparent public wordmark reads turnkey and fits the shortened lette
   assert.match(svg,/viewBox="0 0 132 32"/);
   assert.doesNotMatch(svg,/turnkey\.place|<rect/);
 });
+
+test('policy pages require configured publication and never interpolate private home data or HTML', async t => {
+  const {request,env,login} = homeApp(t);
+  const cookie = await login('private-user');
+  const pages = ['/docs/privacy','/docs/terms'];
+  for (const path of pages) assert.equal((await request(path)).status,404);
+  assert.doesNotMatch(await (await request('/')).text(), /docs\/privacy/);
+  env.PUBLIC_POLICIES = {approved:true, operator:'Studio <script>void(0)</script>', contact:'privacy@studio.example',
+    effectiveDate:'2026-11-01', retention:'Sample retention policy.', terms:'Sample terms.'};
+  for (const path of pages) {
+    const response = await request(path);
+    assert.equal(response.status,200);
+    const body = await response.text();
+    assert.equal(await (await request(path,{headers:{Cookie:cookie}})).text(),body);
+    assert.ok(body.includes('href="'+origin+path+'"'));
+    assert.ok(body.includes('Studio &lt;script&gt;'));
+    assert.ok(body.includes('mailto:privacy@studio.example'));
+    assert.doesNotMatch(body, /private-user|<script>|For review|Draft/);
+    assert.equal((await request(path+'/')).headers.get('Location'),origin+path);
+    assert.equal((await request(path,{method:'POST'})).status,405);
+    assert.equal((await request('https://elsewhere.example'+path)).status,404);
+    assert.equal(await (await request(path,{method:'HEAD'})).text(),'');
+    for (const ref of ['/','/docs/mcp']) assert.ok((await (await request(ref)).text()).includes('href="'+path+'"'));
+  }
+});

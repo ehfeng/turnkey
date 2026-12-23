@@ -140,6 +140,13 @@ test('the Worker build embeds app assets while retaining existing archive storag
     newProjectCoordinator:{script:'orchard-homes',className:'Coordinator'},
   };
   const combinedApp=workerConfig(combined);
+  const publicPolicies={approved:true, operator:'Sample Studio',contact:'privacy@studio.example',
+    effectiveDate:'2026-11-01',retention:'Sample retention details.',terms:'Sample service terms.'};
+  const published=workerConfig({...combined,redirectHome:true,publicPolicies});
+  assert.equal(published.vars.PUBLIC_POLICIES.operator,publicPolicies.operator);
+  assert.equal(combinedApp.vars.PUBLIC_POLICIES,undefined);
+  for (const invalid of [{approved:false},{contact:'missing'},{retention:''},{effectiveDate:'2026-02-30'}])
+    assert.throws(()=>workerConfig({...combined,redirectHome:true,publicPolicies:{...publicPolicies,...invalid}}),/polic/i);
   const indexNowKey = 'a'.repeat(32), googleVerificationFile = 'google0123456789abcdef.html';
   assert.equal(combinedApp.vars.INDEXNOW_KEY, undefined);
   assert.equal(combinedApp.vars.GOOGLE_VERIFICATION_FILE, undefined);

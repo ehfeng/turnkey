@@ -32,6 +32,8 @@ test('the public demo and MCP guide work without accessing a project', {
     add(file, await readFile(root+'../preview/'+file));
   const {env, request} = homeApp(t);
   env.APP_ASSETS = createAppAssets(assets);
+  env.PUBLIC_POLICIES = {approved:true, operator:'Example Studio', contact:'hello@studio.example',
+    effectiveDate:'2026-10-01', retention:'Example retention rules.', terms:'Example service terms.'};
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE, args:['--enable-unsafe-swiftshader']});
   t.after(() => browser.close());
   const page = await browser.newPage({reducedMotion:'reduce',viewport:{width:1100,height:820}});
@@ -39,7 +41,7 @@ test('the public demo and MCP guide work without accessing a project', {
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.origin!==origin || route.request().method()!=='GET' || ![demoPath,'/docs/mcp'].includes(url.pathname) && !assets[url.pathname]) {
+    if (url.origin!==origin || route.request().method()!=='GET' || ![demoPath,'/docs/mcp','/docs/privacy','/docs/terms'].includes(url.pathname) && !assets[url.pathname]) {
       errors.push(url.href);
       return route.abort();
     }
@@ -224,5 +226,12 @@ test('the public demo and MCP guide work without accessing a project', {
   await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error('blocked'); }; });
   await page.locator('[data-copy="first-prompt"]').click();
   assert.equal(await page.evaluate(() => getSelection().toString()), await page.locator('#first-prompt').textContent());
+  for (const [link, heading] of [['Privacy','Privacy policy'],['Terms','Terms of use']]) {
+    await page.locator('footer').getByRole('link',{name:link}).press('Enter');
+    await page.getByRole('heading',{name:heading,level:1}).waitFor();
+    await checkBrandHeader(page);
+    await page.locator('nav[aria-label="On this page"] a').last().press('Enter');
+    assert.ok(await page.locator('a[href="mailto:hello@studio.example"]').isVisible());
+  }
   assert.deepEqual(errors, []);
 });

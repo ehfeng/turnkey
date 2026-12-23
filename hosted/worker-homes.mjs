@@ -209,7 +209,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       const current = await user();
       if (!current) {
         // A first login may claim a home. Resolve that membership before showing the creation form.
-        if (landing) return landingPage(request);
+        if (landing) return landingPage(request,env.PUBLIC_POLICIES);
         const afterLogin = publicSite ? signInPath('/') : signInUrl;
         return onboardingPage(request, {state:'sign-in', signInUrl:afterLogin});
       }

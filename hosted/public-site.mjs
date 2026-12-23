@@ -2,6 +2,7 @@ import {browserBrand, wordmark} from '../shared/browser-brand.mjs';
 import {signInPath} from '../shared/project-links.mjs';
 import {privateHeaders} from './worker-storage.mjs';
 import {guideContent} from './public-guide.mjs';
+import {policyContent} from './public-policies.mjs';
 import {homeContent} from './public-home.mjs';
 
 // Keep all project selectors and unrecognized legacy queries on the viewer path.
@@ -38,10 +39,12 @@ function verificationFile(pathname, {INDEXNOW_KEY:key, GOOGLE_VERIFICATION_FILE:
 export function publicResource(request, url, landing, env) {
   const {pathname, origin} = url;
   const proof = url.protocol === 'https:' && verificationFile(pathname, env);
-  if (!landing && !infoPaths.has(pathname) && !proof) return;
+  const policies = env.PUBLIC_POLICIES?.approved === true && env.PUBLIC_POLICIES;
+  const policy = policies && /^\/docs\/(privacy|terms)\/?$/.exec(pathname)?.[1];
+  if (!landing && !infoPaths.has(pathname) && !proof && !policy) return;
   if (!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
   if (proof) return send(request, proof.body, proof.type, {'Cache-Control':'public, max-age=0, no-transform'});
-  const trailingSlash = pathname === guide+'/' || pathname === apartment+'/';
+  const trailingSlash = (policy && pathname.endsWith('/')) || pathname === guide+'/' || pathname === apartment+'/';
   if (url.protocol === 'http:' || trailingSlash) {
     const target = new URL(url);
     target.protocol = 'https:';
@@ -49,8 +52,9 @@ export function publicResource(request, url, landing, env) {
     return Response.redirect(target, 308);
   }
   if (landing) return;
-  if (pathname === guide) return page(request, origin, {docs:true});
-  if (pathname === apartment) return page(request, origin);
+  if (policy) return page(request, origin, {docs:true, policies, policy});
+  if (pathname === guide) return page(request, origin, {docs:true, policies});
+  if (pathname === apartment) return page(request, origin, {policies});
   if (pathname === '/robots.txt') return send(request,
     `User-agent: *
 Disallow: /auth/
@@ -84,15 +88,17 @@ With the user's authorization, call \`list_homes\` to find accessible homes. Con
 `, 'text/plain');
 }
 
-export function landingPage(request) {
-  return page(request, new URL(request.url).origin, {landing:true});
+export function landingPage(request, policies) {
+  return page(request, new URL(request.url).origin, {landing:true, policies});
 }
 
-function page(request, origin, {docs = false, landing = false} = {}) {
-  const canonical = origin + (docs ? guide : '/');
+function page(request, origin, {docs = false, landing = false, policies, policy} = {}) {
+  const article = policy && policyContent(policy, policies);
+  const links = policies?.approved === true ? '<a href="/docs/privacy">Privacy</a><a href="/docs/terms">Terms</a>' : '';
+  const canonical = origin + (policy ? '/docs/'+policy : docs ? guide : '/');
   const image = origin + '/app/living-room.jpg';
-  const title = docs ? 'MCP setup guide for ChatGPT and Claude · turnkey.place' : '3D Home Design and Renovation Planning with AI · turnkey.place';
-  const description = docs ? 'Connect ChatGPT or Claude to the Turnkey MCP server. Check access to your homes, review measurements and try a new furniture layout.' : summary;
+  const title = article ? article.title+' · turnkey.place' : docs ? 'MCP setup guide for ChatGPT and Claude · turnkey.place' : '3D Home Design and Renovation Planning with AI · turnkey.place';
+  const description = article ? article.title+' for Turnkey and connected assistants.' : docs ? 'Connect ChatGPT or Claude to the Turnkey MCP server. Check access to your homes, review measurements and try a new furniture layout.' : summary;
   const data = docs
     ? {'@type':'TechArticle', headline:title, url:canonical, description}
     : {'@type':'WebApplication', name:'turnkey.place', alternateName:'Turnkey', url:canonical, description, applicationCategory:'DesignApplication',
@@ -119,7 +125,7 @@ ${browserBrand}
 <script type="application/ld+json">${structured}</script>
 <link rel="stylesheet" href="/app/public.css">
 ${docs ? '<link rel="stylesheet" href="/app/public-guide.css">' : '<link rel="stylesheet" id="tk-preview-styles" href="/app/review-navigation.css">'}
-<script type="module" src="/app/public.js"></script>
+${article ? '' : '<script type="module" src="/app/public.js"></script>'}
 </head><body${docs ? '' : ' data-onboarding="sign-in"'}>
 <header class="mast wrap">${brand}
 <nav aria-label="Main">
@@ -128,8 +134,8 @@ ${docs ? '<a class="sign-in" href="/">Open Turnkey <span aria-hidden="true">↗<
 <a href="/docs/mcp">MCP guide</a>
 <a class="sign-in" rel="nofollow" href="${login}">Sign in <span aria-hidden="true">↗</span></a>`}
 </nav></header>
-<main>${docs ? guideContent(origin) : homeContent(login)}</main>
-<footer class="foot wrap">${brand}<a href="/docs/mcp">MCP guide</a><a href="https://github.com/ehfeng/turnkey">GitHub <span aria-hidden="true">↗</span></a></footer>
+<main>${article ? article.html : docs ? guideContent(origin) : homeContent(login)}</main>
+<footer class="foot wrap">${brand}${links}<a href="/docs/mcp">MCP guide</a><a href="https://github.com/ehfeng/turnkey">GitHub <span aria-hidden="true">↗</span></a></footer>
 </body></html>`, 'text/html', {
     'Referrer-Policy':'no-referrer',
     'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'",

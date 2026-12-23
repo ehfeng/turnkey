@@ -18,7 +18,7 @@ The main workflow deploys the app Worker. Pin and upgrade [affected project coor
 ## Prepare the first submission
 
 1. Review the listing, starter prompts and eight cases in [plugin.json](../plugins/turnkey/plugin.json). Confirm the verified publisher, countries and commerce declaration. Use an empty countries array only for an explicit worldwide release. Check the setup page identifies the publisher and the GitHub issue tracker is the intended public support channel. Never request private floor plans in a public issue.
-2. Supply published HTTPS privacy and terms pages as `interface.privacyPolicyURL` and `interface.termsOfServiceURL`. Confirm the operator, support contact, data use, service providers, access to shared designs, retention, deletion and backup practices before publishing policies. Cover Google sign-in, plans, images and revision history. Explain how users revoke access.
+2. Review the [policy drafts and retention audit](privacy-and-retention.md). Supply published HTTPS privacy and terms pages as `interface.privacyPolicyURL` and `interface.termsOfServiceURL`. Confirm the operator, support contact, data use, service providers, access to shared designs, retention, deletion and backup practices before publishing policies. Cover Google sign-in, plans, images and revision history. Explain how users revoke access.
 3. Prepare a dedicated account with only synthetic data. Keep the scan account populated with representative homes for all supported coordinator types. An empty account or unavailable coordinator can omit project tools. Confirm reviewers can sign in independently without personal Google access, MFA approval or a private network. Store credentials only in the portal's secure reviewer fields.
 4. Rehearse and record the walkthrough below. Check playback without signing in, then set `review.demo_recording_url`. Keep credentials and private information off screen.
 5. Run the checks below from the repository root. The package version is independent of the npm and registry versions. The build adds the existing 1024 px icon to the two manifests. CI retains the ZIP in the **turnkey-chatgpt** artifact on pushes to main and release tags. Extract the artifact wrapper before upload.
@@ -33,7 +33,7 @@ The Python 3 packer writes to `dist/` and marks incomplete archives `-draft.zip`
 
 ## Walkthrough and evidence
 
-Use the [Maple House fixture](../tests/chatgpt-review.test.mjs) as the setup recipe. Put just that active home in the demo account. The public sample apartment has no project ID. The automated test exercises the five positive workflows over OAuth. It does not test ChatGPT's tool selection or run against the saved submission.
+Follow the [reviewer setup guide](reviewer-setup.md) to seed and verify the synthetic Maple House account. Put just that active home in the demo account. The public sample apartment has no project ID. The automated test exercises the five positive workflows over OAuth. It does not test ChatGPT's tool selection or run against the saved submission.
 
 In a new chat for each case, show the connected Turnkey plugin, ask the exact prompts from `review.test_cases` and show the returned evidence. Record the installed version and avoid displaying sign-in secrets.
 
