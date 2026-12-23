@@ -28,15 +28,15 @@ const signIn = async (request,password,returnTo) => {
 };
 
 // Use the hosted public client contract, with a different PKCE verifier per flow.
-async function oauth(request,project,redirect_uri='https://chatgpt.com/connector_platform_oauth_redirect') {
+async function oauth(request,project,redirect_uri='https://chatgpt.com/connector_platform_oauth_redirect',{omitResource=false}={}) {
   const issuer = project ? '/oauth/projects/'+project : '/oauth/account';
-  const resource = origin+(project ? '/api/projects/'+project+'/mcp' : '/mcp');
+  const target = omitResource ? {} : {resource:origin+(project ? '/api/projects/'+project+'/mcp' : '/mcp')};
   const registration = await request(issuer+'/register',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({redirect_uris:[redirect_uri],token_endpoint_auth_method:'none'})});
   assert.equal(registration.status,201);
   const {client_id} = await registration.json(), code_verifier = random();
   const scope = 'turnkey:read turnkey:write';
-  const query = new URLSearchParams({client_id,resource,redirect_uri,scope,response_type:'code',
+  const query = new URLSearchParams({client_id,...target,redirect_uri,scope,response_type:'code',
     code_challenge:createHash('sha256').update(code_verifier).digest('base64url'),code_challenge_method:'S256'});
   const path = issuer+'/authorize?'+query;
   const consent = async Cookie => {
@@ -55,22 +55,33 @@ async function oauth(request,project,redirect_uri='https://chatgpt.com/connector
     assert.equal(callback.origin+callback.pathname,redirect_uri);
     return callback.searchParams;
   };
-  const issue = body => request(issuer+'/token',post({client_id,resource,scope,...body}));
+  const issue = body => request(issuer+'/token',post({client_id,...target,scope,...body}));
   return {path,consent,approve,
     exchange:code=>issue({code,code_verifier,redirect_uri,grant_type:'authorization_code'}),
     refresh:refresh_token=>issue({refresh_token,grant_type:'refresh_token'})};
 }
 
 // https://developers.openai.com/plugins/build/auth#redirect-url
-test('the configured ChatGPT directory callback retains read-only reviewer access after refresh',async t=>{
+for (const omitResource of [false,true]) test('the ChatGPT directory callback retains read-only reviewer access '+
+  (omitResource ? 'without resource' : 'with an explicit resource'),async t=>{
   const {settle,env,request,directory} = homeApp(t);
   const uri = 'https://chatgpt.com/connector/oauth/Review_a-12Z';
   env.MCP_CHATGPT_CALLBACK = uri;
   const password = newPassword(env);
-  const flow = await oauth(request,undefined,uri);
-  const cookie = await signIn(request,password,flow.path);
+  const flow = await oauth(request,undefined,uri,{omitResource});
+  const login = new URL((await request(flow.path)).headers.get('Location'),origin);
+  assert.equal(login.pathname,entry);
+  const resume = login.searchParams.get('returnTo');
+  assert.equal(resume,flow.path);
+  const cookie = await signIn(request,password,resume);
   const {form,html} = await flow.consent(cookie);
   assert.match(html,/read-only access to the synthetic Maple House sample/);
+  assert.deepEqual(form.getAll('resource'),[origin+'/mcp']);
+  const missing = new URLSearchParams(form);
+  missing.delete('resource');
+  const denied = await flow.approve(cookie,missing);
+  assert.equal(denied.get('error'),'invalid_target');
+  assert.equal(denied.has('code'),false);
   const response = await flow.approve(cookie,form);
   assert.equal(response.get('iss'),origin+'/oauth/account');
   const tokens = await (await flow.exchange(response.get('code'))).json();

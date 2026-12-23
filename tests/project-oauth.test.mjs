@@ -379,6 +379,124 @@ test('only the account issuer accepts the single configured ChatGPT directory ca
   assert.equal((await f.server.eventGrant('Bearer '+grant.access_token)).chatgpt,true);
 });
 
+// https://developers.openai.com/plugins/build/auth#echo-the-resource-parameter-throughout-the-oauth-flow
+// The directory can omit resource. This compatibility case is narrower than
+// changing the resource requirement for every registered ChatGPT client.
+test('the directory account client defaults an absent authorization resource on GET only',async t=>{
+  const {config}=fixture(t), path='/oauth/account';
+  const uri='https://chatgpt.com/connector/oauth/Example_9-Xa';
+  const f=clientFixture(createAccountOAuth({...config,chatgptCallback:uri,homes:()=>[]}),'/mcp',path);
+  const client=await (await f.register(uri)).json();
+  const fields=f.fields(client,uri);
+  fields.delete('resource');
+  const page=await f.call(path+'/authorize?'+fields,{headers:{Cookie:'session=owner'}});
+  assert.equal(page.status,200);
+  const form=new URLSearchParams();
+  for (const [,name,value] of (await page.text()).matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g))
+    form.append(name,value);
+  assert.deepEqual(form.getAll('resource'),[resource]);
+  const rejected=new URL((await f.consent(fields)).headers.get('Location'));
+  assert.equal(rejected.searchParams.get('error'),'invalid_target');
+  assert.equal(rejected.searchParams.has('code'),false);
+  const callback=new URL((await f.consent(form)).headers.get('Location'));
+  assert.equal(callback.origin+callback.pathname,uri);
+  assert.equal(callback.searchParams.get('state'),'xyz');
+  const grant=await (await f.exchange(client,uri,callback.searchParams.get('code'))).json();
+  assert.equal(grant.scope,'turnkey:read');
+  assert.equal((await f.verify(grant.access_token)).actor.id,'google-42');
+});
+
+test('the directory account client can redeem a valid code without the resource parameter',async t=>{
+  const {config}=fixture(t), path='/oauth/account';
+  const uri='https://chatgpt.com/connector/oauth/Example_9-Xa';
+  const f=clientFixture(createAccountOAuth({...config,chatgptCallback:uri,homes:()=>[]}),'/mcp',path);
+  const client=await (await f.register(uri)).json();
+  const callback=new URL((await f.consent(f.fields(client,uri))).headers.get('Location'));
+  const exchange=new URLSearchParams({grant_type:'authorization_code',client_id:client.client_id,
+    redirect_uri:uri,code:callback.searchParams.get('code'),code_verifier:verifier});
+  for (const [key,value] of [['redirect_uri',chatgpt],['code_verifier','b'.repeat(64)]]) {
+    const invalid=new URLSearchParams(exchange);
+    invalid.set(key,value);
+    assert.equal((await (await f.post(path+'/token',invalid)).json()).error,'invalid_grant');
+  }
+  const response=await f.post(path+'/token',exchange);
+  assert.equal(response.status,200);
+  const grant=await response.json();
+  assert.equal(grant.scope,'turnkey:read');
+  assert.equal((await f.verify(grant.access_token)).actor.id,'google-42');
+  await assert.rejects(f.verify(grant.access_token,'write'),e=>e.status===403);
+});
+
+test('an explicit resource must be unique and exact throughout directory OAuth, including older grants',async t=>{
+  const {config}=fixture(t), path='/oauth/account';
+  const uri='https://chatgpt.com/connector/oauth/Example_9-Xa';
+  const account=()=>clientFixture(createAccountOAuth({...config,chatgptCallback:uri,homes:()=>[]}),'/mcp',path);
+  const before=account(),client=await (await before.register(uri)).json();
+  const fields=before.fields(client,uri);
+  const code=async ()=>new URL((await before.consent(fields)).headers.get('Location')).searchParams.get('code');
+  const grant=await (await before.exchange(client,uri,await code())).json();
+  const exchange=new URLSearchParams({grant_type:'authorization_code',client_id:client.client_id,
+    redirect_uri:uri,code:await code(),code_verifier:verifier});
+  const refresh=new URLSearchParams({grant_type:'refresh_token',client_id:client.client_id,refresh_token:grant.refresh_token});
+  const current=account();
+  for (const values of [[''],[' '],[origin+'/api/mcp'],[resource+'/'],['https://other.example/mcp'],
+    [resource,resource],[resource,''],['',resource]]) {
+    const malformed=source=>{
+      const result=new URLSearchParams(source);
+      result.delete('resource');
+      for (const value of values) result.append('resource',value);
+      return result;
+    };
+    const expected=values.length>1?'invalid_request':'invalid_target';
+    const input=malformed(fields);
+    const form=new URLSearchParams(input);
+    form.set('decision','allow');
+    // Preserve duplicate fields on the wire for both authorization methods.
+    for (const response of [
+      await current.call(path+'/authorize?'+input,{headers:{Cookie:'session=owner'}}),
+      await current.post(path+'/authorize',form,{Cookie:'session=owner',Origin:origin}),
+    ]) {
+      const callback=new URL(response.headers.get('Location'));
+      assert.equal(callback.searchParams.get('error'),expected);
+      assert.equal(callback.searchParams.has('code'),false);
+    }
+    for (const request of [exchange,refresh]) {
+      const failure=await current.post(path+'/token',malformed(request));
+      assert.equal(failure.status,400);
+      assert.equal((await failure.json()).error,expected);
+    }
+  }
+  assert.equal((await current.verify(grant.access_token)).actor.id,'google-42');
+  const fresh=await (await current.post(path+'/token',refresh)).json();
+  assert.equal((await current.verify(fresh.access_token)).actor.id,'google-42');
+  assert.equal((await current.post(path+'/token',exchange)).status,200);
+});
+
+test('stable ChatGPT, Claude, local and project clients still require a resource on authorization and exchange',async t=>{
+  const base=fixture(t), path='/oauth/account', project='/oauth/projects/fern', projectResource='/api/projects/fern/mcp';
+  const config={...base.config,chatgptCallback:'https://chatgpt.com/connector/oauth/Example_9-Xa',localCallbackPort:41551};
+  const account=clientFixture(createAccountOAuth({...config,homes:()=>[]}),'/mcp',path);
+  const scoped=clientFixture(createProjectOAuth({...config,issuerPath:project,resourcePath:projectResource}),projectResource,project);
+  for (const [f,issuer,uri] of [[account,path,chatgpt],[account,path,claude],[account,path,'http://localhost:41551/callback'],
+    [scoped,project,chatgpt],[base,'/oauth',chatgpt]]) {
+    const client=await (await f.register(uri)).json();
+    const fields=f.fields(client,uri);
+    const valid=new URL((await f.consent(fields)).headers.get('Location'));
+    const code=valid.searchParams.get('code');
+    assert.ok(code);
+    fields.delete('resource');
+    for (const res of [await f.call(issuer+'/authorize?'+fields,{headers:{Cookie:'session=owner'}}),await f.consent(fields)]) {
+      const denied=new URL(res.headers.get('Location'));
+      assert.equal(denied.searchParams.get('error'),'invalid_target');
+      assert.equal(denied.searchParams.has('code'),false);
+    }
+    const exchange=await f.post(issuer+'/token',new URLSearchParams({grant_type:'authorization_code',
+      client_id:client.client_id,redirect_uri:uri,code,code_verifier:verifier}));
+    assert.equal((await exchange.json()).error,'invalid_target');
+    assert.equal((await f.exchange(client,uri,code)).status,200);
+  }
+});
+
 test('enabling a directory callback preserves stable ChatGPT account clients and refresh grants',async t=>{
   const base=fixture(t), path='/oauth/account';
   const account=chatgptCallback=>clientFixture(createAccountOAuth({

@@ -125,6 +125,11 @@ function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='
   }
   addTarget(resource);
   if (standalone) addTarget(new URL('/api/mcp',origin));
+  // RFC 8707 §2 permits a predefined resource when the client omits it.
+  // Use the verified registration, never a callback supplied by the caller.
+  function directoryDefault(c) {
+    return account && targets.size===1 && c.redirect===chatgptCallback ? resource.href : null;
+  }
   if (!issuerPath) metadata.set(metadataPath,resource.href);
   const asMetadata='/.well-known/oauth-authorization-server'+issuerPath;
   const allowed=new Set([...metadata.keys(),asMetadata,...['register','authorize','token','revoke'].map(action=>endpoints+'/'+action)]);
@@ -194,7 +199,9 @@ function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='
     try {
       if(state!==null && state.length>1024) invalid('invalid_request','State is too long.');
       if(single(fields,'response_type')!=='code') invalid('unsupported_response_type','Use the authorization code flow.');
-      const target=single(fields,'resource');
+      // The consent form always includes the resolved target, even if the
+      // initial directory request omitted it. Require it on the form POST.
+      const target=single(fields,'resource') ?? (post ? null : directoryDefault(c));
       if(!targets.has(target)) invalid('invalid_target','Request this project MCP resource.');
       const scope=requestedScopes(single(fields,'scope'));
       const challenge=single(fields,'code_challenge');
@@ -293,7 +300,7 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
       return new Response(null,{status:200,headers:properties});
     }
     if(!row || row.client!==c.id || row.kind!==(refresh?'refresh':'code')) invalid('invalid_grant','Invalid or expired authorization.');
-    const target=single(form,'resource');
+    const target=single(form,'resource') ?? (refresh ? null : directoryDefault(c));
     if((!refresh || target!==null) && !targets.has(target)) invalid('invalid_target','Incorrect project resource.');
     if(!refresh) {
       const verifier=single(form,'code_verifier')??'';

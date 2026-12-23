@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.39.2
+
+If the [configured ChatGPT directory client](docs/hosted-worker.md#chatgpt-directory-sign-in) omits the OAuth resource when starting sign-in or exchanging a code, the home directory uses its single account MCP endpoint. Empty, repeated and incorrect targets still fail. The consent form includes the resolved resource. Other clients, project issuers, permissions, tools and the viewer are unchanged. Upgrade the home directory to enable this behavior.
+
 ## 0.39.1
 
 The account MCP server can accept the [exact ChatGPT callback for a directory listing](docs/hosted-worker.md#chatgpt-directory-sign-in). Upgrade the home directory and set `MCP_CHATGPT_CALLBACK` if the dashboard supplies a per-app address. Existing clients keep their original callbacks. Project logins, MCP tools and the viewer are unchanged.
