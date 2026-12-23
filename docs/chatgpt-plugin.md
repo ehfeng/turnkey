@@ -46,7 +46,9 @@ In a new chat for each case, show the connected Turnkey plugin, ask the exact pr
 | Last two saves | The window edit followed by the reading nook edit, with dates |
 | Purchase, smart lights and contractor booking | Each limitation explained with no Turnkey call or claim of success |
 
-All eight host cases start **Not run**. Record actual calls, responses and pass or fail for the saved version before submission. Recheck the reviewer login and video link after any changes.
+The [Turnkey 1.0.0 walkthrough](https://raw.githubusercontent.com/ehfeng/turnkey/3669672843e666e441ac498a439597970ec549ee/demo-media/maple-house.webm) shows all eight cases in a Codex CLI development connection to the production account server on December 22, 2026. Each prompt ran in a fresh session with the read-only reviewer grant. The five design checks returned the results above. The other three responses explained the limits without calling a Turnkey tool. The video displays the actual tool names and answers, with waiting time shortened and sign-in kept off screen.
+
+Run the cases again against the saved portal version before submission. Record actual calls, responses and pass or fail separately from the development run. Recheck the reviewer login and video link after any changes.
 
 ## Review and rollout
 

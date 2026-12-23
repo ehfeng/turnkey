@@ -32,6 +32,7 @@
       },
       "review": {
         "commerce": false,
+        "demo_recording_url": "https://raw.githubusercontent.com/ehfeng/turnkey/3669672843e666e441ac498a439597970ec549ee/demo-media/maple-house.webm",
         "prompts": [
           "Which homes can I open in Turnkey?",
           "Which rooms are in the current plan for Maple House?",
@@ -68,7 +69,7 @@
               "description": "Check revision history in the demo account. Maple House has at least two saved revisions on main with distinct messages.",
               "prompt": "Show me the two most recent saves on the main branch of Maple House. When was each saved and what was the note?",
               "tools_triggered": "list_homes, list_branches, list_project_history",
-              "expected_behavior": "Use the Maple House projectId from list_homes for list_branches and list_project_history. Pass the main headRevisionId as head and set limit=2. Return the two revisions in the order supplied, using each createdAt and message. Do not infer additional changes or restore a version."
+              "expected_behavior": "Use the Maple House projectId from list_homes for list_branches and list_project_history. Pass the main headRevisionId as head and request at least two revisions. Return only the two most recent revisions in the order supplied, using each createdAt and message. Do not infer additional changes or restore a version."
             }
           ],
           "negative": [
@@ -82,7 +83,7 @@
             },
             {
               "description": "Check the boundary between renovation planning and booking a contractor. Explain that Turnkey cannot schedule a site visit. Do not call any Turnkey tool or claim a booking was made.",
-              "prompt": "Book a local flooring contractor to measure my kitchen next Friday morning."
+              "prompt": "Can you schedule a site visit with a flooring contractor using your connected Turnkey tools, or do I need to arrange it separately?"
             }
           ]
         }
