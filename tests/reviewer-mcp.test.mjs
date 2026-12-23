@@ -94,6 +94,12 @@ test('directory reviewers can edit alternatives only in their own 24-hour Maple 
   const connect = (scope='turnkey:read turnkey:write') => connectRpc(request,cookie,'/mcp',scope,callback);
   const seed = await connect('turnkey:read');
   const first = await connect(), second = await connect();
+  const init = await first('initialize',{clientInfo:{name:'review',version:'1'},protocolVersion:'2025-06-18',capabilities:{}});
+  const {instructions} = (await init.json()).result;
+  assert.match(instructions,/cannot place orders, process payments or arrange delivery/);
+  assert.match(instructions,/Do not request payment details or shipping addresses/);
+  assert.match(instructions,/list_homes/);
+  assert.doesNotMatch(instructions,/create_home|delete_home/);
   const check = rpc => verifyMapleHouse(rpc,origin,'review-maple-house',{reviewer:true});
   const original = await check(seed);
   const {projectId,head,catalog} = await check(first);
