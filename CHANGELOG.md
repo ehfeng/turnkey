@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.40.0
+
+In walkthroughs, ↑ and ↓ now tilt the view up and down. Use ← and → to turn and WASD to move at the same speed as before. This change is viewer-only and leaves MCP tools unchanged.
+
 ## 0.39.2
 
 If the [configured ChatGPT directory client](docs/hosted-worker.md#chatgpt-directory-sign-in) omits the OAuth resource when starting sign-in or exchanging a code, the home directory uses its single account MCP endpoint. Empty, repeated and incorrect targets still fail. The consent form includes the resolved resource. Other clients, project issuers, permissions, tools and the viewer are unchanged. Upgrade the home directory to enable this behavior.

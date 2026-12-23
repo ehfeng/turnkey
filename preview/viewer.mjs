@@ -10,6 +10,7 @@ import { openDesign } from './open-design.mjs';
 import { enableFloorPicking } from './floor-picking.mjs';
 import { createFloorCover, createFloorFocus } from './floor-focus.mjs';
 import { createWalkView } from './walk-view.mjs';
+import { walkLabel, walkShortcuts } from './walk-controls.mjs';
 import { createDoorControls } from './door-controls.mjs';
 import { createPreviewGallery } from './gallery.mjs';
 import { addDialogShortcut, addShortcut, keyHint, learnShortcut, setShortcutActive, shortcutHelp, shortcutKeys } from './keyboard-hints.mjs';
@@ -799,7 +800,7 @@ function updateFloorNavigation() {
   }
   if (walking) hint = 'Click to move or sit · Drag to look around';
   if (doors?.available && !plan && !canPickFloor() && !editing) hint += ' · Click a closet panel to open or close it';
-  const shortcuts = !canSteer ? [] : walking ? ['walk.move', 'walk.strafe', 'walk.turn']
+  const shortcuts = !canSteer ? [] : walking ? walkShortcuts
     : plan ? ['camera.pan'] : ['camera.pan', 'camera.orbit'];
   const keys = document.createElement('span');
   keys.className = 'tk-hint-group';
@@ -812,7 +813,6 @@ function updateFloorNavigation() {
     else canvas.removeAttribute('aria-keyshortcuts');
   }
   const cameraLabel = plan ? 'Floor plan. Use arrow keys to pan.' : '3D design. Use arrow keys to pan and Shift with arrow keys to orbit.';
-  const walkLabel = 'Walkthrough. Use W and S or Up and Down to walk, A and D to strafe, and Left and Right to turn. WASD moves twice as fast. Click the floor to move or a bed or couch to sit. Drag to look around. Press Escape to exit.';
   const viewLabel = walking ? 'Walkthrough' : plan ? 'Floor plan' : '3D design';
   canvas?.setAttribute('aria-label', !canSteer ? viewLabel : walking ? walkLabel : cameraLabel + ' ' + hint);
   exitWalkButton.hidden = !walking;

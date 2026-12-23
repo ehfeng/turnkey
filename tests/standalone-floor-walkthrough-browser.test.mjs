@@ -158,13 +158,29 @@ test('standalone floor views preserve roof visibility and learn only successful 
     assert.equal(await hint('walk.move').isVisible(), firstVisit);
     assert.equal(await hint('walk.strafe').isVisible(), firstVisit);
     assert.equal(await hint('walk.turn').isVisible(), true);
-    assert.equal(await canvas.getAttribute('aria-keyshortcuts'), 'W S ArrowUp ArrowDown A D ArrowLeft ArrowRight');
+    assert.equal(await hint('walk.tilt').isVisible(), firstVisit);
+    assert.equal(await canvas.getAttribute('aria-keyshortcuts'), 'W S A D ArrowLeft ArrowRight ArrowUp ArrowDown');
     await page.waitForFunction(y => {
       const { camera, model } = window.__preview;
       return Math.abs(camera.position.y - y) < 0.001 && model.getObjectByName('observatory-roof').visible;
     }, point[1] + 1.6);
     const exitBounds = await exit.boundingBox();
-    for (const key of ['ArrowUp', 'd']) {
+    const view = () => page.evaluate(() => {
+      const { camera } = window.__preview;
+      return { position: camera.position.toArray(), direction: camera.getWorldDirection(camera.position.clone()).toArray() };
+    });
+    const before = await view();
+    await exit.press('ArrowUp');
+    await canvas.press('Shift+ArrowUp');
+    assert.deepEqual(await view(), before);
+    assert.equal(await hint('walk.tilt').isVisible(), firstVisit);
+    await canvas.press('ArrowUp');
+    const after = await view();
+    assert.deepEqual(after.position, before.position);
+    assert.ok(after.direction[1] > before.direction[1]);
+    assert.equal(await hint('walk.tilt').isVisible(), false);
+    assert.equal(await hint('walk.move').isVisible(), firstVisit);
+    for (const key of ['w', 'd']) {
       if (key === 'd') assert.equal(await hint('walk.strafe').isVisible(), firstVisit);
       const start = await page.evaluate(() => window.__preview.camera.position.toArray());
       await page.keyboard.press(key);
