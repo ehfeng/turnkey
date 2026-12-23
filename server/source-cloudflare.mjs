@@ -5,7 +5,7 @@ import {createArtifactsSourceRepository} from './source-artifacts.mjs';
 import {projectError} from '../shared/project.mjs';
 import {objectSizes} from './project-object-sizes.mjs';
 import {transferBatch,uploadInputs} from './source-transfer.mjs';
-import {verifiedInventory} from './source-inventory.mjs';
+import {sceneFingerprintWithRecords,verifiedInventory} from './source-inventory.mjs';
 import {historicalPreviewStyle,previewStylesResponse} from '../shared/preview-typography.mjs';
 import {retainedRenderer} from './source-render-host.mjs';
 import {draftRoomInputs} from './draft-room.mjs';
@@ -68,6 +68,10 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     return response;
   }
   const repository=createArtifactsSourceRepository({artifacts,name,id,initialCommit,entrypoints,git:async request=>{
+    if (request.operation==='inspectRecords') {
+      const proof=await (await call('git',request)).json();
+      return runtimeDigest && proof?.runtimeDigest===runtimeDigest ? proof : null;
+    }
     const attachments=new Set((request.args.edits??[]).filter(e=>e.op==='attach').map(e=>e.sha256));
     if(!attachments.size) return (await call('git',request)).json();
     const attachmentJob=crypto.randomUUID();
@@ -209,6 +213,11 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     try {await verifiedInventory(outputId,files);return files['scene.json'];}
     catch {return null;}
   }
+  async function retainedSceneWithRecords({outputId,sceneFingerprint},records) {
+    if (!sha.test(sceneFingerprint) || await retainedSceneFingerprint(outputId)!==sceneFingerprint) return null;
+    const blob=await bucket.get(prefix+'files/'+sceneFingerprint);
+    return sceneFingerprintWithRecords(blob,sceneFingerprint,records);
+  }
   async function verifyRetainedPreview({outputId,sceneFingerprint}) {
     if(!sha.test(outputId) || !sha.test(sceneFingerprint)) return false;
     const object=await bucket.get(prefix+'manifests/'+outputId);
@@ -232,7 +241,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const response=await call('prewarm');
     await response.body?.cancel();
   }
-  return {repository,build,renderStill,...(prewarmEnabled?{prewarm}:{}),runtimeDigest,previewRoute,retainedSceneFingerprint,verifyRetainedPreview,previewInputScope,shareUnrenderedPreviews:true,roomDrafts,draftDetail};
+  return {repository,build,renderStill,...(prewarmEnabled?{prewarm}:{}),runtimeDigest,previewRoute,retainedSceneFingerprint,retainedSceneWithRecords,verifyRetainedPreview,previewInputScope,shareUnrenderedPreviews:true,roomDrafts,draftDetail};
 }
 
 export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin,previewTypography}) {

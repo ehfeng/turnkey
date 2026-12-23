@@ -237,6 +237,8 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
           return row ? JSON.parse(row.document) : null;
         };
         config={repository,build:sourcePreview.build,renderStill:sourcePreview.renderStill,
+          verifyRetainedPreview:sourcePreview.verifyRetainedPreview,
+          retainedSceneWithRecords:sourcePreview.retainedSceneWithRecords,
           retainedSceneFingerprint:sourcePreview.retainedSceneFingerprint,shareUnrenderedPreviews:true,roomDrafts};
       }
       sourceRepository=config.repository;

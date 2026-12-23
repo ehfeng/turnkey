@@ -1,5 +1,5 @@
 import {publicProjection, publicGeometry} from '../hosted/worker-projection.mjs';
-import {projectError} from '../shared/project.mjs';
+import {projectError,recordsOnly} from '../shared/project.mjs';
 
 export const nativeRenderer = 'turnkey-native';
 const encoder = new TextEncoder();
@@ -49,7 +49,18 @@ export function createNativePreviews({store,sql,bucket,retained}) {
   function output(revision) {
     return [...sql.exec('SELECT output FROM project_native_previews WHERE project=? AND revision=?',projectId,revision)][0]?.output;
   }
-  async function render(revision,state) {
+  function publish(revision,outputId) {
+    sql.exec('INSERT OR REPLACE INTO project_native_previews VALUES (?,?,?)',projectId,revision,outputId);
+  }
+  async function render({id:revision,state,components,parentRevisionIds},repair) {
+    // Records never enter the projection. A fast follow-up may arrive while
+    // the parent's files are still being written. Only inherit complete output.
+    const [parentId]=parentRevisionIds;
+    if (!repair && parentId && recordsOnly(components,store.getRevision(parentId,{includeState:false}).components)) {
+      if (active.has(parentId)) await active.get(parentId);
+      const inherited=output(parentId);
+      if (inherited) return publish(revision,inherited);
+    }
     const {scene,hashes}=projectScene(state);
     const files={};
     for (const hash of [...hashes].sort()) {
@@ -66,13 +77,13 @@ export function createNativePreviews({store,sql,bucket,retained}) {
     files['scene.json']=sceneId;
     const outputId=await digest(encoder.encode(JSON.stringify(files)));
     await bucket.put(prefix+'manifests/'+outputId,JSON.stringify({files}));
-    sql.exec('INSERT OR REPLACE INTO project_native_previews VALUES (?,?,?)',projectId,revision,outputId);
+    publish(revision,outputId);
   }
   function build(revisionId,{repair=false}={}) {
     if (active.has(revisionId)) return active.get(revisionId);
-    const {state}=store.getRevision(revisionId);
-    if (state.viewer?.renderer!==nativeRenderer || (!repair && output(revisionId))) return;
-    const task=render(revisionId,state).catch(error=>{
+    const revision=store.getRevision(revisionId);
+    if (revision.state.viewer?.renderer!==nativeRenderer || (!repair && output(revisionId))) return;
+    const task=render(revision,repair).catch(error=>{
       console.error('Native model preview failed',projectId,revisionId,error.message);
     }).finally(()=>active.delete(revisionId));
     active.set(revisionId,task);

@@ -131,10 +131,10 @@ export function applyTypedBatch(types, observedState, headState, op, currentHead
   }
   // The submitted batch must make sense on its observed base in its own right.
   // A draft may temporarily break a relationship between two edits in the batch.
-  const authored = normalizeProjectState(observed);
+  const authored = normalizeProjectState(observed,{validatedParent:observedState});
   if (candidate === null || candidate === observed) return {state:authored,affectedObjectIds:[...affected]};
   try {
-    return {state:normalizeProjectState(candidate),affectedObjectIds:[...affected]};
+    return {state:normalizeProjectState(candidate,{validatedParent:headState}),affectedObjectIds:[...affected]};
   } catch (error) {
     if (error.status !== 400) throw error;
     throw editConflict(op,currentHeadRevisionId,[{kind:'validation',code:error.code,message:error.message,details:error.details}], [...affected]);

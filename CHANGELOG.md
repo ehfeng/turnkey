@@ -6,17 +6,21 @@ Signed-in users can delete their Turnkey account from the account menu. This bro
 
 Deploy the home directory and project coordinator before the web app. Account deletion revokes directory sessions and grants. It adds no MCP tool or keyboard shortcut. A deployment can now show a separate support address in the public connector guide and terms.
 
-## 0.37.1
-
 The public account site can serve approved privacy and terms pages. They stay disabled until the operator supplies reviewed settings. The reviewer setup script creates and verifies a synthetic Maple House on a dedicated empty account. The same test runs against the packaged MCP service.
 
 Managed home deletion now checks storage identity for interrupted writes. Unverified storage can block deletion. Preserve the original storage bindings when upgrading the project coordinator. Read the [retention and rollout notes](docs/privacy-and-retention.md). The MCP tool names, permissions and input schemas are unchanged.
 
-## 0.37.0
-
 The [ChatGPT directory package](docs/chatgpt-plugin.md) uses the hosted account MCP with OAuth. CI prepares a versioned ZIP for review. The public guide explains directory installation and custom connections. The app Worker can serve an optional OpenAI domain challenge.
 
 MCP annotations now flag public sharing, contributor messages and destructive edits, and distinguish additive changes. Roll out the updated project coordinators and account app, then check the published tool scan. Existing permissions are unchanged. The viewer and preview compiler need no update for these descriptors.
+
+## 0.37.0
+
+A measurement correction can reuse the last accepted geometry even when a newer placement check would flag an unrelated asset. The revision keeps its own records, evidence, review and history. Source builders that read changed values, uncertain dependencies and changes to geometry or collision inputs still require a verified build.
+
+Use `update_catalog_asset` in `edit_working_model` or `apply_project_edits` to replace an asset’s `placementEnvelope`. Omit `solids` to use the measured enclosing box. The operation preserves the asset ID, mesh and instance poses. Preview and review source changes to verify the new envelope and contacts.
+
+Upgrade the private source compiler and project coordinator together, including the self-service coordinator for native homes. Refresh the hosted app and MCP tool discovery. See [hosted authoring](docs/hosted-authoring.md#record-only-revisions) for host support and fallback behavior.
 
 ## 0.36.0
 

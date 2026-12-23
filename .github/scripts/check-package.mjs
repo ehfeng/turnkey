@@ -39,7 +39,7 @@ async function checkMcp(entry, projectId, version) {
   const batch = tools.find(tool => tool.name === 'apply_project_edits');
   const operations = batch.inputSchema.properties.edits.items.oneOf;
   assert.ok(operations.find(op => op.properties.type.const === 'add_door')?.properties.faceSide);
-  for (const name of ['add_room','add_catalog_asset']) assert.ok(operations.some(op => op.properties.type.const === name));
+  for (const name of ['add_room','add_catalog_asset','update_catalog_asset']) assert.ok(operations.some(op => op.properties.type.const === name));
   for (const name of ['add_door','commit_changes','set_working_inputs','get_project_session']) {
     assert.ok(!tools.some(tool => tool.name === name));
   }
@@ -113,7 +113,7 @@ async function checkPackage(archive) {
     'hosted/account-deletion-page.mjs',
     'server/mcp-event-webhooks.mjs', 'server/mcp-event-stream.mjs',
     'server/source-container-os.mjs', 'server/source-checkout.mjs', 'server/authoring-still.mjs',
-    'server/source-preview-reuse.mjs', 'server/source-three-math.mjs', 'server/project-object-sizes.mjs',
+    'server/source-preview-reuse.mjs', 'server/source-record-inputs.mjs', 'server/source-three-math.mjs', 'server/project-object-sizes.mjs',
     'server/source-transfer.mjs', 'server/source-asset-packet.mjs',
     'server/still-lighting.mjs', 'server/still-lighting-browser.mjs', 'preview/still-lighting.mjs',
     'templates/hosted-source/project.wrangler.jsonc', 'templates/hosted-source/compute.wrangler.jsonc',

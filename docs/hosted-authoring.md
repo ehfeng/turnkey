@@ -114,6 +114,14 @@ The agent authors in a private working copy. The hosted Turnkey project owns acc
 3. **Commit an iteration.** An authorized agent can commit directly to its chosen branch. Turnkey builds and validates the submitted candidate against the expected branch head. On success it accepts the source and matching outputs as one revision and returns a preview link. On failure it returns diagnostics identifying the failing build step, file, or object and leaves the working copy available for another attempt. Human review is optional. A design commit requires no site deployment.
 4. **Reopen or merge.** A second editor can open the saved revision in a fresh directory and continue editing the same JavaScript. Merge independent changes by stable object ID and source path. If a browser edit changes an input used by a modified builder, rebuild and validate with the merged inputs. Surface conflicts for incompatible edits and keep the local work available.
 
+### Record-only revisions
+
+Use `edit_working_model` with `add_measurement`, a fresh record ID and `supersedesId` for a correction. Keep the original units, normalized millimeters and evidence links. Review the exact draft version and commit its report against the expected head as usual. When review returns `reusedGeometry: true`, Turnkey validated records and their references and verified the accepted artifact. It did not run the geometry checks again. Read measurements from the revision’s `state.records` or `read_working_input`. The immutable preview can still contain the earlier record snapshot.
+
+Turnkey compares every component except records against the accepted revision, including the source commit, bindings, catalog and placements. An unchanged capture with no active builders can reuse its output directly. For other builds the local Git adapter or private compiler inspects the selected pinned entry points without executing them. Direct destructured builder inputs and static property reads can establish independence. Dynamic access, escaping the state to a helper, side effects during module initialization or an unreadable dependency require a normal build. A builder that consumes a changed value runs again with normal placement and mesh validation.
+
+Custom hosts supply `verifyRetainedPreview({outputId,sceneFingerprint})` and, when builders are present, `repository.recordsIndependent(state,previousRecords)`. Both must return true for reuse. A missing verifier, missing retained file or unsupported inspection falls back to compilation. An explicit `cleanBuild` always requests a fresh build. To restore inherited scenes after geometry changes, the optional `retainedSceneWithRecords(build,records)` adapter verifies the old scene and returns its fingerprint with only records refreshed. Without that adapter the original exact fingerprint check applies.
+
 ## What a revision owns
 
 | Part | Stored with the revision |

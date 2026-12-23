@@ -193,6 +193,41 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
   return {documents,cacheWrites,prepared};
 }
 
+// Dependency inspection uses the exact full-build selection without reading
+// captured meshes, executing project code or running placement checks.
+function sourceJobs({captured,rooms,manifest,preview,read,draftRoom}) {
+  const jobs = captured ?? [];
+  const entries=captured ? [] : rooms.map(room=>({room,
+    path:sourcePath(manifest.rooms?.[room.id]?.path ?? 'rooms/' + room.id + '/model/build.mjs')}));
+  // Discovery and module loading both read the same pinned builder. Use the
+  // worker's bounded Git batch, retaining on-demand reads for other hosts.
+  if(entries.length) read.prefetch?.(entries.map(entry=>entry.path));
+  for (const {room,path} of entries) {
+    if (!read(path)) {
+      if (manifest.rooms?.[room.id]) throw Error('Missing room builder ' + path);
+      continue;
+    }
+    // The isolated runtime can resolve the schedule only after it loads the
+    // builder's options and DEFAULT_OPTION from this exact source revision.
+    const option = manifest.rooms?.[room.id]?.option;
+    const schedule = read('rooms/' + room.id + '/furniture.csv');
+    jobs.push({roomId:room.id,path,method:'buildRoom',option,furniture:schedule ? parseFurniture(schedule.toString('utf8')) : []});
+  }
+  for (const [assetId,path] of Object.entries(captured ? {} : manifest.assets ?? {})) {
+    if(draftRoom && !draftRoom.assets.has(assetId)) continue;
+    if (!preview.catalog.assets.some(a => a.id === assetId)) throw Error('Unknown catalog asset ' + assetId);
+    jobs.push({assetId,path:sourcePath(path),method:'buildAsset'});
+  }
+  if (!draftRoom && !captured && !jobs.length) throw Error('No source builders were found. Add a room builder or bind an asset in turnkey.source.json.');
+  return jobs;
+}
+
+export async function sourceEntries({state,read,changedPathsSince,graphs}) {
+  const manifest=JSON.parse(read('turnkey.source.json')?.toString('utf8') ?? '{}');
+  const captured=await retainedPartJobs({state,preview:state,read,changedPathsSince,imports:manifest.imports??{},entriesOnly:true,graphs});
+  return {manifest,jobs:sourceJobs({captured,rooms:state.model.rooms,manifest,preview:state,read})};
+}
+
 export async function compileSourceScene({state,read,readAsset,changedPathsSince,draftPreview=false,draftRoomId,draftDetail={},onStage=()=>{},onProfile=()=>{},deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
   incrementalPolicy,runtimeDigest,partCache}) {
   onStage('Validate model and find source builders');
@@ -259,29 +294,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   const captured = await retainedPartJobs({state,preview,draftRoom,readAsset:readCaptured,changedPathsSince,read,imports:manifest.imports??{},
     parseDocument:bytes=>parse(bytes,'original'),deferDocuments:Boolean(partCache?.getPrepared),
     ...(incrementalPolicy?.length?{describePart:(job,part)=>inputs.set(job,part)}:{})});
-  const jobs = captured ?? [];
-  const entries=captured ? [] : rooms.map(room=>({room,
-    path:sourcePath(manifest.rooms?.[room.id]?.path ?? 'rooms/' + room.id + '/model/build.mjs')}));
-  // Discovery and module loading both read the same pinned builder. Use the
-  // worker's bounded Git batch, retaining on-demand reads for other hosts.
-  if(entries.length) read.prefetch?.(entries.map(entry=>entry.path));
-  for (const {room,path} of entries) {
-    if (!read(path)) {
-      if (manifest.rooms?.[room.id]) throw Error('Missing room builder ' + path);
-      continue;
-    }
-    // The isolated runtime can resolve the schedule only after it loads the
-    // builder's options and DEFAULT_OPTION from this exact source revision.
-    const option = manifest.rooms?.[room.id]?.option;
-    const schedule = read('rooms/' + room.id + '/furniture.csv');
-    jobs.push({roomId:room.id,path,method:'buildRoom',option,furniture:schedule ? parseFurniture(schedule.toString('utf8')) : []});
-  }
-  for (const [assetId,path] of Object.entries(captured ? {} : manifest.assets ?? {})) {
-    if(draftRoom && !draftRoom.assets.has(assetId)) continue;
-    if (!preview.catalog.assets.some(a => a.id === assetId)) throw Error('Unknown catalog asset ' + assetId);
-    jobs.push({assetId,path:sourcePath(path),method:'buildAsset'});
-  }
-  if (!draftRoom && !captured && !jobs.length) throw Error('No source builders were found. Add a room builder or bind an asset in turnkey.source.json.');
+  const jobs=sourceJobs({captured,rooms,manifest,preview,read,draftRoom});
   onProfile({type:'selection',selectedJobs:jobs.length});
   if (jobs.length) onStage('Run source builders');
   const {documents,cacheWrites,prepared}=await buildDocuments(jobs,{inputs,read,state,manifest,geometry,

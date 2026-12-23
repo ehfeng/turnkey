@@ -56,6 +56,13 @@ test('native and working-copy batches describe each built-in edit with standalon
   assert.deepEqual(schemas[0], schemas[1]);
   assert.ok(schemas[0].add_room.required.includes('polygonMm'));
   assert.ok(schemas[0].add_catalog_asset.required.includes('heightMm'));
+  for (const topic of ['source_authoring','edits']) {
+    assert.match((await call('get_model_documentation',{topic})).text,/update_catalog_asset/);
+  }
+  const update=schemas[0].update_catalog_asset;
+  assert.deepEqual(update.required,['type','id','placementEnvelope']);
+  assert.deepEqual(update.properties.placementEnvelope.required,['support','minMm','maxMm']);
+  assert.equal(update.properties.placementEnvelope.properties.solids.items.additionalProperties,false);
   assert.deepEqual(schemas[0].add_door.properties.faceSide.enum, ['left','right']);
   assert.ok(!tools.some(tool => Object.hasOwn(schemas[0],tool.name)));
 });
@@ -103,4 +110,36 @@ test('a cached single edit, the batch tool and HTTP share one operation receipt'
   assert.deepEqual(await response.json(), first);
   await call('apply_project_edits', {...base,edits:[{type:'resize_wall',...wall,heightMm:3000}]}, 'operation_reused');
   assert.equal(store.events().events.filter(event => event.type === 'project.revision_committed').length, 1);
+});
+
+test('catalog envelope updates replace subdivisions and preserve native revisions on invalid or stale writes', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const store = createProjectStore({projectId, ...nodeDesignStorage(db)});
+  const {call} = client(store);
+  const {state} = setupArguments('plan', {roomId:'atelier', levelId:'terrace'});
+  const placementEnvelope = {support:'wall', minMm:[-70,0,-100], maxMm:[70,120,100]};
+  const solids = [{minMm:[-70,0,-100],maxMm:[70,50,100]}, {minMm:[-50,50,-80],maxMm:[50,120,80]}];
+  const asset = {id:'light', name:'Reading light', sha256:'f'.repeat(64), placementEnvelope:{...placementEnvelope, solids}};
+  state.catalog = {assets:[asset]};
+  state.design.instances.push({id:'south',roomId:'atelier',assetRevision:asset.id,xMm:900,yMm:60,zMm:1100,yawDeg:0,
+    wallMount:{wallId:'atelier-wall-0',side:'left'}});
+  const {revisionId:baseRevisionId} = store.initializeProject({actor, operationId:'initial', state:{...state,boards:{},viewer:{}}});
+  const edit = {type:'update_catalog_asset',id:asset.id,placementEnvelope};
+  const base = {branch:'main',baseRevisionId,operationId:'enclose',edits:[edit]};
+  const batch = 'apply_project_edits';
+  for (const invalid of [{...edit,sha256:'0'.repeat(64)}, {...edit,placementEnvelope:{...placementEnvelope,solids:[]}},
+    {...edit,placementEnvelope:{...placementEnvelope,solids:[{...solids[0],mesh:'x'}]}}]) {
+    await call(batch,{...base,edits:[invalid]},'invalid_arguments');
+  }
+  await call(batch,{...base,edits:[{...edit,placementEnvelope:{...placementEnvelope,minMm:[-70,20,-100]}}]},'invalid_model');
+  const receipt = await call(batch,base);
+  assert.deepEqual(await call(batch,base),receipt);
+  assert.deepEqual(receipt.affectedObjectIds,[asset.id]);
+  const before = store.getRevision(baseRevisionId).state;
+  const after = store.getRevision(receipt.revisionId).state;
+  assert.deepEqual(before.catalog.assets,[asset]);
+  assert.deepEqual(after,{...before,catalog:{assets:[{...asset,placementEnvelope}]}});
+  await call(batch,{...base,operationId:'stale',edits:[{...edit,placementEnvelope:asset.placementEnvelope}]},'edit_conflict');
+  assert.equal(store.listBranches()[0].headRevisionId,receipt.revisionId);
 });

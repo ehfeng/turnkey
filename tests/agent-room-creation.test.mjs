@@ -118,3 +118,22 @@ test('working model edits retain new catalog entries privately alongside rooms a
   assert.equal(store.getRevision(revisionId).state.catalog,undefined);
   assert.equal(store.listBranches()[0].headRevisionId,revisionId);
 });
+
+test('typed catalog corrections reject unrelated fields, invalid solids and measured mesh changes',()=>{
+  const state=applyModelOperations({...setup('plan').state,viewer:{renderer:'turnkey-native'}},[room,asset,place]);
+  const {id,placementEnvelope}=state.catalog.assets[0];
+  const edit={type:'update_catalog_asset',id,placementEnvelope};
+  const apply=correction=>applyModelOperations(state,[{...edit,...correction}]);
+  assert.throws(()=>apply({id:'unknown'}),/Unknown catalog/);
+  for (const field of ['name','widthMm','sha256','assetRevision','format','pose']) {
+    assert.throws(()=>apply({[field]:'changed'}),/Unsupported field/);
+  }
+  for (const invalid of [null,undefined,{...placementEnvelope,color:'red'},{...placementEnvelope,support:'ceiling'},
+    {...placementEnvelope,minMm:[0,0,Infinity]},{...placementEnvelope,maxMm:placementEnvelope.minMm},
+    {...placementEnvelope,solids:[{minMm:[0,0,0],maxMm:[999,5,5]}]}]) {
+    assert.throws(()=>apply({placementEnvelope:invalid}),error=>error.details?.path==='/operations/placementEnvelope');
+  }
+  assert.throws(()=>apply({placementEnvelope:{...placementEnvelope,minMm:[-200,-360,0]}}),/single cuboid bounds/);
+  assert.throws(()=>apply({placementEnvelope:{...placementEnvelope,solids:[{minMm:[0,0,0],maxMm:[5,5,5]}]}}),/single cuboid bounds/);
+  assert.throws(()=>editDesign(publicDesign(state),[edit]),error=>error.code==='unsupported_edit');
+});
