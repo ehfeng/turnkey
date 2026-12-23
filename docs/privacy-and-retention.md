@@ -11,18 +11,26 @@ These findings describe the hosted implementation and synthetic tests. They do n
 | Unused uploads | Eligible for cleanup after 24 hours by default. Repeated uploads can extend this. The alarm sweeps in batches. Saved history or pending merges can preserve the asset without an expiry. | [Upload registry](../server/project-uploads.mjs) and [coordinator alarm](../server/project-coordinator.mjs) |
 | Saved homes | No scheduled expiry. Archive suspends access. Removing a branch leaves revision records. Withdrawing a public snapshot can leave saved copies and forks. | [Directory](../server/project-directory.mjs), [branches](../server/project-store.mjs), [design requests](../server/design-requests.mjs) |
 | Deletion approvals | An owner has 10 minutes from preparation to approve and initiate deletion. Approval alone does not delete data. Expired requests cannot be used and may remain until replaced or cleared. | [Confirmation and deletion](../server/project-directory.mjs) |
-| Account data | No self-service account purge or fixed expiry for profile records and pending invitations. Home deletion removes that home’s invitations, memberships and preferences. Opaque deleted IDs and hashed retry records remain without a scheduled expiry. | [Account records](../server/home-directory.mjs) and [home records](../server/project-directory.mjs) |
+| Account data | No timed profile expiry. Signed-in account deletion removes the profile, memberships, preferences, active creation claims, home deletion requests, sessions and directory-issued authorizations. Pending invitations, consumed invitation hashes, shared history and hashed home deletion receipts can remain. | [Account records](../server/home-directory.mjs) and [home records](../server/project-directory.mjs) |
 | Copies outside active storage | SQLite-backed Durable Objects support [30 days of recovery history](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/). This does not establish backup or diagnostic log retention. Public browser caches can last 90 days. Local drafts can survive sign-out. | [Browser caching](hosted-worker.md#browser-caching) |
 
 ## What confirmed deletion does
 
 The owner prepares deletion through MCP, approves the exact home while signed in and completes the request with the assistant. The directory blocks access before cleanup. The [native coordinator](../server/project-app-coordinator.mjs) drains work, cancels the alarm, deletes and re-lists the home’s upload, project and output prefixes and removes project data tables. The directory verifies the receipt, clears home records and revokes project-specific authorization. A failed purge leaves the home inaccessible and requires an explicit retry. If the approval expires, start another confirmation. Never treat an inaccessible home as evidence of successful removal.
 
-The deletion applies to managed native homes. It cannot erase copies already downloaded, external repositories, independent backups, disconnected storage or content retained by an assistant. An account-wide grant can still access other homes. A request for account deletion needs separate handling. Confirm identity privately and inventory the requester’s account records, grants and owned and shared homes before taking action.
+The deletion applies to managed native homes. It cannot erase copies already downloaded, external repositories, independent backups, disconnected storage or content retained by an assistant. An account-wide grant can still access other homes.
+
+### Deleting an account
+
+Sign in with Google and select **Delete account…** in the account menu. Only the [browser confirmation](../hosted/account-deletion-page.mjs) can initiate this operation. It checks the session, a time-limited confirmation and an exact phrase. The directory checks ownership again before committing. A sole owner must arrange another owner or separately confirm deletion of the home, including archived homes. Incomplete creation and deletion can also require resolution. Co-owners and editors keep access to their own accounts and the shared history.
+
+The directory revokes its account and project OAuth grants, including refresh tokens. Separate legacy logins, external project credentials and messages already sent to another system are outside this operation. Known original-project members must contact the operator. Verify the request privately, check ownership and address both authorities before confirming removal. Check support correspondence, pending invitations and previous exports separately.
 
 ### Rollout and verification
 
-Keep the original asset and output bucket bindings. Upgrade the self-service project coordinator for storage checks and the public Worker for policy pages. The home directory and preview compiler require no code change for this release. The coordinator records storage markers so an interrupted write followed by a bucket change cannot be mistaken for an empty store. Preserve those markers during migrations and exclude them from storage lifecycle expiry. A legacy project can lack conclusive evidence. Check the original buckets and any earlier deployment mappings before retrying. Never create a marker by hand to bypass a failed check.
+Keep the original asset and output bucket bindings. Upgrade the self-service project coordinator and home directory before switching all app traffic to 0.38.0. The preview compiler needs no change. The first successful account deletion permanently disables older private RPCs that omit write credentials. Keep the directory and app on compatible versions from then on. A rollback to 0.36.0 would break profile and home writes and could restore access on older paths. Fix issues with a compatible release.
+
+The coordinator records storage markers so an interrupted write followed by a bucket change cannot be mistaken for an empty store. Preserve those markers during migrations and exclude them from storage lifecycle expiry. A legacy project can lack conclusive evidence. Check the original buckets and any earlier deployment mappings before retrying. Never create a marker by hand to bypass a failed check.
 
 Use only a disposable synthetic home for live deletion checks. Verify a saved revision, image and preview before initiating deletion. After a successful receipt, confirm the project ID is unavailable, its project-scoped grant no longer works, all four storage prefixes are empty and a different home remains accessible. [Deletion regression tests](../tests/home-purge.test.mjs) exercise interrupted operations and misconfigured storage locally.
 
@@ -35,6 +43,7 @@ Set the following fields in the deployment profile’s `publicPolicies` object o
 | Field | Value |
 | --- | --- |
 | `operator`, `contact` | Responsible person or business and email for private inquiries. Both appear publicly. |
+| `support` | Optional public email for general support. Enables the publisher and contact section at `/docs/mcp#support`. Verify both mail routes first. |
 | `effectiveDate` | Approved date in YYYY-MM-DD format |
 | `retention` | Reviewed log and independent backup retention periods, account deletion process and any service-specific details |
 | `terms` | Reviewed eligibility, fees, changes to access or terms and applicable protections |

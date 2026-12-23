@@ -14,6 +14,7 @@
     "com.openai": {
       "interface": {
         "displayName": "Turnkey",
+        "developerName": "Eric Feng",
         "shortDescription": "Plan your renovation in 3D",
         "longDescription": "Turn a floor plan and measurements into a 3D model of your home. Check how much flooring you need, see whether a sofa fits or compare two layouts side by side. Save alternatives on separate branches and review them before merging changes.\n\nSign in to Turnkey with Google. Read access covers your current and future homes. With write access, you can also make changes where you have permission. Available tools depend on the home and your access.",
         "category": "Creativity",
@@ -28,6 +29,7 @@
         ]
       },
       "review": {
+        "commerce": false,
         "prompts": [
           "Which homes can I open in Turnkey?",
           "Which rooms are in the current plan for Maple House?",
@@ -84,6 +86,7 @@
         }
       },
       "publication": {
+        "countries": [],
         "release_notes": "Initial directory release. Connect a Turnkey account to inspect floor plans, measure rooms and compare saved designs."
       }
     }

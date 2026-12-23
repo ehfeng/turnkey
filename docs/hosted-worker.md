@@ -183,6 +183,8 @@ Verify the canonical URL and the original revision and room links first. Enable 
 
 ## Home management
 
+As of 0.38.0, deploy the directory and native coordinator before moving all public app traffic to the matching release. After the first [account deletion](privacy-and-retention.md#deleting-an-account), the directory requires current write credentials from the app. Older versions of the app will fail to save profiles and create or select homes. Keep that protection in any rollback.
+
 Pin the same release for the self-service project coordinator, home directory and account app. Upgrade them in that order. The coordinator supplies the current revision link, accepts private render cache writes and verifies and purges native storage. The directory verifies owner roles, holds confirmations and manages project access. The app supplies the account MCP catalog and routes. The viewer and source compiler need no new controls. Refresh the client's tools and reconnect the account to approve home management. Existing grants retain their design permissions. The creation switch only controls new homes.
 
 Use a disposable staging home and the [owner workflow](project-api.md#manage-a-home-as-its-owner) to test rename, archive, restore and confirmed deletion. Verify the account catalog version and the selected coordinator version separately. Check that a read-only grant and an editor cannot manage the home. With an older directory the app hides management tools. An incompatible coordinator blocks deletion at preparation. After using archive or deletion, keep all three services on compatible versions. Older directories can expose inactive memberships and older apps can bypass archive checks on legacy routes.

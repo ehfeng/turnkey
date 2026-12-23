@@ -33,6 +33,7 @@ test('the public demo and MCP guide work without accessing a project', {
   const {env, request} = homeApp(t);
   env.APP_ASSETS = createAppAssets(assets);
   env.PUBLIC_POLICIES = {approved:true, operator:'Example Studio', contact:'hello@studio.example',
+    support:'support@studio.example',
     effectiveDate:'2026-10-01', retention:'Example retention rules.', terms:'Example service terms.'};
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE, args:['--enable-unsafe-swiftshader']});
   t.after(() => browser.close());
@@ -226,6 +227,11 @@ test('the public demo and MCP guide work without accessing a project', {
   await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error('blocked'); }; });
   await page.locator('[data-copy="first-prompt"]').click();
   assert.equal(await page.evaluate(() => getSelection().toString()), await page.locator('#first-prompt').textContent());
+  await page.getByRole('link',{name:'Support',exact:true}).press('Enter');
+  assert.equal(new URL(page.url()).hash,'#support');
+  assert.ok(await page.locator('#support a[href="mailto:support@studio.example"]').isVisible());
+  assert.ok(await page.locator('#support a[href="mailto:hello@studio.example"]').isVisible());
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   for (const [link, heading] of [['Privacy','Privacy policy'],['Terms','Terms of use']]) {
     await page.locator('footer').getByRole('link',{name:link}).press('Enter');
     await page.getByRole('heading',{name:heading,level:1}).waitFor();

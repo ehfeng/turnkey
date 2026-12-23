@@ -22,7 +22,10 @@ test('the directory upload contains only public listing data, the account server
   assert.equal(plugin.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
   assert.equal(plugin.name, 'turnkey');
   assert.ok(archive.endsWith('turnkey-'+plugin.version+'.zip') || archive.endsWith('turnkey-'+plugin.version+'-draft.zip'));
-  const {interface:listing, review} = plugin.extensions['com.openai'];
+  const {interface:listing, review, publication} = plugin.extensions['com.openai'];
+  assert.ok(listing.developerName.trim());
+  assert.equal(review.commerce, false);
+  assert.deepEqual(publication.countries, []);
   assert.equal(listing.displayName, 'Turnkey');
   assert.equal(listing.category, 'Creativity');
   assert.ok(listing.shortDescription.trim() && listing.shortDescription.length <= 30);

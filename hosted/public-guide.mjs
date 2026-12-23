@@ -1,6 +1,8 @@
-// Only the configured account origin varies. The example home is fictional.
-export function guideContent(origin) {
+import {supportSection} from './public-policies.mjs';
+
+export function guideContent(origin, policies) {
   const endpoint = new URL(origin).origin.replaceAll('&', '&amp;') + '/mcp';
+  const support = supportSection(policies);
   return `<article class="guide">
   <p class="guide-label">MCP guide</p>
   <h1>Connect your AI assistant</h1>
@@ -13,6 +15,7 @@ export function guideContent(origin) {
       <a href="#check">Test the connection</a>
       <a href="#layouts">Try a layout</a>
       <a href="#reference">Agent reference</a>
+      ${support ? '<a href="#support">Support</a>' : ''}
     </nav>
     <div>
       <section id="connect">
@@ -73,6 +76,7 @@ export function guideContent(origin) {
         </ol>
         <a href="https://github.com/ehfeng/turnkey/blob/main/docs/project-api.md#connect-a-chat-client">Full MCP and project API reference</a>
       </section>
+      ${support}
     </div>
   </div>
 </article>`;

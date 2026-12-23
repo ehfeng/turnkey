@@ -134,7 +134,7 @@ ${docs ? '<a class="sign-in" href="/">Open Turnkey <span aria-hidden="true">↗<
 <a href="/docs/mcp">MCP guide</a>
 <a class="sign-in" rel="nofollow" href="${login}">Sign in <span aria-hidden="true">↗</span></a>`}
 </nav></header>
-<main>${article ? article.html : docs ? guideContent(origin) : homeContent(login)}</main>
+<main>${article ? article.html : docs ? guideContent(origin, policies) : homeContent(login)}</main>
 <footer class="foot wrap">${brand}${links}<a href="/docs/mcp">MCP guide</a><a href="https://github.com/ehfeng/turnkey">GitHub <span aria-hidden="true">↗</span></a></footer>
 </body></html>`, 'text/html', {
     'Referrer-Policy':'no-referrer',

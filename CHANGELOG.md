@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.38.0
+
+Signed-in users can delete their Turnkey account from the account menu. This browser-only action requires a separate confirmation. Resolve sole ownership first, including archived homes. Shared homes and their history stay available to other members. Accounts tied to the original external project may need operator help.
+
+Deploy the home directory and project coordinator before the web app. Account deletion revokes directory sessions and grants. It adds no MCP tool or keyboard shortcut. A deployment can now show a separate support address in the public connector guide and terms.
+
 ## 0.37.1
 
 The public account site can serve approved privacy and terms pages. They stay disabled until the operator supplies reviewed settings. The reviewer setup script creates and verifies a synthetic Maple House on a dedicated empty account. The same test runs against the packaged MCP service.

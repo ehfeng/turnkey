@@ -5,13 +5,19 @@ const escape = text => text.replaceAll('&','&amp;').replaceAll('<','&lt;').repla
 export function policySettings(input, {draft = false} = {}) {
   if (!draft && input?.approved !== true) throw Error('Public policies require operator approval.');
   const result = {};
-  for (const key of ['operator','contact','effectiveDate','retention','terms']) {
+  for (const key of ['operator','effectiveDate','retention','terms']) {
     const value = typeof input?.[key] === 'string' ? input[key].trim() : undefined;
     if (!value && draft) continue;
     if (!value || value.length > 2000 || /[\x00-\x1f]/.test(value)) throw Error('Invalid policy field '+key);
     result[key] = value;
   }
-  if (result.contact && !/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(result.contact)) throw Error('Invalid policy contact');
+  for (const key of ['contact','support']) {
+    const email = input?.[key];
+    if (email === undefined && (draft || key === 'support')) continue;
+    if (typeof email !== 'string' || email.trim().length > 254 || !/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(email.trim()))
+      throw Error('Invalid policy '+key);
+    result[key] = email.trim();
+  }
   if (result.effectiveDate && (!/^\d{4}-\d\d-\d\d$/.test(result.effectiveDate) ||
       !Number.isFinite(Date.parse(result.effectiveDate)) || new Date(result.effectiveDate).toISOString().slice(0,10) !== result.effectiveDate))
     throw Error('Invalid policy effective date');
@@ -19,9 +25,21 @@ export function policySettings(input, {draft = false} = {}) {
   return result;
 }
 
+const mailLink = email => '<a href="mailto:'+escape(email)+'">'+escape(email)+'</a>';
+
+export function supportSection(settings) {
+  if (settings?.approved !== true || !settings.support) return '';
+  return `<section id="support">
+    <h2>Support</h2>
+    <p>${escape(settings.operator)} operates Turnkey. For help with setup or a home, email ${mailLink(settings.support)}. For privacy and deletion requests, email ${mailLink(settings.contact)}.</p>
+    <p>Include the step that failed and any error message. Leave out private plans, sign-in codes and account tokens.</p>
+  </section>`;
+}
+
 export function policyContent(kind, settings, {draft = false} = {}) {
   const operator = escape(settings.operator || '[Operator]');
-  const contact = settings.contact ? '<a href="mailto:'+escape(settings.contact)+'">'+escape(settings.contact)+'</a>' : '[Private contact]';
+  const contact = settings.contact ? mailLink(settings.contact) : '[Private contact]';
+  const support = settings.support ? mailLink(settings.support) : contact;
   const privacy = kind === 'privacy';
   const title = privacy ? 'Privacy policy' : 'Terms of use';
   const intro = privacy
@@ -40,6 +58,7 @@ export function policyContent(kind, settings, {draft = false} = {}) {
       'People with access to a home can see shared designs and history. During a live review, participants may also see your name, role and cursor. Proposals and comments can be visible to the other participants in a design request.',
       'If you publish a design, people outside the home can view and copy the shared snapshot, including room names, dimensions, openings and furnishings. Withdrawing it stops new access through that publication. Copies, forks and previously delivered files may remain.',
       'Google provides sign-in. Cloudflare runs the hosted service and stores project records, files and previews. Turnkey processes technical information such as request identifiers, project and revision IDs, timing and errors to operate and troubleshoot the service.',
+      'If you email us, we use your address and message to answer your request. Please leave private designs and sign-in details out of email.',
       'Turnkey does not use your designs for advertising or to train AI models. The services you choose to connect have their own data policies.',
     ]],
     ['assistants','Connected assistants', [
@@ -57,6 +76,8 @@ export function policyContent(kind, settings, {draft = false} = {}) {
       settings.retention ? escape(settings.retention) : '<strong>For review</strong> — Confirm how long diagnostic logs and any independent backups are kept, and how account deletion requests are handled.',
     ]],
     ['choices','Your choices', [
+      'To delete your Turnkey account, sign in, open the account menu and choose <a href="/auth/delete-account">Delete account</a>. Confirm on the website. If you are a home’s only owner, arrange another owner or delete that home separately first. This includes archived homes.',
+      'Account deletion removes your profile and home memberships and revokes Turnkey account sessions and assistant grants issued by the home directory. Other members keep shared designs, contributions and history. Records used to prevent invitation reuse can remain. Deletion leaves your Google account, assistant chats and separately managed project access intact. Contact us for help with an older project login.',
       'You can change your display name, manage sharing and disconnect an assistant. For help accessing, correcting or deleting information, including an account or an externally managed home, email '+contact+'. Describe what you want to change. Please keep private floor plans, passwords and authorization codes out of support requests.',
     ]],
   ] : [
@@ -81,7 +102,7 @@ export function policyContent(kind, settings, {draft = false} = {}) {
       settings.terms ? escape(settings.terms) : '<strong>For review</strong> — Confirm eligibility, any fees, how access or terms may change and any location-specific consumer protections.',
     ]],
     ['contact','Contact', [
-      'For help with these terms or your account, contact '+operator+' at '+contact+'. Read the <a href="/docs/privacy">privacy policy</a> for information about data use, retention and deletion.',
+      'For help with these terms or your account, contact '+operator+' at '+support+'. For data requests, email '+contact+' or read the <a href="/docs/privacy">privacy policy</a>.',
     ]],
   ];
   return {title, html:`<article class="guide">

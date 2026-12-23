@@ -200,8 +200,14 @@ test('policy pages require configured publication and never interpolate private 
   const pages = ['/docs/privacy','/docs/terms'];
   for (const path of pages) assert.equal((await request(path)).status,404);
   assert.doesNotMatch(await (await request('/')).text(), /docs\/privacy/);
+  assert.doesNotMatch(await (await request('/docs/mcp')).text(), /mailto:|id="support"/);
   env.PUBLIC_POLICIES = {approved:true, operator:'Studio <script>void(0)</script>', contact:'privacy@studio.example',
-    effectiveDate:'2026-11-01', retention:'Sample retention policy.', terms:'Sample terms.'};
+    support:'help@studio.example', effectiveDate:'2026-11-01', retention:'Sample retention policy.', terms:'Sample terms.'};
+  const guide = await (await request('/docs/mcp')).text();
+  assert.match(guide, /id="support"/);
+  assert.match(guide, /Studio &lt;script&gt;/);
+  assert.match(guide, /mailto:help@studio.example/);
+  assert.match(guide, /mailto:privacy@studio.example/);
   for (const path of pages) {
     const response = await request(path);
     assert.equal(response.status,200);
@@ -210,6 +216,7 @@ test('policy pages require configured publication and never interpolate private 
     assert.ok(body.includes('href="'+origin+path+'"'));
     assert.ok(body.includes('Studio &lt;script&gt;'));
     assert.ok(body.includes('mailto:privacy@studio.example'));
+    assert.ok(body.includes(path.endsWith('privacy') ? 'href="/auth/delete-account"' : 'mailto:help@studio.example'));
     assert.doesNotMatch(body, /private-user|<script>|For review|Draft/);
     assert.equal((await request(path+'/')).headers.get('Location'),origin+path);
     assert.equal((await request(path,{method:'POST'})).status,405);
