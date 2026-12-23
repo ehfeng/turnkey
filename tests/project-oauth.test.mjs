@@ -74,6 +74,20 @@ for (const [provider,uri,method] of [['Claude',claude,'client_secret_post'],['Ch
   });
 }
 
+test('consent cannot issue credentials after the browser session ends during authorization',async t=>{
+  const {config, db} = fixture(t);
+  const server = createAccountOAuth({...config, homes:() => [],
+    getEditor:() => ({subject:'reader',isCurrent:() => false})});
+  const f = clientFixture(server,'/mcp','/oauth/account');
+  const client = await (await f.register(chatgpt)).json();
+  const response = await f.consent(f.fields(client,chatgpt));
+  const result = new URL(response.headers.get('Location')).searchParams;
+  assert.equal(result.get('error'),'access_denied');
+  assert.equal(result.has('code'),false);
+  assert.equal(db.prepare('SELECT 1 FROM turnkey_oauth_grants').all().length,0);
+  assert.equal(db.prepare('SELECT 1 FROM turnkey_oauth_tokens').all().length,0);
+});
+
 test('standalone discovery and challenges follow the requested route while existing credentials survive an upgrade',async t=>{
   const old=fixture(t,'/api/mcp');
   const client=await(await old.register(claude)).json();

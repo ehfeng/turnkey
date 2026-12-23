@@ -1,7 +1,7 @@
 import {createProjectDirectory} from './project-directory.mjs';
 import {deletionPage} from './home-deletion-page.mjs';
-import {createGoogleAccounts} from './account-google.mjs';
-import {createAccountOAuth, createProjectOAuth, forgetProjectOAuth} from './project-oauth.mjs';
+import {accountSessionDigest, createGoogleAccounts} from './account-google.mjs';
+import {createAccountOAuth, createProjectOAuth, forgetAccountOAuth, forgetProjectOAuth} from './project-oauth.mjs';
 import {connectorPath, homeDeletionPath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 
 const notFound = () => new Response(null, {status:404, headers:{'Cache-Control':'no-store'}});
@@ -36,6 +36,10 @@ export function createHomeDirectory(DurableObject) {
         clientId:env.GOOGLE_CLIENT_ID, clientSecret:env.GOOGLE_CLIENT_SECRET, invitations:this.#directory});
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS home_reviews (room TEXT PRIMARY KEY, project TEXT, selector TEXT, access TEXT)');
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS account_profiles (subject TEXT PRIMARY KEY NOT NULL, display_name TEXT NOT NULL)');
+      this.#storage.sql.exec(`CREATE TABLE IF NOT EXISTS account_deletion_requests (
+        session TEXT PRIMARY KEY REFERENCES account_sessions(digest) ON DELETE CASCADE,
+        token TEXT NOT NULL, expires INTEGER NOT NULL)`);
+      this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS directory_upgrades (feature TEXT PRIMARY KEY)');
     }
 
     #coordinator(id) {
@@ -51,9 +55,61 @@ export function createHomeDirectory(DurableObject) {
       const [row] = this.#storage.sql.exec('SELECT display_name FROM account_profiles WHERE subject=?', subject);
       return row?.display_name ?? '';
     }
-    setAccountDisplayName(subject, displayName) {
+    // Deploy the directory before the app. The previous trusted app verified
+    // callers, but sent no credential on its second, private write RPC. Once
+    // any account has been deleted even a rolled-back app must supply proof.
+    #allowsUnboundWrites() {
+      const [upgraded] = this.#storage.sql.exec("SELECT 1 FROM directory_upgrades WHERE feature='bound_account_writes'");
+      return !upgraded;
+    }
+    #browserAccess(subject, credential) {
+      if (credential === undefined) return this.#allowsUnboundWrites();
+      if (typeof credential?.legacyProjectId === 'string')
+        return Boolean(this.membership(subject, credential.legacyProjectId));
+      return typeof credential === 'string' && this.#accounts.getAccountSession(credential)?.subject === subject;
+    }
+    setAccountDisplayName(subject, displayName, credential) {
+      if (!this.#browserAccess(subject, credential)) return false;
       this.#storage.sql.exec('INSERT INTO account_profiles VALUES(?,?) ON CONFLICT(subject) DO UPDATE SET display_name=excluded.display_name',
         subject, displayName);
+    }
+
+    // Only the signed-in browser route uses this RPC. It supplies a digest of
+    // its secure cookie, never a subject or a connector grant. Check ownership
+    // again at confirmation and commit revocation and cleanup together.
+    accountDeletion(hash, confirmation, legacyProjectId) {
+      if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) return {status:401, error:'Sign in to continue.'};
+      if (confirmation !== undefined) this.#accountOAuth(); // Initialize tables outside the transaction.
+      const {sql, transaction} = this.#storage;
+      return transaction(() => {
+        const account = this.getAccountSession(hash);
+        if (!account) return {status:401, error:'Sign in to continue.'};
+        const {subject, displayName} = account;
+        const now = Date.now();
+        sql.exec('DELETE FROM account_deletion_requests WHERE expires<=?', now);
+        if (confirmation === undefined) {
+          const impact = this.#directory.accountImpact(subject, legacyProjectId);
+          const result = {status:200, displayName, ...impact};
+          sql.exec('DELETE FROM account_deletion_requests WHERE session=?', hash);
+          if (impact.blockers.length) return result;
+          const confirmationToken = crypto.randomUUID(), expires = now + 10 * 60 * 1000;
+          sql.exec('INSERT INTO account_deletion_requests VALUES (?,?,?)', hash, confirmationToken, expires);
+          return {...result, confirmationToken, expiresAt:new Date(expires).toISOString()};
+        }
+        const [pending] = sql.exec('SELECT token FROM account_deletion_requests WHERE session=?', hash);
+        if (!pending || pending.token !== confirmation?.confirmationToken)
+          return {status:403, error:'Open the account deletion page again to confirm.'};
+        if (confirmation.confirmationText !== 'DELETE MY ACCOUNT')
+          return {status:400, error:'The confirmation text did not match.'};
+        sql.exec('DELETE FROM account_deletion_requests WHERE session=?', hash);
+        const {blockers} = this.#directory.forgetAccount(subject, legacyProjectId);
+        if (blockers.length) return {status:409, error:'Resolve your home ownership before deleting your account.', blockers};
+        forgetAccountOAuth(sql, subject);
+        sql.exec('DELETE FROM account_profiles WHERE subject=?', subject);
+        sql.exec('DELETE FROM account_sessions WHERE subject=?', subject);
+        sql.exec("INSERT OR IGNORE INTO directory_upgrades VALUES ('bound_account_writes')");
+        return {status:200, deleted:true};
+      });
     }
     projectById(id) { return this.#directory.projectById(id); }
     projectBySlug(slug) { return this.#directory.projectBySlug(slug); }
@@ -63,11 +119,20 @@ export function createHomeDirectory(DurableObject) {
     registerHome(input) { return this.#directory.registerHome(input); }
     revoke(subject, id) { return this.#directory.revoke(subject, id); }
 
-    async changeHome(subject, action, input) {
+    async changeHome(subject, action, input, credential) {
       try {
+        if (action === 'select' && !this.#browserAccess(subject, credential))
+          return {status:403, code:'access_denied', error:'Sign in to continue.'};
         if (action === 'select') return {project:this.#directory.selectHome(subject, input.id)};
-        if (action === 'create' || action === 'createFromMcp')
-          return {project:await this.#directory.createHome(subject, input, {select:action === 'create'})};
+        if (action === 'create' || action === 'createFromMcp') {
+          let stillAuthorized;
+          if (action === 'create') stillAuthorized = () => this.#browserAccess(subject, credential);
+          else if (credential === undefined) {
+            const issuer = this.#accountOAuth();
+            stillAuthorized = () => this.#allowsUnboundWrites() && issuer.hasCreationGrant(subject);
+          } else stillAuthorized = await this.#accountOAuth().creationCheck(credential, subject);
+          return {project:await this.#directory.createHome(subject, input, {select:action === 'create', stillAuthorized})};
+        }
         if (action === 'list_homes') {
           const owners = this.#directory.ownerHomes(subject);
           const owned = new Map(owners.map(home => [home.id,home]));
@@ -114,10 +179,16 @@ export function createHomeDirectory(DurableObject) {
       return row && {projectId:row.project, selector:JSON.parse(row.selector), access:row.access};
     }
 
+    async #oauthEditor(request) {
+      const digest = await accountSessionDigest(request);
+      const editor = digest && this.#accounts.getAccountSession(digest);
+      return editor && {...editor, isCurrent:() => this.#accounts.getAccountSession(digest)?.subject === editor.subject};
+    }
+
     #accountOAuth() {
       return this.#connector ??= createAccountOAuth({...this.#storage, origin:this.#env.IDENTITY_ORIGIN,
         localCallbackPort:this.#env.MCP_LOCAL_CALLBACK_PORT,
-        getEditor:req => this.#accounts.account(req), homes:subject => this.homes(subject), signInUrl:signInPath});
+        getEditor:req => this.#oauthEditor(req), homes:subject => this.homes(subject), signInUrl:signInPath});
     }
 
     // Private RPC. An account grant is distinct from every project grant.
@@ -137,7 +208,7 @@ export function createHomeDirectory(DurableObject) {
       return createProjectOAuth({...this.#storage, origin:this.#env.IDENTITY_ORIGIN, projectId:project.id,
         localCallbackPort:this.#env.MCP_LOCAL_CALLBACK_PORT,
         resourcePath:connectorPath(project.id), issuerPath:projectIssuerPath(project.id),
-        consentName:project.name+' (/'+project.slug+')', getEditor:req => this.#accounts.account(req),
+        consentName:project.name+' (/'+project.slug+')', getEditor:req => this.#oauthEditor(req),
         isMember:subject => Boolean(this.membership(subject, project.id)), signInUrl:signInPath});
     }
 

@@ -45,10 +45,12 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
   transaction(() => {
     run('CREATE TABLE IF NOT EXISTS homes (id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, branches TEXT NOT NULL, ready INTEGER NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_members (joined INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT NOT NULL, home TEXT NOT NULL, role TEXT NOT NULL, UNIQUE(subject, home))');
+    run('CREATE INDEX IF NOT EXISTS home_members_role ON home_members(home, role)');
     run('CREATE TABLE IF NOT EXISTS home_invitations (email_hash TEXT NOT NULL, home TEXT NOT NULL, role TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(email_hash, home))');
     run('CREATE TABLE IF NOT EXISTS home_preferences (subject TEXT PRIMARY KEY, home TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_claims (subject TEXT NOT NULL, request TEXT NOT NULL, home TEXT NOT NULL, PRIMARY KEY(subject, request))');
     run('CREATE INDEX IF NOT EXISTS home_claim_owner ON home_claims(home, subject)');
+    run('CREATE TABLE IF NOT EXISTS managed_homes (home TEXT PRIMARY KEY)');
     run('CREATE TABLE IF NOT EXISTS home_originals (home TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_retired_slugs (slug TEXT PRIMARY KEY, home TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_deletion_requests (home TEXT NOT NULL, subject TEXT NOT NULL, token TEXT NOT NULL, request TEXT NOT NULL, expires INTEGER NOT NULL, approved INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(home,subject))');
@@ -193,7 +195,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     return first('SELECT * FROM homes WHERE id=?', id);
   }
 
-  async function createHome(subject, input, {select = true} = {}) {
+  async function createHome(subject, input, {select = true, stillAuthorized} = {}) {
     checkSubject(subject);
     const fields = homeFields(input);
     const {requestId} = input;
@@ -201,6 +203,9 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       fail(400, 'invalid_request_id', 'A project request ID is required.');
     const digest = await claimDigest(subject, requestId);
     const row = transaction(() => {
+      // A deletion can finish while we wait for the digest. After this point
+      // the pending claim itself prevents account deletion during provisioning.
+      if (stillAuthorized && !stillAuthorized()) fail(403, 'access_denied', 'Sign in to continue.');
       if (first('SELECT 1 FROM deleted_home_claims WHERE digest=?', digest))
         fail(409, 'request_conflict', 'This request has already been used.');
       return claim(subject, fields, requestId);
@@ -226,15 +231,49 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
 
   // Only self-service projects were provisioned by this directory. An
   // operator registration may point at an entirely different storage service.
-  const managed = 'EXISTS(SELECT 1 FROM home_claims c WHERE c.home=h.id)';
+  const managed = '(EXISTS(SELECT 1 FROM home_claims c WHERE c.home=h.id) OR EXISTS(SELECT 1 FROM managed_homes s WHERE s.home=h.id))';
+  const status = ready => ready === deleting ? 'deleting' : ready === archived ? 'archived' : ready === 0 ? 'pending' : 'active';
   function ownerHomes(subject) {
     const rows = run(`SELECT h.id, h.name, h.slug, h.ready, ${managed} AS managed
       FROM home_members m JOIN homes h ON h.id=m.home
       WHERE m.subject=? AND m.role='owner' AND h.ready<>0 ORDER BY m.joined`, subject);
     return [...rows].map(({id, name, slug, ready, managed}) => ({
       id, name, slug, managed:Boolean(managed),
-      status:ready === deleting ? 'deleting' : ready === archived ? 'archived' : 'active',
+      status:status(ready),
     }));
+  }
+
+  // Include archived and partially deleted homes. A provisioning claim has
+  // no membership yet, so it must also be checked before removing the account.
+  function accountImpact(subject, legacyProjectId) {
+    checkSubject(subject);
+    const rows = run(`SELECT h.id, h.name, h.slug, h.ready,
+        m.role='owner' AND NOT EXISTS (SELECT 1 FROM home_members other
+          WHERE other.home=h.id AND other.role='owner' AND other.subject<>m.subject) AS soleOwner
+      FROM home_members m JOIN homes h ON h.id=m.home WHERE m.subject=?
+      UNION SELECT h.id, h.name, h.slug, h.ready, 1 FROM home_claims c
+        JOIN homes h ON h.id=c.home WHERE c.subject=? AND h.ready=0`, subject, subject);
+    const blockers = [];
+    let remainingSharedCount = 0;
+    for (const {id, name, slug, ready, soleOwner} of rows) {
+      // The original project's independent issuer cannot be revoked here.
+      if (id === legacyProjectId) blockers.push({id, name, slug, status:status(ready), legacy:true});
+      else if (soleOwner) blockers.push({id, name, slug, status:status(ready)});
+      else remainingSharedCount++;
+    }
+    return {blockers, remainingSharedCount};
+  }
+
+  // Called only in the same synchronous transaction as the ownership check.
+  // A co-owner must retain management rights when the creator leaves. Keep
+  // only the fact this was a self-service home, never the creator's request.
+  function forgetAccount(subject, legacyProjectId) {
+    const impact = accountImpact(subject, legacyProjectId);
+    if (impact.blockers.length) return impact;
+    run('INSERT OR IGNORE INTO managed_homes SELECT home FROM home_claims WHERE subject=?', subject);
+    for (const table of ['home_members','home_preferences','home_deletion_requests','home_claims'])
+      run('DELETE FROM '+table+' WHERE subject=?', subject);
+    return impact;
   }
 
   function owned(subject, id, forDeletion = false) {
@@ -336,7 +375,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
         run('INSERT INTO deleted_homes VALUES (?)', projectId);
         for (const digest of digests) run('INSERT INTO deleted_home_claims VALUES (?)', digest);
         for (const table of ['home_members','home_preferences','home_invitations','home_claims',
-          'home_originals','home_retired_slugs','home_deletion_requests']) run('DELETE FROM '+table+' WHERE home=?', projectId);
+          'home_originals','home_retired_slugs','home_deletion_requests','managed_homes']) run('DELETE FROM '+table+' WHERE home=?', projectId);
         run('DELETE FROM homes WHERE id=?', projectId);
       });
     } catch {
@@ -347,5 +386,5 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
 
   return {projectById, archivedProjectById, projectBySlug, membership, homes, defaultHome, selectHome,
     ownerHomes, updateHome, archiveHome, restoreHome, prepareHomeDeletion, reviewHomeDeletion, deleteHome,
-    registerHome, hasPendingInvitations, claimInvitations, addMember, revoke, createHome};
+    registerHome, hasPendingInvitations, claimInvitations, addMember, revoke, createHome, accountImpact, forgetAccount};
 }

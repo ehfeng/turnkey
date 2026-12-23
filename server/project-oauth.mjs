@@ -54,6 +54,14 @@ export function forgetProjectOAuth(sql, projectId, resource) {
     sql.exec('DELETE FROM '+table+' WHERE realm=?',realm);
 }
 
+// Account and project issuers in the directory share storage. Remove every
+// credential for this subject, including pending codes and spent tokens.
+export function forgetAccountOAuth(sql, subject) {
+  sql.exec(`DELETE FROM turnkey_oauth_tokens WHERE (realm,grant_id) IN
+    (SELECT realm,id FROM turnkey_oauth_grants WHERE subject=?)`,subject);
+  sql.exec('DELETE FROM turnkey_oauth_grants WHERE subject=?',subject);
+}
+
 export function createProjectOAuth(config) {
   return createOAuth(config);
 }
@@ -217,6 +225,8 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
       const homeConsent=account && write && single(fields,'consent_version')===homeConsentVersion;
       const grant=(homeConsent ? homeGrantPrefix : '')+rand(),code=rand(),digest=await sha(code);
       transaction(()=>{
+        // Consent can race account deletion while computing the code digest.
+        if(editor.isCurrent && !editor.isCurrent()) invalid('access_denied','Sign in again.',403);
         clean();
         run('INSERT INTO turnkey_oauth_grants VALUES(?,?,?,?,?,?)',realm,grant,c.id,editor.subject,scope,now()+90*86400000);
         token(digest,grant,'code',challenge,300000);
@@ -293,6 +303,25 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
     return {sub:row.subject,aud:[...targets.keys()],projects:[projectId],scope:row.scope,
       canManageHomes:account && row.grant_id.startsWith(homeGrantPrefix)};
   }
+  // The app first authorizes the MCP request, then calls the directory again
+  // to create the home. Recheck at the actual write, after both async digests.
+  async function creationCheck(authorization, subject) {
+    const raw = /^Bearer ([\w-]{43})$/i.exec(authorization ?? '')?.[1];
+    const digest = raw && await sha(raw);
+    return () => {
+      const row = digest && tokenRow(digest);
+      return account && row?.kind === 'access' && !row.spent && row.subject === subject &&
+        row.grant_id.startsWith(homeGrantPrefix) && row.scope.split(' ').includes('turnkey:write');
+    };
+  }
+  // Older trusted workers checked canWrite and canManageHomes on the exact
+  // grant but forwarded only the resulting subject to the private create RPC.
+  function hasCreationGrant(subject) {
+    return account && Boolean(first(`SELECT 1 FROM turnkey_oauth_grants g JOIN turnkey_oauth_tokens t
+      ON g.realm=t.realm AND g.id=t.grant_id WHERE g.realm=? AND g.subject=? AND g.id GLOB ?
+      AND instr(' '||g.scope||' ',' turnkey:write ')>0 AND g.expires>? AND t.expires>?
+      AND t.spent=0 AND t.kind='access' LIMIT 1`,realm,subject,homeGrantPrefix+'*',now(),now()));
+  }
   const authorize=async(request,context)=>{
     const {origin:host,pathname}=new URL(request.url);
     const verifier=targets.get(host+pathname);
@@ -317,7 +346,7 @@ ${account && write ? '<p>This also lets the assistant create new homes where ena
       AND g.expires>? AND t.expires>? AND t.spent=0 AND t.kind IN ('access','refresh') LIMIT 1`,
       realm,grantId,subject,now(),now()));
   }
-  return {authorize,eventGrant,eventGrantActive,matches:path=>allowed.has(path),async handle(request) {
+  return {authorize,creationCheck,hasCreationGrant,eventGrant,eventGrantActive,matches:path=>allowed.has(path),async handle(request) {
     const url=new URL(request.url);
     if(url.origin!==origin || !allowed.has(url.pathname))return new Response(null,{status:404});
     try {
