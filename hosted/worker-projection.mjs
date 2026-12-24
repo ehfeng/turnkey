@@ -77,7 +77,7 @@ export function publicProjection(state) {
 function renderHints(data) {
   const out={};
   for(const k of ['roomId','wallId','wallRoomId','itemId','levelId','kind','entityId']) if(typeof data[k]==='string') out[k]=data[k];
-  for(const k of ['roomSurface','roomRegion','ceiling','interiorWall','wallFinish','reviewLabel','demolitionHighlight','walkable']) if(typeof data[k]==='boolean') out[k]=data[k];
+  for(const k of ['roomSurface','roomRegion','ceiling','wallFinish','reviewLabel','demolitionHighlight','walkable']) if(typeof data[k]==='boolean') out[k]=data[k];
   const vector = (v,size) => Array.isArray(v) && v.length===size && v.every(Number.isFinite);
   if(data.roomRegion && vector(data.roomRegion.min,3) && vector(data.roomRegion.max,3)) {
     const {min,max,footprint}=data.roomRegion;
