@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { createWallTransparency } from '../preview/wall-transparency.mjs';
+import { sampleRoomPoints } from '../preview/wall-sightlines.mjs';
 
 // Compare a full indexed model with small independent cutaways. The exact
 // visibility of each barrier is independent of the other barriers.
@@ -56,4 +57,79 @@ test('indexed wall fades match small groups through orbit, projection and level 
     changed ||= result.some(value => value < .7);
   }
   assert.ok(changed);
+});
+
+const recessedFootprint = [[-4,-4],[4,-4],[4,0],[.99,0],[.99,3],[.87,3],[.87,0],[-4,0]];
+
+test('sightlines enter narrow concave recesses in measured polygons and traced meshes', () => {
+  const region = { min: [-4,0,-4], max: [4,3,3], footprint: recessedFootprint };
+  const shape = new THREE.Shape(recessedFootprint.map(([x,z]) => new THREE.Vector2(x,-z)));
+  const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape),new THREE.MeshBasicMaterial({side:THREE.DoubleSide}));
+  floor.rotation.x = -Math.PI / 2;
+  floor.updateWorldMatrix(true, true);
+  const inRecess = point => point.x > .87 && point.x < .99 && point.z > 2;
+  const box = new THREE.Box3().setFromObject(floor);
+  assert.ok(sampleRoomPoints(floor, box).some(inRecess));
+  const room = new THREE.Group();
+  assert.ok(sampleRoomPoints(room, box, region).some(inRecess));
+  assert.equal(sampleRoomPoints(room, box, region).some(point => point.z > .01 && (point.x < .87 || point.x > .99)), false);
+  floor.geometry.dispose();
+  floor.material.dispose();
+});
+
+test('a recessed facade fades even when the main room sightlines miss it', () => {
+  const room = new THREE.Group();
+  room.userData.roomRegion = { min: [-4,0,-4], max: [4,3,3], footprint: recessedFootprint };
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(.12, 3, .08), new THREE.MeshBasicMaterial());
+  wall.userData.wallId = 'recess';
+  wall.position.set(.93, 1.5, 3.06);
+  room.add(wall);
+  const cutaway = createWallTransparency(room, { interiorWallFor: () => false });
+  const camera = new THREE.PerspectiveCamera(30, 1, .01, 100);
+  const target = new THREE.Vector3(.93, 1.1, 1.5);
+  camera.position.set(.93, 1.1, 6);
+  camera.lookAt(target);
+  cutaway.update({ camera, target });
+  assert.equal(wall.material.opacity, .025);
+  cutaway.dispose();
+  wall.geometry.dispose();
+  wall.material.dispose();
+});
+
+test('raised stair treads provide sightlines within each visible floor', () => {
+  const root = new THREE.Group();
+  function landing(id, x, y) {
+    const level = new THREE.Group();
+    level.userData.levelId = id;
+    level.position.set(x, y, 0);
+    root.add(level);
+    const tread = new THREE.Mesh(new THREE.BoxGeometry(2, 1.8, .9), new THREE.MeshBasicMaterial());
+    tread.position.y = .9;
+    tread.userData.walkable = true;
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(2, .8, .12), new THREE.MeshBasicMaterial());
+    wall.position.set(0, 2.2, .51);
+    wall.userData.wallId = 'stair-enclosure';
+    level.add(tread, wall);
+    return { level, wall };
+  }
+  const lower = landing('studio', -1.4, 0), upper = landing('library', 1.4, 2);
+  const cutaway = createWallTransparency(root, { interiorWallFor: () => false });
+  const camera = new THREE.PerspectiveCamera(55, 1.5, .01, 100);
+  const target = new THREE.Vector3(0, 3.2, 0);
+  camera.position.set(0, 3.2, 12);
+  camera.lookAt(target);
+  cutaway.update({ camera, target });
+  for (const { wall } of [lower, upper]) assert.equal(wall.material.opacity, .025);
+  for (const [shown, hidden] of [[lower, upper], [upper, lower]]) {
+    shown.level.visible = true;
+    hidden.level.visible = false;
+    cutaway.update({ camera, target });
+    assert.equal(shown.wall.material.opacity, .025);
+    assert.equal(hidden.wall.material.opacity, 1);
+  }
+  cutaway.dispose();
+  root.traverse(object => {
+    object.geometry?.dispose();
+    object.material?.dispose();
+  });
 });

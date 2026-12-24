@@ -45,6 +45,8 @@ async function checkMcp(entry, projectId, version) {
   const batch = tools.find(tool => tool.name === 'apply_project_edits');
   const operations = batch.inputSchema.properties.edits.items.oneOf;
   assert.ok(operations.find(op => op.properties.type.const === 'add_door')?.properties.faceSide);
+  assert.deepEqual(operations.find(op => op.properties.type.const === 'resize_wall')?.properties.classification.enum, ['interior','exterior','auto']);
+  assert.equal(operations.find(op => op.properties.type.const === 'add_room')?.properties.outdoor.type, 'boolean');
   for (const name of ['add_room','add_catalog_asset','update_catalog_asset']) assert.ok(operations.some(op => op.properties.type.const === name));
   for (const name of ['add_door','commit_changes','set_working_inputs','get_project_session']) {
     assert.ok(!tools.some(tool => tool.name === name));
@@ -113,6 +115,7 @@ async function checkPackage(archive) {
     'index.html', 'design.html', 'preview/viewer.mjs', 'preview/project-workspace.mjs',
     'hosted/worker-presence.mjs', 'hosted/project-presence.mjs',
     'preview/camera-presence.mjs', 'preview/collaboration-transport.mjs', 'preview/review-session.mjs',
+    'preview/wall-classification.mjs', 'preview/wall-cutaway-spans.mjs', 'preview/wall-sightlines.mjs', 'preview/wall-transparency.mjs',
     'preview/keyboard-hints.mjs', 'preview/keyboard-hint-styles.mjs', 'preview/keyboard-shortcuts.mjs',
     'docs/keyboard-shortcuts.md', 'hosted/public-policies.mjs',
     'schemas/project-v1.json', 'hosted/worker.mjs', 'hosted/build-worker.mjs',

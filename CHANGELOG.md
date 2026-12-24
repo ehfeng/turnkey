@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.44.3
+
+Dollhouse cutaway follows exterior wall spans around outdoor rooms, stairs and recessed spaces. Interior spans stay opaque. Finishes, windows and mounted fixtures follow their host. Reload the updated hosted viewer. Retained source previews pick up the cutaway when rebuilt with this package.
+
+Optional wall `classification` and room `outdoor` fields override inference. The coordinator exposes them through the existing wall and room operations and model documentation. Update the coordinator and refresh MCP discovery to use those overrides from an MCP client.
+
 ## 0.44.2
 
 `get_model_documentation` groups available MCP tools by workflow. The overview points agents to home selection, inspection, the applicable edit path, and review or publication. Individual tool schemas stay at their existing topic names.

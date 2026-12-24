@@ -237,6 +237,7 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
   for (const room of tables.rooms.values()) {
     if (!text(room.name) || !text(room.levelId)) invalid('/model/rooms/'+room.id,'A room requires a name and levelId.');
     references('rooms',room.id,'levelId','levels',room.levelId);
+    if (room.outdoor !== undefined && typeof room.outdoor !== 'boolean') invalid('/model/rooms/'+room.id+'/outdoor','Use a boolean to override outdoor inference for the dollhouse.');
     if (room.polygonMm !== null) validatePolygon(room.polygonMm,'/model/rooms/'+room.id+'/polygonMm');
     if (room.originMm !== undefined && !point(room.originMm) || room.yawDeg !== undefined && !Number.isFinite(room.yawDeg)) invalid('/model/rooms/'+room.id,'Invalid room-local placement frame.');
   }
@@ -248,6 +249,7 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
     for (const id of wall.roomIds) references('walls',wall.id,'roomIds','rooms',id);
     if (wall.levelId != null) references('walls',wall.id,'levelId','levels',wall.levelId);
     if (new Set([...wall.roomIds.map(id=>tables.rooms.get(id)?.levelId),wall.levelId].filter(Boolean)).size>1) add('incompatible_geometry','A shared wall must connect rooms on the same level.',[ref('walls',wall.id),...wall.roomIds.map(id=>ref('rooms',id))]);
+    if (wall.classification !== undefined && !['interior','exterior','auto'].includes(wall.classification)) invalid('/model/walls/'+wall.id+'/classification','Use interior, exterior, or auto for dollhouse wall classification.');
     if (!point(wall.startMm) || !point(wall.endMm) || !positive(wall.heightMm) || !positive(wall.thicknessMm)) invalid('/model/walls/'+wall.id,'Wall endpoints must be finite with positive thickness and height in millimeters.');
     if (!positive(wallLength(wall))) add('incompatible_geometry','Wall endpoints must identify two different positions.',[ref('walls',wall.id)],{field:'endMm'});
     if (wall.boundaryAttachments!==undefined) {
@@ -382,7 +384,7 @@ function checkFields(edit, allowed) {
   const unsupported = Object.keys(edit).find(key=>!allowed.includes(key));
   if (unsupported) invalid('/operations/'+unsupported,'Unsupported field for '+edit.type+'.');
 }
-const wallFields = ['startMm','endMm','heightMm','thicknessMm','boundaryAttachments'];
+const wallFields = ['startMm','endMm','heightMm','thicknessMm','boundaryAttachments','classification'];
 const openingFields = ['offsetMm','widthMm','sillMm','heightMm'];
 const doorFields = [...openingFields,'doorType','faceSide'];
 function addOpening(kind,fields) {
@@ -453,7 +455,7 @@ function appendRecord(group) {
 export const modelEditTypes = {
   add_room: {
     apply(state,edit) {
-      checkFields(edit,['type','id','name','levelId','polygonMm','originMm','yawDeg','finishId']);
+      checkFields(edit,['type','id','name','levelId','polygonMm','originMm','yawDeg','finishId','outdoor']);
       const model=requireModel(state), {type,...room}=edit;
       requiredDesignString(room.id,'room ID');
       requiredDesignString(room.name,'room name',1024);
@@ -531,7 +533,7 @@ export const modelEditTypes = {
   set_room_footprint:{
     apply(state,edit) {
       if (!Array.isArray(edit.polygonMm)) invalid('/operations/polygonMm','Supply a measured polygon in level-local millimeters.');
-      return editFields(state,edit,'rooms',['polygonMm','originMm','yawDeg']);
+      return editFields(state,edit,'rooms',['polygonMm','originMm','yawDeg','outdoor']);
     },
   },
   add_window:addOpening('window',openingFields),

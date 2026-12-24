@@ -180,7 +180,7 @@ test('MCP only recommends a working copy for compatible source repositories', as
   }
 });
 
-test('MCP advertises and applies the inline sliding door fields documented by the coordinator', async () => {
+test('MCP advertises and applies the door and cutaway fields documented by the coordinator', async () => {
   const db = new DatabaseSync(':memory:');
   try {
     const store = createProjectStore({projectId:'cabin', sql:{exec:(query,...args)=>db.prepare(query).all(...args)},
@@ -214,11 +214,26 @@ test('MCP advertises and applies the inline sliding door fields documented by th
       if(name==='add_door') assert.equal(schema.properties.doorType.const,'inline-sliding');
       else assert.deepEqual(schema.properties.doorType.enum,['inline-sliding',null]);
     }
+    const edits = tools.find(tool => tool.name === 'apply_project_edits').inputSchema.properties.edits.items.oneOf;
+    const editProperties = type => edits.find(edit => edit.properties.type.const === type).properties;
+    for (const type of ['add_wall','resize_wall']) {
+      assert.deepEqual(editProperties(type).classification.enum, ['interior','exterior','auto']);
+    }
+    for (const type of ['add_room','set_room_footprint']) {
+      assert.equal(editProperties(type).outdoor.type, 'boolean');
+    }
+    const wallDocs = await call('get_model_documentation',{topic:'walls',revisionId:'root'});
+    assert.match(wallDocs.text, /classification.*outdoor/);
     const added=await call('apply_project_edits',{branch:'main',baseRevisionId:'root',operationId:'add',
       edits:[{type:'add_door',id:'wardrobe',wallId:'back',offsetMm:300,widthMm:1800,heightMm:2100,sillMm:0,doorType:'inline-sliding'}]});
     const edited=await call('apply_project_edits',{branch:'main',baseRevisionId:added.revisionId,operationId:'flip',
       edits:[{type:'edit_opening',id:'wardrobe',faceSide:'left'}]});
-    const revision=await call('get_project_revision',{revisionId:edited.revisionId});
+    const classified = await call('apply_project_edits',{branch:'main',baseRevisionId:edited.revisionId,operationId:'cutaway',
+      edits:[{type:'resize_wall',id:'back',classification:'exterior'},
+        {type:'set_room_footprint',id:'study',polygonMm:state.model.rooms[0].polygonMm,outdoor:true}]});
+    const revision=await call('get_project_revision',{revisionId:classified.revisionId});
+    assert.deepEqual(revision.state.model.walls[0], {...state.model.walls[0],classification:'exterior'});
+    assert.deepEqual(revision.state.model.rooms[0], {...state.model.rooms[0],outdoor:true});
     assert.equal(revision.state.model.openings[0].doorType,'inline-sliding');
     assert.equal(revision.state.model.openings[0].faceSide,'left');
   } finally { db.close(); }

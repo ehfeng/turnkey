@@ -118,10 +118,10 @@ export function createFloorPicker(model) {
   const pathRay = new Raycaster(), stepBounds = new Box3();
   const clearAt = createClearanceTest();
   let hasFloors = false;
-  model.traverse(object => { if (object.isMesh && floorSupport(object)) hasFloors = true; });
+  model.traverse(object => { if (object.isMesh && !object.userData.cutawayPass && floorSupport(object)) hasFloors = true; });
 
   function collectMeshes(object, result, step) {
-    if (!object.visible || object.userData.reviewLabel) return;
+    if (!object.visible || object.userData.reviewLabel || object.userData.cutawayPass) return;
     if (object.isMesh && (!step || nearStep(object, step)) &&
         (Array.isArray(object.material) ? object.material.some(shown) : shown(object.material))) result.push(object);
     for (const child of object.children) collectMeshes(child, result, step);
@@ -172,15 +172,15 @@ export function createFloorPicker(model) {
     return meshes;
   }
 
-  function pickDestination(raycaster, { allowSeats = false } = {}) {
+  function pickDestination(raycaster, { allowSeats = false, isCutAway } = {}) {
     if (!hasFloors || raycaster.ray.direction.y >= 0) return null;
-    return destination(raycaster, liveMeshes(), allowSeats);
+    return destination(raycaster, liveMeshes(), allowSeats, isCutAway);
   }
 
-  function destination(raycaster, candidates, allowSeats = false) {
+  function destination(raycaster, candidates, allowSeats = false, isCutAway) {
     hits.length = 0;
     raycaster.intersectObjects(candidates, false, hits);
-    const hit = hits.find(pickable);
+    const hit = hits.find(entry => pickable(entry) && !isCutAway?.(entry.object, entry.point));
     if (!hit) return null;
     const { object, point } = hit;
     if (allowSeats) {

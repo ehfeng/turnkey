@@ -449,6 +449,7 @@
       "type": "object",
       "description": "Add a measured footprint on an existing level. Use level-local millimetres. Add walls separately and reuse the same room ID for any board mapping.",
       "properties": {
+        "outdoor": {"$ref":"#/$defs/OutdoorRoom"},
         "type": {"const": "add_room"},
         "id": {"type": "string", "minLength": 1, "maxLength": 256},
         "name": {"$ref": "#/$defs/identifier"},
@@ -523,6 +524,7 @@
     "AddWall": {
       "type": "object",
       "properties": {
+        "classification": {"$ref":"#/$defs/WallClassification"},
         "boundaryAttachments": {
           "type": "array",
           "items": {"$ref": "#/$defs/WallBoundaryAttachment"},
@@ -587,6 +589,7 @@
     "SetRoomFootprint": {
       "type": "object",
       "properties": {
+        "outdoor": {"$ref":"#/$defs/OutdoorRoom"},
         "type": {
           "const": "set_room_footprint"
         },
@@ -1119,6 +1122,7 @@
     "ResizeWall": {
       "type": "object",
       "properties": {
+        "classification": {"$ref":"#/$defs/WallClassification"},
         "boundaryAttachments": {
           "type": "array",
           "items": {"$ref": "#/$defs/WallBoundaryAttachment"},
@@ -1396,6 +1400,8 @@
     "JobReceipt": {
       "type":"object","required":["schemaVersion","projectId","jobId","revisionId","eventId"]
     },
+    "OutdoorRoom": {"type":"boolean","description":"Exclude this outdoor space from interior adjacency and sightlines in the dollhouse. False marks a space as indoors."},
+    "WallClassification": {"enum":["interior","exterior","auto"],"description":"Override the wall's dollhouse cutaway classification. Use auto for inference."},
     "HouseModel": {
       "type":"object",
       "required":["schemaVersion","levels","rooms","walls","openings"],
@@ -1403,8 +1409,8 @@
         "placementValidationVersion":{"const":1,"description":"Require measured placement envelopes for all placed instances. Older projects can opt in incrementally by describing individual assets."},
         "schemaVersion":{"const":1},
         "levels":{"type":"array","items":{"type":"object","required":["id","name","elevationMm"]}},
-        "rooms":{"type":"array","items":{"type":"object","required":["id","name","levelId","polygonMm"]}},
-        "walls":{"type":"array","items":{"type":"object","required":["id","roomIds","startMm","endMm","heightMm","thicknessMm"]}},
+        "rooms":{"type":"array","items":{"type":"object","required":["id","name","levelId","polygonMm"],"properties":{"outdoor":{"$ref":"#/$defs/OutdoorRoom"}}}},
+        "walls":{"type":"array","items":{"type":"object","required":["id","roomIds","startMm","endMm","heightMm","thicknessMm"],"properties":{"classification":{"$ref":"#/$defs/WallClassification"}}}},
         "openings":{"type":"array","items":{
           "type":"object","required":["id","kind","wallId","offsetMm","widthMm","sillMm","heightMm"],
           "properties":{

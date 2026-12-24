@@ -30,7 +30,7 @@ test('the browser page pins the project and escapes its presentation and local p
   assert.match(html,/Glass &lt;House&gt;/);
   assert.match(html,/projectId=arboretum&amp;branch=conservatory&amp;revision=receipt-v3&amp;room=fernery&amp;pane=versions/);
   assert.match(html,/data-review-data="\/records\/v3\/review.json"/);
-  assert.match(html,/rel="preload" as="fetch" href="\/api\/outputs\/approved\/scene.json\?render=7" crossorigin="anonymous"/);
+  assert.match(html,/rel="preload" as="fetch" href="\/api\/outputs\/approved\/scene.json\?render=8" crossorigin="anonymous"/);
   assert.match(html,/rel="preload" as="fetch" href="\/records\/v3\/review.json" crossorigin="anonymous"/);
   assert.match(html,/data-layout-api=""/);
   assert.equal(result.headers.get('vary'),'Cookie');

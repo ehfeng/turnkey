@@ -215,8 +215,8 @@ async function dispatch(request, env, fetchLegacy, assets, ctx, url = new URL(re
     const route = published ? publishedGeometry : privateGeometry;
     const parts = path.slice(route.length).split('/');
     const [version, hash, expectedFile] = parts;
-    // Open v5 tabs expect ordinary Three.js arrays. v6 also reads packed data.
-    if (parts.length !== 3 || !['v'+RENDER_VERSION, 'v6', 'v5'].includes(version) ||
+    // Open v5 tabs expect ordinary Three.js arrays. Newer viewers read packed data.
+    if (parts.length !== 3 || !['v'+RENDER_VERSION, 'v7', 'v6', 'v5'].includes(version) ||
         !digestPattern.test(hash) || !digestPattern.test(expectedFile)) return missing();
     const output = request.headers.get('X-Turnkey-Output');
     if (!digestPattern.test(output)) return missing();
