@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.45.1
+
+Open the public Mallorn House project from the homepage to measure distances and fit the view. The link keeps the selected furniture layout, floor and view. The project is read-only and runs in the viewer without sign-in or MCP access.
+
 ## 0.45.0
 
 Choose one of twelve line-drawn animal faces in **Account**. Your selection saves to your account and appears in live collaborator bubbles and shared reviews. Choose **Initials** to reset it. The account menu gives **Save name** a filled button.
