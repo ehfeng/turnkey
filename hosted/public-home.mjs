@@ -1,18 +1,17 @@
 import {keyPlan} from './public-layouts.mjs';
 
 function demo() {
-  return `<figure class="drawing" aria-label="Interactive apartment demo" data-drawing-board>
+  return `<figure class="drawing" aria-label="Interactive elven treehouse demo" data-drawing-board>
     <figcaption>
-      <span class="sheet-id" aria-hidden="true">01</span>
-      <span>Sample apartment</span>
-      <small>1 bedroom</small>
+      <span>Elven treehouse</span>
+      <small>3 levels</small>
     </figcaption>
     <div class="scene">
       <img width="1500" height="1200" src="/app/living-room.jpg" fetchpriority="high"
-        alt="One-bedroom apartment with an open kitchen and the sofa facing the TV">
-      <div class="sample-viewer" aria-label="Apartment viewer" role="region" tabindex="-1" data-drawing-board inert></div>
+        alt="Elven treehouse with a loft, lookout deck and living room sofa facing the hearth">
+      <div class="sample-viewer" aria-label="Treehouse viewer" role="region" tabindex="-1" data-drawing-board inert></div>
     </div>
-    <span class="sr-only" role="status">Sofa facing the TV.</span>
+    <span class="sr-only" role="status">Sofa facing the hearth.</span>
   </figure>`;
 }
 
@@ -21,10 +20,7 @@ export function homeContent(login) {
   <div class="intro">
     <h1 id="home-title">Can we see it with the other tile?</h1>
     <p>Plan your renovation in 3D.</p>
-    <div class="actions">
-      <a class="primary" id="google-login" rel="nofollow" href="${login}">Continue with Google</a>
-      <button type="button" class="secondary" data-move-sofa hidden>Move the sofa</button>
-    </div>
+    <a class="primary" id="google-login" rel="nofollow" href="${login}">Continue with Google</a>
   </div>
   ${demo()}
   <div class="demo-tools switch" role="group" aria-label="Furniture layout" hidden>
@@ -34,6 +30,7 @@ export function homeContent(login) {
         ${keyPlan(i)}<span>Layout ${i?'B':'A'}</span>
       </button>`).join('')}
     </div>
+    <button type="button" class="secondary" data-move-sofa>Move the sofa</button>
   </div>
 </section>`;
 }

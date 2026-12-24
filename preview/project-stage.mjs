@@ -91,6 +91,8 @@ export function createProjectStage(container, options = {}) {
   let lighting;
   container.append(renderer.domElement);
   const scene = new THREE.Scene();
+  const overviewScenery = options.overviewScenery;
+  if (overviewScenery) scene.add(overviewScenery);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x9b9b90, 1.8));
   const light = new THREE.DirectionalLight(0xfff7e9, 2.2);
   light.position.set(4, 8, 6);
@@ -175,6 +177,7 @@ export function createProjectStage(container, options = {}) {
   scene.add(model.root);
   const frames = new Set();
   let displayedState, displayedRoom, displayedDesign, displayedFixtures;
+  let wholeModel = false;
   let cutaway, selectedBounds, restoreMaterials;
   let reviewReference, referenceCutaway;
   let createCutaway, floorFocus, floorFrameTime, restoreEntities, endPick;
@@ -276,7 +279,7 @@ export function createProjectStage(container, options = {}) {
     if (!navigation.firstChild || walking !== container.hasAttribute('data-review-walking')) {
       container.toggleAttribute('data-review-walking', walking);
       walkKeys.hidden = !walking;
-      navigation.textContent = walking ? 'Exit walkthrough' : 'Whole house';
+      navigation.textContent = walking ? 'Exit walkthrough' : options.assemblyLabel ?? 'Whole house';
       if (walking) addShortcut(navigation, 'walk.exit');
       else {
         navigation.classList.remove('tk-key-owner');
@@ -399,6 +402,7 @@ export function createProjectStage(container, options = {}) {
     draw();
   };
   function draw() {
+    if (overviewScenery) overviewScenery.visible = wholeModel && !floorFocus?.focusedId && !walkView?.stage && !reviewReference;
     if (prepareFirstDraw) {
       prepareFirstDraw = false;
       prepareRender(renderer, scene, camera);
@@ -456,15 +460,17 @@ export function createProjectStage(container, options = {}) {
     stopSettling();
     exitWalk();
     selectFloor(levelId);
-    fitCamera(defaultFrame(roomId));
+    fitCamera(defaultFrame(roomId, levelId));
   }
-  function defaultFrame(roomId) {
-    const bounds = roomId && selectedBounds ? selectedBounds : new THREE.Box3().setFromObject(model.root);
+  function defaultFrame(roomId, levelId) {
+    const level = levelId && model.root.children.find(group => group.userData.levelId === levelId);
+    const bounds = roomId && selectedBounds ? selectedBounds : new THREE.Box3().setFromObject(level || model.root);
+    if (overviewScenery && !roomId && !levelId) bounds.expandByObject(overviewScenery);
     if (bounds.isEmpty()) return null;
     const sphere = bounds.getBoundingSphere(new THREE.Sphere());
     return {center:sphere.center.toArray(), radius:Math.max(0.3, sphere.radius)};
   }
-  function fitCamera(frame) {
+  function fitCamera(frame, direction = new THREE.Vector3(1, 0.8, 1).normalize()) {
     if (!frame) return render();
     controls.target.fromArray(frame.center);
     const vertical = THREE.MathUtils.degToRad(camera.fov) / 2;
@@ -473,7 +479,7 @@ export function createProjectStage(container, options = {}) {
     camera.zoom = 1;
     camera.position
       .copy(controls.target)
-      .addScaledVector(new THREE.Vector3(1, 0.8, 1).normalize(), distance);
+      .addScaledVector(direction, distance);
     camera.far = Math.max(1000, distance * 20);
     camera.updateProjectionMatrix();
     if (!controls.update()) render();
@@ -589,6 +595,10 @@ export function createProjectStage(container, options = {}) {
       if (!disposed && root) return {root};
     },
     setReviewLevel: selectFloor,
+    frameReviewLevel(id) {
+      const orbit = camera.position.clone().sub(controls.target).normalize();
+      fitCamera(defaultFrame(null, id), orbit);
+    },
     endReviewWalk: () => exitWalk({notify:false}),
     startReviewWalk(levelId, point) {
       if (!walkView || !floorFocus || !displayedState) return false;
@@ -686,6 +696,7 @@ export function createProjectStage(container, options = {}) {
       const needed = hashes.filter(neededAsset);
       const modelOptions = { draftDiagnostics: options.draftPreview ? [] : undefined, design: state.design, records: state.records, roomContext: state.roomContext, roomId: roomId || null, validatedState: state };
       function updateScene(shell = false) {
+        wholeModel = !roomId;
         const selectedFloor = !roomId && (fitView ? levelId : walkFloorId ?? floorFocus?.focusedId);
         exitWalk();
         clearFloors();
@@ -719,7 +730,8 @@ export function createProjectStage(container, options = {}) {
           // A furniture-only load won't bring new floor sightlines.
           shell: initial && (roomId || state.model.meshes?.length)
             ? {wallIds:knownWalls, fadedWallIds:opening?.fadedWalls} : undefined,
-          roomRegion: region, sampleObjects, willShow: floorFocus?.willShow, editMaterial: floorFocus?.editMaterial,
+          roomRegion: region, sampleObjects, measuredFloorSamples: options.measuredFloorSamples,
+          willShow: floorFocus?.willShow, editMaterial: floorFocus?.editMaterial,
           interiorWallFor: id => knownWalls.has(id) ? interiorWalls.has(id) : undefined,
           wallFor(node) {
             const { kind, entityId } = node.userData;

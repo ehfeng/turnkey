@@ -10,7 +10,7 @@ const VIEW_MARGIN = 0.08;
 
 /** Camera policy belongs here; builders supply only wall IDs, room bounds/floors and ceilings. */
 export function createWallTransparency(model, {
-  roomRegion, sampleObjects, wallFor, interiorWallFor, willShow, shell,
+  roomRegion, sampleObjects, wallFor, interiorWallFor, willShow, shell, measuredFloorSamples = false,
   editMaterial = (object, edit) => { object.material = edit(object.material); },
 } = {}) {
   model.updateWorldMatrix(true, true);
@@ -118,9 +118,9 @@ export function createWallTransparency(model, {
     // extend into adjoining rooms, which must not influence this cutaway.
     if ((sampleObjects && !sampleObjects.has(object)) || (roomRegion && object !== model)) return;
     const region = roomRegion ?? object.userData.roomRegion;
-    // Before authored surfaces arrive, sample the measured room polygon
-    // using the same sightlines as a traced floor.
-    const measuredFloor = shell && object.isMesh && object.userData.kind === 'room';
+    // Measured views use their generated floors directly. Authored views use
+    // them while loading, then rely on the author's floor surfaces.
+    const measuredFloor = (shell || measuredFloorSamples) && object.isMesh && object.userData.kind === 'room';
     if (!region && !object.userData.roomSurface && !measuredFloor) return;
     const box = region
       ? new THREE.Box3(new THREE.Vector3(...region.min), new THREE.Vector3(...region.max)).applyMatrix4(object.matrixWorld)
