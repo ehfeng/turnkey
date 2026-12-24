@@ -15,7 +15,7 @@ export const shortcuts = {
   'wall.select': shortcut('wall fixture', 'Enter', 'Select fixture'),
   'camera.pan': shortcut('camera', 'Arrows', 'Pan'),
   'camera.orbit': shortcut('camera', 'Shift+Arrows', 'Orbit'),
-  'demo.orbit': shortcut('sample overview', 'Arrows', 'Orbit'),
+  'dollhouse.orbit': shortcut('dollhouse', 'ArrowLeft ArrowRight ArrowUp ArrowDown', 'Orbit'),
   'fullscreen.exit': shortcut('browser fullscreen', 'Escape', 'Exit full screen'),
   'history.close': shortcut('design history', 'Escape', 'Close history'),
   'gallery.browse': shortcut('gallery', 'ArrowLeft ArrowRight', 'Browse photos'),

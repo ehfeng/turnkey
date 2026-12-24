@@ -50,7 +50,7 @@ async function openPreview(t, files) {
   return { page, frame, canvas, project };
 }
 
-test('the source preview looks around with arrows, walks by click and WASD and sits on a sofa and bed', {
+test('the source preview orbits and looks around with arrows, walks by click and WASD and sits on a sofa and bed', {
   skip: !process.env.PLAYWRIGHT_MODULE,
 }, async t => {
   const levels = [
@@ -97,13 +97,41 @@ test('the source preview looks around with arrows, walks by click and WASD and s
   const { page, frame, canvas, project } = await openPreview(t, files);
   const wholeHouse = frame.getByRole('button', { name: 'Whole house' });
   const exit = frame.getByRole('button', { name: 'Exit walkthrough' });
-  const overview = await page.evaluate(() => window.pose);
+  const readPose = () => page.evaluate(() => window.pose);
+  const initial = await readPose();
+  const orbitHint = frame.locator('[data-tk-shortcut="dollhouse.orbit"]');
   await canvas.focus();
-  await page.keyboard.press('ArrowUp');
+  assert.equal(await canvas.getAttribute('aria-keyshortcuts'), 'ArrowLeft ArrowRight ArrowUp ArrowDown');
+  assert.ok(await orbitHint.isVisible());
+  await page.keyboard.press('Shift+ArrowUp');
   await page.keyboard.press('w');
   await page.keyboard.press('a');
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  assert.deepEqual(await page.evaluate(() => window.pose), overview);
+  assert.deepEqual(await readPose(), initial);
+  assert.ok(await orbitHint.isVisible());
+
+  const offset = pose => new Vector3(...pose.position).sub(new Vector3(...pose.target));
+  async function turn(key, check) {
+    const before = await readPose();
+    await canvas.press(key);
+    await page.waitForFunction(position => window.pose.position.some((value, i) => Math.abs(value - position[i]) > 1e-6), before.position);
+    const after = await readPose();
+    assert.deepEqual(after.target, before.target);
+    assert.ok(Math.abs(offset(after).length() - offset(before).length()) < 1e-8);
+    check(before, after);
+    return after;
+  }
+  await turn('ArrowLeft', (before, after) => {
+    assert.ok(Math.abs(after.position[1] - before.position[1]) < 1e-8);
+  });
+  await turn('ArrowRight', (_, after) => {
+    assert.ok(offset(after).distanceTo(offset(initial)) < 1e-8);
+  });
+  await turn('ArrowUp', (before, after) => assert.ok(after.position[1] > before.position[1]));
+  const overview = await turn('ArrowDown', (_, after) => {
+    assert.ok(offset(after).distanceTo(offset(initial)) < 1e-8);
+  });
+  assert.ok(await orbitHint.isHidden());
   const loft = project(overview, [7.1, 3.4, -2.5]);
 
   await page.mouse.click(...loft);
@@ -112,6 +140,8 @@ test('the source preview looks around with arrows, walks by click and WASD and s
 
   await page.evaluate(() => document.querySelector('iframe').contentWindow.postMessage({ type: 'turnkey.preview.pick', id: 'placement' }, '*'));
   await frame.locator('canvas[style*="crosshair"]').waitFor();
+  await canvas.press('ArrowLeft');
+  assert.deepEqual(await readPose(), overview, 'arrows leave an active placement pick alone');
   await page.mouse.click(...loft);
   await page.waitForFunction(() => window.hit?.id === 'east-loft');
   assert.equal(await exit.isVisible(), false);

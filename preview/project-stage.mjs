@@ -19,6 +19,8 @@ import { createDoorControls } from './door-controls.mjs';
 import {lightingBackground, lightingBlur, stillOrigin} from './still-lighting.mjs';
 import {applyRoomEnvironments,roomEnvironmentTextures} from './room-environment.mjs';
 
+const orbitArrows = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] };
+
 export function roomViewBounds(root, model, roomId, roomContext = [],viewOptions={}) {
   // Retained meshes can have frozen local transforms. Propagate those through
   // their new scene parents before asking Three for individual subtree bounds.
@@ -209,6 +211,7 @@ export function createProjectStage(container, options = {}) {
   });
   const navigation = options.floorNavigation ? document.createElement('button') : null;
   const walkKeys = navigation && document.createElement('div');
+  const orbitHint = navigation && !options.still ? keyHint('dollhouse.orbit') : null;
   const walkView = options.floorNavigation ? createWalkView({
     canvas, scene, camera, controls, escapeTarget: options.escapeTarget,
     canSteer: () => !disposed && !endPick && !fixtures?.claimed && !container.hasAttribute('data-review-measuring'),
@@ -258,6 +261,11 @@ export function createProjectStage(container, options = {}) {
     container.append(navigation, walkKeys);
     canvas.tabIndex = 0;
   }
+  if (orbitHint) {
+    orbitHint.classList.add('tk-orbit-hint');
+    canvas.after(orbitHint);
+    canvas.addEventListener('keydown', orbitOnArrow);
+  }
 
   function updateNavigation() {
     if (!navigation) return;
@@ -274,7 +282,7 @@ export function createProjectStage(container, options = {}) {
         navigation.classList.remove('tk-key-owner');
         navigation.removeAttribute('aria-keyshortcuts');
       }
-      const keys = walking ? walkShortcuts : options.overviewShortcuts ?? [];
+      const keys = walking ? walkShortcuts : orbitHint ? ['dollhouse.orbit'] : [];
       shortcutHelp(canvas, keys);
       if (keys.length) canvas.setAttribute('aria-keyshortcuts', keys.map(id => shortcutKeys(id)).join(' '));
       else canvas.removeAttribute('aria-keyshortcuts');
@@ -283,6 +291,7 @@ export function createProjectStage(container, options = {}) {
     if (walking) hint = walkLabel;
     else if (displayedState && focused && walkView.available) hint = 'Click the floor to enter the walkthrough.';
     else if (floorFocus && !focused) hint = 'Click a floor to isolate it. Drag to orbit.';
+    if (orbitHint && !walking) hint += ' Use arrow keys to orbit.';
     if (doors.available && (walking || focused || !floorFocus)) hint += ' Click a door or closet panel to open or close it.';
     canvas.setAttribute('aria-label', hint);
   }
@@ -398,6 +407,21 @@ export function createProjectStage(container, options = {}) {
     for (const listener of frames) listener();
   }
   let cameraChanges = 0, pendingFit;
+  function orbit(degrees, elevation = 0) {
+    if (!controls.enabled) return;
+    if (degrees) controls.rotateLeft(-THREE.MathUtils.degToRad(degrees));
+    if (elevation) controls.rotateUp(THREE.MathUtils.degToRad(elevation));
+  }
+  function orbitOnArrow(event) {
+    if (!controls.enabled || !readyToRender || endPick ||
+        (container.dataset.reviewView && container.dataset.reviewView !== '3d') ||
+        event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        !Object.hasOwn(orbitArrows, event.key)) return;
+    event.preventDefault();
+    const previous = cameraChanges;
+    orbit(...orbitArrows[event.key]);
+    if (previous !== cameraChanges) learnShortcut('dollhouse.orbit');
+  }
   function stopSettling() {
     if (pendingFit !== undefined) cancelAnimationFrame(pendingFit);
     pendingFit = undefined;
@@ -767,11 +791,7 @@ export function createProjectStage(container, options = {}) {
       deferDraw = false;
       draw();
     },
-    orbit(degrees, elevation = 0) {
-      if (!controls.enabled) return;
-      if (degrees) controls.rotateLeft(-THREE.MathUtils.degToRad(degrees));
-      if (elevation) controls.rotateUp(THREE.MathUtils.degToRad(elevation));
-    },
+    orbit,
     capture() {
       // The stage preserves its drawing buffer. Read the last displayed pixels,
       // including intervening camera changes, without submitting another frame.
@@ -796,6 +816,8 @@ export function createProjectStage(container, options = {}) {
       disposed = true;
       stopSettling();
       canvas.removeEventListener('pointerdown', stopSettling, true);
+      canvas.removeEventListener('keydown', orbitOnArrow);
+      orbitHint?.remove();
       setReviewReference(null);
       endPick?.();
       observer.disconnect();

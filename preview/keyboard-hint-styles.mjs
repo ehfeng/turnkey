@@ -56,6 +56,18 @@ export const keyboardHintStyles = `
     65% { opacity: .85; }
     100% { opacity: 0; transform: scale(1.4); }
   }
+  .tk-orbit-hint {
+    position: absolute;
+    z-index: 3;
+    bottom: 4.1rem;
+    left: .65rem;
+    padding: .35rem .5rem;
+    border-radius: .4rem;
+    background: var(--paper, #fff);
+    color: var(--espresso, #231F1B);
+  }
+  canvas:not(:focus-visible) + .tk-orbit-hint,
+  :is([data-review-walking], [data-review-picking], [data-review-view]:not([data-review-view="3d"])) > .tk-orbit-hint { display: none; }
   .tk-walk-keys {
     display: flex;
     gap: .4rem 1rem;
