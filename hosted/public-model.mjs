@@ -3,6 +3,7 @@ import {Box3,Vector3} from 'three';
 import {validateProjectModel} from '../shared/project-model.mjs';
 import {sampleFurniture} from './public-furniture.mjs';
 import {model,layout} from './public-layouts.mjs';
+import {sampleTree} from './public-tree.mjs';
 
 // Build once alongside the Worker. Package the self-contained Three.js
 // documents together so the public example needs no project or asset service.
@@ -20,5 +21,5 @@ export function sampleApartment() {
   });
   const catalog={schemaVersion:1,assets},design=layout(false),alternate=layout(true);
   for(const option of [design,alternate])validateProjectModel(model,{},option,catalog);
-  return {state:{model,catalog,design},alternate,blobs};
+  return {state:{model,catalog,design},alternate,blobs,scenery:sampleTree().toJSON()};
 }

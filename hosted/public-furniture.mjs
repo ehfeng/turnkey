@@ -1,12 +1,15 @@
 import * as T from 'three';
+import {livingPerimeter,loftPerimeter,lookoutRails} from './public-layouts.mjs';
 
-// Metres, Y up, front at +Z. Every anchor is at the footprint centre on the floor.
+// Metres, Y up, front at +Z. Furniture anchors are at the footprint centre on the floor.
 export function sampleFurniture() {
   const assets={}, materials=new Map();
   const cube=new T.BoxGeometry(), drum=new T.CylinderGeometry(.5,.5,1,32);
   const walnut='#78543d', oak='#ba9168', espresso='#49382c', stone='#ded8cb';
   const ivory='#f5f1e7', linen='#d3c6af', moss='#75806a', clay='#b67350';
   const white='#fafafa', steel='#969d9c', glass='#2c353b', chrome='#545e60';
+  const copper='#bc8051', forest='#325a4b', paleGold='#dbb977';
+  const upright=new T.Vector3(0,1,0);
   function part(id,color,x,y,z,w,h,d,geometry=cube) {
     const root=assets[id]??=new T.Group();
     if(!materials.has(color))materials.set(color,new T.MeshStandardMaterial({color,roughness:.72}));
@@ -18,6 +21,14 @@ export function sampleFurniture() {
   }
   function legs(id,x,z,height,size) {
     for(const i of [-1,1])for(const j of [-1,1])part(id,walnut,x*i,height/2,z*j,size,height,size);
+  }
+  function beam(id,color,from,to,width,depth=width) {
+    const a=new T.Vector3(...from), b=new T.Vector3(...to);
+    const [x,y,z]=a.clone().lerp(b,.5);
+    const span=b.sub(a);
+    const mesh=part(id,color,x,y,z,width,span.length(),depth);
+    mesh.quaternion.setFromUnitVectors(upright,span.normalize());
+    return mesh;
   }
 
   legs('sofa',1.08,.35,.135,.06);
@@ -40,14 +51,16 @@ export function sampleFurniture() {
   part('coffee-table',moss,-.317,.401,.02,.295,.038,.21);
   part('coffee-table',ivory,-.312,.45,.025,.26,.06,.21).rotation.y=.085;
 
-  legs('console',.69,.132,.11,.042);
-  part('console',espresso,0,.292,-.01,1.65,.364,.37);
-  for(const x of [-.548,0,.548])part('console',walnut,x,.293,.184,.539,.329,.022);
-  part('console',walnut,0,.49,0,1.65,.033,.39);
-  part('console',glass,0,.518,-.034,.46,.024,.225);
-  part('console',glass,0,.589,-.066,.095,.129,.057);
-  part('console','#181b1e',0,1.013,-.07,1.29,.73,.053);
-  part('console',glass,0,1.013,-.042,1.247,.687,.006);
+  part('hearth',walnut,0,.06,0,1.65,.12,.45);
+  part('hearth',espresso,0,.412,-.11,1.36,.65,.19);
+  for(const side of [-1,1]) {
+    part('hearth',copper,.59*side,.397,.062,.105,.55,.18);
+    beam('hearth',copper,[side*.59,.667,.062],[0,1.125,.062],.112);
+    part('hearth','#ffe2a0',side*.157,.321,.079,.26,.372,.076,drum).rotation.z=side*.18;
+  }
+  part('hearth','#d36c34',0,.259,.111,.52,.226,.089,drum);
+  part('hearth',walnut,0,.148,.167,.95,.075,.14);
+  part('hearth',forest,0,1.19,-.075,.36,.155,.17);
 
   part('bed',walnut,0,.13,0,1.67,.26,2.07);
   part('bed',oak,0,.51,-1.005,1.7,1.02,.09);
@@ -73,17 +86,21 @@ export function sampleFurniture() {
   for(const x of [-.187,.187])part('dining-chair',walnut,x,.621,-.192,.038,.413,.038);
   part('dining-chair',oak,0,.784,-.192,.45,.151,.061);
 
-  // Kitchen run, with an integrated fridge on the left and oven on the right.
-  part('kitchen',chrome,-1.36,1.01,-.02,.68,2.02,.6);
-  part('kitchen','#c2c6c4',-1.36,.351,.3,.669,.579,.04);
-  part('kitchen','#c2c6c4',-1.36,1.338,.3,.669,1.335,.04);
+  // A larder, copper hob and earthenware make up the cooking nook.
+  part('kitchen',walnut,-1.36,1.01,-.02,.68,2.02,.6);
+  part('kitchen',forest,-1.36,.351,.3,.669,.579,.04);
+  part('kitchen',forest,-1.36,1.338,.3,.669,1.335,.04);
+  for(const y of [.45,1.27])part('kitchen',paleGold,-1.15,y,.328,.033,.13,.024);
   part('kitchen',espresso,.34,.428,-.024,2.72,.856,.557);
-  for(const x of [-.68,0,.68,1.36])part('kitchen',x===1.36?glass:oak,x,.472,.268,.67,.756,.035);
+  for(const x of [-.68,0,.68,1.36])part('kitchen',x===1.36?espresso:forest,x,.472,.268,.67,.756,.035);
   part('kitchen',stone,.34,.877,0,2.72,.046,.64);
-  part('kitchen',glass,1.36,.907,.015,.591,.014,.483);
+  part('kitchen',copper,1.36,.907,.015,.591,.014,.483);
   for(const x of [1.22,1.5])for(const z of [-.098,.128])part('kitchen',chrome,x,.916,z,.178,.005,.178,drum);
-  part('kitchen',linen,.34,1.829,-.182,2.72,.611,.275);
-  for(const x of [-.68,0,.68,1.36])part('kitchen',ivory,x,1.829,-.037,.669,.606,.025);
+  part('kitchen',walnut,.34,1.54,-.182,2.72,.066,.275);
+  for(const [x,color] of [[-.73,ivory],[-.33,clay],[.22,moss],[.49,ivory],[1.29,copper]]) {
+    part('kitchen',color,x,1.694,-.17,.19,.245,.19,drum);
+    part('kitchen',color,x,1.835,-.17,.13,.071,.13,drum);
+  }
   function sink(id,x,y,z,w,d) {
     part(id,steel,x,y+.005,z,w,.01,d);
     part(id,'#bec9c8',x,y+.011,z,w-.051,.005,d-.051);
@@ -104,6 +121,92 @@ export function sampleFurniture() {
   part('toilet',ivory,0,.176,.016,.286,.352,.38,drum);
   part('toilet',white,0,.371,.092,.416,.125,.516,drum);
   part('toilet',stone,0,.445,.092,.39,.029,.485,drum);
+
+  legs('bench',.724,.191,.412,.05);
+  for(const z of [-.179,-.059,.061,.181])part('bench',oak,0,.437,z,1.6,.05,.099);
+  for(const x of [-.724,.724])part('bench',walnut,x,.647,-.213,.045,.466,.045);
+  for(const y of [.702,.824])part('bench',oak,0,y,-.209,1.6,.096,.039);
+
+  part('planter',forest,0,.197,0,.52,.394,.52,drum);
+  part('planter',copper,0,.34,0,.528,.038,.528,drum);
+  part('planter',espresso,0,.394,0,.46,.015,.46,drum);
+  const leaf=new T.IcosahedronGeometry(.5,1);
+  part('planter',walnut,0,.576,0,.043,.36,.043,drum);
+  part('planter',moss,-.113,.76,.048,.4,.372,.319,leaf);
+  part('planter','#657952',.12,.867,.026,.352,.485,.365,leaf);
+  part('planter','#889476',-.046,1.002,-.093,.36,.407,.357,leaf);
+
+  // Each flight rises 1.4 m. The return landing connects them at the back
+  // of the stairwell, leaving both approaches on the south side.
+  function flight(x,startZ,direction) {
+    const firstHeight=direction<0?.175:1.575;
+    for(let step=0;step<8;step++) {
+      const y=firstHeight+step*.175;
+      const z=startZ+direction*step*.27;
+      part('stairs',oak,x,y-.03,z,.79,.06,.278);
+    }
+    const endZ=startZ+direction*1.89, rise=1.225;
+    for(const offset of [-.29,.29]) {
+      part('stairs',walnut,x+offset,firstHeight+rise/2-.11,(startZ+endZ)/2,
+        .066,.13,Math.hypot(rise,1.89)).rotation.x=direction*-Math.atan2(rise,1.89);
+    }
+    const handrailX=1.08+direction*.021, railHeight=.76;
+    for(const [y,z] of [[firstHeight,startZ],[firstHeight+rise,endZ]])
+      part('stairs',forest,handrailX,y+railHeight/2,z,.036,railHeight,.036);
+    part('stairs',forest,handrailX,firstHeight+rise/2+railHeight,(startZ+endZ)/2,
+      .043,.043,Math.hypot(rise,1.89)).rotation.x=direction*-Math.atan2(rise,1.89);
+  }
+  flight(.65,-1.04,-1);
+  flight(1.51,-2.93,1);
+  part('stairs',oak,1.08,1.35,-3.306,1.65,.1,.486);
+
+  function edgePoints([x,y],[u,v]) {
+    return (t,height)=>[(x+(u-x)*t)/1000,height,-(y+(v-y)*t)/1000];
+  }
+  // The projecting timber rims tie the angular levels together visually.
+  for(const [id,perimeter] of [['living-platform',livingPerimeter],['loft-platform',loftPerimeter]]) {
+    for(const [i,start] of perimeter.entries()) {
+      const edge=edgePoints(start,perimeter[(i+1)%perimeter.length]);
+      beam(id,walnut,edge(0,-.127),edge(1,-.127),.23,.24);
+      beam(id,copper,edge(0,-.048),edge(1,-.048),.265,.05);
+    }
+  }
+  // Each open rail panel has a lance-shaped copper leaf between timber posts.
+  for(const [start,end] of lookoutRails) {
+    const id='lookout-rail', edge=edgePoints(start,end);
+    const spans=Math.ceil(Math.hypot(end[0]-start[0],end[1]-start[1])/850);
+    beam(id,forest,edge(0,.91),edge(1,.91),.082,.09);
+    beam(id,forest,edge(0,.26),edge(1,.26),.058,.06);
+    for(let i=0;i<=spans;i++) {
+      const t=i/spans;
+      beam(id,walnut,edge(t,.14),edge(t,.99),.075);
+      const [x,y,z]=edge(t,1.017);
+      part(id,paleGold,x,y,z,.083,.048,.083,drum);
+    }
+    for(let i=0;i<spans;i++) {
+      const p=(i+.5)/spans, width=.3/spans;
+      const leaf=[edge(p,.32),edge(p-width,.55),edge(p,.86),edge(p+width,.62)];
+      for(const [j,tip] of leaf.entries())beam(id,copper,tip,leaf[(j+1)%leaf.length],.035);
+      beam(id,forest,edge(p,.26),edge(p,.47),.028);
+    }
+  }
+  // Pointed tracery fits the standard measured opening. Its wall ID lets
+  // the ornament follow that facade when the viewer cuts it away.
+  for(const [id,wallId] of [['kitchen-window','kitchen-north'],['loft-window','bedroom-north']]) {
+    const z=.053;
+    for(const side of [-1,1]) {
+      const x=side*.68;
+      beam(id,forest,[x,.018,z],[x,.76,z],.065);
+      beam(id,copper,[x,.756,z],[side*.48,1.05,z],.049);
+      beam(id,copper,[side*.48,1.05,z],[0,1.374,z],.049);
+      beam(id,copper,[side*.38,.018,z],[side*.38,.78,z],.034);
+      beam(id,copper,[side*.38,.78,z],[0,1.055,z],.034);
+    }
+    beam(id,forest,[-.738,.022,z],[.738,.022,z],.082);
+    beam(id,copper,[0,.027,z],[0,1.374,z],.041);
+    assets[id].userData.wallId=wallId;
+  }
+
   for(const asset of Object.values(assets))asset.updateMatrixWorld(true);
   return assets;
 }

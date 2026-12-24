@@ -76,7 +76,7 @@ Sitemap: ${origin}/sitemap.xml
 ## Getting started
 
 - [3D renovation planner](${origin}/)
-- [Interactive sample apartment](${origin}${apartment})
+- [Interactive elven treehouse](${origin}${apartment})
 - [Connect ChatGPT or Claude to Turnkey](${origin}${guide})
 
 ## Model Context Protocol
@@ -84,7 +84,7 @@ Sitemap: ${origin}/sitemap.xml
 - [Account MCP server](${origin}/mcp) — Streamable HTTP with OAuth.
 - [Protected resource metadata](${origin}/.well-known/oauth-protected-resource/mcp)
 
-With the user's authorization, call \`list_homes\` to find accessible homes. Confirm the intended home before editing. The sample apartment runs locally in the viewer and has no project ID.
+With the user's authorization, call \`list_homes\` to find accessible homes. Confirm the intended home before editing. The elven treehouse demo runs locally in the viewer and has no project ID.
 `, 'text/plain');
 }
 
@@ -121,7 +121,7 @@ ${browserBrand}
 <meta property="og:title" content="${title}">
 <meta property="og:description" content="${description}">
 <meta property="og:image" content="${image}">
-<meta property="og:image:alt" content="A furnished one-bedroom apartment in Turnkey’s 3D viewer">
+<meta property="og:image:alt" content="An elven treehouse with a loft and lookout deck in Turnkey’s 3D viewer">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">${structured}</script>
 <link rel="stylesheet" href="/app/public.css">

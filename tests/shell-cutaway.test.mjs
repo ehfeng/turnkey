@@ -37,7 +37,7 @@ function fixture(t) {
   return { root, camera, create, draw, wallIds };
 }
 
-test('only a partial view uses generated room floors as a fallback for missing authored surfaces', t => {
+test('an authored view uses generated room floors while detailed surfaces load', t => {
   const { root, create, draw, wallIds } = fixture(t);
   const front = root.getObjectByName('wall:court').children[0];
   const original = front.material;
@@ -51,6 +51,14 @@ test('only a partial view uses generated room floors as a fallback for missing a
   assert.deepEqual(draw(final), []);
   assert.equal(front.material, original);
   final.dispose();
+});
+
+test('a measured-only view keeps using generated room floors after loading', t => {
+  const { create, draw } = fixture(t);
+  const cutaway = create({measuredFloorSamples:true});
+  assert.deepEqual(draw(cutaway), ['court']);
+  assert.deepEqual(draw(cutaway, -10), ['garden']);
+  cutaway.dispose();
 });
 
 test('a detailed cutaway seeds the partial view until the camera moves, including repeat draws', t => {

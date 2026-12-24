@@ -88,7 +88,7 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document,hintsHost}) {
+export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document,hintsHost,assemblyLabel='Whole house',frameSelectedFloor=false}) {
   let {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
   function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
@@ -203,6 +203,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
       stage.setReviewLevel?.(levelId,{animate:sameAssembly});
       // A floor entered from the house inherits the live orbit, even on a repeat visit.
       if(!(sameAssembly && fromHouse && target.level) && poses.has(scope))stage.applyPose(poses.get(scope));
+      else if(frameSelectedFloor && target.level && !target.room)stage.frameReviewLevel(target.level.id);
       if(!stage.status().complete)message.textContent='Some geometry is unavailable in this revision.';
     }).catch(e=>{if(id===navigationId && isCurrent())message.textContent=e.message;})
       .finally(()=>{if(!disposed && id===navigationId)loading.textContent='';});
@@ -212,7 +213,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
   function parentLocation() {
     if(face)return ['room/'+room.id,room.name];
     if(room)return ['level/'+room.levelId,level.name];
-    return ['house','Whole house'];
+    return ['house',assemblyLabel];
   }
   function setTool(kind){
     const restoreFocus=dock.contains(document.activeElement);
@@ -245,7 +246,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
       bar.append(upButton);
       syncUpShortcut();
     }
-    bar.append(select('Floor',[['','Whole house'],...levels.map(l=>[l.id,l.name])],level?.id??'',v=>go(v?'level/'+v:'house',mode)));
+    bar.append(select('Floor',[['',assemblyLabel],...levels.map(l=>[l.id,l.name])],level?.id??'',v=>go(v?'level/'+v:'house',mode)));
     if(level)bar.append(select('Room',[['',level.name],...rooms.filter(r=>r.levelId===level.id).map(r=>[r.id,r.name])],room?.id??'',v=>go(v?'room/'+v:'level/'+level.id,mode)));
     if(room&&selected.faces.length)bar.append(select('Wall elevation',[['','Choose a wall'],...selected.faces.map(f=>[f.id,nameOf(f)])],face?.id??'',v=>go(v?'wall/'+room.id+'/'+v:'room/'+room.id,'3d')));
     if(!hintsHost)bar.append(showHints);
@@ -257,7 +258,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
         const b=button(label,()=>{if(mode!=='still'||mode!==key)go(scope,key);});b.setAttribute('aria-pressed',String(mode===key));dock.append(b);
       }
       if(mode==='still'){
-        closeStill=showStill({scope,name:room?.name??level?.name??'Whole house',sheets,dock});
+        closeStill=showStill({scope,name:room?.name??level?.name??assemblyLabel,sheets,dock});
         return;
       }
       measureButton=button('Measure distance',()=>setTool('measure'));

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.44.1
+
+Explore a compact elven treehouse on the homepage. Select the living floor, loft or lookout deck, and use **Move the sofa** beside the layout comparison. Exterior walls fade when they block the view into a room. The public demo runs in the browser without MCP or project access.
+
 ## 0.44.0
 
 Focus the interactive dollhouse and use the arrow keys to orbit. Left and right rotate around the model, and up and down change the viewing angle. This is a viewer-only shortcut.
