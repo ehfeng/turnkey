@@ -136,6 +136,15 @@ export function createWalkView({ canvas, scene, camera, controls, canSteer, canE
       onChange();
       return true;
     },
+    restorePose({ position, target, zoom }) {
+      setStage('inside');
+      camera.position.fromArray(position);
+      controls.target.fromArray(target);
+      camera.lookAt(controls.target);
+      camera.zoom = zoom;
+      camera.updateProjectionMatrix();
+      onChange();
+    },
     setModel(model, {preserveWalk=false}={}) {
       if (preserveWalk) { clearMarker();showInterior(false); }
       else setStage(null);

@@ -11,13 +11,17 @@ import { sourcePreviewOutput } from '../server/authoring-output.mjs';
 async function openPreview(t, files) {
   const types = { 'index.html': 'text/html', 'viewer.css': 'text/css', 'viewer.js': 'text/javascript', 'scene.json': 'application/json' };
   const server = createServer((request, response) => {
-    const file = request.url.split('?')[0].slice(1);
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const file = url.pathname.slice(1);
     if (!file) {
+      const preview = new URL(url.searchParams.get('preview') ?? '/index.html', url);
+      preview.searchParams.set('compareCamera', '1');
+      const source = (preview.pathname + preview.search + preview.hash).replaceAll('&', '&amp;');
       response.setHeader('Content-Type', 'text/html');
       response.end(`<script>addEventListener('message', ({data}) => {
         if (data.type === 'turnkey.compare.camera') window.pose = data.pose;
         if (data.type === 'turnkey.preview.point') window.hit = data.hit;
-      });</script><iframe src="/index.html?compareCamera=1" style="width:1000px;height:720px;border:0"></iframe>`);
+      });</script><iframe src="${source}" style="width:1000px;height:720px;border:0"></iframe>`);
       return;
     }
     if (!files.has(file)) { response.writeHead(404).end(); return; }
@@ -47,10 +51,10 @@ async function openPreview(t, files) {
     const point = new Vector3(...world).project(camera);
     return [rect.x + (point.x + 1) * rect.width / 2, rect.y + (1 - point.y) * rect.height / 2];
   }
-  return { page, frame, canvas, project };
+  return { browser, page, frame, canvas, project };
 }
 
-test('the source preview orbits and looks around with arrows, walks by click and WASD and sits on a sofa and bed', {
+test('the source preview supports keyboard navigation, sitting and sharing a walkthrough', {
   skip: !process.env.PLAYWRIGHT_MODULE,
 }, async t => {
   const levels = [
@@ -94,7 +98,7 @@ test('the source preview orbits and looks around with arrows, walks by click and
     model: { schemaVersion: 1, levels, rooms, walls: [], openings: [], meshes },
     design: { schemaVersion: 1, geometryRevision: 'fixture', instances: [] },
   }, blobs });
-  const { page, frame, canvas, project } = await openPreview(t, files);
+  const { browser, page, frame, canvas, project } = await openPreview(t, files);
   const wholeHouse = frame.getByRole('button', { name: 'Whole house' });
   const exit = frame.getByRole('button', { name: 'Exit walkthrough' });
   const readPose = () => page.evaluate(() => window.pose);
@@ -180,6 +184,38 @@ test('the source preview orbits and looks around with arrows, walks by click and
     assert.ok(heading(pose).distanceTo(initialHeading) < 1e-6);
   }
   for (const seat of seats) await moveTo(seat, .75);
+  const copy = frame.getByRole('button', { name: 'Copy walkthrough link' });
+  await canvas.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: {
+    writeText: async text => { window.copied = text; },
+  } }));
+  await copy.click();
+  const link = new URL(await canvas.evaluate(() => window.copied));
+  assert.equal(link.origin, new URL(page.url()).origin);
+  assert.equal(link.pathname, '/index.html');
+  assert.equal(link.searchParams.has('compareCamera'), false);
+  assert.ok(new URLSearchParams(link.hash.slice(1)).get('walkthrough'));
+  const recipient = await browser.newPage({ viewport: { width: 1200, height: 850 }, reducedMotion: 'reduce' });
+  try {
+    await recipient.goto(link.href);
+    const recipientExit = recipient.getByRole('button', { name: 'Exit walkthrough' });
+    await recipientExit.waitFor();
+    await recipientExit.click();
+    await recipientExit.waitFor({ state: 'hidden' });
+    assert.ok(await recipient.getByRole('button', { name: 'Copy walkthrough link' }).isHidden());
+
+    // Instrument the retained viewer with its comparison protocol to read the camera.
+    const wrapper = new URL(page.url());
+    wrapper.searchParams.set('preview', link.pathname + link.search + link.hash);
+    await recipient.goto(wrapper.href);
+    await recipient.frameLocator('iframe').getByRole('button', { name: 'Exit walkthrough' }).waitFor();
+    await recipient.waitForFunction(() => window.pose?.position);
+    const restored = await recipient.evaluate(() => window.pose);
+    assert.ok(new Vector3(...restored.position).distanceTo(new Vector3(...pose.position)) < .001);
+    assert.ok(heading(restored).distanceTo(heading(pose)) < .001);
+    assert.ok(Math.abs(restored.zoom - pose.zoom) < .001);
+  } finally {
+    await recipient.close();
+  }
   await moveTo({ x: 7, z: -4.8, height: 0 }, 1.6);
 
   async function tapDistance(key, code) {

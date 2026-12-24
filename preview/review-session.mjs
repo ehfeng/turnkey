@@ -2,6 +2,7 @@ import { accountIconSvg, isAccountIcon } from '../shared/account-icons.mjs';
 import { mountCameraPresence } from './camera-presence.mjs';
 import { createCollaboration } from './collaboration-transport.mjs';
 import { COLLABORATION_PROTOCOL_VERSION, REVIEW_NAME_MAX_LENGTH } from '../shared/collaboration-protocol.mjs';
+import { clearWalkthroughFragment } from './walkthrough-link.mjs';
 
 export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='main',getParams,navigate,furniture,navigation,roomsApi,presenceApi,accountName}) {
   const panel=document.createElement('details'), title=document.createElement('summary');
@@ -122,7 +123,13 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
         const next = latest, session = connection, draft = pendingDraft;
         latest = pendingDraft = null;
         if (next && next.leader === peers.following) {
-          if (stage.isWalking) stage.endReviewWalk();
+          if (stage.isWalking) {
+            stage.endReviewWalk();
+            const url = clearWalkthroughFragment(new URL(location.href));
+            if (url.href !== location.href) {
+              try { history.replaceState(null, '', url); } catch { /* A sandbox may prohibit history changes. */ }
+            }
+          }
           if (next.view.query !== getParams().toString()) await navigate(new URLSearchParams(next.view.query));
         }
         if (session !== connection || !connection) return;

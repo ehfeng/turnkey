@@ -20,7 +20,7 @@ async function signedInPage(t,subject) {
   const scripts = new Map([
     ['/app/onboarding.js','hosted/onboarding.mjs'], ['/app/browser-homes.mjs','hosted/browser-homes.mjs'],
     ['/shared/project-slug.mjs','shared/project-slug.mjs'],
-    ...['keyboard-hint-styles','keyboard-hints','keyboard-shortcuts'].map(file=>['/preview/'+file+'.mjs','preview/'+file+'.mjs']),
+    ...['keyboard-hint-styles','keyboard-hints','keyboard-shortcuts','walkthrough-link'].map(file=>['/preview/'+file+'.mjs','preview/'+file+'.mjs']),
   ]);
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());

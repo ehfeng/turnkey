@@ -2,9 +2,10 @@ import {ObjectLoader} from 'three';
 import {apartmentDimensions} from './public-dimensions.mjs';
 import {createProjectStage} from '../preview/project-stage.mjs';
 import {mountReviewNavigation} from '../preview/review-navigation.mjs';
+import {readWalkthroughPose} from '../preview/walkthrough-link.mjs';
 
 // The public project and its embedded preview share one model and asset bundle.
-function mountStage(host,{state,blobs,scenery}) {
+function mountStage(host,{state,blobs,scenery},walkthroughLink) {
   const overviewScenery=scenery && new ObjectLoader().parse(scenery);
   const levelScenery=new Map();
   for(const {id} of state.model.levels) {
@@ -12,7 +13,7 @@ function mountStage(host,{state,blobs,scenery}) {
     if(trunk)levelScenery.set(id,trunk.removeFromParent());
   }
   const stage=createProjectStage(host,{
-    authored:true,floorNavigation:true,escapeTarget:host,
+    authored:true,floorNavigation:true,escapeTarget:host,walkthroughLink,
     overviewScenery,levelScenery,
     // Frame the occupied ring without the stair flight below or spires above it.
     reviewLevelFrame(id) {
@@ -35,14 +36,14 @@ function mountStage(host,{state,blobs,scenery}) {
   return {stage,dispose};
 }
 
-export async function mountRoom(host,bundle,layout,{projectView,compactTools,onChange}={}) {
+export async function mountRoom(host,bundle,layout,{projectView,compactTools,onChange,walkthroughLink}={}) {
   const {state,alternate}=bundle;
   const designs=[state.design,alternate];
   state.design=designs[layout];
   // The full project can still show measurable plans without a 3D context.
   let model;
   if(window.WebGL2RenderingContext) {
-    try { model=mountStage(host,bundle); }
+    try { model=mountStage(host,bundle,walkthroughLink); }
     catch(error) {
       if(!projectView || error.code!=='webgl_unavailable')throw error;
     }
@@ -78,16 +79,20 @@ export async function mountRoom(host,bundle,layout,{projectView,compactTools,onC
     stage.applyPose({position:[17.1,23.9,35.76],target:[0,2.28,-.45],zoom});
     if(!projectView)clearDimensions=apartmentDimensions(host,stage,state);
   }
+  function restoreProjectView(locationParams) {
+    const params=new URLSearchParams();
+    if(locationParams.has('scope'))params.set('scope',locationParams.get('scope'));
+    if(locationParams.get('view')==='plan')params.set('view','plan');
+    return navigation.navigate(params,{emit:false,walkthroughPose:readWalkthroughPose(location.hash)});
+  }
   if(projectView) {
     // Establish the overview camera before drilling into a linked floor or plan.
-    const params=new URLSearchParams();
-    if(projectView.has('scope'))params.set('scope',projectView.get('scope'));
-    if(projectView.get('view')==='plan')params.set('view','plan');
-    if(params.size)await navigation.navigate(params,{emit:false});
+    if(projectView.has('scope') || projectView.has('view')) await restoreProjectView(projectView);
     onChange?.(navigation.getParams());
   }
   return {
     dispose,
+    restoreProjectView,
     setLayout(index) {
       if(state.design===designs[index])return;
       state.design=designs[index];

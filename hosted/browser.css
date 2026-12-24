@@ -282,6 +282,8 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 @media (max-width: 27rem) {
   [data-public-project] .house-title h1 { white-space: normal; }
   [data-public-project] #review-stage > .stage-floor-navigation { bottom: 4.65rem; }
+  [data-public-project] #review-stage > .stage-walkthrough-link { bottom: 4.65rem; left: .65rem; right: auto; }
+  [data-public-project] #review-stage[data-review-walking] > .tk-walk-keys { bottom: 7.25rem; }
   [data-public-project] #review-stage[data-review-view="3d"] > .tk-review-tools {
     max-width: calc(100% - 1.3rem); left: 50%; transform: translateX(-50%);
   }

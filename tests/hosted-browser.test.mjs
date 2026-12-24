@@ -349,6 +349,53 @@ test('the hosted browser loads a different project with no house checkout and re
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 });
 
+test('hosted walkthrough links reopen the exact camera on the pinned revision', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:60000,
+}, async t => {
+  const rooms = createRoomService();
+  t.after(()=>rooms.close());
+  const {server} = await serveFixture(t,undefined,rooms);
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage({viewport:{width:375,height:740},reducedMotion:'reduce'});
+  page.setDefaultTimeout(15000);
+  const seed = new URL('/arboretum?scope=level/garden','http://127.0.0.1:'+server.address().port);
+  seed.hash = new URLSearchParams({walkthrough:JSON.stringify([2,1.6,-1.5,3,1.5,-1.5,.54])});
+  await page.goto(seed.href);
+  await page.getByRole('button',{name:'Exit walkthrough'}).waitFor();
+  await page.locator('#review-stage > canvas').press('ArrowRight');
+  async function copyWalkthrough(target) {
+    await target.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{
+      writeText:async text=>{window.copied=text;},
+    }}));
+    await target.getByRole('button',{name:'Copy walkthrough link'}).press('Enter');
+    return new URL(await target.evaluate(()=>window.copied));
+  }
+  const shared = await copyWalkthrough(page);
+  assert.equal(shared.pathname,'/arboretum');
+  assert.equal(shared.searchParams.get('branch'),'conservatory');
+  assert.equal(shared.searchParams.get('revision'),'receipt-v3');
+  assert.equal(shared.searchParams.get('scope'),'level/garden');
+  assert.ok(new URLSearchParams(shared.hash.slice(1)).get('walkthrough'));
+  assert.notEqual(shared.hash,seed.hash,'the copied view includes the local turn');
+  const recipient = await browser.newPage({viewport:{width:1000,height:750},reducedMotion:'reduce'});
+  recipient.setDefaultTimeout(15000);
+  try {
+    await recipient.goto(shared.href);
+    const exit = recipient.getByRole('button',{name:'Exit walkthrough'});
+    await exit.waitFor();
+    assert.equal((await copyWalkthrough(recipient)).href,shared.href);
+    await exit.press('Space');
+    await exit.waitFor({state:'hidden'});
+    assert.equal(new URL(recipient.url()).hash,'');
+    assert.equal(await recipient.getByLabel('Floor',{exact:true}).inputValue(),'garden');
+  } finally {
+    await recipient.close();
+  }
+});
+
 test('without WebGL the hosted review measures SVG plans and shows only current, revision-pinned stills', {
   skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
 }, async t => {

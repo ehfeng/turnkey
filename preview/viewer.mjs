@@ -10,6 +10,7 @@ import { openDesign } from './open-design.mjs';
 import { enableFloorPicking } from './floor-picking.mjs';
 import { createFloorCover, createFloorFocus } from './floor-focus.mjs';
 import { createWalkView } from './walk-view.mjs';
+import { clearWalkthroughFragment, createWalkthroughLinkButton, readWalkthroughPose, writeWalkthroughLink } from './walkthrough-link.mjs';
 import { walkLabel, walkShortcuts } from './walk-controls.mjs';
 import { createDoorControls } from './door-controls.mjs';
 import { createPreviewGallery } from './gallery.mjs';
@@ -48,6 +49,8 @@ const assemblySelect = document.querySelector('#assembly');
 const assemblyLabel = document.querySelector('#assembly-label');
 const wallCutaway = document.querySelector('#wall-cutaway');
 const fixtureLights = document.querySelector('#fixture-lights');
+const copyWalkthrough = createWalkthroughLinkButton(walkthroughLink);
+fitButton.after(copyWalkthrough);
 const warningList = document.querySelector('#warnings');
 const showNotes = document.querySelector('#show-notes');
 const notice = document.querySelector('#notice');
@@ -166,10 +169,21 @@ function invalidate() {
 }
 
 let editor, designSession, sharedDesignWritable = false, designBootstrapError;
+// Camera fragments belong to the linked view. A different scope, option or
+// viewpoint should never inherit one. Preserve unrelated fragments such as invitations.
+function viewLocation() {
+  return clearWalkthroughFragment(new URL(location.href));
+}
+
+function forgetWalkthroughLink() {
+  const url = viewLocation();
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
+}
+
 const editorOptions = {
   openRoom: (id, refresh) => collaboration.runAction(async () => {
     if (refresh) { modelKey = undefined; clearFloorCache(); }
-    const url = new URL(location.href);
+    const url = viewLocation();
     url.searchParams.set('scope', 'room/' + id);
     url.searchParams.delete('floor');
     url.searchParams.set('view', 'plan');
@@ -298,6 +312,7 @@ function initializeRenderer() {
     runAction: action => collaboration.runAction(action), onExit: () => exitWalk(true), invalidate,
     onChange(fromKeyboard) {
       if (exitWalkButton.hidden) syncWalkMode();
+      updateWalkthroughLinkControl();
       updateClipping();
       invalidate();
       if (!applyingRemote) collaboration.publish({ duringAction: fromKeyboard || walkView.moving });
@@ -585,6 +600,7 @@ async function showScope() {
   const request = ++requestNumber;
   const url = new URL(location.href);
   const params = url.searchParams;
+  const linkedPose = readWalkthroughPose(url.hash);
   const route = scopeFromUrl(params);
   const isAsset = route.startsWith('asset/');
   renovation = renovationView(params, hasDrawings);
@@ -625,17 +641,21 @@ async function showScope() {
   const keepCamera = cameraFrame === frame;
   let layouts;
   if (model && modelKey === key) {
-    applyFloorSelection(params.get('floor'), view === 'plan');
+    applyFloorSelection(params.get('floor'), view === 'plan' || Boolean(linkedPose));
     if (keepCamera) {
       if (previousCutaway !== wallCutaway.checked) applyWallCutaway();
     } else fitReviewView(frame);
     cameraFrame = frame;
     updateFloorNavigation();
-    if (isAsset || existing) return;
+    if (isAsset || existing) {
+      restoreWalkthrough(linkedPose);
+      return;
+    }
     layouts = await editor.refreshLayouts();
     if (request !== requestNumber) return;
     if (!layouts.changed) {
       if (layoutWarning !== layouts.warning) showReviewWarnings(model, layouts.warning);
+      restoreWalkthrough(linkedPose);
       return;
     }
   }
@@ -713,12 +733,13 @@ async function showScope() {
     notice.hidden = true;
     navigation.hidden = false;
     fitButton.disabled = false;
-    collaboration?.viewerReady?.();
-    sendComparisonPose(true);
     lastFrame = 0;
     modelKey = key;
     editor.attach(renovation.condition === 'design' && !isExistingConditionOption(option) ? id : '', group, renderer.domElement);
     applyFloorSelection(params.get('floor'), true);
+    restoreWalkthrough(linkedPose);
+    collaboration?.viewerReady?.();
+    sendComparisonPose(true);
     updateFloorNavigation();
     invalidate();
   } catch (error) {
@@ -747,6 +768,36 @@ function canEnterWalk() {
     Boolean(floorFocus?.focusedId || displayedScope?.startsWith('level/'));
 }
 
+function restoreWalkthrough(pose) {
+  if (!pose || !canEnterWalk()) return;
+  floorPicker.clear();
+  remoteCamera.clear();
+  const previous = applyingRemote;
+  applyingRemote = true;
+  try { walkView.restorePose(pose); }
+  finally { applyingRemote = previous; }
+}
+
+function updateWalkthroughLinkControl() {
+  copyWalkthrough.hidden = walkView?.stage !== 'inside';
+  copyWalkthrough.disabled = Boolean(walkView?.moving);
+}
+
+function walkthroughLink() {
+  if (walkView?.stage !== 'inside' || walkView.moving) return null;
+  const url = viewLocation();
+  const params = url.searchParams;
+  params.set('scope', displayedScope);
+  if (floorFocus?.focusedId) params.set('floor', floorFocus.focusedId);
+  else params.delete('floor');
+  params.set('view', 'perspective');
+  if (renovation.condition !== 'existing') params.set('option', selectedOption() ?? '');
+  if (designSession) params.set('designVersion', designSession.getState().head);
+  return writeWalkthroughLink(url, {
+    position: camera.position.toArray(), target: controls.target.toArray(), zoom: camera.zoom,
+  });
+}
+
 function syncWalkMode() {
   const walking = Boolean(walkView.stage);
   controls.enabled = canSteer && !walking;
@@ -768,6 +819,7 @@ function exitWalk(fromKeyboard) {
   return collaboration.runAction(() => {
     if (!walkView.stage) return;
     if (fromKeyboard) learnShortcut('walk.exit');
+    forgetWalkthroughLink();
     setWalkStage(null);
     renderer.domElement.focus({ preventScroll: true });
   });
@@ -817,6 +869,7 @@ function updateFloorNavigation() {
   canvas?.setAttribute('aria-label', !canSteer ? viewLabel : walking ? walkLabel : cameraLabel + ' ' + hint);
   exitWalkButton.hidden = !walking;
   exitWalkButton.disabled = !canSteer;
+  updateWalkthroughLinkControl();
   floorHint.hidden = !canPickFloor();
   backToHouse.hidden = plan || walking || !(floorFocus?.focusedId || displayedScope?.startsWith('level/'));
   backToHouse.disabled = !canSteer;
@@ -857,7 +910,7 @@ function applyFloorSelection(id, immediate = false) {
 function changeFloorFocus(id) {
   return collaboration.runAction(() => {
     if (!floorFocus || viewSelect.value !== 'perspective') return;
-    const url = new URL(location.href);
+    const url = viewLocation();
     if (id) url.searchParams.set('floor', id); else url.searchParams.delete('floor');
     history.pushState(null, '', url);
     applyFloorSelection(id);
@@ -871,7 +924,7 @@ backToHouse.addEventListener('click', () => {
 
 function changeScope(scopeId) {
   return collaboration.runAction(async () => {
-    const url = new URL(location.href); url.searchParams.set('scope', scopeId);
+    const url = viewLocation(); url.searchParams.set('scope', scopeId);
     url.searchParams.delete('floor');
     history.pushState(null, '', url); await showScope();
   });
@@ -881,7 +934,7 @@ optionSelect.addEventListener('change', () => {
   const value = optionSelect.value;
   const useDefault = optionSelect.selectedOptions[0]?.hasAttribute('data-default');
   collaboration.runAction(async () => {
-    const url = new URL(location.href);
+    const url = viewLocation();
     if (useDefault) url.searchParams.delete('option');
     else url.searchParams.set('option', value);
     history.pushState(null, '', url); await showScope();
@@ -890,7 +943,7 @@ optionSelect.addEventListener('change', () => {
 wallCutaway.addEventListener('change', () => {
   const value = wallCutaway.checked;
   collaboration.runAction(() => {
-    const url = new URL(location.href);
+    const url = viewLocation();
     if (value) url.searchParams.delete('cutaway'); else url.searchParams.set('cutaway', 'off');
     history.pushState(null, '', url); applyWallCutaway();
   });
@@ -911,7 +964,7 @@ function updateReviewControls(isAsset) {
 function changeReview(next, scope) {
   if (!catalog || !canSteer) return;
   return collaboration.runAction(async () => {
-    const url = new URL(location.href);
+    const url = viewLocation();
     if (scope && scope !== (floorFocus?.focusedId ? 'level/' + floorFocus.focusedId : scopeSelect.value)) {
       url.searchParams.set('scope', scope);
       url.searchParams.delete('floor');
@@ -961,7 +1014,7 @@ showNotes.addEventListener('change', applyNotesVisibility);
 viewSelect.addEventListener('change', () => {
   const value = viewSelect.value;
   collaboration.runAction(async () => {
-    const url = new URL(location.href); url.searchParams.set('scope', scopeSelect.value);
+    const url = viewLocation(); url.searchParams.set('scope', scopeSelect.value);
     url.searchParams.set('view', value);
     if (value === 'plan') url.searchParams.delete('floor');
     history.pushState(null, '', url);
@@ -972,11 +1025,14 @@ viewSelect.addEventListener('change', () => {
 assemblySelect.addEventListener('change', () => {
   const value = assemblySelect.value;
   collaboration.runAction(async () => {
-    const url = new URL(location.href); url.searchParams.set(renovation.drawing ? 'sheetLayout' : 'assembly', value);
+    const url = viewLocation(); url.searchParams.set(renovation.drawing ? 'sheetLayout' : 'assembly', value);
     history.pushState(null, '', url); await showScope();
   });
 });
-fitButton.addEventListener('click', () => collaboration.runAction(() => fitView()));
+fitButton.addEventListener('click', () => collaboration.runAction(() => {
+  forgetWalkthroughLink();
+  fitView();
+}));
 addShortcut(fullscreenButton, 'fullscreen.exit');
 const fullscreenKey = shortcutKeys('fullscreen.exit');
 // Browsers can reserve Esc entirely. Never infer the shortcut from a
@@ -1051,7 +1107,7 @@ collaboration = setupCollaboration({
     if (!view || !catalog || !catalog.scopes.some(scope => scope.id === view.scope)) return;
     applyingRemote = true;
     try {
-      const url = new URL(location.href);
+      const url = viewLocation();
       url.searchParams.set('scope', view.scope);
       if (view.scope === 'house' && (view.view !== 'plan' || view.drawing) && typeof view.floor === 'string') url.searchParams.set('floor', view.floor);
       else url.searchParams.delete('floor');
@@ -1069,6 +1125,7 @@ collaboration = setupCollaboration({
       if (view.cutaway === false) url.searchParams.set('cutaway', 'off'); else url.searchParams.delete('cutaway');
       const previous = new URL(location.href);
       const sameDesign = ['scope', 'floor', 'option', 'view', 'assembly', 'condition', 'drawings', 'compare', 'sheetLayout', 'cutaway'].every(key => previous.searchParams.get(key) === url.searchParams.get(key));
+      forgetWalkthroughLink();
       if (!sameDesign) {
         remoteCamera.clear();
         history.replaceState(null, '', url);

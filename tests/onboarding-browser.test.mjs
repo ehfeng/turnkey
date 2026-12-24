@@ -74,6 +74,7 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
     ['/preview/keyboard-hint-styles.mjs','preview/keyboard-hint-styles.mjs'],
     ['/preview/keyboard-hints.mjs','preview/keyboard-hints.mjs'],
     ['/preview/keyboard-shortcuts.mjs','preview/keyboard-shortcuts.mjs'],
+    ['/preview/walkthrough-link.mjs','preview/walkthrough-link.mjs'],
   ]);
   const posts = [];
   let progress = 'building', signOutAttempts = 0, signedOut = false;
@@ -211,6 +212,15 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
   await page.goto(origin+'/private?revision=one');
   await page.evaluate(async () => (await import('/app/browser-homes.mjs')).restoreInvitation());
   assert.equal(new URL(page.url()).hash,'#room=shared&token=secret');
+
+  const walkthrough = new URL(origin+'/private?revision=one');
+  walkthrough.hash = new URLSearchParams({walkthrough:'[2,1.6,-1.5,3,1.5,-1.5,0.54]'});
+  await page.goto(walkthrough.href);
+  await google.press('Enter');
+  await page.getByText('Account selected').waitFor();
+  await page.goto(origin+'/private?revision=one');
+  await page.evaluate(async () => (await import('/app/browser-homes.mjs')).restoreInvitation());
+  assert.equal(new URL(page.url()).hash,walkthrough.hash);
 
   await page.clock.install();
   await page.goto(origin+'/preview');

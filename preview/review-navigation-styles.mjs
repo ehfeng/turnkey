@@ -138,6 +138,23 @@ export const reviewNavigationStyles = `
   .tk-review-sheets svg [tabindex] { cursor: pointer; }
   main:has(> .tk-review-nav) > .stage-floor-navigation { position: absolute; top: auto; left: auto; right: .65rem; bottom: .65rem; z-index: 3; }
   [data-review-view]:not([data-review-view="3d"]) > .stage-floor-navigation { display: none; }
+  .stage-walkthrough-link {
+    position: absolute;
+    right: .65rem;
+    bottom: .65rem;
+    z-index: 3;
+    padding: .42rem .62rem;
+    border: 1px solid var(--rule, #ABA191);
+    border-radius: .4rem;
+    background: var(--paper, #FCFAF5);
+    color: var(--espresso, #231F1B);
+    font: 500 14px/1.4 var(--sans, system-ui, sans-serif);
+    cursor: pointer;
+  }
+  .stage-walkthrough-link:enabled:hover { background: var(--wash, #EDE6D9); }
+  .stage-walkthrough-link:disabled { opacity: .65; cursor: default; }
+  :has(> .tk-review-nav) > .stage-walkthrough-link { bottom: 3.45rem; }
+  [data-review-view]:not([data-review-view="3d"]) > .stage-walkthrough-link { display: none; }
   main[data-review-view="3d"]:has(> .stage-floor-navigation:not([hidden])) > .tk-review-tools { max-width: calc(100% - 10.5rem); }
   .tk-review-nav .tk-show-hints { font-size: .85rem; color: var(--slate, #5C554C); }
   .tk-review-sheet h3 .tk-key-hint { margin-left: .65rem; }

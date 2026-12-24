@@ -1,5 +1,6 @@
 import {roomFaces} from '../preview/review-geometry.mjs';
 import {reviewLocation} from '../preview/review-location.mjs';
+import {clearWalkthroughFragment} from '../preview/walkthrough-link.mjs';
 
 export function projectReview(state, descriptor) {
   const aliases = descriptor.wallRooms ?? {};
@@ -32,5 +33,5 @@ export function savedLayoutLocation(href, {revisionId, branch}) {
   next.searchParams.set('branch', branch);
   const invite = new URLSearchParams(next.hash.slice(1));
   if (invite.has('room') && invite.has('token')) next.hash = '';
-  return next;
+  return clearWalkthroughFragment(next);
 }

@@ -15,6 +15,7 @@ import { createRenderScheduler } from './render-scheduler.mjs';
 import { createReviewFixtures } from './review-fixtures.mjs';
 import { createWalkView } from './walk-view.mjs';
 import { walkLabel, walkShortcuts } from './walk-controls.mjs';
+import { createWalkthroughLinkButton } from './walkthrough-link.mjs';
 import { createDoorControls } from './door-controls.mjs';
 import {lightingBackground, lightingBlur, stillOrigin} from './still-lighting.mjs';
 import {applyRoomEnvironments,roomEnvironmentTextures} from './room-environment.mjs';
@@ -217,6 +218,10 @@ export function createProjectStage(container, options = {}) {
   });
   const navigation = options.floorNavigation ? document.createElement('button') : null;
   const walkKeys = navigation && document.createElement('div');
+  const shareWalk = navigation && options.walkthroughLink && createWalkthroughLinkButton(() =>
+    walkView.stage === 'inside' && !walkView.moving && walkFloorId
+      ? options.walkthroughLink(walkFloorId, readPose())
+      : null);
   const orbitHint = navigation && !options.still ? keyHint('dollhouse.orbit') : null;
   const walkView = options.floorNavigation ? createWalkView({
     canvas, scene, camera, controls, escapeTarget: options.escapeTarget,
@@ -267,6 +272,11 @@ export function createProjectStage(container, options = {}) {
     walkKeys.hidden = true;
     walkKeys.append(...walkShortcuts.map(id => keyHint(id)));
     container.append(navigation, walkKeys);
+    if (shareWalk) {
+      shareWalk.classList.add('stage-walkthrough-link');
+      shareWalk.hidden = true;
+      container.append(shareWalk);
+    }
     canvas.tabIndex = 0;
   }
   if (orbitHint) {
@@ -280,6 +290,10 @@ export function createProjectStage(container, options = {}) {
     const walking = Boolean(walkView.stage);
     const focused = Boolean(floorFocus?.focusedId);
     navigation.hidden = !focused && !walking;
+    if (shareWalk) {
+      shareWalk.hidden = walkView.stage !== 'inside';
+      shareWalk.disabled = walkView.moving || !walkFloorId;
+    }
     // This also runs on every movement frame. Only rebuild when the action changes.
     if (!navigation.firstChild || walking !== container.hasAttribute('data-review-walking')) {
       container.toggleAttribute('data-review-walking', walking);
@@ -596,6 +610,11 @@ export function createProjectStage(container, options = {}) {
     }
     if (!disposed) render();
   }
+
+  function readPose() {
+    return { position: camera.position.toArray(), target: controls.target.toArray(), zoom: camera.zoom };
+  }
+
   return {
     setReviewReference,
     async loadPlanAsset(hash) {
@@ -619,6 +638,15 @@ export function createProjectStage(container, options = {}) {
       animation.request();
       return true;
     },
+    restoreWalkthrough(levelId, pose) {
+      if (!walkView || !floorFocus || disposed || endPick || reviewReference ||
+          !displayedState?.model.levels.some(level => level.id === levelId)) return false;
+      stopSettling();
+      selectFloor(levelId);
+      if (!walkView.available) return false;
+      walkView.restorePose(pose);
+      return true;
+    },
     get isWalking() { return Boolean(walkView?.stage); },
     pickSurface,
     cancelPick:()=>endPick?.(),
@@ -631,9 +659,7 @@ export function createProjectStage(container, options = {}) {
       });
     },
     status,
-    readPose() {
-      return { position: camera.position.toArray(), target: controls.target.toArray(), zoom: camera.zoom };
-    },
+    readPose,
     applyPose(pose) {
       if (
         ![pose?.position, pose?.target].every(
@@ -688,7 +714,7 @@ export function createProjectStage(container, options = {}) {
       fixtures.attach(model.root, displayedFixtures);
       render();
     },
-    async update(state, roomId, { fitView = false, levelId, onShell, isCurrent } = {}) {
+    async update(state, roomId, { fitView = false, levelId, onShell, isCurrent, showShell = true } = {}) {
       stopSettling();
       const ids = viewAssetRevisions(state.model, state.design, roomId, state.roomContext);
       const entries = state.catalog?.assets ?? [];
@@ -787,7 +813,7 @@ export function createProjectStage(container, options = {}) {
       // Start the requests before submitting the first frame so transfer can
       // overlap scene construction and shader compilation.
       const assets = Promise.all(needed.map(loadAsset));
-      const initialLoad = !displayedState && needed.length > 0 && fitView;
+      const initialLoad = showShell && !displayedState && needed.length > 0 && fitView;
       const framing = initialLoad ? options.framingCache : undefined;
       const opening = framing?.get(roomId, levelId, camera.aspect);
       let shellCamera, shellFrame;
@@ -885,6 +911,7 @@ export function createProjectStage(container, options = {}) {
       animation.cancel();
       navigation?.remove();
       walkKeys?.remove();
+      shareWalk?.remove();
       container.removeAttribute('data-review-walking');
       controls.dispose();
       cutaway?.dispose();
