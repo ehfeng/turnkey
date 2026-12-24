@@ -219,6 +219,12 @@ The setup prompt identifies the project. Connection help shows `/mcp` for all ho
 
 Run `node --test tests/account-connector.test.mjs tests/hosted-connector.test.mjs tests/home-onboarding.test.mjs tests/home-routing.test.mjs tests/native-preview.test.mjs` for the local acceptance checks. They use synthetic homes, SQLite and simulated Google and cloud bindings. For browser checks, set `PLAYWRIGHT_MODULE=playwright-core` and `CHROMIUM_EXECUTABLE` to the installed Chromium binary and run `node --test tests/onboarding-browser.test.mjs tests/hosted-browser.test.mjs`.
 
+## Inspect MCP usage
+
+Enable persistent application logs on the public Turnkey Worker or a standalone project Worker serving the connector. In [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), filter on `event = mcp_tool_call`, then group by `tool`, `scope`, or `outcome`. Use `version` to compare logging Worker releases and `reviewer` to identify authenticated account reviewer traffic. Invocation logs and traces can stay off. To check the rollout, call `list_homes` once through the account connector and `list_branches` once through a scoped connector on a disposable home. Each should emit one event. An account call forwarded to a project is counted at the public boundary.
+
+An event records the tool name, connector scope, Turnkey version, MCP protocol version, elapsed milliseconds and outcome. Use `success`, `tool_error`, `rpc_error` and `http_error` to distinguish MCP results from transport failures. Forwarded streams or large responses can be `unclassified` and still count as usage. Unrecognized and custom tool names are grouped as `unknown`. Arguments, response contents, URLs, credentials and user or project identifiers are omitted. Discovery, notifications and MCP event delivery are outside these counts.
+
 ## Diagnose a preview status error
 
 For a "Preview status unavailable" page, note the time and the response's `CF-Ray` header. In the viewer's [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), filter on `event = preview_unavailable` and match `rayId` or the project and time. Enable persistent application logs on the Worker with query redaction. Invocation logging and traces can stay off.

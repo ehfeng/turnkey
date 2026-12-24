@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.44.2
+
+`get_model_documentation` groups available MCP tools by workflow. The overview points agents to home selection, inspection, the applicable edit path, and review or publication. Individual tool schemas stay at their existing topic names.
+
+The hosted MCP endpoints emit one structured usage event per named call with the tool, scope, package and protocol versions, elapsed time, outcome and reviewer flag. The event omits arguments and private project data. Deploy the public Worker for telemetry and update the project coordinators for their workflow guides. See [Inspect MCP usage](docs/hosted-worker.md#inspect-mcp-usage).
+
 ## 0.44.1
 
 Explore a compact elven treehouse on the homepage. Select the living floor, loft or lookout deck, and use **Move the sofa** beside the layout comparison. Exterior walls fade when they block the view into a room. The public demo runs in the browser without MCP or project access.

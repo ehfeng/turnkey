@@ -119,7 +119,9 @@ export function validateToolArguments(value, schema, path = '') {
   } else if (schema.type === 'boolean' && typeof value !== 'boolean') invalid('Expected a boolean.');
 }
 
-export async function readJsonRequest(request, maxBytes = 2 * 1024 * 1024) {
+export const maximumJsonRequestBytes = 2 * 1024 * 1024;
+
+export async function readJsonRequest(request, maxBytes = maximumJsonRequestBytes) {
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') fail(415, 'unsupported_media_type', 'Send application/json.');
   if (Number(request.headers.get('content-length')) > maxBytes) fail(413, 'request_too_large', 'Request exceeds the size limit.');
   const chunks = []; let size = 0;

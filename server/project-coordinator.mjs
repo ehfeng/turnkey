@@ -12,6 +12,7 @@ import {createNativePreviews, nativeRenderer, validateNativePreview} from './pro
 import {recordsOnly} from '../shared/project.mjs';
 import {homePath} from '../shared/project-links.mjs';
 import { handleProjectMcpRequest } from './project-mcp.mjs';
+import {observeMcpToolCall} from './mcp-usage.mjs';
 import { branchSubscriptionRoute, createBranchSubscriptions } from './branch-subscriptions.mjs';
 import { createRetainedProjectBlobs, retainedBlobResponse, validatePublishedProject } from './project-coordinator-assets.mjs';
 export { createRetainedProjectBlobs, validatePublishedAssets, validatePublishedProject } from './project-coordinator-assets.mjs';
@@ -29,10 +30,11 @@ function selection(request) {
   return {id,path:match[2] ?? ''};
 }
 
-export function routeProjectRequest(request,namespace) {
+export function routeProjectRequest(request,namespace,ctx) {
   const target = selection(request);
   if (!target) return missing();
-  return namespace.get(namespace.idFromName(target.id)).fetch(request);
+  const forward = () => namespace.get(namespace.idFromName(target.id)).fetch(request);
+  return ctx && target.path === 'mcp' ? observeMcpToolCall(request,forward,{scope:'project',ctx}) : forward();
 }
 function failure(error) {
   const {status,error:body} = projectError(error);

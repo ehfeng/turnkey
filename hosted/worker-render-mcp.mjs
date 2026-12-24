@@ -1,4 +1,5 @@
 import {catalogMetadata,mcpVersion} from '../server/mcp-catalog.mjs';
+import {withMcpWorkflows} from '../server/mcp-surface.mjs';
 import {mapMcpDocumentation, mcpReply, mcpRequestProtocol} from '../server/project-mcp.mjs';
 import {renderView} from './worker-render.mjs';
 import {withProjectOAuthTools} from '../server/project-oauth.mjs';
@@ -50,6 +51,7 @@ export function viewDocumentation(response, topic, projectId) {
       doc.tools = [...doc.tools.filter(t => t.name !== name), {name,description}];
       if (!doc.topics.includes(name)) doc.topics.push(name);
       doc.capabilities = {...doc.capabilities,renderView:true};
+      return withMcpWorkflows(doc);
     }
     return doc;
   });

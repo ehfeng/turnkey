@@ -99,9 +99,11 @@ export function createAccountMcpService({authenticate:authorize, projectService,
       validateToolArguments(args,projectTools.find(tool=>tool.name===name).inputSchema);
       const current = await publicDesign('get_public_design',{projectId:args.projectId},{subject:grant.actor.id,member});
       if (current.status===200 && current.value?.publicationId) {
-        return {appVersion:mcpVersion,...getProjectDocumentation({
+        const doc = getProjectDocumentation({
           projectId:args.projectId,topic:args.topic || 'design_requests',tools:designRequestTools,
-        })};
+        });
+        return {appVersion:mcpVersion,...doc,
+          ...(doc?.topic === 'design_requests' && {capabilities:{designOwner:false}})};
       }
     }
     const tool=designRequestTool(name);
@@ -161,6 +163,6 @@ export function createAccountMcpService({authenticate:authorize, projectService,
       'For your own designs, start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. '+
       (createHome ? 'For an explicitly requested new project use create_home when listed, then refresh tools and read setup with the returned projectId. ' : '')+
       (manageHome ? 'For owner operations use list_homes with includeArchived when available. For permanent deletion call prepare_delete_home and give the owner the approvalUrl. Wait for them to approve in Turnkey before calling delete_home. ' : '')+
-      'Pass the selected projectId to get_model_documentation and every project tool. Available tools may differ by home. Use list_branches with includeAccess to check permissions. For an empty project read the setup topic. Otherwise pass revisionId to get_model_documentation to check editPath. Check the expected heads before committing or merging.',
+      'Pass the selected projectId to get_model_documentation and every project tool. Its workflow index uses tools available for that home. Use list_branches with includeAccess to check permissions. For an empty project read the setup topic. Otherwise pass revisionId to get_model_documentation to check editPath. Check the expected heads before committing or merging.',
   };
 }

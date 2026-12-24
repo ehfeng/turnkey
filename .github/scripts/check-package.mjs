@@ -36,6 +36,12 @@ async function checkMcp(entry, projectId, version) {
   assert.ok(docs, 'The installed editor must advertise get_model_documentation.');
   assert.equal(docs.inputSchema.properties.projectId.const, projectId);
   assert.ok(docs.inputSchema.properties.revisionId);
+  const overview = await rpc('tools/call', { name: docs.name, arguments: { projectId } });
+  assert.equal(overview.isError, false);
+  const inspection = overview.structuredContent.workflows.find(group => group.id === 'inspect_design');
+  assert.ok(inspection.tools.includes('get_room_context'));
+  const names = new Set(tools.map(tool => tool.name));
+  assert.ok(overview.structuredContent.workflows.every(group => group.tools.every(tool => names.has(tool))));
   const batch = tools.find(tool => tool.name === 'apply_project_edits');
   const operations = batch.inputSchema.properties.edits.items.oneOf;
   assert.ok(operations.find(op => op.properties.type.const === 'add_door')?.properties.faceSide);
@@ -114,7 +120,7 @@ async function checkPackage(archive) {
     'server/account-home-tools.mjs', 'server/home-deletion-page.mjs', 'hosted/worker-account-mcp.mjs',
     'hosted/account-deletion-page.mjs', 'hosted/reviewer-page.mjs', 'server/reviewer-auth.mjs',
     'server/reviewer-home.mjs', 'server/maple-house.mjs', 'shared/reviewer.mjs',
-    'server/mcp-event-webhooks.mjs', 'server/mcp-event-stream.mjs',
+    'server/mcp-event-webhooks.mjs', 'server/mcp-event-stream.mjs', 'server/mcp-usage.mjs',
     'server/source-container-os.mjs', 'server/source-checkout.mjs', 'server/authoring-still.mjs',
     'server/source-preview-reuse.mjs', 'server/source-record-inputs.mjs', 'server/source-three-math.mjs', 'server/project-object-sizes.mjs',
     'server/source-transfer.mjs', 'server/source-asset-packet.mjs',
@@ -159,7 +165,7 @@ async function checkPackage(archive) {
     // Exercise the installed account Worker and coordinators with synthetic
     // homes, real OAuth and SQLite, and an in-process webhook receiver.
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
-    const smokeTests=['chatgpt-review.test.mjs','account-connector.test.mjs','account-home-management.test.mjs','home-purge.test.mjs',
+    const smokeTests=['chatgpt-review.test.mjs','account-connector.test.mjs','mcp-tool-usage.test.mjs','hosted-connector.test.mjs','account-home-management.test.mjs','home-purge.test.mjs',
       'account-deletion.test.mjs','account-deletion-page.test.mjs',
       'reviewer-home.test.mjs','reviewer-auth.test.mjs','reviewer-mcp.test.mjs','reviewer-copy.test.mjs',
       'archived-home-revocation.test.mjs','design-request-mcp.test.mjs','source-os-workflow.test.mjs','source-container-snapshots.test.mjs'];
