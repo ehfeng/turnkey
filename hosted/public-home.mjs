@@ -23,8 +23,8 @@ function demo() {
 export function homeContent(login) {
   return `<section class="hero wrap" id="demo" aria-labelledby="home-title">
   <div class="intro">
-    <h1 id="home-title">Can we see it with the other tile?</h1>
-    <p>Plan your renovation in 3D.</p>
+    <h1 id="home-title">One room to seat them all.</h1>
+    <p>Try new layouts in 3D before you move a single chair.</p>
     <a class="primary" id="google-login" rel="nofollow" href="${login}">Continue with Google</a>
   </div>
   ${demo()}
