@@ -1,3 +1,4 @@
+import {reviewPanelsChanged} from '../preview/review-location.mjs';
 import {mountHouseReview, reviewLocation} from '../preview/house-review.mjs';
 import {mountFallbackReview} from './browser-fallback.mjs';
 import {createFramingCache} from './browser-framing.mjs';
@@ -151,7 +152,7 @@ async function start() {
     ...(state.catalog?.assets ?? []).map(asset => asset.sha256), ...Object.values(state.presentationAssets ?? {}),
   ].filter(Boolean).map(hash => hash.replace(/^sha256:/, '')));
   const assetBase = new URL('blobs/', output).href;
-  let activeFragment = location.hash;
+  let activeSearch = new URLSearchParams(location.search);
   function setLocation(params, {replace = false, preserveWalkthrough = false} = {}) {
     const next = reviewLocation(location.href, params, revisionId);
     if (!replace && !preserveWalkthrough) clearWalkthroughFragment(next);
@@ -159,7 +160,7 @@ async function start() {
       if (replace) history.replaceState(null, '', next);
       else history.pushState(null, '', next);
     }
-    activeFragment = next.hash;
+    activeSearch = next.searchParams;
     updateVersionLinks(params);
   }
   function showView({navigation, restore, stage}) {
@@ -167,12 +168,13 @@ async function start() {
     window.addEventListener('popstate', () => {
       const params = new URLSearchParams(location.search);
       if (params.get('revision') === revisionId) {
-        // Panel changes make separate history entries with the same linked pose.
-        // Keep a camera that has since moved when revisiting those panels.
-        const keepCamera = stage?.isWalking && location.hash === activeFragment;
-        activeFragment = location.hash;
+        const pose = readWalkthroughPose(location.hash);
+        // Earlier panel entries can hold an older pose from the same walk.
+        const keepCamera = pose && stage?.isWalking && reviewPanelsChanged(activeSearch,params);
+        activeSearch = params;
         updateVersionLinks(params);
-        void restore(params, keepCamera ? undefined : readWalkthroughPose(activeFragment));
+        void restore(params, keepCamera ? undefined : pose);
+        if (keepCamera) stage.updateWalkthroughLocation();
       }
       else location.reload();
     });

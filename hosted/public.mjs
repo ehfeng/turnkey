@@ -1,5 +1,5 @@
 import {rememberInvitation} from './browser-homes.mjs';
-import {readWalkthroughPose,writeWalkthroughLink} from '../preview/walkthrough-link.mjs';
+import {readWalkthroughPose} from '../preview/walkthrough-link.mjs';
 
 for (const link of document.querySelectorAll('a[href^="/auth/google?"]')) rememberInvitation(link);
 
@@ -47,11 +47,8 @@ async function prepareDemo(demo) {
     }
   }
 
-  const walkthroughLink = projectView && ((levelId, pose) => {
-    const url = new URL(location.pathname, location.href);
-    if (layout) url.searchParams.set('layout', 'table-for-eight');
+  const walkthroughAddress = projectView && ((url, levelId) => {
     url.searchParams.set('scope', 'level/'+levelId);
-    return writeWalkthroughLink(url, pose);
   });
 
   // A cached /demo/apartment page can outlive the script it was built
@@ -104,7 +101,7 @@ async function prepareDemo(demo) {
     ]);
     if (!response.ok) return;
     // Cached pages without the project link keep the full toolbar.
-    room = await mountRoom(host, await response.json(), layout, {projectView, compactTools:!!link, onChange:shareView, walkthroughLink});
+    room = await mountRoom(host, await response.json(), layout, {projectView, compactTools:!!link, onChange:shareView, walkthroughAddress});
     await room.setLayout(layout);
     host.inert = false;
     poster.hidden = true;

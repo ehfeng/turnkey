@@ -1,3 +1,4 @@
+import {reviewPanelsChanged} from './review-location.mjs';
 import {clearSpan,faceLength,fixturesOnFace,footprint,footprintDimensions,reviewLengths,levelWallData,roomFaces,wallPoint} from './review-geometry.mjs';
 import {roomSourceMeshes} from '../shared/source-objects.mjs';
 import {sourceFootprints} from '../shared/source-footprints.mjs';
@@ -145,19 +146,10 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
   }
   function navigate(newParams,{emit=true,remember=true,walkthroughPose}={}) {
     const next = new URLSearchParams(newParams);
-    const evidenceKeys = ['previews', 'history'];
-    if (!walkthroughPose && evidenceKeys.some(key => query.get(key) !== next.get(key))) {
-      const viewParams = params => {
-        const copy = new URLSearchParams(params);
-        for (const key of evidenceKeys) copy.delete(key);
-        copy.sort();
-        return copy.toString();
-      };
-      if (viewParams(query) === viewParams(next)) {
-        query = next;
-        if (emit) onChange?.(new URLSearchParams(query));
-        return serial;
-      }
+    if (!walkthroughPose && reviewPanelsChanged(query,next)) {
+      query = next;
+      if (emit) onChange?.(new URLSearchParams(query));
+      return serial;
     }
     const id=++navigationId;
     const fromAssembly=mode==='3d' && !room;

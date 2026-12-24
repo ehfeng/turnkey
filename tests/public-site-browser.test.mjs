@@ -213,6 +213,7 @@ test('the demo, Mallorn House project and MCP guide work without accessing a pri
   // Walking schedules a frame. Keyup can arrive before that frame is drawn.
   await waitForDrawingChange(beforeStep);
   assert.ok(beforeStep !== await pixels(), 'Walking moves the camera in the furnished demo');
+  assert.equal(new URL(page.url()).hash,'','The embedded demo leaves the page URL alone');
   assert.ok(await moveHint.isHidden());
   assert.ok(await demo.locator('[data-tk-shortcut="walk.strafe"]').isVisible());
   assert.ok(await demo.locator('[data-tk-shortcut="walk.turn"]').isVisible());
@@ -313,17 +314,16 @@ test('the demo, Mallorn House project and MCP guide work without accessing a pri
   await button('Table for eight').click();
   await button('Plan').click();
   await walkFromPlan();
-  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {value:{
-    async writeText(link) { window.copiedWalkthrough = link; },
-  }}));
-  const copyWalk = button('Copy walkthrough link');
+  await page.waitForURL(url => url.hash.startsWith('#walkthrough='));
+  const initialWalk = new URL(page.url());
   const exitWalk = button('Exit walkthrough');
-  const controls = await Promise.all([copyWalk.boundingBox(), exitWalk.boundingBox()]);
+  const exitBounds = await exitWalk.boundingBox();
   const walkKeys = await project.locator('.tk-walk-keys').boundingBox();
-  assert.ok(controls[0].x+controls[0].width < controls[1].x, 'The two walkthrough controls fit side by side');
-  assert.ok(walkKeys.y+walkKeys.height < Math.min(...controls.map(box=>box.y)), 'Keyboard hints clear the walkthrough controls');
-  await copyWalk.press('Enter');
-  const walkLink = new URL(await page.evaluate(() => window.copiedWalkthrough));
+  assert.ok(walkKeys.y+walkKeys.height < exitBounds.y, 'Keyboard hints clear the walkthrough exit');
+  assert.equal(await button('Copy walkthrough link').count(),0);
+  await canvas.press('ArrowRight');
+  await page.waitForURL(url => url.hash.startsWith('#walkthrough=') && url.hash !== initialWalk.hash);
+  const walkLink = new URL(page.url());
   assert.equal(walkLink.pathname,projectPath);
   assert.deepEqual(Object.fromEntries(walkLink.searchParams),{scope:'level/main',layout:'table-for-eight'});
   assert.match(walkLink.hash,/^#walkthrough=/);

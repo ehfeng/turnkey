@@ -7,6 +7,7 @@ import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Vector3
 import { build } from 'vite';
 import { publicGeometry, publicProjection } from '../hosted/worker-projection.mjs';
 import { sourcePreviewOutput } from '../server/authoring-output.mjs';
+import { readWalkthroughPose } from '../preview/walkthrough-link.mjs';
 
 async function openPreview(t, files) {
   const types = { 'index.html': 'text/html', 'viewer.css': 'text/css', 'viewer.js': 'text/javascript', 'scene.json': 'application/json' };
@@ -54,7 +55,7 @@ async function openPreview(t, files) {
   return { browser, page, frame, canvas, project };
 }
 
-test('the source preview supports keyboard navigation, sitting and sharing a walkthrough', {
+test('the source preview supports keyboard navigation and shares the current seated view in its URL', {
   skip: !process.env.PLAYWRIGHT_MODULE,
 }, async t => {
   const levels = [
@@ -184,16 +185,39 @@ test('the source preview supports keyboard navigation, sitting and sharing a wal
     assert.ok(heading(pose).distanceTo(initialHeading) < 1e-6);
   }
   for (const seat of seats) await moveTo(seat, .75);
-  const copy = frame.getByRole('button', { name: 'Copy walkthrough link' });
   await canvas.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: {
     writeText: async text => { window.copied = text; },
   } }));
-  await copy.click();
-  const link = new URL(await canvas.evaluate(() => window.copied));
-  assert.equal(link.origin, new URL(page.url()).origin);
-  assert.equal(link.pathname, '/index.html');
-  assert.equal(link.searchParams.has('compareCamera'), false);
-  assert.ok(new URLSearchParams(link.hash.slice(1)).get('walkthrough'));
+  await frame.getByRole('button', { name: 'Copy walkthrough link' }).click();
+  const seed = new URL(await canvas.evaluate(() => window.copied));
+  assert.equal(seed.origin, new URL(page.url()).origin);
+  assert.equal(seed.pathname, '/index.html');
+  assert.equal(seed.searchParams.has('compareCamera'), false);
+  assert.equal(await canvas.evaluate(() => location.hash), '', 'embedded previews leave their URL alone');
+
+  const direct = await browser.newPage({ viewport: { width: 1200, height: 850 }, reducedMotion: 'reduce' });
+  let link;
+  try {
+    await direct.goto(seed.href);
+    await direct.getByRole('button', { name: 'Exit walkthrough' }).waitFor();
+    assert.equal(await direct.getByRole('button', { name: 'Copy walkthrough link' }).count(), 0);
+    const entries = await direct.evaluate(() => history.length);
+    await direct.locator('canvas').press('ArrowRight');
+    await direct.waitForURL(url => url.hash !== seed.hash && readWalkthroughPose(url.hash) !== null);
+    link = new URL(direct.url());
+    assert.equal(link.origin, seed.origin);
+    assert.equal(link.pathname, seed.pathname);
+    assert.equal(link.searchParams.get('scope'), 'level/lookout');
+    assert.equal(await direct.evaluate(() => history.length), entries, 'turning replaces the URL in place');
+    const current = readWalkthroughPose(link.hash);
+    assert.ok(new Vector3(...current.position).distanceTo(new Vector3(...pose.position)) < .001);
+    assert.ok(heading(current).distanceTo(heading(pose)) > .001);
+    assert.ok(Math.abs(current.zoom - pose.zoom) < .001);
+  } finally {
+    await direct.close();
+  }
+
+  const saved = readWalkthroughPose(link.hash);
   const recipient = await browser.newPage({ viewport: { width: 1200, height: 850 }, reducedMotion: 'reduce' });
   try {
     await recipient.goto(link.href);
@@ -201,7 +225,7 @@ test('the source preview supports keyboard navigation, sitting and sharing a wal
     await recipientExit.waitFor();
     await recipientExit.click();
     await recipientExit.waitFor({ state: 'hidden' });
-    assert.ok(await recipient.getByRole('button', { name: 'Copy walkthrough link' }).isHidden());
+    assert.equal(new URL(recipient.url()).hash, '');
 
     // Instrument the retained viewer with its comparison protocol to read the camera.
     const wrapper = new URL(page.url());
@@ -210,9 +234,9 @@ test('the source preview supports keyboard navigation, sitting and sharing a wal
     await recipient.frameLocator('iframe').getByRole('button', { name: 'Exit walkthrough' }).waitFor();
     await recipient.waitForFunction(() => window.pose?.position);
     const restored = await recipient.evaluate(() => window.pose);
-    assert.ok(new Vector3(...restored.position).distanceTo(new Vector3(...pose.position)) < .001);
-    assert.ok(heading(restored).distanceTo(heading(pose)) < .001);
-    assert.ok(Math.abs(restored.zoom - pose.zoom) < .001);
+    assert.ok(new Vector3(...restored.position).distanceTo(new Vector3(...saved.position)) < .001);
+    assert.ok(heading(restored).distanceTo(heading(saved)) < .001);
+    assert.ok(Math.abs(restored.zoom - saved.zoom) < .001);
   } finally {
     await recipient.close();
   }

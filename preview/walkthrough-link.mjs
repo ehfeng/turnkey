@@ -15,7 +15,11 @@ function validPose({ position, target, zoom }) {
 }
 
 export function clearWalkthroughFragment(url) {
-  if (new URLSearchParams(url.hash.slice(1)).has(WALKTHROUGH_PARAM)) url.hash = '';
+  const fields = new URLSearchParams(url.hash.slice(1));
+  if (fields.has(WALKTHROUGH_PARAM)) {
+    fields.delete(WALKTHROUGH_PARAM);
+    url.hash = fields.toString();
+  }
   return url;
 }
 
@@ -29,17 +33,58 @@ export function readWalkthroughPose(fragment) {
   return validPose(pose) ? pose : null;
 }
 
-export function writeWalkthroughLink(base, pose) {
+function acceptsWalkthroughFragment(hash) {
+  return [...new URLSearchParams(hash.slice(1)).keys()].every(key => key === WALKTHROUGH_PARAM);
+}
+
+export function canTrackWalkthroughLocation() {
+  return window.top === window && window.origin !== 'null' && acceptsWalkthroughFragment(location.hash);
+}
+
+export function setWalkthroughPose(url, pose) {
   if (!pose || !validPose(pose)) return null;
-  const url = new URL(base);
-  url.username = url.password = '';
-  for (const key of new Set(url.searchParams.keys())) {
-    if (!linkSelectors.has(key)) url.searchParams.delete(key);
-  }
+  // Invitations and anchors already have their own URL semantics.
+  if (!acceptsWalkthroughFragment(url.hash)) return null;
   url.hash = new URLSearchParams({
     [WALKTHROUGH_PARAM]: JSON.stringify([...pose.position, ...pose.target, pose.zoom]),
   });
   return url;
+}
+
+export function trackWalkthroughLocation(readLocation) {
+  // Keep the latest pose without a history write for each camera frame.
+  const interval = 500;
+  let timer, lastWrite = -Infinity;
+  function write() {
+    timer = undefined;
+    if (!canTrackWalkthroughLocation()) return;
+    const next = readLocation(new URL(location.href));
+    if (!next || next.href === location.href) return;
+    lastWrite = performance.now();
+    try { history.replaceState(history.state, '', next); }
+    catch (error) { if (error.name !== 'SecurityError') throw error; }
+  }
+  return {
+    update() {
+      if (timer !== undefined || !canTrackWalkthroughLocation()) return;
+      const delay = interval - (performance.now() - lastWrite);
+      if (delay <= 0) write();
+      else timer = setTimeout(write, delay);
+    },
+    cancel() {
+      clearTimeout(timer);
+      timer = undefined;
+    },
+  };
+}
+
+export function writeWalkthroughLink(base, pose) {
+  const url = new URL(base);
+  url.username = url.password = url.hash = '';
+  for (const key of new Set(url.searchParams.keys())) {
+    if (!linkSelectors.has(key)) url.searchParams.delete(key);
+  }
+  return setWalkthroughPose(url, pose);
 }
 
 function showCopyDialog(document, link) {
