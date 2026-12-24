@@ -16,7 +16,9 @@ test('the Worker build embeds app assets while retaining existing archive storag
   const history='{"commit":"captured-revision"}';
   await writeFile(module,`
     export class HouseLayouts {}
-    export class ReviewRoom {}
+    export class ReviewRoom {
+      fetch(request) { return new Response('invitation '+new URL(request.url).pathname); }
+    }
     export default {fetch(request,env) {
       if (new URL(request.url).pathname==='/new') return new Response(env.ARCHIVE_SCOPE);
       return env.ASSETS.fetch(request);
@@ -77,6 +79,22 @@ test('the Worker build embeds app assets while retaining existing archive storag
   const get=(path,options)=>bundled.default.fetch(new Request('https://orchard.example'+path,options),env);
   assert.equal(await (await get('/'+historyPath)).text(),history);
   assert.equal(await (await get('/new')).text(),'orchard');
+  // Durable Object routing must preserve invitations and check the project ID
+  // before accepting a connection on a named object.
+  // https://developers.cloudflare.com/durable-objects/api/id/#equals
+  const upgrades = [];
+  env.LEGACY_ROOMS = {
+    idFromName:name=>({name,equals:id=>id.name===name}),
+    get:id=>({fetch:request=>{ upgrades.push({id,request}); return new Response('presence'); }}),
+  };
+  const legacyRoom = new bundled.ReviewRoom({id:env.LEGACY_ROOMS.idFromName('invited')},env);
+  assert.equal(await (await legacyRoom.fetch(new Request('https://room/api/rooms/ws'))).text(),'invitation /api/rooms/ws');
+  const presence = await get('/api/projects/orchard/presence?revision=captured',{
+    headers:{Cookie:'__Host-turnkey-editor='+'a'.repeat(64),Origin:'https://orchard.example',Upgrade:'websocket'},
+  });
+  assert.equal(await presence.text(),'presence');
+  assert.equal(upgrades.length,1);
+  assert.equal((await legacyRoom.fetch(upgrades[0].request)).status,404,'a different object cannot accept this upgrade');
   const viewerBundle='/app/house-review.js';
   const browser=await get(viewerBundle);
   assert.equal(browser.status,200);

@@ -413,3 +413,55 @@ test('archiving a home during review setup prevents a late room registration', a
   assert.equal(room.mock.callCount(),0);
   assert.ok(!directory.review('invite-1'));
 });
+
+test('automatic presence authenticates members on each project upgrade independently of invitation rooms', async t => {
+  const {a,env,get,post,directory} = await fixture(t);
+  const headers = {Origin:origin,Upgrade:'websocket'};
+  const route = id => '/api/projects/'+id+'/presence?revision=shared&branch=main';
+  const join = (id,account) => get(route(id),account,{headers});
+  assert.doesNotMatch(await (await get('/mill','both')).text(),/data-presence-api/);
+  assert.equal((await join('a','both')).status,404);
+  const upgrades = [];
+  env.PROJECT_PRESENCE = {idFromName:key=>key,get:key=>({fetch(request) {
+    assert.equal(request.headers.has('cookie'),false);
+    assert.equal(request.headers.has('authorization'),false);
+    const identity = JSON.parse(decodeURIComponent(request.headers.get('X-Turnkey-Peer')));
+    upgrades.push({key,identity});
+    return new Response('connected');
+  }})};
+  env.REVIEW_ROOMS_ORIGINAL_ONLY = true;
+  assert.match(await (await get('/design-pier','both')).text(),/data-presence-api="\/api\/projects\/b\/presence"/);
+  assert.doesNotMatch(await (await get('/mill')).text(),/data-presence-api/);
+  assert.doesNotMatch(await (await get('/mill','fresh')).text(),/data-presence-api/);
+  for (const request of [
+    join('a'), join('a','fresh'), join('b','onlyA'),
+    get(route('a'),'both'), get(route('a'),'both',{headers:{...headers,Origin:'https://other.example'}}),
+    get('/api/projects/a/presence?revision=archive','both',{headers}),
+    get('/api/projects/a/presence?revision=unknown','both',{headers}),
+    get('/api/projects/a/presence?revision=shared&projectId=b','both',{headers}),
+  ]) assert.equal((await request).status,404);
+  assert.equal(upgrades.length,0);
+  assert.equal((await post('/api/account/profile','both',{displayName:'Éva Park'})).status,200);
+  await get(route('a')+'&name=Spoof','both',{headers:{...headers,'X-Turnkey-Peer':'spoof'}});
+  await join('a','secondDevice');
+  await join('b','both');
+  await join('a','onlyA');
+  const [first,same,otherHome,otherMember] = upgrades;
+  assert.equal(first.identity.name,'Éva Park');
+  assert.equal(first.identity.revision,'shared');
+  assert.match(first.identity.account,/^[a-f0-9]{64}$/);
+  assert.deepEqual(first,same);
+  assert.notEqual(first.key,otherHome.key);
+  assert.notEqual(first.identity.account,otherHome.identity.account);
+  assert.equal(first.key,otherMember.key);
+  assert.equal(otherMember.identity.name,'');
+  assert.notEqual(first.identity.account,otherMember.identity.account);
+
+  const select = a.browserSelection.bind(a);
+  a.browserSelection = (...args) => {
+    directory.revoke('onlyA','a');
+    return select(...args);
+  };
+  assert.equal((await join('a','onlyA')).status,404);
+  assert.equal(upgrades.length,4);
+});

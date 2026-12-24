@@ -37,7 +37,7 @@ function accountMenu(base, {signOutUrl, displayName}) {
   if (!signOutUrl) return '';
   const profile = typeof displayName !== 'string' ? '' : `<form class="account-profile" method="post" action="/api/account/profile">
 <label>Display name<input name="displayName" autocomplete="nickname" autocapitalize="words" maxlength="${REVIEW_NAME_MAX_LENGTH}" value="${escape(displayName)}" aria-describedby="account-name-help"></label>
-<p id="account-name-help">Shown in shared reviews.</p>
+<p id="account-name-help">Shown to other project members and in shared reviews.</p>
 <button type="submit">Save name</button>
 <p role="status"></p><p class="home-error" role="alert"></p></form>`;
   return `<details class="account-menu"><summary><span>Account</span></summary>
@@ -69,7 +69,7 @@ export function designRequestsPage(request, {projectId,owner,signedIn,signInUrl,
 export function reviewPage(request, {
   projectId, title = projectId, revisionId, branch = 'main', output, reviewDataUrl, renderUrl,
   member = false, editorKey = '', workspaceUrl, mainRevisionId, signInUrl = '/edit', layoutApi = '/api/review-layout/',
-  roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate, designRequests, signOutUrl,
+  presenceApi, roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate, designRequests, signOutUrl,
   displayName,
 }) {
   if (!projectId || !revisionId || !output) throw Error('A project, selected revision, and model output are required.');
@@ -86,6 +86,7 @@ export function reviewPage(request, {
     member: member ? 'true' : 'false', 'editor-key': member ? editorKey : '',
     'layout-api': member && layoutApi ? localPath(layoutApi, base) : '',
     'sign-in': signInUrl ? localPath(signInUrl, base) : '',
+    ...(member && presenceApi ? {'presence-api':localPath(presenceApi, base)} : {}),
     'rooms-api': roomsApi ? localPath(roomsApi, base) : '',
     ...(homes !== undefined ? {directory:homes ? 'signed-in' : 'signed-out'} : {}),
   };
@@ -103,7 +104,7 @@ export function reviewPage(request, {
   // Sheets already wait for review metadata before drawing their first view.
   const sheet = scope.startsWith('wall/') || base.searchParams.get('view') === 'plan';
   // Reserve space for controls that mount after the first 3D draw.
-  const toolsRow = attrs['rooms-api'] || attrs['layout-api'] || (!member && !homes && attrs['sign-in']) ||
+  const toolsRow = attrs['presence-api'] || attrs['rooms-api'] || attrs['layout-api'] || (!member && !homes && attrs['sign-in']) ||
     (signOutUrl && reviewDataUrl && !sheet);
   const requestsLink = designRequests ? `<a href="/design-requests?projectId=${encodeURIComponent(projectId)}">${member?'Design requests':'Fork design'}</a>` : '';
   // Abbreviate UUIDs and digests for display only. Keep readable project IDs intact.

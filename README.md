@@ -33,9 +33,17 @@ A host can import `mountHouseReview` and `reviewLocation` from `turnkey/house-re
 
 The viewer derives room plans and wall measurements from the model. Measurements use millimetres by default. Pass `lengthUnit: 'in'` to `mountHouseReview` for feet-and-inch labels and inch inputs, or set `state.review.lengthUnit` for a standalone preview. Project-supplied wall labels, door and light metadata, and an optional `evidenceUrl` add named controls, photographs, panoramas and revision-linked comparisons. Hosts can enable shared review sessions and supply an authenticated `furnitureService` for catalog, review and save operations. For shared reviews, pass an optional `peerHost` element to place participant bubbles in the header. They appear in `tools` by default. Without those hooks, visitors can still navigate and measure the house.
 
-### Follow someone in a live review
+### See who is viewing the project
 
-Open **Collaborate**, start a review and share the invitation link. Everyone who joins gets a bubble at the top right of the header, outside the drawing. Select another person’s initials to follow their camera, or Tab to their bubble and press Enter or Space. Their color frames the view and matches their cursor. Select another bubble to switch, or select their name beside the eye icon on the top border to stop. Moving your own camera also stops following.
+In the hosted interactive viewer, signed-in project members appear in the header when two or more people have the project open in a visible tab. Each account gets one bubble. Open **Account** to set the display name shown to other members. A blank name gets a temporary label such as **Member 2**.
+
+Select someone’s initials to follow their camera. You can see who is looking at a different version, but following requires the same revision. Moving your own camera stops following. Hiding or closing the tab disconnects it. Public visitors are excluded.
+
+An embedded viewer can pass a same-origin `presenceApi` path to `mountHouseReview` for a compatible, authenticated project socket. Omitting it leaves automatic presence off. This option works independently of `reviewSessions`.
+
+### Invite someone to a review
+
+For shared cursors or a presentation, open **Collaborate**, start a review and share the invitation link. The invitation has its own participant list. Everyone who joins gets a bubble at the top right of the header, outside the drawing. Select another person’s initials to follow their camera, or Tab to their bubble and press Enter or Space. Their color frames the view and matches their cursor. Select another bubble to switch, or select their name beside the eye icon on the top border to stop. Moving your own camera also stops following.
 
 Following affects your view alone. **Take control** still presents to the room. Selecting someone while presenting releases that control. To prevent loops, a participant who is following someone else cannot lead a second follower.
 

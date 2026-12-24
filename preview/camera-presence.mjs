@@ -31,7 +31,8 @@ const styles = `
   content: ""; position: absolute; right: -2px; bottom: -2px;
   width: 8px; height: 8px; background: #199665; border: 2px solid white; border-radius: 50%;
 }
-.tk-peers .tk-peer:disabled { cursor: default; opacity: .75; }
+.tk-peers .tk-peer:disabled { cursor: default; }
+.tk-peers .tk-peer:disabled:not(:hover) { opacity: .75; }
 .tk-peers .tk-peer[data-leading] {
   z-index: 1; box-shadow: 0 0 0 2px var(--peer), 0 2px 6px #231f1b42;
 }
@@ -44,6 +45,7 @@ const styles = `
   font: 500 13px/1.35 var(--sans, system-ui, sans-serif); letter-spacing: normal;
   box-shadow: 0 2px 6px #231f1b20; pointer-events: none;
 }
+.tk-peers:has(.tk-peer:hover) .tk-peer:not(:hover)::before,
 .tk-peer[aria-pressed=true]::before { display: none; }
 .tk-presence .tk-following {
   --peer: var(--leader); max-width: 100%; min-width: 0; gap: 7px; padding: 6px 13px 6px 10px;
@@ -126,7 +128,7 @@ export function mountCameraPresence({viewport, peerHost, onFollow}) {
     onFollow(null);
   };
 
-  function update({peerId, name, peers, following, lease, hideLease}) {
+  function update({peerId, name, peers, following, lease, hideLease, disabledReason = 'Camera unavailable'}) {
     const members = peerId ? [...peers] : [];
     if (peerId && !members.some(p => p.id === peerId)) members.push({id:peerId, name});
     root.hidden = row.hidden = !members.length;
@@ -160,7 +162,7 @@ export function mountCameraPresence({viewport, peerHost, onFollow}) {
       }
       bubble.textContent = initials(display);
       bubble.toggleAttribute('data-leading', leader?.id === id);
-      bubble.setAttribute('aria-label', self ? display + ' (you)' : member.disabled ? display + ' · Camera unavailable' : 'Follow ' + display);
+      bubble.setAttribute('aria-label', self ? display + ' (you)' : member.disabled ? display + ' · ' + disabledReason : 'Follow ' + display);
       if (!self) {
         bubble.disabled = Boolean(member.disabled);
         bubble.setAttribute('aria-pressed', String(id === following));

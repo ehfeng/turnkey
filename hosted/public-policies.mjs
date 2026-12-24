@@ -55,7 +55,7 @@ export function policyContent(kind, settings, {draft = false} = {}) {
       'A floor plan can reveal private details about where you live. Remove addresses, access codes and other identifying details before uploading a file. Earlier versions can contain information that you remove from the latest design.',
     ]],
     ['access','Who can see your data', [
-      'People with access to a home can see shared designs and history. During a live review, participants may also see your name, role and cursor. Proposals and comments can be visible to the other participants in a design request.',
+      'People with access to a home can see shared designs and history. When you have the interactive viewer open, other signed-in members of that home can see your display name and that you are present. Members viewing the same version can follow your view of the design. During an invited review, participants may also see your name, role and cursor. Proposals and comments can be visible to the other participants in a design request.',
       'If you publish a design, people outside the home can view and copy the shared snapshot, including room names, dimensions, openings and furnishings. Withdrawing it stops new access through that publication. Copies, forks and previously delivered files may remain.',
       'Google provides sign-in. Cloudflare runs the hosted service and stores project records, files and previews. Turnkey processes technical information such as request identifiers, project and revision IDs, timing and errors to operate and troubleshoot the service.',
       'If you email us, we use your address and message to answer your request. Please leave private designs and sign-in details out of email.',

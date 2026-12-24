@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.43.0
+
+The hosted interactive viewer automatically shows other signed-in members looking at the same project. Select someone on the same revision to follow their camera. Public visitors stay private. Shared cursors, presentations and furniture drafts still require an invited review.
+
+This is a viewer-only feature. Deploy the consolidated app with its local review room binding and reload both viewers. External invitation services keep their existing behavior. MCP tools, the project coordinators and preview builds are unchanged.
+
 ## 0.42.0
 
 Live participants appear as colored initials at the top right of the header in shared reviews and project walkthroughs. Select another person to follow their camera. An eye icon and the leader’s name sit on the matching top border of the viewport. On phones, the review header groups project actions below the title and participants. Camera tools share a compact toolbar at the bottom of the view. Select the same bubble or the name on the border to stop. Room-wide steering still works independently.
