@@ -7,12 +7,13 @@ const styles = `
 .tk-presence[hidden], .tk-presence .tk-following[hidden] { display: none; }
 .tk-presence[data-led] { box-shadow: inset 0 0 0 3px var(--leader); }
 .tk-peer-stack {
-  position: absolute; top: var(--peers-top, .8rem); right: var(--peers-right, .9rem);
-  display: grid; grid-template-columns: minmax(0,1fr); justify-items: end; gap: .55rem; width: 42%;
+  position: absolute; top: var(--peers-top, .8rem); right: var(--peers-right, 0);
+  display: grid; grid-template-columns: minmax(0,1fr); justify-items: end; gap: .55rem; width: calc(42% + .9rem);
 }
+.tk-peers, .tk-peer-notice { margin-right: .9rem; max-width: calc(100% - .9rem); }
 .tk-peers {
   display: flex; flex-wrap: wrap; justify-content: end; gap: 5px 0;
-  max-width: 100%; padding: 3px 0; min-width: 0;
+  padding: 3px 0; min-width: 0;
 }
 .tk-presence .tk-peer, .tk-presence .tk-following {
   appearance: none; position: relative; pointer-events: auto; margin: 0;
@@ -45,8 +46,11 @@ const styles = `
 }
 .tk-peer[aria-pressed=true]::before { display: none; }
 .tk-presence .tk-following {
-  --peer: var(--leader); max-width: 100%; min-width: 0; gap: 7px; padding: 6px 10px;
-  border: 0; border-radius: 18px; min-height: 32px;
+  --peer: var(--leader); max-width: 100%; min-width: 0; gap: 7px; padding: 6px 13px 6px 10px;
+  border: 0; border-radius: 9px 0 0 9px; min-height: 32px; box-shadow: none;
+}
+.tk-presence .tk-following:focus-visible {
+  outline: 2px solid white; outline-offset: -4px;
 }
 .tk-presence .tk-following:disabled { opacity: 1; cursor: default; pointer-events: none; }
 .tk-following span {
@@ -58,7 +62,8 @@ const styles = `
 }
 .tk-following svg { flex: none; }
 .tk-following:enabled::after { content: "×"; font: 18px/1 system-ui; }
-.tk-presence button:enabled:hover { filter: brightness(1.1); }
+.tk-presence button.tk-peer:enabled:hover { filter: brightness(1.1); }
+.tk-following:enabled:hover::after { font-weight: 700; }
 @media (pointer: coarse) {
   .tk-presence .tk-peer { width: 40px; height: 40px; }
   .tk-presence .tk-following { min-height: 40px; }
@@ -148,9 +153,10 @@ export function mountCameraPresence({viewport, container = viewport, onFollow}) 
     root.toggleAttribute('data-led', Boolean(leader));
     badge.hidden = !leader;
     badge.disabled = !following;
-    const message = !leader ? '' : following ? 'Following ' + leader.name : leader.name + ' is steering';
+    const message = !leader ? '' : following ? leader.name : leader.name + ' is steering';
     if (label.textContent !== message) label.textContent = message;
     badge.setAttribute('aria-label', following && leader ? 'Stop following ' + leader.name : message);
+    badge.title = following && leader ? 'Stop following ' + leader.name : '';
     if (leader) root.style.setProperty('--leader', color(leader.id));
   }
   return {update, color, unavailable, dispose() { clearTimeout(noticeTimer); root.remove(); }};

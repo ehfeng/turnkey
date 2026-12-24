@@ -554,8 +554,23 @@ test('live review bubbles switch cameras independently of room steering', {
   assert.equal(await guest.locator('.tk-following').isVisible(),false);
   assert.equal(await guest.locator('.tk-review-reading').textContent(),'');
   const follow = button(guest,'Follow Avery Quinn');
+  const avatarPositions = () => guest.locator('.tk-peer').evaluateAll(peers => peers.map(peer => {
+    const {x,y} = peer.getBoundingClientRect();
+    return [x,y];
+  }));
+  const positions = await avatarPositions();
+  async function checkBadge(name) {
+    const badge = button(guest,'Stop following '+name);
+    await badge.waitFor();
+    assert.equal(await badge.innerText(),name);
+    assert.ok(await badge.locator('svg[aria-hidden="true"]').isVisible(),'the eye replaces the visible action label');
+    const gap = await badge.evaluate(el =>
+      el.closest('.tk-presence').getBoundingClientRect().right - el.getBoundingClientRect().right);
+    assert.ok(Math.abs(gap)<1,'the badge meets the right edge of the frame');
+    assert.deepEqual(await avatarPositions(),positions,'following keeps the avatars in place');
+  }
   await follow.press('Enter');
-  await button(guest,'Stop following Avery Quinn').waitFor();
+  await checkBadge('Avery Quinn');
   assert.equal(await follow.getAttribute('aria-pressed'),'true');
   const pixels = () => document.querySelector('#review-stage > canvas').toDataURL();
   const initial = await guest.evaluate(pixels);
@@ -577,6 +592,7 @@ test('live review bubbles switch cameras independently of room steering', {
   }));
   await button(guest,'Follow Mira Park').click();
   await view(guest,'3d');
+  await checkBadge('Mira Park');
   // Room presentation stays separate from an explicit camera selection.
   await menu(host).click();
   await button(host,'Take control').click();
@@ -595,6 +611,19 @@ test('live review bubbles switch cameras independently of room steering', {
   await guest.locator('.tk-presence[data-led]').waitFor({state:'detached'});
   await follow.press('Space');
   await view(guest,'plan');
+  // The desktop furniture panel occupies the right edge. The badge should
+  // meet the top border there and leave the panel controls accessible.
+  await guest.setViewportSize({width:1100,height:780});
+  await guest.route('**/api/review-layout/catalog?*',route=>route.fulfill({json:{
+    design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]},
+  }}));
+  await button(guest,'Furniture').click();
+  await guest.locator('.review-layout').waitFor();
+  assert.ok(await button(guest,'Stop following Avery Quinn').evaluate(el=>{
+    const badge = el.getBoundingClientRect();
+    const frame = el.closest('.tk-presence').getBoundingClientRect();
+    return Math.abs(badge.top-frame.top)<1 && badge.right<document.querySelector('.review-layout').getBoundingClientRect().left;
+  }));
   await button(host,'Leave review').click();
   await follow.waitFor({state:'detached'});
   assert.equal(await guest.locator('.tk-peer').count(),2);

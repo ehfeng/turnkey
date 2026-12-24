@@ -35,7 +35,7 @@ The viewer derives room plans and wall measurements from the model. Measurements
 
 ### Follow someone in a live review
 
-Open **Collaborate**, start a review and share the invitation link. Everyone who joins gets a bubble in the upper-right corner of the view. Select another person’s initials to follow their camera, or Tab to their bubble and press Enter or Space. Their color frames the view and matches their cursor. Select another bubble to switch, or select **Following** to stop. Moving your own camera also stops following.
+Open **Collaborate**, start a review and share the invitation link. Everyone who joins gets a bubble in the upper-right corner of the view. Select another person’s initials to follow their camera, or Tab to their bubble and press Enter or Space. Their color frames the view and matches their cursor. Select another bubble to switch, or select their name beside the eye icon on the border to stop. Moving your own camera also stops following.
 
 Following affects your view alone. **Take control** still presents to the room. Selecting someone while presenting releases that control. To prevent loops, a participant who is following someone else cannot lead a second follower.
 
