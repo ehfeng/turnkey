@@ -226,10 +226,12 @@ test('the Worker build embeds app assets while retaining existing archive storag
     assert.equal(file.status,200,name);
     assert.equal(file.headers.get('Content-Type'),type,name);
     if (name === 'sample-apartment.json') {
-      const {state,blobs} = await file.json();
+      const {state,blobs,scenery} = await file.json();
       assert.deepEqual(Object.keys(state).sort(),['catalog','design','model']);
-      assert.deepEqual(state.model.rooms.map(room=>room.id).sort(),['bath','bedroom','entry','kitchen','living']);
+      assert.deepEqual(state.model.levels.map(level=>level.id),['main','upper','roof']);
+      assert.deepEqual(state.model.rooms.map(room=>room.id).sort(),['bath','bedroom','deck','entry','kitchen','landing','living','stair-hall']);
       for (const asset of state.catalog.assets) assert.ok(blobs[asset.sha256]?.object,asset.id);
+      assert.ok(scenery.object.children.length, 'The tree is bundled with the public model');
     } else assert.ok((await file.arrayBuffer()).byteLength > 0,name);
   }
 

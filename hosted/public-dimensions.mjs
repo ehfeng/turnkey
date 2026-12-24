@@ -1,9 +1,9 @@
 import {levelWallData} from '../preview/review-geometry.mjs';
 
-// The sample is a single rectangular floor. Use the outside wall faces that
-// bound its plan, in the same millimetres, even while orbiting in perspective.
+// Use the outside wall faces along the main floor to measure the footprint
+// in the same millimetres as its plan, even while orbiting in perspective.
 export function apartmentDimensions(host, stage, state) {
-  const {solids}=levelWallData(state,state.model.levels[0].id);
+  const {solids}=levelWallData(state,'main');
   const points=solids.flatMap(s=>s.polygon);
   const xs=points.map(p=>p[0]), ys=points.map(p=>p[1]);
   const x0=Math.min(...xs), x1=Math.max(...xs), y0=Math.min(...ys), y1=Math.max(...ys);

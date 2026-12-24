@@ -131,7 +131,7 @@ test('the public demo, guide and discovery files are session-independent and pre
     assert.ok(!pages[path].includes(id) && !pages[path].includes('Hidden Cove'), path);
   }
   assert.match(pages[demo], /id="demo"/);
-  assert.match(pages[demo], /Sample apartment/);
+  assert.match(pages[demo], /Elven treehouse/);
   assert.ok(pages[demo].includes('rel="canonical" href="'+origin+'/"'));
   const guide = pages['/docs/mcp'];
   assert.ok(guide.includes('rel="canonical" href="'+origin+'/docs/mcp"'));

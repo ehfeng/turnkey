@@ -24,12 +24,12 @@ async function prepareDemo(demo) {
   const poster = demo.querySelector('img');
   const host = demo.querySelector('.sample-viewer');
   const status = demo.querySelector('[role="status"]');
-  const layouts = ['Sofa facing the TV.', 'Sofa under the window.'];
+  const layouts = ['Sofa facing the hearth.', 'Sofa under the window.'];
   let room, layout = 0;
 
   function showPoster() {
     poster.src = layout ? '/app/living-room-b.jpg' : '/app/living-room.jpg';
-    poster.alt = 'Sample apartment. ' + layouts[layout];
+    poster.alt = 'Elven treehouse with a loft and lookout deck. ' + layouts[layout];
     poster.hidden = false;
   }
 
@@ -43,7 +43,6 @@ async function prepareDemo(demo) {
 
   // Both layouts also work as stills without WebGL or on a slow connection.
   const moveSofa = demo.querySelector('[data-move-sofa]');
-  moveSofa.hidden = false;
   moveSofa.addEventListener('click', () => {
     const alternate = demo.querySelector('[data-layout][aria-pressed="false"]');
     alternate.click();
