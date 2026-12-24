@@ -234,14 +234,19 @@ test('private reload rechecks the page once, isolates sessions and revisions, an
   assert.equal(checks(),before+1);
   assert.equal(await page.evaluate(()=>localStorage.getItem('turnkey:framing:v2')),null);
 
-  await page.getByLabel('Floor',{exact:true}).selectOption('loft');
-  await page.getByLabel('Room',{exact:true}).selectOption('studio');
-  await page.waitForURL(url=>url.searchParams.get('scope')==='room/studio');
+  const projectMenu = page.locator('#project-menu-toggle');
+  for (const [label, id, scope] of [['Floor','loft','level/loft'], ['Room','studio','room/studio']]) {
+    await projectMenu.press('Enter');
+    await page.getByLabel(label,{exact:true}).selectOption(id);
+    await page.waitForURL(url=>url.searchParams.get('scope')===scope);
+    assert.equal(await projectMenu.getAttribute('aria-expanded'),'false');
+  }
+  await projectMenu.press('Space');
   const account = page.locator('.account-menu > summary');
   const signOut = page.locator('.account-menu').getByRole('button',{name:'Sign out',exact:true});
   assert.equal((await account.textContent()).trim(),'Account');
-  const accountBounds = await account.boundingBox();
-  assert.ok(accountBounds.x + accountBounds.width >= page.viewportSize().width - 32);
+  const accountBounds = await account.boundingBox(), panel = await page.locator('.project-panel').boundingBox();
+  assert.ok(accountBounds.x >= panel.x && accountBounds.x + accountBounds.width <= panel.x + panel.width);
   assert.equal(await signOut.isVisible(),false);
   await account.focus();
   await page.keyboard.press('Enter');
@@ -251,6 +256,7 @@ test('private reload rechecks the page once, isolates sessions and revisions, an
   await page.keyboard.press('Escape');
   assert.equal(await signOut.isVisible(),false);
   assert.equal(await account.evaluate(summary=>summary.matches(':focus-visible')),true);
+  assert.equal(await projectMenu.getAttribute('aria-expanded'),'true','Escape closes only Account');
   assert.equal(new URL(page.url()).searchParams.get('scope'),'room/studio');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');

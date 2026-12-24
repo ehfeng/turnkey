@@ -88,7 +88,7 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document,hintsHost,assemblyLabel='Whole house',frameSelectedFloor=false,planOutline,compactTools=false,walkthroughPose}) {
+export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document,hintsHost,navigationMenu,assemblyLabel='Whole house',frameSelectedFloor=false,planOutline,compactTools=false,walkthroughPose}) {
   let {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
   function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
@@ -106,7 +106,9 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     style.textContent=reviewNavigationStyles;
     host.append(style);
   }
-  host.append(sheets,bar,dock,message);
+  host.append(sheets);
+  (navigationMenu?.controls ?? host).append(bar);
+  host.append(dock,message);
   // Placement and walking can start without a navigation redraw. Keep the
   // visible hint and the key announced by assistive technology in sync.
   const activeTools=['data-review-walking','data-review-placing','data-furniture-drag','data-review-picking'];
@@ -247,7 +249,8 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     if(scope!=='house'){
       const [id,name]=parentLocation();
       upButton=button('Up to '+name,()=>go(id,modes.get(id)??(face?'3d':mode)));
-      if(!measuring&&!walkPick)addShortcut(upButton,'navigation.up');
+      // Inside a project menu Escape dismisses the menu first.
+      if(!navigationMenu&&!measuring&&!walkPick)addShortcut(upButton,'navigation.up');
       bar.append(upButton);
       syncUpShortcut();
     }
@@ -255,7 +258,10 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     if(level)bar.append(select('Room',[['',level.name],...rooms.filter(r=>r.levelId===level.id).map(r=>[r.id,r.name])],room?.id??'',v=>go(v?'room/'+v:'level/'+level.id,mode)));
     if(room&&selected.faces.length)bar.append(select('Wall elevation',[['','Choose a wall'],...selected.faces.map(f=>[f.id,nameOf(f)])],face?.id??'',v=>go(v?'wall/'+room.id+'/'+v:'room/'+room.id,'3d')));
     if(!hintsHost)bar.append(showHints);
-    if(mode==='3d')bar.append(loading);
+    if(navigationMenu) {
+      navigationMenu.label.textContent=face ? room.name+' · '+nameOf(face) : room?.name??level?.name??assemblyLabel;
+    }
+    if(mode==='3d')(navigationMenu?.status ?? bar).append(loading);
     if(!face){
       const views=stage ? [['3D','3d']] : showStill ? [['3D preview','still']] : [];
       if(views.length)views.push(['Plan','plan']);
@@ -542,11 +548,11 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     render();
   }
   const ready=navigate(query,{emit:false,remember:false,walkthroughPose});
-  return {navigate,refreshReview,readSheetView,applySheetView,sheetRaycast,projectSheetWorld,getParams:()=>new URLSearchParams(query),ready,dispose(){
+  return {controls:bar,navigate,refreshReview,readSheetView,applySheetView,sheetRaycast,projectSheetWorld,getParams:()=>new URLSearchParams(query),ready,dispose(){
     closeStill?.();disposed=true;host.removeEventListener('pointerdown',pointerDown,true);host.removeEventListener('pointerup',pointerUp,true);
     toolsObserver.disconnect();
     showHints.remove();
     escapeTarget.removeEventListener('keydown',keyDown);host.removeEventListener('turnkey:pick-level',floorPick);host.removeEventListener('turnkey:walk-exit',walkExit);
-    host.removeAttribute('data-review-walk-pick');host.removeAttribute('data-review-measuring');delete host.dataset.reviewScope;delete host.dataset.reviewView;for(const e of [style,bar,sheets,dock,message])e.remove();
+    host.removeAttribute('data-review-walk-pick');host.removeAttribute('data-review-measuring');delete host.dataset.reviewScope;delete host.dataset.reviewView;for(const e of [style,bar,sheets,dock,message,loading])e.remove();
   }};
 }

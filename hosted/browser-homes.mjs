@@ -140,6 +140,16 @@ function prepareAccountProfile(form, picker) {
   return profile;
 }
 
+function dismissOutside(menu, closeOutside) {
+  if (menu.closest('.project-panel')) {
+    // Inline sections must not move a pointer target between press and click.
+    document.addEventListener('click', closeOutside);
+  } else {
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('focusin', closeOutside);
+  }
+}
+
 export function prepareAccountMenu() {
   const menu = document.querySelector('.account-menu');
   if (!menu) return;
@@ -149,8 +159,7 @@ export function prepareAccountMenu() {
   function closeOutside(event) {
     if (menu.open && !menu.contains(event.target)) menu.open = false;
   }
-  document.addEventListener('pointerdown', closeOutside);
-  document.addEventListener('focusin', closeOutside);
+  dismissOutside(menu, closeOutside);
   button.addEventListener('click', async () => {
     error.replaceChildren();
     button.disabled = true;
@@ -190,8 +199,7 @@ export function prepareSwitcher() {
   function closeOutside(event) {
     if (!list.hidden && !menu.contains(event.target)) toggle(false);
   }
-  document.addEventListener('pointerdown', closeOutside);
-  document.addEventListener('focusin', closeOutside);
+  dismissOutside(menu, closeOutside);
   list.addEventListener('click', async event => {
     const button = event.target.closest('button[data-home]');
     if (!button || list.querySelector(':disabled')) return;

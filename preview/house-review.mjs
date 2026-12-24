@@ -9,7 +9,7 @@ import {readWalkthroughPose,writeWalkthroughLink} from './walkthrough-link.mjs';
 export {reviewLocation};
 
 /** Mount the review tools on a host-selected, immutable model and its blob directory. */
-export async function mountHouseReview({host, tools, peerHost, state, assetBase, revisionId, branch, projectId,
+export async function mountHouseReview({host, tools, peerHost, navigationMenu, state, assetBase, revisionId, branch, projectId,
   lengthUnit, evidenceUrl, furnitureService, reviewSessions, presenceApi, accountName, assetUrl, fetchAsset, framingCache, reviewReady,
   onFirstView, onLocation, params = new URLSearchParams(location.search)}) {
   if (!revisionId) throw Error('Choose an exact house revision.');
@@ -43,7 +43,7 @@ export async function mountHouseReview({host, tools, peerHost, state, assetBase,
     onFirstView?.({navigation,restore,stage});
     onFirstView = undefined;
   }
-  navigation = mountReviewNavigation({host,stage,state,params:initial,revisionId,lengthUnit,onChange:updateLocation,onShell:firstView,
+  navigation = mountReviewNavigation({host,stage,state,navigationMenu,params:initial,revisionId,lengthUnit,onChange:updateLocation,onShell:firstView,
     walkthroughPose:readWalkthroughPose(location.hash)});
   const metadata = reviewReady && reviewReady.then(descriptor => {
     evidenceUrl ??= descriptor.evidenceUrl;

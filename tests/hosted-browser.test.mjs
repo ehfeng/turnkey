@@ -136,6 +136,29 @@ async function serveFixture(t,renderUrl,rooms,members,memberIcons) {
   return {server,hits,setMain:head=>{mainHead=head;},setDisplayName:name=>{displayName=name;},setIcon:value=>{icon=value;}};
 }
 
+async function openProject(page) {
+  const toggle = page.locator('#project-menu-toggle');
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  await page.locator('.project-panel').waitFor();
+}
+
+async function closeProject(page) {
+  if (await page.locator('.project-panel').isVisible()) await page.locator('#project-menu-toggle').click();
+}
+
+async function openViews(page) {
+  // A long project menu can cover the view button on narrow phones.
+  await closeProject(page);
+  const toggle = page.getByRole('button',{name:'View controls',exact:true});
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  await page.locator('.tk-review-tools').waitFor();
+}
+
+async function chooseView(page, name) {
+  await openViews(page);
+  await page.getByRole('button',{name,exact:true}).click();
+}
+
 test('the saved Account profile supports keyboard icon selection and leaves one-off names editable', {
   skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
 }, async t => {
@@ -204,6 +227,8 @@ test('the saved Account profile supports keyboard icon selection and leaves one-
     if (action==='Join review') {
       await page.locator('.tk-peer[data-self]').waitFor();
       assert.equal(await button('Leave review').isVisible(),false);
+      await page.locator('.project-panel').waitFor({state:'hidden'});
+      await openProject(page);
       await collaborate.click();
     }
     await page.locator('#review-tools output').filter({hasText:name}).waitFor();
@@ -213,6 +238,7 @@ test('the saved Account profile supports keyboard icon selection and leaves one-
   }
 
   await page.goto(origin+'/member');
+  await openProject(page);
   await collaborate.click();
   assert.equal(await reviewName.inputValue(),'');
   await account.click();
@@ -288,8 +314,9 @@ test('the hosted browser loads a different project with no house checkout and re
   const page = await browser.newPage();
   await page.goto('http://127.0.0.1:'+server.address().port+'/?scope=wall/fernery/W8&revision=receipt-v3');
   await page.getByLabel('From left (in)').waitFor({timeout:10000}).catch(async err => { throw Error(await page.locator('body').innerText(),{cause:err}); });
-  assert.equal(await page.getByRole('heading',{name:'Glass <House>'}).isVisible(),true);
-  await checkBrandHeader(page);
+  assert.equal(await page.getByRole('heading',{name:options.title}).isVisible(),true);
+  await checkBrandHeader(page,true);
+  await openProject(page);
   await checkTypography(page,{'h1':'Barlow Semi Condensed', '.tk-review-nav select':'Barlow',
     '.house-record':'IBM Plex Mono', '.tk-dimensions text':'IBM Plex Mono'});
   assert.match(await page.locator('#house-counts').textContent(),/1 room . 1 level/i);
@@ -311,7 +338,8 @@ test('the hosted browser loads a different project with no house checkout and re
   assert.equal(await page.locator('#review-tools').isVisible(),false);
   assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
   await checkUnbrandedHeader(page);
-  assert.equal(await page.getByRole('button',{name:options.title}).isVisible(),true);
+  await openProject(page);
+  assert.equal(await page.getByRole('button',{name:'Switch project'}).isVisible(),true);
   const latest = page.getByRole('link',{name:'Latest main'});
   const current = page.getByRole('status').filter({hasText:'✓ Latest main'});
   assert.equal(await current.count(),0);
@@ -324,15 +352,19 @@ test('the hosted browser loads a different project with no house checkout and re
   await page.getByRole('button',{name:'Up to Fernery'}).click();
   await page.waitForURL(url => url.searchParams.get('scope')==='room/fernery');
   assert.equal(await page.locator('#review-stage > canvas').isVisible(),true);
+  await openViews(page);
   assert.equal(await page.getByRole('button',{name:'3D preview'}).count(),0);
+  await openProject(page);
   assert.deepEqual(Object.fromEntries((await destination(latest)).searchParams),{branch:'main',scope:'room/fernery'});
   assert.equal((await destination(latest)).hash,'');
   await page.goBack();
   await page.getByLabel('From left (in)').waitFor();
+  await openProject(page);
   assert.equal((await destination(latest)).searchParams.get('scope'),'wall/fernery/W8');
   await latest.focus();
   await page.keyboard.press('Enter');
   await page.waitForURL(url => url.searchParams.get('revision')==='receipt-v4');
+  await openProject(page);
   assert.equal(await latest.count(),0);
   assert.equal(await current.isVisible(),true);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -344,6 +376,7 @@ test('the hosted browser loads a different project with no house checkout and re
   assert.equal(new URL(page.url()).searchParams.get('revision'),'receipt-v4');
   await latest.click();
   await page.waitForURL(url => url.searchParams.get('revision')==='receipt-v5');
+  await openProject(page);
   assert.equal(await latest.count(),0);
   assert.equal(await current.isVisible(),true);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -398,7 +431,8 @@ test('hosted walkthrough links reopen the exact camera on the pinned revision', 
     await exit.waitFor();
     assert.equal((await copyWalkthrough(recipient)).href,shared.href);
 
-    await recipient.locator('.tk-review-evidence > summary').click();
+    await openProject(recipient);
+    await recipient.getByRole('button',{name:'Visual review',exact:true}).click();
     for (const [name, history, previews] of [
       ['Changes in this view','on',null],
       ['Photos & previews',null,'on'],
@@ -422,9 +456,13 @@ test('hosted walkthrough links reopen the exact camera on the pinned revision', 
     assert.equal(new URL(recipient.url()).hash,shared.hash);
     assert.equal((await copyWalkthrough(recipient)).href,turned.href);
 
+    await recipient.locator('.tk-review-evidence > summary').press('Escape');
+    await recipient.locator('#project-menu-toggle:focus').waitFor();
+    assert.ok(await exit.isVisible(),'dismissing Visual review keeps the walkthrough open');
     await exit.press('Space');
     await exit.waitFor({state:'hidden'});
     assert.equal(new URL(recipient.url()).hash,'');
+    await openProject(recipient);
     assert.equal(await recipient.getByLabel('Floor',{exact:true}).inputValue(),'garden');
   } finally {
     await recipient.close();
@@ -466,14 +504,22 @@ test('without WebGL the hosted review measures SVG plans and shows only current,
   await plan.waitFor();
   assert.equal(query('view'),'plan');
   assert.equal(query('scope'),'room/fernery');
+  await openViews(page);
   assert.equal(await button('3D').count()+await button('3D preview').count()+await button('Walk through').count(),0);
+  assert.ok((await button('Measure distance').boundingBox()).width >= 100);
   await button('Measure distance').click();
+  await openViews(page);
+  await page.keyboard.press('Escape');
+  assert.equal(await button('View controls').getAttribute('aria-expanded'),'false');
+  assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'true');
+  assert.equal(query('scope'),'room/fernery');
   await plan.click({position:{x:75,y:100}});
   await plan.click({position:{x:170,y:100}});
   assert.ok((await plan.boundingBox()).width >= 340);
-  assert.ok((await button('Measure distance').boundingBox()).width >= 100);
   assert.match(await page.locator('.tk-review-reading').innerText(),/^Distance /);
   await page.keyboard.press('Escape');
+  assert.equal(await button('Measure distance').isVisible(),false);
+  await openProject(page);
   await page.getByLabel('Wall elevation').selectOption('W8');
   await page.getByLabel('From left (in)').waitFor();
   assert.equal(query('scope'),'wall/fernery/W8');
@@ -483,11 +529,12 @@ test('without WebGL the hosted review measures SVG plans and shows only current,
   await page.goto(origin+'/arboretum?scope=room/fernery&view=plan');
   await plan.waitFor();
   assert.equal(requests.length,0);
-  await button('3D preview').click();
+  await chooseView(page,'3D preview');
   await image.waitFor();
   assert.deepEqual(requests[0],['POST',{scope:'room/fernery',angle:0,zoom:1,width:640}]);
   assert.equal(query('view'),null);
   assert.equal(query('revision'),'receipt-v3');
+  await openViews(page);
   assert.equal(await button('Measure distance').count(),0);
   await button('Rotate left').click();
   await image.waitFor();
@@ -500,6 +547,7 @@ test('without WebGL the hosted review measures SVG plans and shows only current,
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   next = 'fail';
   await button('Rotate right').click();
+  await page.keyboard.press('Escape');
   await button('Retry preview').waitFor();
   assert.equal(await image.count(),0);
   await button('Retry preview').click();
@@ -508,9 +556,11 @@ test('without WebGL the hosted review measures SVG plans and shows only current,
   next = 'slow';
   const pending = page.waitForRequest(origin+renderUrl);
   const cancelled = page.waitForEvent('requestfailed',req=>req.url()===origin+renderUrl);
+  await openProject(page);
   await button('Up to Garden floor').click();
   await pending;
   assert.equal(requests.at(-1)[1].scope,'level/garden');
+  await openProject(page);
   await button('Up to Whole house').click();
   await cancelled;
   await image.waitFor();
@@ -533,13 +583,15 @@ test('without WebGL the hosted review measures SVG plans and shows only current,
   assert.deepEqual(requests.at(-1)[1],{scope:'room/fernery',angle:0,zoom:1,width:640});
   await page.goto(origin+'/member?view=plan');
   await plan.waitFor();
-  assert.equal(await page.locator('#review-tools').isVisible(),false);
   assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
-  // A single-project editor may have neither menu. Its title links home
-  // even after the model supplies a more specific name.
+  await openProject(page);
+  assert.equal(await page.locator('#review-tools').isVisible(),false);
+  // Even without a project switcher the model title updates and Home stays available.
   await page.route(origin+options.reviewDataUrl,route=>route.fulfill({json:{...descriptor,title:'Garden workshop'}}));
   await page.goto(origin+'/legacy');
-  const home = page.getByRole('link',{name:'Garden workshop'});
+  await openProject(page);
+  await page.locator('#project-menu-toggle').filter({hasText:'Garden workshop'}).waitFor();
+  const home = page.getByRole('link',{name:'Home',exact:true});
   assert.equal(await home.getAttribute('href'),'/');
   await checkUnbrandedHeader(page);
   assert.deepEqual(errors,[]);
@@ -583,22 +635,26 @@ test('late hosted review controls leave the 3D canvas in place and menus usable 
     await page.locator('#review-status').waitFor({state:'hidden'});
     await canvas.waitFor();
     const before = await canvas.boundingBox();
+    assert.deepEqual(before,{x:0,y:0,width,height:740},path+' canvas fills the window at '+width);
+    assert.equal(await page.locator('.project-panel').isVisible(),false);
+    assert.equal(await page.locator('.tk-review-tools').isVisible(),false);
+    await openProject(page);
     assert.equal(await page.locator('#review-tools').isVisible(),false);
     lights.resolve();
     const menu = page.getByText('Doors and lights',{exact:true});
     await menu.waitFor();
     if (path==='/public') await page.getByRole('link',{name:'Sign in to arrange furniture'}).waitFor();
     if (path==='/member') await page.getByRole('button',{name:'Furniture',exact:true}).waitFor();
-    if (path==='/public') await checkBrandHeader(page,width<=1152);
+    if (path==='/public') await checkBrandHeader(page,true);
     else {
       await checkUnbrandedHeader(page);
-      assert.ok(await page.locator('.house-project').evaluate(project =>
-        Math.abs(project.getBoundingClientRect().left-parseFloat(getComputedStyle(project.parentElement).paddingLeft))<1),
-        'The project starts at the header gutter at '+width+'px');
-      const name = await page.locator('.home-switcher h1 span').boundingBox();
-      assert.ok(name.width >= 44, path+' project name at '+width+'px has only '+name.width+'px');
+      const toggle = await page.locator('#project-menu-toggle').boundingBox();
+      assert.ok(toggle.x > 0 && toggle.y > 0 && toggle.x + toggle.width < width,
+        'The floating project menu stays inside the viewport at '+width+'px');
+      const switcher = await page.locator('.home-switcher > button').boundingBox();
+      assert.ok(switcher.width >= 44, path+' project switcher at '+width+'px has only '+switcher.width+'px');
       const account = await page.locator('.account-menu > summary').boundingBox();
-      assert.ok(account.x > name.x + name.width && account.x + account.width <= width);
+      assert.ok(account.x >= 0 && account.x + account.width <= width);
     }
     assert.deepEqual(await canvas.boundingBox(),before,path+' at '+width);
     await menu.click();
@@ -646,7 +702,9 @@ test('hosted 3D renders retained meshes and accepts navigation before review dat
       i%4===0 && value>240 && pixels[i+1]<15 && pixels[i+2]<15);
   });
   review.resolve();
+  await openProject(page);
   await page.getByLabel('Floor',{exact:true}).selectOption('garden');
+  await openProject(page);
   await page.getByLabel('Room',{exact:true}).selectOption('fernery');
   await page.waitForURL(url=>url.searchParams.get('scope')==='room/fernery');
   assert.equal(new URL(page.url()).searchParams.get('revision'),'receipt-v4');
@@ -655,6 +713,7 @@ test('hosted 3D renders retained meshes and accepts navigation before review dat
   await page.goForward();
   await page.locator('#review-stage[data-review-scope="room/fernery"]').waitFor();
   lights.resolve();
+  await openProject(page);
   await page.getByText('Doors and lights',{exact:true}).click();
   await page.getByRole('button',{name:'Turn on grow light'}).click();
   await page.getByRole('button',{name:'Turn off grow light'}).waitFor();
@@ -667,7 +726,7 @@ test('hosted 3D renders retained meshes and accepts navigation before review dat
   failure='review';
   await page.goto(origin+'/arboretum?branch=main');
   await page.getByText('Review information unavailable.').waitFor();
-  await page.getByRole('button',{name:'Plan',exact:true}).click();
+  await chooseView(page,'Plan');
   await page.getByRole('img',{name:'Plan of Garden floor'}).waitFor();
   assert.deepEqual(errors,[]);
 });
@@ -690,11 +749,14 @@ test('live review bubbles switch cameras independently of room steering', {
     page.setDefaultTimeout(10000);
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(url);
-    if (!url.includes('#')) await menu(page).click();
+    if (!url.includes('#')) {
+      await openProject(page);
+      await menu(page).click();
+    }
     await page.getByLabel('Your name',{exact:true}).fill(name);
     await button(page,url.includes('#')?'Join review':'Start review').click();
     await page.locator('.tk-peer[data-self]').waitFor();
-    if (!url.includes('#')) await menu(page).click();
+    await closeProject(page);
     return page;
   }
   const host = await join('http://127.0.0.1:'+server.address().port+'/member','Avery Quinn',1100);
@@ -713,8 +775,8 @@ test('live review bubbles switch cameras independently of room steering', {
   const positions = await avatarPositions();
   async function checkDock() {
     const sheet = await guest.locator('.tk-review-sheet').first().boundingBox();
-    const dock = await guest.locator('.tk-review-tools').boundingBox();
-    assert.ok(sheet.y + sheet.height < dock.y, 'the drawing clears the camera controls');
+    const dock = await button(guest,'View controls').boundingBox();
+    assert.ok(sheet.y + sheet.height <= dock.y, 'the drawing clears the view controls');
   }
   async function checkBadge(name) {
     const badge = button(guest,'Stop following '+name);
@@ -723,11 +785,11 @@ test('live review bubbles switch cameras independently of room steering', {
     assert.ok(await badge.locator('svg[aria-hidden="true"]').isVisible(),'the eye replaces the visible action label');
     const frame = await guest.locator('.tk-presence').boundingBox();
     const bounds = await badge.boundingBox();
-    assert.ok(Math.abs(frame.y-bounds.y)<1 && bounds.x+bounds.width<frame.x+frame.width,
-      'the badge meets the top edge only');
     const participants = await guest.locator('.review-header .tk-peers').boundingBox();
-    assert.ok(participants.x>frame.width/2 && participants.y+participants.height<=frame.y,
-      'the participants are above the frame on the right');
+    assert.ok(bounds.y >= frame.y && bounds.x+bounds.width<=frame.x+frame.width,
+      'the badge stays inside the frame');
+    assert.ok(participants.x>frame.width/2 && participants.y+participants.height<=bounds.y,
+      'the participants float above the badge on the right');
     assert.deepEqual(await avatarPositions(),positions,'following keeps the avatars in place');
   }
   await follow.press('Enter');
@@ -741,7 +803,7 @@ test('live review bubbles switch cameras independently of room steering', {
   await pointer.waitFor();
   await host.mouse.wheel(0,-180);
   await guest.waitForFunction(before=>document.querySelector('#review-stage > canvas').toDataURL()!==before,initial);
-  await button(host,'Plan').click();
+  await chooseView(host,'Plan');
   await view(guest,'plan');
   await pointer.waitFor({state:'detached'});
   await checkDock();
@@ -750,21 +812,23 @@ test('live review bubbles switch cameras independently of room steering', {
   assert.ok(await follow.evaluate(el=>{
     const frame = document.querySelector('#review-stage .tk-presence');
     const color = getComputedStyle(el).backgroundColor;
-    const nav = document.querySelector('.tk-review-nav').getBoundingClientRect();
+    const nav = document.querySelector('#project-menu-toggle').getBoundingClientRect();
+    const badge = frame.querySelector('.tk-following').getBoundingClientRect();
     return getComputedStyle(frame).boxShadow.includes(color) &&
       getComputedStyle(frame.querySelector('.tk-following')).backgroundColor===color &&
-      nav.right<frame.querySelector('.tk-following').getBoundingClientRect().left && document.documentElement.scrollWidth<=innerWidth;
+      (nav.right<=badge.left || nav.bottom<=badge.top) && document.documentElement.scrollWidth<=innerWidth;
   }));
   await button(guest,'Follow Mira Park').click();
   await view(guest,'3d');
   await checkBadge('Mira Park');
   // Room presentation stays separate from an explicit camera selection.
+  await openProject(host);
   await menu(host).click();
   await button(host,'Take control').click();
   await view(second,'plan');
   // Mira can still explore locally during the presentation. Jules follows Mira.
   await view(guest,'plan');
-  await button(second,'3D').click();
+  await chooseView(second,'3D');
   await view(guest,'3d');
   await button(guest,'Stop following Mira Park').press('Space');
   await guest.getByText('Avery Quinn is steering',{exact:true}).waitFor();
@@ -772,21 +836,22 @@ test('live review bubbles switch cameras independently of room steering', {
   await guest.locator('.tk-presence[data-led]').waitFor({state:'detached'});
   await follow.click();
   await view(guest,'plan');
-  await button(guest,'3D').click();
+  await chooseView(guest,'3D');
   await guest.locator('.tk-presence[data-led]').waitFor({state:'detached'});
   await follow.press('Space');
   await view(guest,'plan');
   await guest.setViewportSize({width:320,height:780});
+  await openProject(guest);
   assert.ok(await menu(guest).evaluate(el => {
-    const row = el.closest('.review-actions').getBoundingClientRect();
+    const row = el.closest('.project-panel').getBoundingClientRect();
     const button = el.getBoundingClientRect();
     return button.left >= row.left && button.right <= row.right + 1 && row.right <= innerWidth;
   }), 'the collaboration menu stays fully visible on narrow phones');
   // The desktop furniture panel occupies the right edge. The badge should
-  // meet the top border there and leave the panel controls accessible.
+  // leave the panel controls accessible.
   await guest.setViewportSize({width:1100,height:780});
   await checkDock();
-  const actions = await guest.locator('.review-actions').boundingBox();
+  const actions = await guest.locator('.project-panel').boundingBox();
   const people = await guest.locator('.review-header .tk-peers').boundingBox();
   assert.ok(actions.x + actions.width < people.x, 'the desktop header keeps actions clear of participants');
   await guest.route('**/api/review-layout/catalog?*',route=>route.fulfill({json:{
@@ -794,10 +859,11 @@ test('live review bubbles switch cameras independently of room steering', {
   }}));
   await button(guest,'Furniture').click();
   await guest.locator('.review-layout').waitFor();
+  await guest.locator('.project-panel').waitFor({state:'hidden'});
   assert.ok(await button(guest,'Stop following Avery Quinn').evaluate(el=>{
     const badge = el.getBoundingClientRect();
     const frame = el.closest('.tk-presence').getBoundingClientRect();
-    return Math.abs(badge.top-frame.top)<1 && badge.right<document.querySelector('.review-layout').getBoundingClientRect().left;
+    return badge.top>=frame.top && badge.right<document.querySelector('.review-layout').getBoundingClientRect().left;
   }));
   await button(host,'Leave review').click();
   await follow.waitFor({state:'detached'});
@@ -837,7 +903,7 @@ test('members see other project viewers automatically and choose whose camera to
   // Automatic presence works even on a project with invitation rooms disabled.
   const host = await open('avery','/arboretum',1100);
   assert.equal(await host.locator('.tk-peers').isVisible(),false);
-  await button(host,'Plan').click();
+  await chooseView(host,'Plan');
   const guest = await open('jules','/member',390);
   const follow = button(guest,'Follow Avery Quinn');
   const stop = button(guest,'Stop following Avery Quinn');
@@ -852,15 +918,21 @@ test('members see other project viewers automatically and choose whose camera to
   await follow.press('Enter');
   await stop.waitFor();
   await view(guest,'plan');
-  await button(host,'3D').click();
+  await chooseView(host,'3D');
   await view(guest,'3d');
-  await button(guest,'Plan').click();
+  await chooseView(guest,'Plan');
   await stop.waitFor({state:'hidden'});
   await view(guest,'plan');
   await follow.click();
   await view(guest,'3d');
   await stop.press('Space');
   assert.equal(await follow.getAttribute('aria-pressed'),'false');
+  await follow.click();
+  await stop.waitFor();
+  await openProject(guest);
+  await guest.getByLabel('Floor',{exact:true}).selectOption('garden');
+  await stop.waitFor({state:'hidden'});
+  await guest.locator('#review-stage[data-review-scope="level/garden"]').waitFor();
 
   const other = await open('mira','/member?branch=main',1100);
   await guest.locator('.tk-peer:disabled[aria-label*="Mira Park"]').waitFor();
@@ -876,6 +948,7 @@ test('members see other project viewers automatically and choose whose camera to
   assert.deepEqual(starts,[], 'opening and following viewers never starts a review room');
 
   // An invitation room stays separate. Leaving it resumes the project roster.
+  await openProject(guest);
   await guest.getByText('Collaborate',{exact:true}).click();
   await button(guest,'Start review').click();
   await button(guest,'Leave review').waitFor();
@@ -921,4 +994,78 @@ test('members see other project viewers automatically and choose whose camera to
   await guest.locator('.tk-peers').waitFor({state:'hidden'});
   assert.equal(await guest.locator('.tk-presence[data-led]').count(),0);
   assert.deepEqual(errors,[]);
+});
+
+test('the overview leaves the whole canvas available and dismisses menus before changing the view', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:60000,
+}, async t => {
+  const {server} = await serveFixture(t);
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage({hasTouch:true,reducedMotion:'reduce'});
+  page.setDefaultTimeout(6000);
+  await page.goto('http://127.0.0.1:'+server.address().port+'/member');
+  const canvas = page.locator('#review-stage > canvas');
+  const project = page.locator('#project-menu-toggle');
+  const views = page.getByRole('button',{name:'View controls',exact:true});
+  const panel = page.locator('.project-panel');
+  const dock = page.locator('.tk-review-tools');
+  const location = page.locator('#review-location');
+  await views.waitFor();
+  await page.evaluate(()=>document.fonts.ready);
+  assert.equal(await location.innerText(),'Whole house');
+  for (const [width,height] of [[951,585],[382,580],[420,760],[1180,720],[667,320]]) {
+    await page.setViewportSize({width,height});
+    const viewport = {x:0,y:0,width,height};
+    assert.deepEqual(await canvas.boundingBox(),viewport);
+    assert.equal(await panel.isVisible(),false);
+    assert.equal(await dock.isVisible(),false);
+    assert.equal(await page.getByRole('button',{name:'Furniture'}).isVisible(),false);
+    for (const [button,menu] of [[project,panel],[views,dock]]) {
+      const size = await button.boundingBox();
+      assert.ok(size.width>=44 && size.height>=44);
+      await button.tap();
+      const box = await menu.boundingBox();
+      assert.ok(box.x>=0 && box.y>=0 && box.x+box.width<=width && box.y+box.height<=height);
+      assert.deepEqual(await canvas.boundingBox(),viewport);
+      await button.tap();
+      assert.equal(await menu.isVisible(),false);
+    }
+  }
+
+  await project.press('Enter');
+  await page.getByLabel('Floor',{exact:true}).selectOption('garden');
+  assert.equal(await location.innerText(),'Garden floor');
+  assert.equal(await panel.isVisible(),false);
+  await project.press('Space');
+  const switcher = page.getByRole('button',{name:'Switch project'});
+  await switcher.press('Enter');
+  await page.keyboard.press('Escape');
+  assert.ok(await switcher.evaluate(el=>el.matches(':focus')));
+  assert.ok(await panel.isVisible());
+  await page.keyboard.press('Escape');
+  assert.equal(await panel.isVisible(),false);
+  assert.ok(await project.evaluate(el=>el.matches(':focus')));
+  assert.equal(await location.innerText(),'Garden floor');
+  await views.press('Enter');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator(':focus').innerText(),'3D');
+  await page.keyboard.press('Escape');
+  assert.equal(await dock.isVisible(),false);
+  assert.ok(await views.evaluate(el=>el.matches(':focus')));
+  assert.equal(await location.innerText(),'Garden floor');
+
+  await chooseView(page,'Measure distance');
+  const measure = page.getByRole('button',{name:'Measure distance'});
+  assert.equal(await measure.getAttribute('aria-pressed'),'true');
+  await views.press('Space');
+  await page.keyboard.press('Escape');
+  assert.equal(await measure.getAttribute('aria-pressed'),'true','first Escape closes the menu');
+  await page.keyboard.press('Escape');
+  assert.ok(await measure.isHidden(),'second Escape ends measurement');
+  assert.equal(await location.innerText(),'Garden floor');
+  await page.keyboard.press('Escape');
+  assert.equal(await location.innerText(),'Whole house');
 });

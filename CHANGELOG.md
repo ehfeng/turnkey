@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.49.0
+
+Hosted projects open with a full-window 3D view. Select the project name to navigate the house, edit furniture, review versions or share a session. Open **View controls** in the lower right for 3D, Plan, measurements, walkthroughs and Fit view. Live participants remain visible. Escape closes the active menu before it changes the view.
+
+This is a viewer-only change. MCP tools and permissions are unchanged. Embedded viewers retain their existing navigation unless they supply the optional `navigationMenu` elements.
+
 ## 0.48.0
 
 Open **Project members** to invite someone to a private home. Owners manage admins and reviewers. Admins can edit the design and manage reviewers. Reviewers can open private versions and ask their connected assistant about the design. Recipients claim their invitation by signing in with the invited Google address.

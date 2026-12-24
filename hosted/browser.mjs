@@ -4,6 +4,8 @@ import {createFramingCache} from './browser-framing.mjs';
 import {geometryFetcher, privateViewKey, privateViewOptions, RENDER_VERSION} from './browser-geometry.mjs';
 import {projectReview, savedLayoutLocation} from './browser-review.mjs';
 import {prepareAccountMenu, prepareMenuShortcut, prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
+import {prepareProjectMenu} from './browser-project-menu.mjs';
+import {prepareViewTools} from './browser-view-tools.mjs';
 import {watchMain} from '../preview/watch-main.mjs';
 import {latestMainUrl, versionsUrl} from './browser-links.mjs';
 import {clearWalkthroughFragment, readWalkthroughPose} from '../preview/walkthrough-link.mjs';
@@ -59,7 +61,7 @@ function reviewWarning(message, error) {
   const warning = document.createElement('output');
   warning.textContent = message;
   warning.title = error.message;
-  toolbar.append(warning);
+  document.querySelector('#review-warnings').append(warning);
 }
 
 async function loadProjectReview() {
@@ -112,13 +114,10 @@ function prepareToolbar() {
     menu.append(contents);
     if (contents.contains(focused)) focused.focus({preventScroll:true});
   }
-  document.addEventListener('pointerdown', event => {
-    const menu = toolbar.querySelector('details[open]');
-    if (menu && !menu.contains(event.target)) menu.open = false;
-  });
 }
 
 async function start() {
+  const menu = prepareProjectMenu();
   prepareSwitcher();
   const accountName = prepareAccountMenu();
   if (settings.directory === 'signed-in') restoreInvitation();
@@ -138,8 +137,7 @@ async function start() {
   const reviewReady = metadata && metadata.then(descriptor => {
     projectReview(state, descriptor);
     if (!settings.directory && typeof descriptor.title === 'string' && descriptor.title.trim()) {
-      const heading = document.querySelector('.house-project h1');
-      (heading.querySelector('a') ?? heading).textContent = descriptor.title;
+      document.querySelector('.project-name').textContent = descriptor.title;
       document.title = descriptor.title+' · turnkey.place';
     }
     return descriptor;
@@ -163,6 +161,7 @@ async function start() {
     updateVersionLinks(params);
   }
   function showView({navigation, restore, stage}) {
+    prepareViewTools(review.host);
     setLocation(navigation.getParams(), {replace:true});
     window.addEventListener('popstate', () => {
       const params = new URLSearchParams(location.search);
@@ -179,6 +178,7 @@ async function start() {
     notice.hidden = true;
   }
   const review = {
+    navigationMenu:menu.navigationMenu,
     host: document.querySelector('#review-stage'), tools: toolbar, peerHost: document.querySelector('#review-people'), state, revisionId, projectId, branch:settings.branch,
     assetBase, assetUrl:hash => localAssets.get(hash) ?? (published.has(hash) || !service
       ? assetBase+hash+'?render='+RENDER_VERSION : '/api/projects/'+encodeURIComponent(projectId)+'/blobs/'+hash),
@@ -213,6 +213,7 @@ async function start() {
     toolbar.append(link);
   }
   prepareToolbar();
+  menu.connectTools(review.host);
   // A wall selected during loading may now have a project-specific alias.
   setLocation(app.navigation.getParams(), {replace:true});
   if (settings.member === 'true' && settings.branch === 'main') watchMain(projectId, updateLatestMain);
