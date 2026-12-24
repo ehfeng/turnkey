@@ -5,8 +5,10 @@ import {createFramingCache} from './browser-framing.mjs';
 import {geometryFetcher, privateViewKey, privateViewOptions, RENDER_VERSION} from './browser-geometry.mjs';
 import {projectReview, savedLayoutLocation} from './browser-review.mjs';
 import {prepareAccountMenu, prepareMenuShortcut, prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
+import {prepareProjectMenu} from './browser-project-menu.mjs';
+import {prepareViewTools} from './browser-view-tools.mjs';
 import {watchMain} from '../preview/watch-main.mjs';
-import {latestMainUrl, versionsUrl} from './browser-links.mjs';
+import {latestMainUrl, newDesignLabel, versionsUrl} from './browser-links.mjs';
 import {clearWalkthroughFragment, readWalkthroughPose} from '../preview/walkthrough-link.mjs';
 
 const settings = document.body.dataset;
@@ -49,18 +51,24 @@ function updateLatestMain(head) {
   if (control?.id === id) return;
   const next = document.createElement(current ? 'span' : 'a');
   next.id = id;
-  next.textContent = current ? '✓ Latest main' : 'Latest main';
-  if (current) next.setAttribute('role', 'status');
-  else next.href = latestMainUrl(new URL(location.href), new URLSearchParams(location.search).get('scope'));
-  if (control) control.replaceWith(next);
-  else document.querySelector('.review-versions').append(next);
+  if (current) {
+    next.textContent = '✓ Latest main';
+    next.setAttribute('role', 'status');
+  } else {
+    next.href = latestMainUrl(new URL(location.href), new URLSearchParams(location.search).get('scope'));
+    next.setAttribute('aria-labelledby', 'view-latest');
+    next.setAttribute('aria-describedby', 'design-update');
+    next.innerHTML = newDesignLabel;
+  }
+  control?.remove();
+  document.querySelector(current ? '.review-versions' : '#main-update').append(next);
 }
 
 function reviewWarning(message, error) {
   const warning = document.createElement('output');
   warning.textContent = message;
   warning.title = error.message;
-  toolbar.append(warning);
+  document.querySelector('#review-warnings').append(warning);
 }
 
 async function loadProjectReview() {
@@ -113,17 +121,15 @@ function prepareToolbar() {
     menu.append(contents);
     if (contents.contains(focused)) focused.focus({preventScroll:true});
   }
-  document.addEventListener('pointerdown', event => {
-    const menu = toolbar.querySelector('details[open]');
-    if (menu && !menu.contains(event.target)) menu.open = false;
-  });
 }
 
 async function start() {
+  const menu = prepareProjectMenu();
   prepareSwitcher();
   const accountName = prepareAccountMenu();
   if (settings.directory === 'signed-in') restoreInvitation();
   const revisionId = settings.projectRevision, projectId = settings.projectId;
+  if (settings.member === 'true' && settings.branch === 'main') watchMain(projectId, updateLatestMain);
   const output = projectUrl(settings.output);
   const metadata = settings.reviewData && loadProjectReview().catch(error => {
     reviewWarning('Review information unavailable.', error);
@@ -139,8 +145,7 @@ async function start() {
   const reviewReady = metadata && metadata.then(descriptor => {
     projectReview(state, descriptor);
     if (!settings.directory && typeof descriptor.title === 'string' && descriptor.title.trim()) {
-      const heading = document.querySelector('.house-project h1');
-      (heading.querySelector('a') ?? heading).textContent = descriptor.title;
+      document.querySelector('.project-name').textContent = descriptor.title;
       document.title = descriptor.title+' · turnkey.place';
     }
     return descriptor;
@@ -164,6 +169,7 @@ async function start() {
     updateVersionLinks(params);
   }
   function showView({navigation, restore, stage}) {
+    prepareViewTools(review.host);
     setLocation(navigation.getParams(), {replace:true});
     window.addEventListener('popstate', () => {
       const params = new URLSearchParams(location.search);
@@ -181,6 +187,7 @@ async function start() {
     notice.hidden = true;
   }
   const review = {
+    navigationMenu:menu.navigationMenu,
     host: document.querySelector('#review-stage'), tools: toolbar, peerHost: document.querySelector('#review-people'), state, revisionId, projectId, branch:settings.branch,
     assetBase, assetUrl:hash => localAssets.get(hash) ?? (published.has(hash) || !service
       ? assetBase+hash+'?render='+RENDER_VERSION : '/api/projects/'+encodeURIComponent(projectId)+'/blobs/'+hash),
@@ -215,9 +222,9 @@ async function start() {
     toolbar.append(link);
   }
   prepareToolbar();
+  menu.connectTools(review.host);
   // A wall selected during loading may now have a project-specific alias.
   setLocation(app.navigation.getParams(), {replace:true});
-  if (settings.member === 'true' && settings.branch === 'main') watchMain(projectId, updateLatestMain);
 }
 
 start().catch(error => {

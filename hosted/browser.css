@@ -58,18 +58,14 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 #house-counts:not(:empty)::after { content: " ·"; color: var(--terracotta); }
 .house-section { text-transform: uppercase; }
 .account-menu { position: relative; grid-column: -2; grid-row: 1; justify-self: end; --menu-width: 12rem; }
-/* Identity and presence stay together when the action strip moves below them. */
+/* The public sample keeps its layout switcher in the header. */
 .review-header { display: flex; gap: .85rem; padding-block: .55rem; border-color: var(--rule); }
 .review-header .house-project { flex: 1 1 0; min-width: 5rem; }
 @media (width > 72rem) { .review-header .home-brand:has(picture) { margin-block: -.55rem; } }
-.review-actions, .review-versions { display: flex; align-items: center; gap: .9rem; }
-.review-actions { flex: none; min-width: 0; }
-.review-versions { flex: none; }
 .review-versions:empty, #review-people:not(:has(.tk-peers:not([hidden]))) { display: none; }
 #review-people { max-width: min(23vw, 20rem); min-width: 0; }
 #project-versions { font-weight: 600; }
 #current-main { color: var(--slate); }
-#latest-main { color: var(--terracotta); font-weight: 600; }
 .review-versions > *, #review-tools > :is(a,button), #review-tools > details > summary, .account-menu > summary {
   display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
   min-height: var(--control-height); font: inherit; white-space: nowrap; cursor: pointer;
@@ -78,16 +74,6 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 .house-header a { text-decoration: none; }
 .house-header a:hover { text-decoration: underline; text-underline-offset: .2em; }
 #review-tools { gap: .35rem; min-height: var(--control-height); }
-.review-versions:not(:empty) + #review-tools::before {
-  content: ""; width: 1px; height: 1.4rem; background: var(--rule);
-}
-.review-header .account-menu { flex: none; }
-.review-header .account-menu > summary { border-radius: 2rem; }
-#review-tools > .review-collaboration > summary {
-  background: var(--espresso); color: var(--paper); border-color: var(--espresso);
-}
-#review-tools > .review-collaboration[open] > summary,
-#review-tools > .review-collaboration > summary:hover { background: var(--slate); }
 #review-tools:not(:has(> :not([hidden]))) { display: none; }
 #review-tools > :is(a,button), #review-tools > details > summary, .account-menu > summary {
   padding: .35rem .75rem; color: var(--espresso); background: var(--paper);
@@ -163,7 +149,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 #review-tools details input { padding: .4rem .6rem; border: 1px solid var(--field-border); border-radius: 2px; }
 #review-tools details button { text-align: start; }
 #review-tools output { overflow-wrap: anywhere; }
-#review-tools > output { max-height: var(--control-height); overflow: auto; max-width: 12rem; }
+#review-tools > output { padding: .3rem .75rem; color: var(--terracotta); }
 #review-tools output:empty { display: none; }
 #home-list > .tk-key-hint, .house-menu-panel > .tk-key-hint, .account-menu .tk-key-hint {
   margin: .4rem 0 .15rem; color: var(--slate);
@@ -183,27 +169,6 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 }
 @media (max-width: 64rem) {
   .review-header { flex-wrap: wrap; }
-  .review-header[data-tools-row]:not(:has(+ .review-fallback)) .review-actions,
-  .review-header:has(#review-tools > :not([hidden])) .review-actions {
-    flex: 0 0 100%; order: 1; border-top: 1px solid var(--linen); padding-top: .3rem;
-  }
-  /* Keep the menu panels positioned relative to the header, outside the
-     horizontal scroll area. The row is reserved while controls load. */
-  .review-actions {
-    min-height: var(--control-height); overflow-x: auto; scrollbar-width: thin;
-    justify-content: space-between;
-  }
-  /* Keep Collaborate reachable while browsing a long list of project links. */
-  .review-actions > .review-versions {
-    flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin;
-    scroll-snap-type: x proximity;
-  }
-  .review-versions > * { flex: none; scroll-snap-align: start; }
-  .review-actions > #review-tools { flex: none; }
-  .review-versions:not(:empty) + #review-tools::before { content: none; }
-  #review-tools > details { position: static; }
-  #review-tools > details > div { inset: calc(100% + .25rem) var(--house-gutter) auto auto; }
-  .review-actions :focus-visible { outline-offset: -3px; }
   #review-people { max-width: 42vw; }
 }
 @media (max-width: 54rem) {
@@ -214,26 +179,23 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 }
 @media (max-width: 35rem) {
   .house-project h1 { font-size: 1.125rem; }
-  .review-versions, .review-actions { gap: .65rem; }
-  .review-actions, #review-tools { font-size: .8125rem; }
-  #review-tools { gap: .15rem; }
+  #review-tools { font-size: .8125rem; gap: .15rem; }
   #review-tools > :is(a,button), #review-tools > details > summary { padding-inline: .5rem; }
 }
 @media (max-width: 26rem) {
-  .account-menu > summary { position: relative; width: 2.75rem; padding: 0; border-radius: 50%; }
-  .account-menu > summary > span {
+  body:not([data-overview]) .account-menu > summary { position: relative; width: 2.75rem; padding: 0; border-radius: 50%; }
+  body:not([data-overview]) .account-menu > summary > span {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
-  .account-menu > summary::before, .account-menu > summary::after {
+  body:not([data-overview]) .account-menu > summary::before, body:not([data-overview]) .account-menu > summary::after {
     content: ""; position: absolute; border: 1.5px solid currentColor;
   }
-  .account-menu > summary::before { top: .59rem; width: .47rem; height: .47rem; border-radius: 50%; }
-  .account-menu > summary::after { top: 1.18rem; width: .95rem; height: .55rem; border-radius: .6rem .6rem .12rem .12rem; }
-  .account-menu > summary::after, .account-menu[open] > summary::after { margin: 0; transform: none; }
+  body:not([data-overview]) .account-menu > summary::before { top: .59rem; width: .47rem; height: .47rem; border-radius: 50%; }
+  body:not([data-overview]) .account-menu > summary::after { top: 1.18rem; width: .95rem; height: .55rem; border-radius: .6rem .6rem .12rem .12rem; }
+  body:not([data-overview]) .account-menu > summary::after, body:not([data-overview]) .account-menu[open] > summary::after { margin: 0; transform: none; }
 }
 @media (max-width: 24rem) {
   .house-project { gap: .4rem; font-size: .8125rem; }
-  .review-versions, .review-actions { gap: .4rem; }
   .house-project .home-switcher h1 button { gap: .35rem; padding-right: 0; }
   #review-tools { font-size: .8125rem; }
   #review-tools > :is(a,button), #review-tools > details > summary { gap: .25rem; padding-inline: .25rem; }
@@ -299,17 +261,6 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   padding: .6rem 1rem; background: var(--paper); border-left: 3px solid var(--terracotta);
   font: .875rem/1.45 var(--mono);
 }
-#review-stage:has(.tk-presence[data-led]) > .tk-review-nav {
-  max-width: calc(58% - 2 * var(--house-gutter));
-}
-#review-stage:has(.tk-presence[data-led]) .tk-review-nav > * { max-width: 100%; }
-@media (min-width: 52rem) {
-  #review-stage:has(.review-layout:not([hidden])) .tk-peer-stack { --badge-right: 20.5rem; }
-  #review-stage:has(.review-layout:not([hidden])):has(.tk-presence[data-led]) > .tk-review-nav {
-    max-width: calc(58% - 21rem - var(--house-gutter));
-  }
-}
-
 /* Camera modes and drawing tools share one compact dock. */
 #review-stage > .tk-review-nav > :is(select,button) { border-radius: .5rem; }
 #review-stage:not(.review-fallback) > .tk-review-tools:not(:empty) {
@@ -590,3 +541,204 @@ body.project-members-page { padding-top: clamp(1rem, 5vw, 3rem); }
   height: 100%; min-height: 0; gap: .75rem; background: var(--parchment); text-align: center;
 }
 .review-still img { width: 100%; height: 100%; object-fit: contain; }
+
+/* The hosted project fills the viewport. The header intercepts touches only
+   over the project control and the people currently in the room. */
+body[data-overview] {
+  --overview-edge: clamp(.75rem, 2vw, 1.375rem);
+  --overview-top: calc(var(--overview-edge) + 3.8rem);
+  grid-template-rows: minmax(0,1fr);
+}
+[data-overview] .review-header:has(.house-project) {
+  --control-height: 2.75rem;
+  position: absolute; inset: var(--overview-edge) var(--overview-edge) auto;
+  justify-content: space-between; flex-wrap: nowrap; pointer-events: none;
+  padding: 0; gap: .6rem; border: 0; background: transparent;
+}
+[data-overview] .review-header .house-project, .project-panel {
+  background: var(--paper); border: 1px solid #231f1b26; border-radius: 1rem;
+  box-shadow: 0 3px 12px #231f1b0d; pointer-events: auto;
+}
+[data-overview] .review-header .house-project { flex: 0 1 auto; min-width: 0; gap: 0; max-width: min(100%, 38rem); }
+[data-overview] .house-project h1 { min-width: 0; }
+[data-overview] .house-project .home-brand { padding-left: .5rem; }
+[data-overview] .home-brand img { height: 2rem; }
+#project-menu-toggle {
+  display: flex; align-items: center; max-width: 100%; min-height: 3rem;
+  gap: .75rem; padding: .4rem 1rem; letter-spacing: inherit;
+  border: 0; border-radius: 1rem; background: transparent;
+}
+.home-brand + h1 #project-menu-toggle { padding-left: .25rem; }
+#project-menu-toggle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#review-location {
+  color: var(--slate); font: 500 .95rem/1.3 var(--sans); letter-spacing: 0;
+  padding-left: .75rem; border-left: 1px solid var(--linen);
+}
+#project-menu-toggle::after, .project-panel .home-switcher > button::after {
+  content: ''; flex: none; width: .45rem; height: .45rem; margin: -.16rem .1rem 0 0;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+:is(#project-menu-toggle, .project-panel .home-switcher > button)[aria-expanded=true]::after {
+  transform: rotate(225deg); margin-top: .2rem;
+}
+[data-overview] .house-project:has(#project-menu-toggle:is(:hover,[aria-expanded=true])) { border-color: var(--rule); }
+[data-overview] #review-people { pointer-events: auto; flex: none; }
+[data-overview] #review-stage .tk-peer-stack { top: var(--overview-top); }
+/* Keep the live region ready for updates without reserving header space. */
+#main-update { margin-left: auto; flex: none; }
+#main-update:empty { position: absolute; }
+#latest-main {
+  display: flex; align-items: center; min-height: var(--control-height);
+  border-radius: 1rem; background: var(--paper); color: var(--slate);
+  box-shadow: 0 3px 12px #231f1b12; pointer-events: auto; white-space: nowrap;
+}
+/* Another branch is a deliberate selection. Only changes on main need emphasis. */
+#latest-main:not(:has(#view-latest)) { padding-inline: .9rem; border: 1px solid #231f1b26; }
+#latest-main:hover { text-decoration: none; background: var(--wash); }
+#design-update { padding-inline: .9rem; }
+#view-latest {
+  display: flex; align-items: center; gap: .55rem; min-height: var(--control-height);
+  padding-inline: 1rem; border-radius: inherit; background: var(--terracotta); color: white;
+  font-size: .9375rem; font-weight: 600;
+}
+#view-latest::after {
+  content: ''; width: .4rem; height: .4rem; transform: rotate(-45deg);
+  border: solid currentColor; border-width: 0 2px 2px 0;
+}
+#latest-main:hover #view-latest { background: var(--espresso); }
+@media (max-width: 64rem) {
+  /* The participant strip scrolls horizontally when space runs short. */
+  .review-header:has(#latest-main) #review-people { max-width: clamp(3rem, 100% - 16rem, 34vw); }
+}
+@media (max-width: 44rem) {
+  #latest-main:has(#view-latest) {
+    flex-direction: column; justify-content: center; gap: .12rem;
+    padding: .35rem .75rem; min-height: 3rem; background: var(--terracotta); color: white;
+  }
+  #latest-main:hover:has(#view-latest) { background: var(--espresso); }
+  #design-update { padding: 0; font-size: .8rem; }
+  #view-latest { padding: 0; min-height: 0; gap: .4rem; }
+}
+@media (max-width: 30rem) {
+  #project-menu-toggle { gap: .5rem; padding-inline: .7rem; }
+  #review-location { font-size: .875rem; padding-left: .5rem; }
+  [data-overview] .review-header:has(.tk-peers:not([hidden])) #review-location {
+    position: absolute; inset: 0 auto auto 0; clip-path: inset(50%);
+  }
+}
+@media (max-width: 25rem) {
+  [data-overview] .review-header:has(#view-latest) #review-location {
+    position: absolute; inset: 0 auto auto 0; clip-path: inset(50%);
+  }
+}
+
+/* One scrolling column keeps native selects and nested disclosures in reach
+   on short screens and when text is enlarged. */
+.project-panel {
+  position: absolute; inset: calc(100% + .5rem) auto auto 0; z-index: 1;
+  width: min(21rem, 100%); max-height: calc(100dvh - 2 * var(--overview-edge) - 3.75rem);
+  padding: .5rem; overflow: auto; overscroll-behavior: contain;
+  font: 500 1rem/1.3 var(--sans); box-shadow: 0 8px 28px #231f1b1a;
+}
+.project-panel > :is(#review-navigation, #review-tools, .review-versions):has(> :not([hidden])) {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 0;
+  padding-bottom: .4rem; margin-bottom: .4rem; border-bottom: 1px solid var(--linen);
+  font-size: inherit;
+}
+.project-panel #review-navigation .tk-review-nav {
+  display: grid; grid-template-columns: minmax(0,1fr); position: static;
+  max-width: 100%; pointer-events: auto; font-size: inherit;
+}
+.project-panel .tk-review-nav :is(select,button) {
+  width: 100%; max-width: 100%; text-align: left; min-height: var(--control-height); border-radius: .6rem;
+}
+.project-panel #review-tools > :is(button,a), .project-panel #review-tools > details > summary,
+.project-panel :is(.review-versions > *, .account-menu > summary, .home-switcher > button, a[href="/"]) {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+  width: 100%; min-height: var(--control-height); border: none; padding: .5rem .75rem;
+  border-radius: .6rem; background: transparent; font-size: inherit;
+}
+.project-panel :is(a, button, summary):hover { background: var(--wash); text-decoration: none; }
+.project-panel :focus-visible, [data-overview] #project-menu-toggle:focus-visible { outline-offset: -3px; }
+.project-panel .account-menu { width: 100%; }
+.project-panel :is(#review-tools > details, .account-menu)[open] > summary { background: var(--espresso); color: var(--paper); }
+.project-panel :is(#review-tools > details, .account-menu) > div, .project-panel #home-list {
+  position: static; width: 100%; max-height: none; padding: .65rem;
+  border: none; box-shadow: none; border-radius: .5rem; background: var(--parchment);
+}
+.project-panel #review-tools details :is(input,button), .project-panel .account-menu button {
+  border-radius: .5rem; min-height: var(--control-height);
+}
+.project-panel .house-record {
+  display: block; white-space: normal; overflow-wrap: anywhere; margin: .5rem .75rem;
+}
+.project-panel > .tk-key-hint { color: var(--slate); margin: .25rem .75rem .5rem; }
+#review-warnings {
+  position: absolute; top: var(--overview-top); left: 50%; transform: translateX(-50%);
+  pointer-events: none; display: grid; justify-items: center; gap: .3rem; z-index: 4;
+  width: max-content; max-width: calc(100% - 2rem);
+}
+#review-warnings > output:not(.tk-review-loading) {
+  padding: .5rem .8rem; background: var(--paper); color: var(--terracotta); border-radius: .6rem;
+}
+[data-overview] #review-stage > .tk-review-sheets,
+[data-overview] #review-stage.review-fallback { padding-top: var(--overview-top); }
+[data-overview] #review-stage .tk-review-evidence { --evidence-top: var(--overview-top); }
+[data-overview] .tk-review-evidence:not([open]) { display: none; }
+[data-overview] #review-stage:has(.tk-presence[data-led]) .tk-review-evidence { --evidence-top: calc(var(--overview-top) + 3.4rem); }
+@media (min-width: 52rem) {
+  [data-overview] #review-stage:has(.review-layout:not([hidden])) .view-controls { right: 20.5rem; }
+  [data-overview] #review-stage:has(.review-layout:not([hidden])) .tk-peer-stack { --badge-right: 20.5rem; }
+  [data-overview] #review-stage .review-layout {
+    top: var(--overview-top); max-height: calc(100% - var(--overview-top) - 1rem);
+  }
+}
+
+/* The existing camera dock floats above its trigger, outside the drawing flow. */
+body[data-overview] #review-stage > .tk-review-tools { display: none; }
+body[data-overview] .view-controls {
+  position: absolute; z-index: 6; grid-column: auto;
+  right: var(--overview-edge); bottom: var(--overview-edge);
+}
+body[data-overview] .view-toggle {
+  display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%;
+  border: 1px solid var(--linen); box-shadow: 0 3px 12px #231f1b12;
+}
+body[data-overview] .view-toggle:hover { border-color: var(--rule); }
+body[data-overview] .view-toggle[aria-expanded=true] { background: var(--espresso); color: var(--paper); }
+body[data-overview] .view-controls .tk-review-tools {
+  inset: auto 0 3.65rem auto; display: grid; width: 11rem; max-width: none;
+  padding: .3rem; gap: .15rem; background: var(--paper);
+  max-height: calc(100dvh - 2 * var(--overview-edge) - 7rem); overflow: auto; overscroll-behavior: contain;
+  border-radius: 1rem; border: 1px solid var(--linen); box-shadow: 0 6px 18px #231f1b14;
+}
+body[data-overview] #review-stage .tk-review-tools :is(button, select) {
+  text-align: left; padding: .5rem .75rem; min-height: 2.75rem; font-size: .9375rem;
+}
+/* Keep the active tool available for one-tap cancellation on the canvas. */
+body[data-overview] .view-toggle[aria-expanded=false] + .tk-review-tools {
+  inset: auto 3.5rem 0 auto; width: max-content; padding: 0; overflow: visible;
+}
+body[data-overview] .view-toggle[aria-expanded=false] + .tk-review-tools:not(:has(.tk-key-owner)),
+body[data-overview] .view-toggle[aria-expanded=false] + .tk-review-tools > :not(.tk-key-owner) {
+  display: none;
+}
+body[data-overview] #review-stage > :is(.stage-floor-navigation, .stage-walkthrough-link) {
+  position: absolute; z-index: 3; inset: auto auto var(--overview-edge) var(--overview-edge);
+  min-height: 2.75rem; font: 500 .875rem/1.3 var(--sans); border-radius: .6rem;
+}
+body[data-overview] #review-stage > .stage-walkthrough-link { bottom: calc(var(--overview-edge) + 3.25rem); }
+body[data-overview] #review-stage[data-review-walking] > .tk-walk-keys { bottom: calc(var(--overview-edge) + 6.5rem); }
+body[data-overview] #review-stage[data-review-walking] > .tk-review-reading { top: 5rem; bottom: auto; }
+@media (min-width: 40rem) {
+  body[data-overview] .view-controls .tk-review-tools { max-height: calc(100dvh - 2 * var(--overview-edge) - 3.65rem); }
+}
+body[data-overview] .review-fallback-tip { padding-right: 3.75rem; min-height: 3rem; }
+body[data-overview] [data-review-measuring] > .review-fallback-tip { visibility: hidden; }
+@media (max-width: 22rem) {
+  body[data-overview] #review-stage[data-review-measuring] > .stage-floor-navigation { padding-inline: .3rem; }
+}
+
+@media (max-width: 25rem) {
+  .project-panel { max-height: calc(100dvh - 3 * var(--overview-edge) - 6.75rem); }
+}

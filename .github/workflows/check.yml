@@ -30,6 +30,7 @@ jobs:
           node --test --test-reporter=tap --test-concurrency=1 \
             tests/surface-finish-browser.test.mjs \
             tests/interior-walls-browser.test.mjs \
+            tests/hosted-browser.test.mjs \
             tests/hosted-geometry-browser.test.mjs \
             tests/source-plan-browser.test.mjs \
             tests/native-saved-scene.test.mjs \

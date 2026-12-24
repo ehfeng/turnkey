@@ -1,5 +1,5 @@
-import {latestMainUrl, versionsUrl} from './browser-links.mjs';
-import {browserBrand, homeBrand, projectBrand} from '../shared/browser-brand.mjs';
+import {latestMainUrl, newDesignLabel, versionsUrl} from './browser-links.mjs';
+import {browserBrand, homeBrand} from '../shared/browser-brand.mjs';
 import {accountIcons, accountIconSvg, isAccountIcon} from '../shared/account-icons.mjs';
 import {REVIEW_NAME_MAX_LENGTH} from '../shared/collaboration-protocol.mjs';
 import {privateViewKey, RENDER_VERSION} from './browser-geometry.mjs';
@@ -62,13 +62,17 @@ ${signOutUrl === '/auth/sign-out' ? '<a class="account-delete" href="/auth/delet
 <p class="home-error" role="alert" data-sign-out-error></p></div></details>`;
 }
 
-function projectTitle({title, projectId, homes, canCreate, linkHome}) {
-  if (!homes || (!homes.length && !canCreate)) return linkHome
-    ? `<h1><a href="/" title="Return home">${escape(title)}</a></h1>`
-    : `<h1>${escape(title)}</h1>`;
+function projectTitle({title, projectId, homes, canCreate, linkHome, switchOnly = false}) {
+  if (!homes || (!homes.length && !canCreate)) {
+    if (switchOnly) return linkHome ? '<a href="/">Home</a>' : '';
+    return linkHome
+      ? `<h1><a href="/" title="Return home">${escape(title)}</a></h1>`
+      : `<h1>${escape(title)}</h1>`;
+  }
   const choices = homes.map(home => `<button data-home="${escape(home.id)}"${home.id === projectId ? ' aria-current="page"' : ''}>${escape(home.name)}</button>`).join('');
+  const trigger = `<button aria-expanded="false" aria-controls="home-list"><span>${switchOnly ? 'Switch project' : escape(title)}</span></button>`;
   return `<div class="home-switcher">
-<h1><button aria-expanded="false" aria-controls="home-list"><span>${escape(title)}</span></button></h1>
+${switchOnly ? trigger : '<h1>'+trigger+'</h1>'}
 <nav id="home-list" aria-label="Projects" hidden>${choices}
 ${canCreate ? '<a href="/new">Create project…</a>' : ''}
 ${linkHome ? '<a href="/">Home</a>' : ''}
@@ -108,42 +112,49 @@ export function reviewPage(request, {
   };
   const versionsLink = member || homes === undefined
     ? `<a id="project-versions"${workspaceUrl == null ? ' data-sync-room' : ''} href="${escape(localPath(versions, base))}">Project versions</a>` : '';
-  let mainControl = '';
-  if (mainRevisionId) {
-    mainControl = branch === 'main' && revisionId === mainRevisionId
-      ? '<span id="current-main" role="status">✓ Latest main</span>'
-      : `<a id="latest-main" href="${escape(localPath(latestMainUrl(base, scope), base))}">Latest main</a>`;
+  const currentMain = branch === 'main' && revisionId === mainRevisionId;
+  const mainStatus = currentMain ? '<span id="current-main" role="status">✓ Latest main</span>' : '';
+  let mainPrompt = '';
+  if (mainRevisionId && !currentMain) {
+    const href = escape(localPath(latestMainUrl(base, scope), base));
+    mainPrompt = branch === 'main'
+      ? `<a id="latest-main" href="${href}" aria-labelledby="view-latest" aria-describedby="design-update">${newDesignLabel}</a>`
+      : `<a id="latest-main" href="${href}">Latest main</a>`;
   }
   // A signed-in visitor can view a public project without being a member.
   const signedIn = Boolean(member || homes || signOutUrl);
-  const heading = projectTitle({title,projectId,homes,canCreate,linkHome:signedIn && !signOutUrl});
-  // Sheets already wait for review metadata before drawing their first view.
-  const sheet = scope.startsWith('wall/') || base.searchParams.get('view') === 'plan';
-  // Reserve space for controls that mount after the first 3D draw.
-  const toolsRow = attrs['presence-api'] || attrs['rooms-api'] || attrs['layout-api'] || (!member && !homes && attrs['sign-in']) ||
-    (signOutUrl && reviewDataUrl && !sheet);
+  const switcher = projectTitle({title,projectId,homes,canCreate,linkHome:signedIn && !signOutUrl,switchOnly:true});
+  const brand = signedIn ? '' : '<a class="home-brand" href="/"><img src="/app/brand/mark.svg" width="32" height="32" alt="turnkey"></a>';
   const requestsLink = designRequests ? `<a href="/design-requests?projectId=${encodeURIComponent(projectId)}">${member?'Design requests':'Fork design'}</a>` : '';
   const membersLink = membersUrl ? `<a href="${escape(localPath(membersUrl, base))}">Project members</a>` : '';
   // Abbreviate UUIDs and digests for display only. Keep readable project IDs intact.
   const revision = String(revisionId).replace(/^(?:sha256:)?([a-f0-9]{8})[a-f0-9-]{24,}$/i, '$1');
   const record = `<div class="house-record" title="${escape(branch)} · ${escape(revisionId)}"><span id="house-counts"></span> Rev ${escape(revision)}${branch === 'main' ? '' : ' / '+escape(branch)}</div>`;
-  const content = `<header class="house-header review-header"${toolsRow ? ' data-tools-row' : ''}>${signedIn ? '' : projectBrand}
-<div class="house-project"><div class="house-title">${heading}${record}</div></div>
-<div class="review-actions">
-  <nav class="review-versions" aria-label="Project navigation">${versionsLink}${mainControl}${requestsLink}${membersLink}</nav>
-  <div id="review-tools" role="group" aria-label="House review controls"></div>
+  const content = `<header class="house-header review-header">
+<div class="house-project">
+  ${brand}<h1><button type="button" id="project-menu-toggle" aria-controls="project-panel" aria-expanded="false">
+    <span class="project-name">${escape(title)}</span><span id="review-location">Whole house</span>
+  </button></h1>
+  <div class="project-panel" id="project-panel" hidden>
+    <div id="review-navigation"></div>
+    <div id="review-tools" role="group" aria-label="House review controls"></div>
+    <nav class="review-versions" aria-label="Project navigation">${versionsLink}${mainStatus}${requestsLink}${membersLink}</nav>
+    ${switcher}${accountMenu(base, {signOutUrl, displayName, icon})}${record}
+  </div>
 </div>
-<div id="review-people"></div>${accountMenu(base, {signOutUrl, displayName, icon})}</header>
-<main id="review-stage" data-drawing-board aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
+<div id="main-update" aria-live="polite" aria-atomic="true">${mainPrompt}</div>
+<div id="review-people"></div></header>
+<main id="review-stage" data-drawing-board aria-label="House design"></main>
+<div id="review-warnings"></div><p id="review-status" role="status">Opening design…</p>`;
   // A link preload cannot send the private viewer's cache partition header.
   const fetchPreloads = [!privateViewKey(directory) && directory+'scene.json?render='+RENDER_VERSION, attrs['review-data']].filter(Boolean);
-  return page(request, {title, attrs, content, script:scriptUrl, style:styleUrl, fetchPreloads, state:homes ? 'ready' : undefined});
+  return page(request, {title, attrs:{...attrs,overview:''}, content, script:scriptUrl, style:styleUrl, fetchPreloads, state:homes ? 'ready' : undefined});
 }
 
 function creationForm(host, {copyLayout, pending}) {
   const layout = copyLayout === 'table-for-eight' ? 'Table for eight' : 'Fireside';
   const description = pending ? `Finish saving your private copy of <strong>${layout}</strong>.` : copyLayout
-    ? `Your copy starts with <strong>${layout}</strong>. Open <strong>Furniture</strong> to try new arrangements without changing the public project.`
+    ? `Your copy starts with <strong>${layout}</strong>. Choose <strong>Furniture</strong> from the project menu to try new arrangements without changing the public project.`
     : 'Choose a name and a web address for your private project. You can add floor plans later.';
   const name = pending?.name ?? 'Mallorn House';
   const slug = copyLayout && (pending?.slug ?? 'mallorn-house-' + crypto.randomUUID().slice(0,8));

@@ -163,7 +163,7 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
   }
   function pointer(e) {
     if(!reviewing||!connection)return;
-    if(e.target.closest('.tk-presence, .tk-review-tools, .tk-review-nav, .stage-floor-navigation, .review-layout'))return leavePointer();
+    if(e.target.closest('.tk-presence, .view-controls, .tk-review-tools, .tk-review-nav, .stage-floor-navigation, .review-layout'))return leavePointer();
     if(performance.now()-lastSent<40)return;
     lastSent=performance.now();
     const r=host.getBoundingClientRect(),sheet=navigation?.readSheetView();
@@ -222,6 +222,7 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
             joining = false;
             if (panel.contains(document.activeElement)) title.focus();
             panel.open = false;
+            panel.dispatchEvent(new Event('turnkey:review-joined'));
           }
           if (result.code === 'camera-unavailable') presence.unavailable();
           if (result.fatal) stop();
@@ -237,7 +238,10 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
     connection.followCamera(null);
   }
   const gestures = ['pointerdown','wheel','keydown','change','click'];
-  for (const type of gestures) host.addEventListener(type, takeBack, {capture:true, passive:true});
+  // Hosted reviews place the scope controls in a menu outside the stage.
+  const targets = [host];
+  if (navigation?.controls && !host.contains(navigation.controls)) targets.push(navigation.controls);
+  for (const target of targets) for (const type of gestures) target.addEventListener(type, takeBack, {capture:true, passive:true});
   host.addEventListener('pointermove',pointer);host.addEventListener('pointerleave',leavePointer);
   function frame(){publish();for(const [id,point] of pointers)cursor(point,id);}
   host.addEventListener('turnkey:sheet-view',frame);
@@ -257,7 +261,7 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
       window.removeEventListener('pageshow', pageShow);
       stop();
       off();
-      for (const type of gestures) host.removeEventListener(type, takeBack, true);
+      for (const target of targets) for (const type of gestures) target.removeEventListener(type, takeBack, true);
       presence.dispose();
       accountName?.removeEventListener('change', updateProfile);
       host.removeEventListener('turnkey:sheet-view', frame);

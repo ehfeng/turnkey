@@ -456,12 +456,16 @@ test('a visitor keeps the chosen layout through sign-in and can save a chair mov
   await page.setViewportSize({width:1240,height:920});
   await page.getByLabel('Home name').fill('House of the Golden Wood');
   await button('Create private copy').press('Enter');
+  const projectMenu = page.locator('#project-menu-toggle');
+  await projectMenu.press('Enter');
   await button('Furniture').waitFor();
   assert.equal(new URL(page.url()).pathname,'/house-of-the-golden-wood');
   const revision=await page.locator('body').getAttribute('data-project-revision');
   await button('Furniture').press('Enter');
   const panel=page.getByRole('region',{name:'Furniture layout'});
   await panel.getByLabel('Placement room').selectOption('living');
+  assert.equal(await projectMenu.getAttribute('aria-expanded'),'false');
+  await button('View controls').click();
   await button('Plan').click();
   await panel.getByLabel('Placed item').selectOption('feast-chair-1');
   assert.ok(await panel.getByText('Import product').isHidden());
@@ -470,8 +474,10 @@ test('a visitor keeps the chosen layout through sign-in and can save a chair mov
   await button('Save layout').press('Enter');
   await page.waitForURL(url=>url.searchParams.has('revision') && url.searchParams.get('revision')!==revision);
   await settle();
+  await projectMenu.click();
   await button('Furniture').waitFor();
   await page.reload();
+  await projectMenu.click();
   await button('Furniture').waitFor();
   const catalog=page.waitForResponse(r=>r.url().includes('/review-layout/catalog?'));
   await button('Furniture').click();

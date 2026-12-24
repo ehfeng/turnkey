@@ -79,7 +79,7 @@ function stillViewer(url) {
   };
 }
 
-export function mountFallbackReview({host, state, revisionId, onLocation, assetBase, assetUrl, fetchAsset=fetch}, renderUrl) {
+export function mountFallbackReview({host, navigationMenu, state, revisionId, onLocation, assetBase, assetUrl, fetchAsset=fetch}, renderUrl) {
   const params = new URLSearchParams(location.search);
   if (!params.has('scope') && params.get('room')) params.set('scope','room/'+params.get('room'));
   host.classList.add('review-fallback');
@@ -90,7 +90,7 @@ export function mountFallbackReview({host, state, revisionId, onLocation, assetB
     : 'Interactive 3D needs WebGL. Explore and measure rooms on the plan.';
   host.append(tip);
   const navigation = mountReviewNavigation({
-    host, state, revisionId, params, onChange:onLocation, showStill:renderUrl && stillViewer(renderUrl),
+    host, navigationMenu, state, revisionId, params, onChange:onLocation, showStill:renderUrl && stillViewer(renderUrl),
     // Read static geometry only. The fallback needs neither textures nor WebGL.
     async loadPlanAsset(hash) {
       const response = await fetchAsset(assetUrl?.(hash) ?? assetBase+hash, {credentials:'same-origin'});

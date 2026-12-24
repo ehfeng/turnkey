@@ -6,9 +6,19 @@ The Cloudflare Worker opens a hosted project at a branch, checkpoint, or exact r
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
-Explore [Mallorn House](https://turnkey.place/projects/mallorn-house) without signing in. Walk through three levels, measure the floor plan and swap the fireside seating for a table for eight. Choose **Make a copy** to save the selected layout in your account. Open **Furniture** in your private copy to try your own arrangements.
+Explore [Mallorn House](https://turnkey.place/projects/mallorn-house) without signing in. Walk through three levels, measure the floor plan and swap the fireside seating for a table for eight. Choose **Make a copy** to save the selected layout in your account. In your private copy, open the project name and choose **Furniture** to try your own arrangements.
 
 [Changelog](CHANGELOG.md)
+
+## Explore a hosted project
+
+The 3D view fills the window. Select the **project name** at the top left to change floors, rooms and wall elevations. The same menu holds project versions, furniture, visual review, collaboration and account settings when available. Select **View controls** at the bottom right to switch between 3D and Plan, fit the view or measure a distance. Choose **Walk through** from Plan to pick a starting point.
+
+When you're viewing an older revision of `main`, the viewer shows **New design available**. Choose **View latest** to open the newest design. On another branch, a quieter **Latest main** link lets you return to `main`. When you're up to date, the project menu shows **✓ Latest main** and the canvas stays clear.
+
+Turnkey waits for you to switch and keeps your selected floor, room or wall when it still exists.
+
+Use Tab to reach either menu and Enter or Space to open it. Escape closes the innermost menu first. A measurement or walkthrough stays active while you browse the menus.
 
 ## Edit a source-backed design
 
@@ -33,9 +43,11 @@ A host can import `mountHouseReview` and `reviewLocation` from `turnkey/house-re
 
 The viewer derives room plans and wall measurements from the model. Measurements use millimetres by default. Pass `lengthUnit: 'in'` to `mountHouseReview` for feet-and-inch labels and inch inputs, or set `state.review.lengthUnit` for a standalone preview. Project-supplied wall labels, door and light metadata, and an optional `evidenceUrl` add named controls, photographs, panoramas and revision-linked comparisons. Hosts can enable shared review sessions and supply an authenticated `furnitureService` for catalog, review and save operations. For shared reviews, pass an optional `peerHost` element to place participant bubbles in the header. They appear in `tools` by default. Without those hooks, visitors can still navigate and measure the house.
 
+To place the location controls in another part of an embedded viewer, pass `navigationMenu` with three DOM elements. `controls` receives the navigation fields, `label` shows the current location and `status` receives the loading indicator. Omit `navigationMenu` to keep the fields and status on the drawing.
+
 ### See who is viewing the project
 
-In the hosted interactive viewer, signed-in project members appear in the header when two or more people have the project open in a visible tab. Each account gets one bubble. Open **Account** to set your display name and choose an animal face for your collaborator bubble. Icon choices save as you select them. Choose **Initials** to use your initials again. A blank name gets a temporary label such as **Member 2**.
+In the hosted interactive viewer, signed-in project members appear in the header when two or more people have the project open in a visible tab. Each account gets one bubble. Open the project menu and choose **Account** to set your display name and choose an animal face for your collaborator bubble. Icon choices save as you select them. Choose **Initials** to use your initials again. A blank name gets a temporary label such as **Member 2**.
 
 Select someone’s bubble to follow their camera. You can see who is looking at a different version, but following requires the same revision. Moving your own camera stops following. Hiding or closing the tab disconnects it. Public visitors are excluded.
 
@@ -43,7 +55,7 @@ An embedded viewer can pass a same-origin `presenceApi` path to `mountHouseRevie
 
 ### Invite someone to a review
 
-For shared cursors or a presentation, open **Collaborate**, start a review and share the invitation link. The invitation has its own participant list. Everyone who joins gets a bubble at the top right of the header, outside the drawing. Select another person’s initials to follow their camera, or Tab to their bubble and press Enter or Space. Their color frames the view and matches their cursor. Select another bubble to switch, or select their name beside the eye icon on the top border to stop. Moving your own camera also stops following.
+For shared cursors or a presentation, choose **Collaborate** from the project menu, start a review and share the invitation link. The invitation has its own participant list. Everyone who joins gets a bubble at the top right of the header, outside the drawing. Select another person’s initials to follow their camera, or Tab to their bubble and press Enter or Space. Their color frames the view and matches their cursor. Select another bubble to switch, or select their name beside the eye icon on the top border to stop. Moving your own camera also stops following.
 
 Following affects your view alone. **Take control** still presents to the room. Selecting someone while presenting releases that control. To prevent loops, a participant who is following someone else cannot lead a second follower.
 
