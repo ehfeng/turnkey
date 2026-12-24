@@ -53,8 +53,8 @@ function updateLatestMain(head) {
   next.textContent = current ? '✓ Latest main' : 'Latest main';
   if (current) next.setAttribute('role', 'status');
   else next.href = latestMainUrl(new URL(location.href), new URLSearchParams(location.search).get('scope'));
-  if (control) control.replaceWith(next);
-  else document.querySelector('.review-versions').append(next);
+  control?.remove();
+  document.querySelector(current ? '.review-versions' : '#main-update').append(next);
 }
 
 function reviewWarning(message, error) {
@@ -122,6 +122,7 @@ async function start() {
   const accountName = prepareAccountMenu();
   if (settings.directory === 'signed-in') restoreInvitation();
   const revisionId = settings.projectRevision, projectId = settings.projectId;
+  if (settings.member === 'true' && settings.branch === 'main') watchMain(projectId, updateLatestMain);
   const output = projectUrl(settings.output);
   const metadata = settings.reviewData && loadProjectReview().catch(error => {
     reviewWarning('Review information unavailable.', error);
@@ -216,7 +217,6 @@ async function start() {
   menu.connectTools(review.host);
   // A wall selected during loading may now have a project-specific alias.
   setLocation(app.navigation.getParams(), {replace:true});
-  if (settings.member === 'true' && settings.branch === 'main') watchMain(projectId, updateLatestMain);
 }
 
 start().catch(error => {

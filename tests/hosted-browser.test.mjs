@@ -338,48 +338,61 @@ test('the hosted browser loads a different project with no house checkout and re
   assert.equal(await page.locator('#review-tools').isVisible(),false);
   assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
   await checkUnbrandedHeader(page);
-  await openProject(page);
-  assert.equal(await page.getByRole('button',{name:'Switch project'}).isVisible(),true);
   const latest = page.getByRole('link',{name:'Latest main'});
-  const current = page.getByRole('status').filter({hasText:'✓ Latest main'});
-  assert.equal(await current.count(),0);
+  const panel = page.locator('.project-panel');
+  const current = panel.getByRole('status').filter({hasText:'✓ Latest main'});
+  async function checkUpdatePrompt() {
+    await latest.click({trial:true,timeout:5000});
+    assert.ok(await panel.isHidden());
+    const box = await latest.boundingBox();
+    const {width,height} = page.viewportSize();
+    assert.ok(box.width>=44 && box.height>=44);
+    assert.ok(box.x>=0 && box.y>=0 && box.x+box.width<=width && box.y+box.height<=height);
+  }
+  async function checkCurrentMain() {
+    assert.equal(await latest.count(),0);
+    assert.equal(new URL(page.url()).searchParams.get('scope'),'wall/fernery/W8');
+    await openProject(page);
+    assert.equal(await latest.count(),0);
+    assert.ok(await current.isVisible());
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await closeProject(page);
+  }
+  await checkUpdatePrompt();
   const versions = page.getByRole('link',{name:'Project versions'});
   const destination = async link => new URL(await link.getAttribute('href'),page.url());
   assert.equal((await destination(latest)).searchParams.get('scope'),'wall/fernery/W8');
+  await openProject(page);
+  assert.equal(await page.getByRole('button',{name:'Switch project'}).isVisible(),true);
+  assert.equal(await current.count(),0);
   assert.equal((await destination(versions)).searchParams.get('pane'),'versions');
   assert.equal((await destination(versions)).searchParams.get('room'),'fernery');
-  assert.ok((await latest.boundingBox()).x + (await latest.boundingBox()).width <= 375);
   await page.getByRole('button',{name:'Up to Fernery'}).click();
   await page.waitForURL(url => url.searchParams.get('scope')==='room/fernery');
   assert.equal(await page.locator('#review-stage > canvas').isVisible(),true);
   await openViews(page);
   assert.equal(await page.getByRole('button',{name:'3D preview'}).count(),0);
-  await openProject(page);
+  await page.keyboard.press('Escape');
   assert.deepEqual(Object.fromEntries((await destination(latest)).searchParams),{branch:'main',scope:'room/fernery'});
   assert.equal((await destination(latest)).hash,'');
   await page.goBack();
   await page.getByLabel('From left (in)').waitFor();
-  await openProject(page);
   assert.equal((await destination(latest)).searchParams.get('scope'),'wall/fernery/W8');
   await latest.focus();
   await page.keyboard.press('Enter');
   await page.waitForURL(url => url.searchParams.get('revision')==='receipt-v4');
-  await openProject(page);
-  assert.equal(await latest.count(),0);
-  assert.equal(await current.isVisible(),true);
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  assert.equal(new URL(page.url()).searchParams.get('scope'),'wall/fernery/W8');
+  await checkCurrentMain();
+  await page.locator('#project-menu-toggle').focus();
   setMain('receipt-v5');
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-  await latest.waitFor();
-  assert.equal(await current.count(),0);
+  await checkUpdatePrompt();
+  assert.ok(await page.locator('#project-menu-toggle').evaluate(el=>el.matches(':focus')));
+  assert.equal(await page.locator('#current-main').count(),0);
+  assert.equal((await destination(latest)).searchParams.get('scope'),'wall/fernery/W8');
   assert.equal(new URL(page.url()).searchParams.get('revision'),'receipt-v4');
   await latest.click();
   await page.waitForURL(url => url.searchParams.get('revision')==='receipt-v5');
-  await openProject(page);
-  assert.equal(await latest.count(),0);
-  assert.equal(await current.isVisible(),true);
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await checkCurrentMain();
 });
 
 test('hosted walkthrough links reopen the exact camera on the pinned revision', {
@@ -1023,6 +1036,7 @@ test('the overview leaves the whole canvas available and dismisses menus before 
     assert.equal(await panel.isVisible(),false);
     assert.equal(await dock.isVisible(),false);
     assert.equal(await page.getByRole('button',{name:'Furniture'}).isVisible(),false);
+    await page.getByRole('link',{name:'Latest main'}).tap({trial:true});
     for (const [button,menu] of [[project,panel],[views,dock]]) {
       const size = await button.boundingBox();
       assert.ok(size.width>=44 && size.height>=44);

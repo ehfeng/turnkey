@@ -112,12 +112,10 @@ export function reviewPage(request, {
   };
   const versionsLink = member || homes === undefined
     ? `<a id="project-versions"${workspaceUrl == null ? ' data-sync-room' : ''} href="${escape(localPath(versions, base))}">Project versions</a>` : '';
-  let mainControl = '';
-  if (mainRevisionId) {
-    mainControl = branch === 'main' && revisionId === mainRevisionId
-      ? '<span id="current-main" role="status">✓ Latest main</span>'
-      : `<a id="latest-main" href="${escape(localPath(latestMainUrl(base, scope), base))}">Latest main</a>`;
-  }
+  const currentMain = branch === 'main' && revisionId === mainRevisionId;
+  const mainStatus = currentMain ? '<span id="current-main" role="status">✓ Latest main</span>' : '';
+  const mainPrompt = mainRevisionId && !currentMain
+    ? `<a id="latest-main" href="${escape(localPath(latestMainUrl(base, scope), base))}">Latest main</a>` : '';
   // A signed-in visitor can view a public project without being a member.
   const signedIn = Boolean(member || homes || signOutUrl);
   const switcher = projectTitle({title,projectId,homes,canCreate,linkHome:signedIn && !signOutUrl,switchOnly:true});
@@ -135,10 +133,11 @@ export function reviewPage(request, {
   <div class="project-panel" id="project-panel" hidden>
     <div id="review-navigation"></div>
     <div id="review-tools" role="group" aria-label="House review controls"></div>
-    <nav class="review-versions" aria-label="Project navigation">${versionsLink}${mainControl}${requestsLink}${membersLink}</nav>
+    <nav class="review-versions" aria-label="Project navigation">${versionsLink}${mainStatus}${requestsLink}${membersLink}</nav>
     ${switcher}${accountMenu(base, {signOutUrl, displayName, icon})}${record}
   </div>
 </div>
+<div id="main-update" aria-live="polite" aria-atomic="true">${branch === 'main' ? '<span>Update available</span>' : ''}${mainPrompt}</div>
 <div id="review-people"></div></header>
 <main id="review-stage" data-drawing-board aria-label="House design"></main>
 <div id="review-warnings"></div><p id="review-status" role="status">Opening design…</p>`;

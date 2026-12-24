@@ -4,6 +4,8 @@
 
 Hosted projects open with a full-window 3D view. Select the project name to navigate the house, edit furniture, review versions or share a session. Open **View controls** in the lower right for 3D, Plan, measurements, walkthroughs and Fit view. Live participants remain visible. Escape closes the active menu before it changes the view.
 
+**Latest main** appears directly on the canvas when viewing an older revision or another branch. Members see the prompt when main changes during a review. The viewer stays on the selected revision until they choose to switch.
+
 This is a viewer-only change. MCP tools and permissions are unchanged. Embedded viewers retain their existing navigation unless they supply the optional `navigationMenu` elements.
 
 ## 0.48.0
