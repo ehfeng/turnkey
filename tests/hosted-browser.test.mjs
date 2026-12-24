@@ -349,7 +349,7 @@ test('the hosted browser loads a different project with no house checkout and re
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 });
 
-test('hosted walkthrough links reopen the exact camera on the pinned revision', {
+test('the hosted walkthrough address tracks the camera on the pinned revision', {
   skip:!process.env.PLAYWRIGHT_MODULE,timeout:60000,
 }, async t => {
   const rooms = createRoomService();
@@ -361,67 +361,65 @@ test('hosted walkthrough links reopen the exact camera on the pinned revision', 
   t.after(()=>browser.close());
   const page = await browser.newPage({viewport:{width:375,height:740},reducedMotion:'reduce'});
   page.setDefaultTimeout(15000);
-  const seed = new URL('/arboretum?scope=level/garden','http://127.0.0.1:'+server.address().port);
-  seed.hash = new URLSearchParams({walkthrough:JSON.stringify([2,1.6,-1.5,3,1.5,-1.5,.54])});
-  await page.goto(seed.href);
-  await page.getByRole('button',{name:'Exit walkthrough'}).waitFor();
-  await page.locator('#review-stage > canvas').press('ArrowRight');
-  async function copyWalkthrough(target) {
-    await target.evaluate(()=>{
-      window.copied = null;
-      Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
-        writeText:async text=>{window.copied=text;},
-      }});
-    });
-    await target.getByRole('button',{name:'Copy walkthrough link'}).press('Enter');
-    await target.waitForFunction(()=>window.copied);
-    return new URL(await target.evaluate(()=>window.copied));
+  await page.route('**/records/v3/review.json', route => route.fulfill({json:{ ...descriptor, evidenceUrl:'evidence.json' }}));
+  await page.route('**/records/v3/evidence.json', route => route.fulfill({json:{
+    schemaVersion:1, sourceRevision:'receipt-v1', images:[],
+    models:[{id:'original', scope:'level/garden', title:'Original floor'}],
+  }}));
+  await page.route('**/api/projects/arboretum/history?*', route => route.fulfill({json:{revisions:[]}}));
+  await page.goto('http://127.0.0.1:'+server.address().port+'/arboretum?scope=level/garden&view=plan');
+  const plan = page.getByRole('img',{name:'Plan of Garden floor'});
+  await page.locator('#review-status').waitFor({state:'hidden'});
+  assert.equal(new URL(page.url()).searchParams.has('branch'),false);
+  await page.getByRole('button',{name:'Walk through',exact:true}).click();
+  await plan.locator('[data-room="fernery"]').click();
+  const senderExit = page.getByRole('button',{name:'Exit walkthrough'});
+  await senderExit.waitFor();
+  await page.waitForURL(url => new URLSearchParams(url.hash.slice(1)).has('walkthrough'));
+  async function turn(target) {
+    const historyLength = await target.evaluate(()=>history.length);
+    const before = new URL(target.url()).hash;
+    await target.locator('#review-stage > canvas').press('ArrowRight');
+    await target.waitForURL(url => url.hash && url.hash !== before);
+    assert.equal(await target.evaluate(()=>history.length),historyLength);
+    return new URL(target.url());
   }
-  const shared = await copyWalkthrough(page);
+  const entered = await turn(page);
+  await page.locator('.tk-review-evidence > summary').click();
+  for (const [name, history, previews] of [
+    ['Changes in this view','on',null],
+    ['Photos & previews',null,'on'],
+    ['Compare',null,null],
+  ]) {
+    await page.getByRole('button',{name,exact:true}).click();
+    await page.waitForURL(url => url.searchParams.get('history') === history && url.searchParams.get('previews') === previews);
+    assert.equal(new URL(page.url()).hash,entered.hash,name);
+    assert.equal(await senderExit.isVisible(),true,name);
+  }
+  const shared = await turn(page);
+  assert.equal(await page.getByRole('button',{name:'Copy walkthrough link'}).count(),0);
   assert.equal(shared.pathname,'/arboretum');
   assert.equal(shared.searchParams.get('branch'),'conservatory');
   assert.equal(shared.searchParams.get('revision'),'receipt-v3');
   assert.equal(shared.searchParams.get('scope'),'level/garden');
   assert.ok(new URLSearchParams(shared.hash.slice(1)).get('walkthrough'));
-  assert.notEqual(shared.hash,seed.hash,'the copied view includes the local turn');
+  await page.goBack();
+  await page.waitForURL(url => url.searchParams.get('previews') === 'on' && url.hash === shared.hash);
+  assert.equal(await senderExit.isVisible(),true);
+  await page.goForward();
+  await page.waitForURL(url => !url.searchParams.has('previews') && url.hash === shared.hash);
+  assert.equal(await senderExit.isVisible(),true);
   const recipient = await browser.newPage({viewport:{width:1000,height:750},reducedMotion:'reduce'});
   recipient.setDefaultTimeout(15000);
-  await recipient.route('**/records/v3/review.json', route => route.fulfill({json:{ ...descriptor, evidenceUrl:'evidence.json' }}));
-  await recipient.route('**/records/v3/evidence.json', route => route.fulfill({json:{
-    schemaVersion:1, sourceRevision:'receipt-v1', images:[],
-    models:[{id:'original', scope:'level/garden', title:'Original floor'}],
-  }}));
-  await recipient.route('**/api/projects/arboretum/history?*', route => route.fulfill({json:{revisions:[]}}));
   try {
-    await recipient.goto(shared.href);
+    await recipient.goto(page.url());
     const exit = recipient.getByRole('button',{name:'Exit walkthrough'});
     await exit.waitFor();
-    assert.equal((await copyWalkthrough(recipient)).href,shared.href);
-
-    await recipient.locator('.tk-review-evidence > summary').click();
-    for (const [name, history, previews] of [
-      ['Changes in this view','on',null],
-      ['Photos & previews',null,'on'],
-      ['Compare',null,null],
-    ]) {
-      await recipient.getByRole('button',{name,exact:true}).click();
-      await recipient.waitForURL(url => url.searchParams.get('history') === history && url.searchParams.get('previews') === previews);
-      assert.equal(new URL(recipient.url()).hash,shared.hash,name);
-      assert.equal(await exit.isVisible(),true,name);
-    }
-
-    await recipient.locator('#review-stage > canvas').press('ArrowRight');
-    const turned = await copyWalkthrough(recipient);
-    assert.notEqual(turned.hash,shared.hash);
-    await recipient.goBack();
-    await recipient.waitForURL(url => url.searchParams.get('previews') === 'on');
     assert.equal(new URL(recipient.url()).hash,shared.hash);
-    assert.equal((await copyWalkthrough(recipient)).href,turned.href);
-    await recipient.goForward();
-    await recipient.waitForURL(url => !url.searchParams.has('previews'));
-    assert.equal(new URL(recipient.url()).hash,shared.hash);
-    assert.equal((await copyWalkthrough(recipient)).href,turned.href);
 
+    const turned = await turn(recipient);
+    const position = url => JSON.parse(new URLSearchParams(url.hash.slice(1)).get('walkthrough')).slice(0,3);
+    assert.deepEqual(position(turned),position(shared));
     await exit.press('Space');
     await exit.waitFor({state:'hidden'});
     assert.equal(new URL(recipient.url()).hash,'');

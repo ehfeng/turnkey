@@ -4,7 +4,7 @@ import {mountReviewEvidence} from './review-evidence.mjs';
 import {mountReviewFurniture} from './review-furniture.mjs';
 import {mountSharedReview} from './review-session.mjs';
 import {reviewLocation} from './review-location.mjs';
-import {readWalkthroughPose,writeWalkthroughLink} from './walkthrough-link.mjs';
+import {readWalkthroughPose} from './walkthrough-link.mjs';
 
 export {reviewLocation};
 
@@ -22,13 +22,12 @@ export async function mountHouseReview({host, tools, peerHost, state, assetBase,
   let activeParams = initial;
   const stage = createProjectStage(host, {
     reviewTools:tools,assetBase,assetUrl,fetchAsset,framingCache,authored:true,floorNavigation:true,reviewFixtures:true,
-    walkthroughLink(levelId, pose) {
-      const params = new URLSearchParams(activeParams);
-      params.set('scope', 'level/'+levelId);
-      for (const key of ['view','previews','history']) params.delete(key);
-      const url = reviewLocation(location.href, params, revisionId);
+    trackWalkthroughAddress: Boolean(onLocation),
+    walkthroughAddress(url, levelId) {
+      url.searchParams.set('revision', revisionId);
+      url.searchParams.set('scope', 'level/'+levelId);
+      url.searchParams.delete('view');
       if (branch) url.searchParams.set('branch', branch);
-      return writeWalkthroughLink(url, pose);
     },
   });
   let navigation, evidence, furniture, session, locationReplay = false;

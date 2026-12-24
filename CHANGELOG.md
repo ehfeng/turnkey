@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Share the address from the browser while walking through a design. The URL fragment updates with the camera, and opening the address restores the saved view. History and Previews keep the walkthrough fragment. This change is viewer-only.
+
 ## 0.48.0
 
 Open **Project members** to invite someone to a private home. Owners manage admins and reviewers. Admins can edit the design and manage reviewers. Reviewers can open private versions and ask their connected assistant about the design. Recipients claim their invitation by signing in with the invited Google address.

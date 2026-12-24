@@ -15,7 +15,9 @@ import { createRenderScheduler } from './render-scheduler.mjs';
 import { createReviewFixtures } from './review-fixtures.mjs';
 import { createWalkView } from './walk-view.mjs';
 import { walkLabel, walkShortcuts } from './walk-controls.mjs';
-import { createWalkthroughLinkButton } from './walkthrough-link.mjs';
+import {
+  canTrackWalkthroughLocation, createWalkthroughLinkButton, setWalkthroughPose, trackWalkthroughLocation, writeWalkthroughLink,
+} from './walkthrough-link.mjs';
 import { createDoorControls } from './door-controls.mjs';
 import {lightingBackground, lightingBlur, stillOrigin} from './still-lighting.mjs';
 import {applyRoomEnvironments,roomEnvironmentTextures} from './room-environment.mjs';
@@ -188,6 +190,7 @@ export function createProjectStage(container, options = {}) {
   let disposed = false, readyToRender = false, prepareFirstDraw = false;
   function exitWalk({wholeHouse=false,notify=true}={}) {
     if (!walkView?.stage) return;
+    walkLocation?.cancel();
     floorFocus?.focus(wholeHouse ? null : walkFloorId,{immediate:true});
     walkFloorId=undefined;
     setWalkFloor();
@@ -218,10 +221,15 @@ export function createProjectStage(container, options = {}) {
   });
   const navigation = options.floorNavigation ? document.createElement('button') : null;
   const walkKeys = navigation && document.createElement('div');
-  const shareWalk = navigation && options.walkthroughLink && createWalkthroughLinkButton(() =>
-    walkView.stage === 'inside' && !walkView.moving && walkFloorId
-      ? options.walkthroughLink(walkFloorId, readPose())
-      : null);
+  function walkthroughURL(url, writePose) {
+    if (walkView.stage !== 'inside' || walkView.moving || !walkFloorId) return null;
+    options.walkthroughAddress(url, walkFloorId);
+    return writePose(url, readPose());
+  }
+  const shareableWalk = navigation && options.walkthroughAddress;
+  const trackAddress = shareableWalk && options.trackWalkthroughAddress !== false;
+  const walkLocation = trackAddress ? trackWalkthroughLocation(url => walkthroughURL(url, setWalkthroughPose)) : null;
+  const shareWalk = shareableWalk ? createWalkthroughLinkButton(() => walkthroughURL(new URL(location.href), writeWalkthroughLink)) : null;
   const orbitHint = navigation && !options.still ? keyHint('dollhouse.orbit') : null;
   const walkView = options.floorNavigation ? createWalkView({
     canvas, scene, camera, controls, escapeTarget: options.escapeTarget,
@@ -244,6 +252,7 @@ export function createProjectStage(container, options = {}) {
         }
       }
       updateNavigation();
+      walkLocation?.update();
       animation.request();
     },
   }) : null;
@@ -274,7 +283,6 @@ export function createProjectStage(container, options = {}) {
     container.append(navigation, walkKeys);
     if (shareWalk) {
       shareWalk.classList.add('stage-walkthrough-link');
-      shareWalk.hidden = true;
       container.append(shareWalk);
     }
     canvas.tabIndex = 0;
@@ -291,7 +299,7 @@ export function createProjectStage(container, options = {}) {
     const focused = Boolean(floorFocus?.focusedId);
     navigation.hidden = !focused && !walking;
     if (shareWalk) {
-      shareWalk.hidden = walkView.stage !== 'inside';
+      shareWalk.hidden = walkView.stage !== 'inside' || (trackAddress && canTrackWalkthroughLocation());
       shareWalk.disabled = walkView.moving || !walkFloorId;
     }
     // This also runs on every movement frame. Only rebuild when the action changes.
@@ -648,6 +656,7 @@ export function createProjectStage(container, options = {}) {
       return true;
     },
     get isWalking() { return Boolean(walkView?.stage); },
+    updateWalkthroughLocation() { walkLocation?.update(); },
     pickSurface,
     cancelPick:()=>endPick?.(),
     // A plan can replace the browser draft without rebuilding a hidden 3D scene.
@@ -911,6 +920,7 @@ export function createProjectStage(container, options = {}) {
       animation.cancel();
       navigation?.remove();
       walkKeys?.remove();
+      walkLocation?.cancel();
       shareWalk?.remove();
       container.removeAttribute('data-review-walking');
       controls.dispose();

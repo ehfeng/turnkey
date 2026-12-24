@@ -10,7 +10,10 @@ import { openDesign } from './open-design.mjs';
 import { enableFloorPicking } from './floor-picking.mjs';
 import { createFloorCover, createFloorFocus } from './floor-focus.mjs';
 import { createWalkView } from './walk-view.mjs';
-import { clearWalkthroughFragment, createWalkthroughLinkButton, readWalkthroughPose, writeWalkthroughLink } from './walkthrough-link.mjs';
+import {
+  canTrackWalkthroughLocation, clearWalkthroughFragment, createWalkthroughLinkButton, readWalkthroughPose,
+  setWalkthroughPose, trackWalkthroughLocation, writeWalkthroughLink,
+} from './walkthrough-link.mjs';
 import { walkLabel, walkShortcuts } from './walk-controls.mjs';
 import { createDoorControls } from './door-controls.mjs';
 import { createPreviewGallery } from './gallery.mjs';
@@ -49,7 +52,7 @@ const assemblySelect = document.querySelector('#assembly');
 const assemblyLabel = document.querySelector('#assembly-label');
 const wallCutaway = document.querySelector('#wall-cutaway');
 const fixtureLights = document.querySelector('#fixture-lights');
-const copyWalkthrough = createWalkthroughLinkButton(walkthroughLink);
+const copyWalkthrough = createWalkthroughLinkButton(() => walkthroughLocation(new URL(location.href), {copy: true}));
 fitButton.after(copyWalkthrough);
 const warningList = document.querySelector('#warnings');
 const showNotes = document.querySelector('#show-notes');
@@ -99,6 +102,7 @@ let floorFocus, floorPicker, floorFrameTime;
 const hideScopedFloorCover = createFloorCover();
 let scopedFloor;
 let walkView, doors;
+const walkLocation = trackWalkthroughLocation(walkthroughLocation);
 let editing = false;
 let animated = false;
 let modelKey;
@@ -198,6 +202,7 @@ const editorOptions = {
   onOpenChange(open) {
     editing = open;
     if (open) {
+      if (walkView?.stage) forgetWalkthroughLink();
       setWalkStage(null);
       walkView?.clearMarker();
     }
@@ -313,6 +318,7 @@ function initializeRenderer() {
     onChange(fromKeyboard) {
       if (exitWalkButton.hidden) syncWalkMode();
       updateWalkthroughLinkControl();
+      walkLocation.update();
       updateClipping();
       invalidate();
       if (!applyingRemote) collaboration.publish({ duringAction: fromKeyboard || walkView.moving });
@@ -779,21 +785,21 @@ function restoreWalkthrough(pose) {
 }
 
 function updateWalkthroughLinkControl() {
-  copyWalkthrough.hidden = walkView?.stage !== 'inside';
+  copyWalkthrough.hidden = walkView?.stage !== 'inside' || canTrackWalkthroughLocation();
   copyWalkthrough.disabled = Boolean(walkView?.moving);
 }
 
-function walkthroughLink() {
+function walkthroughLocation(url, {copy = false} = {}) {
   if (walkView?.stage !== 'inside' || walkView.moving) return null;
-  const url = viewLocation();
   const params = url.searchParams;
   params.set('scope', displayedScope);
   if (floorFocus?.focusedId) params.set('floor', floorFocus.focusedId);
   else params.delete('floor');
   params.set('view', 'perspective');
   if (renovation.condition !== 'existing') params.set('option', selectedOption() ?? '');
-  if (designSession) params.set('designVersion', designSession.getState().head);
-  return writeWalkthroughLink(url, {
+  if (copy && designSession) params.set('designVersion', designSession.getState().head);
+  const writePose = copy ? writeWalkthroughLink : setWalkthroughPose;
+  return writePose(url, {
     position: camera.position.toArray(), target: controls.target.toArray(), zoom: camera.zoom,
   });
 }
@@ -811,6 +817,7 @@ function setWalkStage(stage) {
   if (!walkView || walkView.stage === stage) return;
   if (stage && (!walkView.available || viewSelect.value !== 'perspective' || editing)) return;
   floorPicker.clear();
+  if (!stage) walkLocation.cancel();
   walkView.setStage(stage);
   syncWalkMode();
 }
