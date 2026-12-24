@@ -409,6 +409,11 @@ export function createHostedWorker(compatibilityFetch, appAssets) {
           url.pathname === '/.well-known/oauth-authorization-server/oauth/account')
         return routeConnector(request, url, env, req => dispatch(req, env, fetchLegacy, assets, ctx), ctx);
       const response = dispatch(request, env, fetchLegacy, assets, ctx, url);
+      if (url.pathname === '/edit') return response.then(result => {
+        const editorResponse = new Response(result.body, result);
+        editorResponse.headers.append('X-Robots-Tag', 'noindex');
+        return editorResponse;
+      });
       const cookie = request.method === 'POST' && signOutCookies.get(url.pathname);
       return cookie ? response.then(result => clearCacheOnSignOut(result, cookie)) : response;
     },

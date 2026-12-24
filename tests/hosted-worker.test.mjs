@@ -109,6 +109,42 @@ test('fixed-project sign-in resumes the original private wall, branch and revisi
   assert.match(await signedIn.text(),/data-project-revision="option-private"/);
 });
 
+test('editor responses opt out of indexing while the public project stays indexable', async () => {
+  const {env,get}=await fixture();
+  const cookies=['login_state=fixture; Secure; HttpOnly', 'editor_hint=fixture; Secure'];
+  env.COMPATIBILITY.fetch=async request => {
+    if (request.method === 'POST') return Response.redirect(site+'/auth/google',303);
+    const headers = new Headers({'Cache-Control':'private, no-store'});
+    for (const cookie of cookies) headers.append('Set-Cookie',cookie);
+    return new Response(request.method === 'HEAD' ? null : 'Sign in',{headers});
+  };
+  for (const path of ['/edit','/edit?returnTo=%2Fdesign.html&publicView=%2F']) {
+    for (const method of ['GET','HEAD']) {
+      const response=await get(path,{method});
+      assert.equal(response.status,200);
+      assert.equal(response.headers.get('X-Robots-Tag'),'noindex');
+      assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+      assert.deepEqual(response.headers.getSetCookie(),cookies);
+      assert.equal(await response.text(),method === 'GET' ? 'Sign in' : '');
+    }
+  }
+  const redirect=await get('/edit',{method:'POST'});
+  assert.equal(redirect.status,303);
+  assert.equal(redirect.headers.get('Location'),site+'/auth/google');
+  assert.equal(redirect.headers.get('X-Robots-Tag'),'noindex');
+
+  const unavailable=await fetchProject(new Request(site+'/edit'),{});
+  assert.equal(unavailable.status,503);
+  assert.equal(unavailable.headers.get('X-Robots-Tag'),'noindex');
+
+  const publicPage=await get('/?projectId=courtyard&designBranch=main');
+  assert.equal(publicPage.status,200);
+  assert.doesNotMatch(publicPage.headers.get('X-Robots-Tag') ?? '', /noindex/i);
+  const html=await publicPage.text();
+  assert.match(html,/Brick Courtyard/);
+  assert.doesNotMatch(html,/<meta\b[^>]*\bnoindex\b/i);
+});
+
 test('fixed-project fallback leaves archive and external redirects untouched', async () => {
   const {env,get}=await fixture();
   for (const target of [site+'/design-archive/prior/', 'https://other.example/edit']) {
