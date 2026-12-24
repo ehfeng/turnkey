@@ -90,6 +90,15 @@ export async function writeLocalWorker(local, output, assets, hosted, {vars,alia
   const projectWorker=importPath(resolve(hosted,'worker.mjs'));
   const appAssets=importPath(resolve(hosted,'worker-app-assets.mjs'));
   const legacyWorker=importPath(local.module);
+  // Extend only the class hosted by this Worker. External review services
+  // continue to support their existing invitation protocol.
+  const rooms=local.config.durable_objects?.bindings?.find(entry=>entry.name===aliases.REVIEW_ROOMS);
+  const localRooms=rooms && (!rooms.script_name || rooms.script_name===local.config.name);
+  const presence=localRooms ? [
+    'import {withProjectPresence} from '+importPath(resolve(hosted,'worker-presence.mjs'))+';',
+    'import {'+rooms.class_name+' as LegacyRoom} from '+legacyWorker+';',
+    'export class '+rooms.class_name+' extends withProjectPresence(LegacyRoom, '+JSON.stringify(rooms.name)+') {}',
+  ] : [];
   await embedAssets(output,assets);
   await writeFile(resolve(output,'consolidated-worker.mjs'),[
     'import {createHostedWorker} from '+projectWorker+';',
@@ -97,9 +106,10 @@ export async function writeLocalWorker(local, output, assets, hosted, {vars,alia
     'import assets from "./consolidated-assets.mjs";',
     'import legacy from '+legacyWorker+';',
     'export * from '+legacyWorker+';',
+    ...presence,
     'const appAssets = createAppAssets(assets);',
     'const vars = '+JSON.stringify(vars)+';',
-    'const aliases = '+JSON.stringify(aliases)+';',
+    'const aliases = '+JSON.stringify(localRooms ? {...aliases,PROJECT_PRESENCE:rooms.name} : aliases)+';',
     'export default {',
     '  fetch(request, env, ctx) {',
     '    const bindings = Object.fromEntries(Object.entries(aliases).map(([key, binding]) => [key, env[binding]]));',

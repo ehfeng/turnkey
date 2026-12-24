@@ -13,7 +13,7 @@ function setup(t, options = {}) {
     readyState = TestSocket.OPEN;
     bufferedAmount = 0;
     sent = [];
-    constructor() { socket = this; }
+    constructor(url) { this.url = url; socket = this; }
     send(data) { this.sent.push(JSON.parse(data)); }
     receive(message) { this.onmessage({ data: JSON.stringify(message) }); }
     close() { this.readyState = 3; }
@@ -43,7 +43,7 @@ function setup(t, options = {}) {
   });
   session.start();
   socket.onopen();
-  socket.receive({ type: 'joined', peerId: 'a', peers: [{ peerId: 'b' }] });
+  socket.receive({ type: 'joined', peerId: 'a', name: 'Pat', peers: [{ peerId: 'b' }] });
   t.after(() => {
     session.stop();
     globalThis.WebSocket = originalSocket;
@@ -224,4 +224,49 @@ test('follow loops, draft payloads and unsupported cameras are unavailable', t =
   assert.equal(state.following, null);
   assert.equal(errors.length, 2);
   assert.equal(socket.sent.at(-1).data.type, 'camera-stop');
+});
+
+test('project presence connects without an invitation and exposes only camera following', t => {
+  let state;
+  const cameras = [];
+  const { socket, channels, session, receiver } = setup(t, {
+    presenceOnly:true, onState:next => { state = next; }, onCamera:camera => cameras.push(camera)
+  });
+  assert.equal(socket.url.href, 'wss://example.test/ws');
+  assert.equal(state.name, 'Pat');
+  assert.deepEqual(Object.keys(session).sort(), ['followCamera','publishCamera','start','stop']);
+  socket.receive({type:'peer-joined',peer:{peerId:'c',name:'Dana',disabled:true}});
+  assert.equal(state.peers.find(p => p.id === 'c').disabled, true);
+  assert.equal(session.followCamera('c'), false);
+  assert.equal(channels.size, 0);
+  socket.receive({type:'lease',lease:{peerId:'a',epoch:1}});
+  socket.receive({type:'cursor',from:'b',cursor:{visible:true}});
+  t.mock.timers.tick(6000);
+  assert.deepEqual(socket.sent, []);
+  assert.deepEqual(receiver, {cursors:[],views:[],design:[]});
+  assert.equal(session.followCamera('b'), true);
+  const [packet] = socket.sent;
+  assert.equal(packet.data.type, 'camera-follow');
+  const data = {type:'camera',request:packet.data.request,camera:{zoom:2}};
+  for (const from of ['other-tab','c','b']) socket.receive({type:'relay',from,data});
+  assert.deepEqual(cameras, [{zoom:2}]);
+  socket.onclose();
+  assert.equal(state.following, null);
+  assert.deepEqual(state.peers, []);
+});
+
+test('the project hub can relay a follow from another tab behind a single bubble', t => {
+  let frame = 0;
+  const { session, socket } = setup(t, {presenceOnly:true, readCamera:() => ({frame})});
+  const request = (from, type) => socket.receive({type:'relay',from,data:{type,request:2}});
+  socket.receive({type:'peer-joined',peer:{peerId:'c',disabled:true}});
+  request('c','camera-follow');
+  request('second-tab','camera-follow');
+  t.mock.timers.tick(40);
+  assert.deepEqual(socket.sent, [{type:'relay',to:'second-tab',data:{type:'camera',request:2,camera:{frame:0}}}]);
+  request('second-tab','camera-stop');
+  frame++;
+  session.publishCamera();
+  t.mock.timers.tick(40);
+  assert.equal(socket.sent.length, 1);
 });

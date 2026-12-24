@@ -8,7 +8,7 @@ export {reviewLocation} from './review-location.mjs';
 
 /** Mount the review tools on a host-selected, immutable model and its blob directory. */
 export async function mountHouseReview({host, tools, peerHost, state, assetBase, revisionId, branch, projectId,
-  lengthUnit, evidenceUrl, furnitureService, reviewSessions, accountName, assetUrl, fetchAsset, framingCache, reviewReady,
+  lengthUnit, evidenceUrl, furnitureService, reviewSessions, presenceApi, accountName, assetUrl, fetchAsset, framingCache, reviewReady,
   onFirstView, onLocation, params = new URLSearchParams(location.search)}) {
   if (!revisionId) throw Error('Choose an exact house revision.');
   const initial = new URLSearchParams(params);
@@ -45,8 +45,8 @@ export async function mountHouseReview({host, tools, peerHost, state, assetBase,
     navigate:p=>navigation.navigate(p), onChange:updateLocation});
   if (furnitureService) furniture = mountReviewFurniture({host,tools,stage,state,revisionId,branch,projectId,lengthUnit,service:furnitureService,
     getParams:()=>activeParams,navigate:p=>navigation.navigate(p),onDraft:()=>session?.publish()});
-  if (reviewSessions) session = mountSharedReview({host,tools,peerHost,stage,navigation,revisionId,projectId,branch,
-    roomsApi:typeof reviewSessions === 'string' ? reviewSessions : undefined,
+  if (reviewSessions || presenceApi) session = mountSharedReview({host,tools,peerHost,stage,navigation,revisionId,projectId,branch,presenceApi,
+    roomsApi:typeof reviewSessions === 'string' ? reviewSessions : reviewSessions && '/api/rooms',
     getParams:()=>activeParams,navigate:p=>navigation.navigate(p),furniture,accountName});
   async function restore(params) {
     locationReplay=true;

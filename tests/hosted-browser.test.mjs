@@ -6,7 +6,9 @@ import {readFile} from 'node:fs/promises';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
 import {BoxGeometry, Group, Mesh, MeshBasicMaterial, PointLight} from 'three';
+import {WebSocketServer} from 'ws';
 import {createRoomService} from '../server/rooms.mjs';
+import {createProjectPresence} from '../hosted/project-presence.mjs';
 import {reviewPage} from '../hosted/browser-page.mjs';
 import {brandFonts, checkBrandHeader, checkUnbrandedHeader, checkTypography} from './fixtures/brand.mjs';
 import {projectReview,savedLayoutLocation} from '../hosted/browser-review.mjs';
@@ -57,7 +59,8 @@ test('wall aliases and fixtures follow the exact model and saved links preserve 
   assert.equal(saved.hash,'');
 });
 
-async function serveFixture(t,renderUrl,rooms) {
+const presenceApi = '/api/projects/arboretum/presence';
+async function serveFixture(t,renderUrl,rooms,members) {
   const root = fileURLToPath(new URL('../',import.meta.url));
   const bundled = await build({root,configFile:false,envFile:false,publicDir:false,logLevel:'silent',
     build:{write:false,lib:{entry:root+'hosted/browser.mjs',formats:['es'],fileName:()=>'house-review.js'}}});
@@ -92,7 +95,8 @@ async function serveFixture(t,renderUrl,rooms) {
         ...options, renderUrl, mainRevisionId:mainHead, ...(main ? {revisionId:mainHead, branch:'main'} : {}),
         member:url.pathname!=='/public', homes:url.pathname==='/public'?null:[{id:options.projectId,name:options.title}],
         signOutUrl:url.pathname==='/public'?undefined:'/auth/sign-out',
-        displayName:url.pathname==='/public'?undefined:displayName,
+        displayName:url.pathname==='/public'?undefined:members?.get(req.headers.cookie) ?? displayName,
+        presenceApi:members?.has(req.headers.cookie) ? presenceApi : undefined,
         ...(url.pathname==='/legacy' ? {homes:undefined,signOutUrl:undefined,displayName:undefined} : {}),
         ...(url.pathname==='/arboretum' ? {layoutApi:'', roomsApi:''} : {}),
       });
@@ -110,6 +114,20 @@ async function serveFixture(t,renderUrl,rooms) {
     res.writeHead(200,{'Content-Type':asset[0]});res.end(asset[1]);
   });
   if (rooms) server.on('upgrade',rooms.handleUpgrade);
+  if (members) {
+    const presence = createProjectPresence();
+    const sockets = new WebSocketServer({noServer:true});
+    t.after(()=>sockets.close());
+    server.on('upgrade',(req,socket,head)=>{
+      const url = new URL(req.url, 'http://'+req.headers.host);
+      if (url.pathname !== presenceApi) return;
+      const account = req.headers.cookie, name = members.get(account);
+      const revision = url.searchParams.get('revision');
+      if (!name || revision !== (url.searchParams.get('branch')==='main' ? mainHead : options.revisionId))
+        return socket.destroy();
+      sockets.handleUpgrade(req,socket,head,ws=>presence.attach(ws,{account,name,revision}));
+    });
+  }
   await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
   t.after(()=>server.close());
   return {server,hits,setMain:head=>{mainHead=head;},setDisplayName:name=>{displayName=name;}};
@@ -651,6 +669,105 @@ test('live review bubbles switch cameras independently of room steering', {
   await follow.waitFor({state:'detached'});
   assert.equal(await guest.locator('.tk-peer').count(),2);
   assert.equal(await guest.locator('.tk-following').isVisible(),false);
+  assert.equal(await guest.locator('.tk-presence[data-led]').count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test('members see other project viewers automatically and choose whose camera to follow', {
+  skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000,
+}, async t => {
+  const members = new Map([['account=avery','Avery Quinn'],['account=jules','Jules Lewis'],['account=mira','Mira Park']]);
+  const rooms = createRoomService();
+  t.after(()=>rooms.close());
+  const {server} = await serveFixture(t,undefined,rooms,members);
+  const origin = 'http://127.0.0.1:'+server.address().port;
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+  t.after(()=>browser.close());
+  const errors = [], starts = [];
+  const button = (page,name) => page.getByRole('button',{name,exact:true});
+  const view = (page,mode) => page.locator('#review-stage[data-review-view="'+mode+'"]').waitFor();
+  async function open(account,path,width) {
+    const page = await browser.newPage({viewport:{width,height:780},reducedMotion:'reduce'});
+    page.setDefaultTimeout(10000);
+    await page.context().addCookies([{name:'account',value:account,url:origin}]);
+    page.on('pageerror',e=>errors.push(e.message));
+    page.on('request',req=>{ if (req.method()==='POST') starts.push(req.url()); });
+    await page.goto(origin+path);
+    await view(page,'3d');
+    return page;
+  }
+
+  // Automatic presence works even on a project with invitation rooms disabled.
+  const host = await open('avery','/arboretum',1100);
+  assert.equal(await host.locator('.tk-peers').isVisible(),false);
+  await button(host,'Plan').click();
+  const guest = await open('jules','/member',390);
+  const follow = button(guest,'Follow Avery Quinn');
+  const stop = button(guest,'Stop following Avery Quinn');
+  await follow.waitFor();
+  await button(host,'Follow Jules Lewis').waitFor();
+  assert.equal(await host.getByText('Collaborate',{exact:true}).count(),0);
+  assert.equal(await guest.locator('.review-header .tk-peer').count(),2);
+  assert.equal(await guest.locator('.tk-following').isVisible(),false);
+  assert.equal(await guest.locator('#review-stage').getAttribute('data-review-view'),'3d');
+  await follow.press('Enter');
+  await stop.waitFor();
+  await view(guest,'plan');
+  await button(host,'3D').click();
+  await view(guest,'3d');
+  await button(guest,'Plan').click();
+  await stop.waitFor({state:'hidden'});
+  await view(guest,'plan');
+  await follow.click();
+  await view(guest,'3d');
+  await stop.press('Space');
+  assert.equal(await follow.getAttribute('aria-pressed'),'false');
+
+  const other = await open('mira','/member?branch=main',1100);
+  await guest.locator('.tk-peer:disabled[aria-label*="Mira Park"]').waitFor();
+  assert.equal(await follow.isEnabled(),true);
+  await other.close();
+  await guest.locator('.tk-peer:disabled').waitFor({state:'detached'});
+  // A page restored from the back/forward cache should appear once.
+  await guest.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  await host.locator('.tk-peers').waitFor({state:'hidden'});
+  await guest.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  await button(host,'Follow Jules Lewis').waitFor();
+  assert.equal(await host.locator('.tk-peer').count(),2);
+  assert.deepEqual(starts,[], 'opening and following viewers never starts a review room');
+
+  // An invitation room stays separate. Leaving it resumes the project roster.
+  await guest.getByText('Collaborate',{exact:true}).click();
+  await button(guest,'Start review').click();
+  await button(guest,'Leave review').waitFor();
+  await host.locator('.tk-peers').waitFor({state:'hidden'});
+  assert.deepEqual(starts,[origin+'/api/rooms']);
+  const invite = await guest.getByLabel('Review invitation').inputValue();
+  const invited = await open('mira',invite.slice(origin.length),390);
+  await button(invited,'Join review').waitFor();
+  assert.equal(await invited.locator('.tk-peers').isVisible(),false);
+  assert.equal(await host.locator('.tk-peers').isVisible(),false);
+  await invited.close();
+  await follow.waitFor({state:'hidden'});
+  await guest.locator('.tk-peer[data-self]').waitFor();
+  await button(guest,'Leave review').click();
+  await follow.waitFor();
+  await guest.route(origin+'/api/account/profile',async route=>{
+    const {displayName} = route.request().postDataJSON();
+    members.set('account=jules',displayName);
+    await route.fulfill({json:{displayName}});
+  });
+  await guest.locator('.account-menu > summary').click();
+  await guest.getByLabel('Display name',{exact:true}).fill('Jules Reed');
+  await button(guest,'Save name').press('Enter');
+  await button(host,'Follow Jules Reed').waitFor();
+  await guest.keyboard.press('Escape');
+  await follow.click();
+  await stop.waitFor();
+  await host.close();
+  await guest.locator('.tk-peers').waitFor({state:'hidden'});
   assert.equal(await guest.locator('.tk-presence[data-led]').count(),0);
   assert.deepEqual(errors,[]);
 });

@@ -7,7 +7,7 @@ const CURSOR_SETTLE_MS = 180;
 // Limit queued movement on slow links. Control, final pose, and hide messages stay reliable.
 const BUFFER_LIMIT = 8192;
 
-export function createCollaboration({ room, token, revision, design, protocolVersion = COLLABORATION_PROTOCOL_VERSION, name = '', icon = '', signalingUrl, iceServers = [], onState = () => {}, onSnapshot = () => {}, readCamera, onCamera, onCursor = () => {}, onDesign = () => {}, onPreview = () => {}, onStatus = () => {} }) {
+export function createCollaboration({ room, token, revision, design, protocolVersion = COLLABORATION_PROTOCOL_VERSION, name = '', icon = '', signalingUrl, presenceOnly = false, iceServers = [], onState = () => {}, onSnapshot = () => {}, readCamera, onCamera, onCursor = () => {}, onDesign = () => {}, onPreview = () => {}, onStatus = () => {} }) {
   let socket = null;
   let stopped = true;
   let retryTimer = null;
@@ -90,9 +90,10 @@ export function createCollaboration({ room, token, revision, design, protocolVer
     followCamera(null);
     onStatus({status:'error', code:'camera-unavailable', message:'This camera is unavailable. Choose another participant.'});
   }
+  const canFollow = id => state.peers.some(peer => peer.id === id && !peer.disabled);
   function followCamera(id) {
     if (id === following) return true;
-    if (id !== null && (!onCamera || !state.peerId || id === state.peerId || !state.peers.some(p => p.id === id))) return false;
+    if (id !== null && (!onCamera || !state.peerId || id === state.peerId || !canFollow(id))) return false;
     if (following) relay(following, { type: 'camera-stop', request });
     endFollow();
     if (id !== null) {
@@ -129,7 +130,11 @@ export function createCollaboration({ room, token, revision, design, protocolVer
     }, VIEW_INTERVAL_MS);
   }
   function acceptCamera(data, from) {
-    if (!state.peers.some(peer => peer.id === from) || !Number.isSafeInteger(data.request)) return;
+    // The project hub authenticates each tab, but shows just one bubble per
+    // account. A background subscription can belong to a different tab ID.
+    if (!Number.isSafeInteger(data.request) || !from || from === state.peerId) return;
+    const peer = state.peers.find(item => item.id === from);
+    if (peer?.disabled || (!peer && (!presenceOnly || data.type === 'camera'))) return;
     if (data.type === 'camera-follow') {
       if (!readCamera || following) {
         relay(from, { type: 'camera', request: data.request, camera: null });
@@ -200,7 +205,8 @@ export function createCollaboration({ room, token, revision, design, protocolVer
     }
     onCursor(cursor, from);
   }
-  const normalize = peer => ({ id: peer.peerId, name: peer.name || '', icon: peer.icon || '', role: peer.role });
+  const normalize = peer => ({ id: peer.peerId, name: peer.name || '', icon: peer.icon || '', role: peer.role,
+    ...(presenceOnly && {disabled:Boolean(peer.disabled)}) });
   const closePeer = id => {
     const entry = connections.get(id);
     if (!entry) return;
@@ -225,7 +231,7 @@ export function createCollaboration({ room, token, revision, design, protocolVer
     };
   };
   const connectPeer = async (id, initiate) => {
-    if (!id || id === state.peerId || connections.has(id) || typeof RTCPeerConnection === 'undefined') return;
+    if (presenceOnly || !id || id === state.peerId || connections.has(id) || typeof RTCPeerConnection === 'undefined') return;
     let pc;
     try { pc = new RTCPeerConnection({ iceServers }); } catch { return; }
     const entry = { pc, channel: null, candidates: [] };
@@ -271,15 +277,17 @@ export function createCollaboration({ room, token, revision, design, protocolVer
     onSnapshot(message.view, from);
   };
   const handle = message => {
+    if (presenceOnly && !['joined','peer-joined','peer-left','relay'].includes(message.type)) return;
     switch (message.type) {
       case 'joined':
         attempts = 0;
-        state = { peerId: message.peerId, role: message.role, peers: (message.peers || []).map(normalize), lease: message.lease || null, design: message.design };
+        state = { peerId: message.peerId, peers: (message.peers || []).map(normalize),
+          ...(presenceOnly ? {name:message.name} : {role:message.role, lease:message.lease || null, design:message.design}) };
         lastEpoch = message.viewEpoch || null;
         lastSequence = Number.isSafeInteger(message.viewSeq) ? message.viewSeq : -1;
         sequence = 0;
         publish();
-        if (message.view != null) onSnapshot(message.view, message.viewFrom || null);
+        if (!presenceOnly && message.view != null) onSnapshot(message.view, message.viewFrom || null);
         status('connected');
         for (const peer of state.peers) connectPeer(peer.id, state.peerId < peer.id);
         break;
@@ -287,6 +295,7 @@ export function createCollaboration({ room, token, revision, design, protocolVer
         const peer = normalize(message.peer);
         if (message.design) state.design = message.design;
         state.peers = [...state.peers.filter(item => item.id !== peer.id), peer];
+        if (peer.disabled && following === peer.id) endFollow();
         publish();
         connectPeer(peer.id, state.peerId < peer.id);
         break;
@@ -305,7 +314,7 @@ export function createCollaboration({ room, token, revision, design, protocolVer
       case 'design-state': state.design = message.design; publish(); break;
       case 'relay':
         if (['camera-follow', 'camera-stop', 'camera'].includes(message.data?.type)) acceptCamera(message.data, message.from);
-        else acceptDesign(message.data, message.from);
+        else if (!presenceOnly) acceptDesign(message.data, message.from);
         break;
       case 'signal': handleSignal(message.from, message.data); break;
       case 'lease':
@@ -330,10 +339,10 @@ export function createCollaboration({ room, token, revision, design, protocolVer
     status(attempts ? 'reconnecting' : 'connecting');
     const url = signalingUrl || `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/rooms/ws`;
     const endpoint = new URL(url);
-    endpoint.searchParams.set('room', room);
+    if (!presenceOnly) endpoint.searchParams.set('room', room);
     try { socket = new WebSocket(endpoint); } catch (error) { status('error', error.message); scheduleReconnect(); return; }
     const current = socket;
-    current.onopen = () => { if (current === socket && !stopped) send({ type: 'join', room, token, revision, protocolVersion, name, icon, ...(design ? { design } : {}) }); };
+    current.onopen = () => { if (!presenceOnly && current === socket && !stopped) send({ type: 'join', room, token, revision, protocolVersion, name, icon, ...(design ? { design } : {}) }); };
     current.onmessage = event => { if (current !== socket || stopped) return; try { handle(JSON.parse(event.data)); } catch { /* Ignore malformed messages. */ } };
     current.onerror = () => { if (current === socket && !stopped) status('error', 'Connection interrupted'); };
     current.onclose = () => {
@@ -351,11 +360,11 @@ export function createCollaboration({ room, token, revision, design, protocolVer
     const delay = Math.min(1000 * 2 ** attempts++, 15000);
     retryTimer = setTimeout(() => { retryTimer = null; open(); }, delay);
   }
-  return {
+  const cameraSession = {
     start() {
       if (!stopped) return;
       stopped = false;
-      renewTimer = setInterval(() => {
+      if (!presenceOnly) renewTimer = setInterval(() => {
         if (!following && state.lease?.peerId === state.peerId && state.peerId) send({ type: 'lease-renew' });
       }, 5000);
       open();
@@ -376,6 +385,11 @@ export function createCollaboration({ room, token, revision, design, protocolVer
       publish(); status('disconnected');
     },
     followCamera, publishCamera,
+  };
+  // A project connection has no steering, cursor or design-sharing interface.
+  if (presenceOnly) return cameraSession;
+  return {
+    ...cameraSession,
     sendSnapshot(view) {
       if (following || !state.peerId || state.lease?.peerId !== state.peerId) return false;
       const message = { type: 'view', view, seq: sequence++, epoch: state.lease.epoch };

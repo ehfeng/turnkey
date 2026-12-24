@@ -173,7 +173,7 @@ async function start() {
       ? assetBase+hash+'?render='+RENDER_VERSION : '/api/projects/'+encodeURIComponent(projectId)+'/blobs/'+hash),
     fetchAsset:geometryFetcher(output, projectId, state),
     framingCache:createFramingCache(output, state),
-    reviewReady, furnitureService:service, reviewSessions:settings.roomsApi || false, accountName,
+    reviewReady, furnitureService:service, presenceApi:settings.presenceApi, reviewSessions:settings.roomsApi || false, accountName,
     onFirstView:showView, onLocation:setLocation,
   };
   let app;

@@ -4,6 +4,7 @@ import {readJsonRequest} from '../server/project-api.mjs';
 import {routeConnector} from './worker-connector.mjs';
 import {signInPath} from '../shared/project-links.mjs';
 import {legacyDirectory, modelPage, resolveHome} from './worker-homes.mjs';
+import {routeProjectPresence} from './worker-presence.mjs';
 import {routeReviewRoom} from './worker-rooms.mjs';
 import {routeWorkspace} from './worker-workspace.mjs';
 import {publishedPreview} from './worker-published-preview.mjs';
@@ -147,6 +148,9 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
     catch (error) { return new Response(null,{status:error.status||400,headers:privateHeaders}); }
     return renderView(env,id,coordinator,revision,options);
   }
+  if (path === prefix+'presence')
+    return env.PROJECT_PRESENCE ? routeProjectPresence(request,env.PROJECT_PRESENCE,context) : missing();
+  context.presenceApi = env.PROJECT_PRESENCE ? prefix+'presence' : undefined;
   const rooms = !original && env.REVIEW_ROOMS_ORIGINAL_ONLY === true ? undefined : env.REVIEW_ROOMS;
   if ((path===api+'rooms' || path===api+'rooms/ws') && env.REVIEW_ROOMS)
     return rooms ? routeReviewRoom(request, rooms, coordinator, member, {api, directory, id, original}) : missing();
@@ -381,6 +385,7 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
       homes:context.homes, canCreate:context.canCreate, designRequests:context.designRequests, signInUrl, signOutUrl:context.signOutUrl,
       displayName:context.displayName,
       layoutApi:selected.native ? '' : scoped+'review-layout/',
+      presenceApi:context.presenceApi,
       roomsApi:rooms ? scoped+'rooms' : ''});
   } catch (error) {
     if (!directory) throw error;

@@ -2,7 +2,7 @@ import { mountCameraPresence } from './camera-presence.mjs';
 import { createCollaboration } from './collaboration-transport.mjs';
 import { COLLABORATION_PROTOCOL_VERSION, REVIEW_NAME_MAX_LENGTH } from '../shared/collaboration-protocol.mjs';
 
-export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='main',getParams,navigate,furniture,navigation,roomsApi='/api/rooms',accountName}) {
+export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='main',getParams,navigate,furniture,navigation,roomsApi,presenceApi,accountName}) {
   const panel=document.createElement('details'), title=document.createElement('summary');
   panel.className='review-collaboration';
   title.textContent='Collaborate';panel.append(title);
@@ -15,6 +15,10 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
     defaultName = accountName.value;
     // An edit in Collaborate applies to this review.
     if (followsAccountName) name.value = defaultName;
+    // Reauthenticate to pick up the saved name. A one-off review nickname
+    // never changes the identity shown to project members.
+    pausePresence();
+    syncPresence();
   }
   accountName?.addEventListener('change', updateName);
   const action=document.createElement('button'),steer=document.createElement('button'),link=document.createElement('input'),status=document.createElement('output');
@@ -25,8 +29,11 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
   link.readOnly=true;link.hidden=true;link.setAttribute('aria-label','Review invitation');
   const copy=document.createElement('button');copy.type='button';copy.textContent='Copy invite';copy.hidden=true;
   copy.onclick=async()=>{try{await navigator.clipboard.writeText(link.value);status.textContent='Invitation copied.';}catch{link.select();}};
-  panel.append(name,action,steer,link,copy,status);tools.append(panel);
-  if (invitation.has('token')) {
+  if (roomsApi) {
+    panel.append(name,action,steer,link,copy,status);
+    tools.append(panel);
+  }
+  if (roomsApi && invitation.has('token')) {
     panel.open = true;
     (name.value ? action : name).focus();
   }
@@ -34,6 +41,40 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
   const markers=new Map(),pointers=new Map();
   let pendingDraft;
   const presence = mountCameraPresence({viewport:host, peerHost:peerHost ?? tools, onFollow:id => connection?.followCamera(id)});
+  // Project presence and invitation rooms are mutually exclusive. Only an
+  // explicit review can share a pointer, steer the room or send a draft.
+  let reviewing = false, pageActive = true;
+  function pausePresence() {
+    if (reviewing || !connection) return;
+    connection.stop();
+    connection = null;
+    latest = null;
+  }
+  function syncPresence() {
+    if (!presenceApi || reviewing || invitation.has('token')) return;
+    if (!pageActive || document.hidden) return pausePresence();
+    if (connection) return;
+    const ws = new URL(presenceApi, location.href);
+    if (ws.origin !== location.origin) return;
+    ws.protocol = ws.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws.searchParams.set('revision', revisionId);
+    ws.searchParams.set('branch', branch);
+    connection = createCollaboration({
+      presenceOnly:true, signalingUrl:ws.href, readCamera, onCamera,
+      onState(next) {
+        peers = next;
+        presence.update({...next, peerId:next.peers.length ? next.peerId : null,
+          disabledReason:'Viewing another version'});
+      },
+      onStatus(result) {
+        if (result.code === 'camera-unavailable') presence.unavailable();
+      },
+    });
+    connection.start();
+  }
+  function pageHide() { pageActive = false; pausePresence(); }
+  function pageShow() { pageActive = true; syncPresence(); }
+
   // A personal follow shares only the camera and drawing context. Keep URL
   // parameters, furniture and revision history local to the viewer.
   function readCamera() {
@@ -52,7 +93,7 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
   const snapshot=()=>({revision:revisionId,query:getParams().toString(),pose:stage.readPose(),sheetView:navigation?.readSheetView(),draft:furniture?.sharedDraft()});
   function publish() {
     connection?.publishCamera();
-    if(applying||!connection||!peers?.peerId||peers.lease?.peerId!==peers.peerId)return;
+    if(!reviewing||applying||!connection||!peers?.peerId||peers.lease?.peerId!==peers.peerId)return;
     const view=snapshot();let encoded=JSON.stringify(view);
     if(encoded.length>15500 && view.draft){
       status.textContent='This layout is too large to share live. Camera and pointer sharing are available.';
@@ -102,7 +143,7 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
     marker.textContent=peers?.peers.find(p=>p.id===id)?.name??'Guest';
   }
   function pointer(e) {
-    if(!connection)return;
+    if(!reviewing||!connection)return;
     if(e.target.closest('.tk-presence, .tk-review-tools, .tk-review-nav, .stage-floor-navigation, .review-layout'))return leavePointer();
     if(performance.now()-lastSent<40)return;
     lastSent=performance.now();
@@ -114,18 +155,23 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
       x:Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),y:Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))});
   }
   function leavePointer(){
-    if(lastSent)connection?.sendCursor({visible:false});
+    if(reviewing && lastSent)connection?.sendCursor({visible:false});
     lastSent=0;
   }
   function stop(){
     ++flow;const old=connection;connection=null;old?.stop();credentials=undefined;latest=pendingDraft=null;lastView=null;
     for(const marker of markers.values())marker.remove();markers.clear();pointers.clear();steer.hidden=link.hidden=copy.hidden=true;
     action.textContent=invitation.has('token')?'Join review':'Start review';status.textContent='';
+    reviewing=false;
+    lastSent=0;
+    syncPresence();
   }
   action.onclick=async()=>{
-    if(connection){stop();return;}
+    if(reviewing){stop();return;}
     const displayName = name.value.trim();
     if (!displayName) { name.focus(); return; }
+    pausePresence();
+    reviewing=true;
     let joining = invitation.has('token');
     const generation=++flow;action.disabled=true;
     try{
@@ -163,7 +209,7 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
           if (result.message) status.textContent = result.message;
         }});
       connection.start();steer.hidden=false;action.textContent='Leave review';
-    }catch(error){stop();status.textContent=error.message;}finally{action.disabled=false;}
+    }catch(error){if(flow===generation){stop();status.textContent=error.message;}}finally{action.disabled=false;}
   };
   steer.onclick=()=>{if(peers?.lease?.peerId===peers?.peerId)connection?.releaseControl();else {connection?.followCamera(null);connection?.requestControl();}};
   function takeBack(event) {
@@ -177,9 +223,19 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
   function frame(){publish();for(const [id,point] of pointers)cursor(point,id);}
   host.addEventListener('turnkey:sheet-view',frame);
   const off=stage.onFrame(frame);
+  if (presenceApi) {
+    document.addEventListener('visibilitychange', syncPresence);
+    window.addEventListener('pagehide', pageHide);
+    window.addEventListener('pageshow', pageShow);
+    syncPresence();
+  }
   return {
     publish,
     dispose() {
+      pageActive = false;
+      document.removeEventListener('visibilitychange', syncPresence);
+      window.removeEventListener('pagehide', pageHide);
+      window.removeEventListener('pageshow', pageShow);
       stop();
       off();
       for (const type of gestures) host.removeEventListener(type, takeBack, true);
