@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.47.0
+
+Use **Copy walkthrough link** to share your position, viewing direction and zoom. Opening the link starts a walkthrough from that view in the selected design. The camera pose lives in the URL fragment. This feature is viewer-only.
 
 Hosted `/edit` responses send `X-Robots-Tag: noindex` so search engines can crawl the sign-in URL and exclude it from search results.
 
@@ -9,7 +11,6 @@ Hosted `/edit` responses send `X-Robots-Tag: noindex` so search engines can craw
 Choose **Make a copy** on the public Mallorn House project to start a private project with the layout you’re viewing. Open **Furniture** to move pieces, save changes or try an alternative. Each copy includes all three levels and furniture from both layouts. The public house stays read-only.
 
 On supported account hosts, MCP clients can use `create_home` with `template` set to `mallorn-house` and an optional `layout` of `fireside` or `table-for-eight`. The returned project is already initialized. Update the native project coordinator, then the home directory, then the app Worker. Refresh the account tool list after rollout.
-
 ## 0.45.1
 
 Open the public Mallorn House project from the homepage to measure distances and fit the view. The link keeps the selected furniture layout, floor and view. The project is read-only and runs in the viewer without sign-in or MCP access.

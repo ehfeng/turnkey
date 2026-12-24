@@ -3,8 +3,10 @@ import {mountReviewNavigation} from './review-navigation.mjs';
 import {mountReviewEvidence} from './review-evidence.mjs';
 import {mountReviewFurniture} from './review-furniture.mjs';
 import {mountSharedReview} from './review-session.mjs';
+import {reviewLocation} from './review-location.mjs';
+import {readWalkthroughPose,writeWalkthroughLink} from './walkthrough-link.mjs';
 
-export {reviewLocation} from './review-location.mjs';
+export {reviewLocation};
 
 /** Mount the review tools on a host-selected, immutable model and its blob directory. */
 export async function mountHouseReview({host, tools, peerHost, state, assetBase, revisionId, branch, projectId,
@@ -17,9 +19,19 @@ export async function mountHouseReview({host, tools, peerHost, state, assetBase,
   // A 3D view can show the model and accept navigation before either arrives.
   const sheet = initial.get('scope')?.startsWith('wall/') || initial.get('view') === 'plan';
   if (sheet && reviewReady) await reviewReady;
-  const stage = createProjectStage(host, {reviewTools:tools,assetBase,assetUrl,fetchAsset,framingCache,authored:true,floorNavigation:true,reviewFixtures:true});
-  let navigation, evidence, furniture, session, locationReplay = false;
   let activeParams = initial;
+  const stage = createProjectStage(host, {
+    reviewTools:tools,assetBase,assetUrl,fetchAsset,framingCache,authored:true,floorNavigation:true,reviewFixtures:true,
+    walkthroughLink(levelId, pose) {
+      const params = new URLSearchParams(activeParams);
+      params.set('scope', 'level/'+levelId);
+      for (const key of ['view','previews','history']) params.delete(key);
+      const url = reviewLocation(location.href, params, revisionId);
+      if (branch) url.searchParams.set('branch', branch);
+      return writeWalkthroughLink(url, pose);
+    },
+  });
+  let navigation, evidence, furniture, session, locationReplay = false;
   const updateLocation = next => {
     activeParams = new URLSearchParams(next);
     if (!locationReplay) onLocation?.(activeParams);
@@ -31,7 +43,8 @@ export async function mountHouseReview({host, tools, peerHost, state, assetBase,
     onFirstView?.({navigation,restore});
     onFirstView = undefined;
   }
-  navigation = mountReviewNavigation({host,stage,state,params:initial,revisionId,lengthUnit,onChange:updateLocation,onShell:firstView});
+  navigation = mountReviewNavigation({host,stage,state,params:initial,revisionId,lengthUnit,onChange:updateLocation,onShell:firstView,
+    walkthroughPose:readWalkthroughPose(location.hash)});
   const metadata = reviewReady && reviewReady.then(descriptor => {
     evidenceUrl ??= descriptor.evidenceUrl;
     if (!sheet) {
@@ -48,9 +61,9 @@ export async function mountHouseReview({host, tools, peerHost, state, assetBase,
   if (reviewSessions || presenceApi) session = mountSharedReview({host,tools,peerHost,stage,navigation,revisionId,projectId,branch,presenceApi,
     roomsApi:typeof reviewSessions === 'string' ? reviewSessions : reviewSessions && '/api/rooms',
     getParams:()=>activeParams,navigate:p=>navigation.navigate(p),furniture,accountName});
-  async function restore(params) {
+  async function restore(params, walkthroughPose) {
     locationReplay=true;
-    try { await navigation.navigate(params); } finally { locationReplay=false; }
+    try { await navigation.navigate(params,{walkthroughPose}); } finally { locationReplay=false; }
   }
   return {stage,navigation,restore,dispose() { session?.dispose(); furniture?.dispose(); evidence?.dispose?.(); navigation.dispose(); stage.dispose(); }};
 }

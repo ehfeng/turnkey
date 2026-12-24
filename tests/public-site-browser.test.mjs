@@ -46,10 +46,11 @@ test('the demo, Mallorn House project and MCP guide work without accessing a pri
     effectiveDate:'2026-10-01', retention:'Example retention rules.', terms:'Example service terms.'};
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE, args:['--enable-unsafe-swiftshader']});
   t.after(() => browser.close());
-  const page = await browser.newPage({reducedMotion:'reduce',viewport:{width:1100,height:820}});
+  const context = await browser.newContext({reducedMotion:'reduce',viewport:{width:1100,height:820}});
+  const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/*', async route => {
+  await context.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin!==origin || route.request().method()!=='GET' || ![demoPath,projectPath,'/docs/mcp','/docs/privacy','/docs/terms'].includes(url.pathname) && !assets[url.pathname]) {
       errors.push(url.href);
@@ -308,6 +309,41 @@ test('the demo, Mallorn House project and MCP guide work without accessing a pri
   await page.keyboard.press('Escape');
   assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false','Escape works after the toolbar redraws');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),390);
+
+  await button('Table for eight').click();
+  await button('Plan').click();
+  await walkFromPlan();
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {value:{
+    async writeText(link) { window.copiedWalkthrough = link; },
+  }}));
+  const copyWalk = button('Copy walkthrough link');
+  const exitWalk = button('Exit walkthrough');
+  const controls = await Promise.all([copyWalk.boundingBox(), exitWalk.boundingBox()]);
+  const walkKeys = await project.locator('.tk-walk-keys').boundingBox();
+  assert.ok(controls[0].x+controls[0].width < controls[1].x, 'The two walkthrough controls fit side by side');
+  assert.ok(walkKeys.y+walkKeys.height < Math.min(...controls.map(box=>box.y)), 'Keyboard hints clear the walkthrough controls');
+  await copyWalk.press('Enter');
+  const walkLink = new URL(await page.evaluate(() => window.copiedWalkthrough));
+  assert.equal(walkLink.pathname,projectPath);
+  assert.deepEqual(Object.fromEntries(walkLink.searchParams),{scope:'level/main',layout:'table-for-eight'});
+  assert.match(walkLink.hash,/^#walkthrough=/);
+  const recipient = await context.newPage();
+  try {
+    await recipient.goto(walkLink.href);
+    const recipientExit = recipient.getByRole('button',{name:'Exit walkthrough',exact:true});
+    await recipientExit.waitFor();
+    assert.equal(await recipient.getByRole('button',{name:'Table for eight',exact:true}).getAttribute('aria-pressed'),'true');
+    await recipientExit.click();
+    await recipientExit.waitFor({state:'hidden'});
+    assert.equal(new URL(recipient.url()).hash,'');
+    await recipient.reload();
+    await recipient.locator('.project-poster').waitFor({state:'hidden'});
+    assert.ok(await recipientExit.isHidden());
+    await recipient.evaluate(fragment => { location.hash = fragment; }, walkLink.hash);
+    await recipientExit.waitFor();
+  } finally {
+    await recipient.close();
+  }
 
   await page.goBack();
   await demo.locator('.scene img').waitFor({state:'hidden'});

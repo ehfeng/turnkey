@@ -6,6 +6,7 @@ import {projectReview, savedLayoutLocation} from './browser-review.mjs';
 import {prepareAccountMenu, prepareMenuShortcut, prepareSwitcher, rememberInvitation, restoreInvitation} from './browser-homes.mjs';
 import {watchMain} from '../preview/watch-main.mjs';
 import {latestMainUrl, versionsUrl} from './browser-links.mjs';
+import {clearWalkthroughFragment, readWalkthroughPose} from '../preview/walkthrough-link.mjs';
 
 const settings = document.body.dataset;
 const toolbar = document.querySelector('#review-tools');
@@ -152,6 +153,7 @@ async function start() {
   const assetBase = new URL('blobs/', output).href;
   function setLocation(params, replace = false) {
     const next = reviewLocation(location.href, params, revisionId);
+    if (!replace) clearWalkthroughFragment(next);
     if (next.href !== location.href) {
       if (replace) history.replaceState(null, '', next);
       else history.pushState(null, '', next);
@@ -164,7 +166,7 @@ async function start() {
       const params = new URLSearchParams(location.search);
       if (params.get('revision') === revisionId) {
         updateVersionLinks(params);
-        void restore(params);
+        void restore(params, readWalkthroughPose(location.hash));
       }
       else location.reload();
     });

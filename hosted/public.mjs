@@ -1,4 +1,5 @@
 import {rememberInvitation} from './browser-homes.mjs';
+import {readWalkthroughPose,writeWalkthroughLink} from '../preview/walkthrough-link.mjs';
 
 for (const link of document.querySelectorAll('a[href^="/auth/google?"]')) rememberInvitation(link);
 
@@ -40,8 +41,18 @@ async function prepareDemo(demo) {
     if (params?.get('view') === 'plan') query.set('view', 'plan');
     const suffix = query.size ? '?' + query : '';
     if (link) link.search = suffix;
-    if (projectView) history.replaceState(null, '', location.pathname + suffix);
+    if (projectView) {
+      const walk = !room && readWalkthroughPose(location.hash) ? location.hash : '';
+      history.replaceState(null, '', location.pathname + suffix + walk);
+    }
   }
+
+  const walkthroughLink = projectView && ((levelId, pose) => {
+    const url = new URL(location.pathname, location.href);
+    if (layout) url.searchParams.set('layout', 'table-for-eight');
+    url.searchParams.set('scope', 'level/'+levelId);
+    return writeWalkthroughLink(url, pose);
+  });
 
   // A cached /demo/apartment page can outlive the script it was built
   // with. Its two layout buttons have labels but no description or action.
@@ -93,11 +104,17 @@ async function prepareDemo(demo) {
     ]);
     if (!response.ok) return;
     // Cached pages without the project link keep the full toolbar.
-    room = await mountRoom(host, await response.json(), layout, {projectView, compactTools:!!link, onChange:shareView});
+    room = await mountRoom(host, await response.json(), layout, {projectView, compactTools:!!link, onChange:shareView, walkthroughLink});
     await room.setLayout(layout);
     host.inert = false;
     poster.hidden = true;
     host.querySelector('canvas')?.addEventListener('webglcontextlost', fallback, {once:true});
+    if (projectView) window.addEventListener('popstate', () => {
+      if (!room) return;
+      const params = new URLSearchParams(location.search);
+      if ((params.get('layout') === 'table-for-eight' ? 1 : 0) !== layout) location.reload();
+      else void room.restoreProjectView(params);
+    });
   } catch {
     fallback();
   }

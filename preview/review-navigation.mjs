@@ -88,7 +88,7 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document,hintsHost,assemblyLabel='Whole house',frameSelectedFloor=false,planOutline,compactTools=false}) {
+export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document,hintsHost,assemblyLabel='Whole house',frameSelectedFloor=false,planOutline,compactTools=false,walkthroughPose}) {
   let {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
   function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
@@ -143,10 +143,10 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     planReturn=null;
     stage.endReviewWalk?.();
   }
-  function navigate(newParams,{emit=true,remember=true}={}) {
+  function navigate(newParams,{emit=true,remember=true,walkthroughPose}={}) {
     const next = new URLSearchParams(newParams);
     const evidenceKeys = ['previews', 'history'];
-    if (evidenceKeys.some(key => query.get(key) !== next.get(key))) {
+    if (!walkthroughPose && evidenceKeys.some(key => query.get(key) !== next.get(key))) {
       const viewParams = params => {
         const copy = new URLSearchParams(params);
         for (const key of evidenceKeys) copy.delete(key);
@@ -188,7 +188,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
       const sameAssembly=fromAssembly && !target.room && stage.isDisplaying(state,null);
       if(!stage.isDisplaying(state,r)){
         let drewShell=false;
-        await stage.update(state,r,{fitView:true,levelId,isCurrent,onShell(){
+        await stage.update(state,r,{fitView:true,levelId,isCurrent,showShell:!(walkthroughPose && levelId),onShell(){
           drewShell=true;
           // Standalone previews without this callback retain their opening notice.
           if (!isCurrent() || !onShell) return;
@@ -204,6 +204,8 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
       // A floor entered from the house inherits the live orbit, even on a repeat visit.
       if(!(sameAssembly && fromHouse && target.level) && poses.has(scope))stage.applyPose(poses.get(scope));
       else if(frameSelectedFloor && target.level && !target.room)stage.frameReviewLevel(target.level.id);
+      // Restore only for a URL replay. A newer navigation can also target this floor.
+      if(walkthroughPose && levelId && id===navigationId)stage.restoreWalkthrough?.(levelId,walkthroughPose);
       if(!stage.status().complete)message.textContent='Some geometry is unavailable in this revision.';
     }).catch(e=>{if(id===navigationId && isCurrent())message.textContent=e.message;})
       .finally(()=>{if(!disposed && id===navigationId)loading.textContent='';});
@@ -218,7 +220,10 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
   function setTool(kind){
     const restoreFocus=dock.contains(document.activeElement);
     // A walkthrough owns floor clicks until the overview is restored.
-    if(kind==='measure')leaveWalk();
+    if(kind==='measure'&&stage?.isWalking){
+      leaveWalk();
+      onChange?.(new URLSearchParams(query));
+    }
     measuring=kind==='measure'&&!measuring;walkPick=kind==='walk'&&!walkPick;
     host.toggleAttribute('data-review-measuring',measuring);clearFeedback();
     if(measuring)message.textContent='Choose two points on the same floor.';
@@ -488,6 +493,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     const restored=planReturn;planReturn=null;
     if(event.detail?.wholeHouse)go('house','3d');
     else if(restored)navigate(restored,{remember:false});
+    else onChange?.(new URLSearchParams(query));
   }
   host.addEventListener('pointerdown',pointerDown,true);host.addEventListener('pointerup',pointerUp,true);
   // Menus and dialogs own Escape first. Only handle events that bubble out unclaimed.
@@ -535,7 +541,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
     query.set('scope',scope);
     render();
   }
-  const ready=navigate(query,{emit:false,remember:false});
+  const ready=navigate(query,{emit:false,remember:false,walkthroughPose});
   return {navigate,refreshReview,readSheetView,applySheetView,sheetRaycast,projectSheetWorld,getParams:()=>new URLSearchParams(query),ready,dispose(){
     closeStill?.();disposed=true;host.removeEventListener('pointerdown',pointerDown,true);host.removeEventListener('pointerup',pointerUp,true);
     toolsObserver.disconnect();

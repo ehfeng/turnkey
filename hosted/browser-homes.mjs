@@ -1,12 +1,13 @@
 import {keyHint, learnShortcut, matchesPlainKey, shortcutHelp, shortcutKeys} from '../preview/keyboard-hints.mjs';
+import {readWalkthroughPose} from '../preview/walkthrough-link.mjs';
 
-// A review invitation belongs in the URL fragment, never in the OAuth callback.
+// Store review fragments locally over sign-in.
 const invitationKey = path => 'turnkey:invite:' + path;
 
 export function rememberInvitation(link) {
   link.addEventListener('click', () => {
     const invite = new URLSearchParams(location.hash.slice(1));
-    if (!invite.has('room') || !invite.has('token')) return;
+    if (!(invite.has('room') && invite.has('token')) && !readWalkthroughPose(location.hash)) return;
     const destination = new URL(link.href).searchParams.get('returnTo');
     if (!destination) return;
     try {

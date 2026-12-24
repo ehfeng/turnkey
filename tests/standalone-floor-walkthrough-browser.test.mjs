@@ -7,7 +7,7 @@ import { build, preview } from 'vite';
 import { createProjectConfig } from '../lib/project-config.mjs';
 import { checkUnbrandedHeader } from './fixtures/brand.mjs';
 
-test('standalone floor views preserve roof visibility and learn only successful keyboard shortcuts', {
+test('standalone floor views preserve roof visibility, learn successful shortcuts and share a walkthrough', {
   skip: !process.env.PLAYWRIGHT_MODULE,
 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'turnkey-floor-roof-'));
@@ -150,6 +150,16 @@ test('standalone floor views preserve roof visibility and learn only successful 
     await page.mouse.click(pixel.x, pixel.y);
   }
   const exit = page.locator('#exit-walk');
+  const copy = page.getByRole('button', { name: 'Copy walkthrough link' });
+  const view = target => target.evaluate(() => {
+    const { camera } = window.__preview;
+    return {
+      position: camera.position.toArray(),
+      direction: camera.getWorldDirection(camera.position.clone()).toArray(),
+      zoom: camera.zoom,
+    };
+  });
+  assert.ok(await copy.isHidden());
   async function walkAndReturn(point, firstVisit, leave) {
     await clickFloor(point, true);
     await exit.waitFor();
@@ -165,17 +175,13 @@ test('standalone floor views preserve roof visibility and learn only successful 
       return Math.abs(camera.position.y - y) < 0.001 && model.getObjectByName('observatory-roof').visible;
     }, point[1] + 1.6);
     const exitBounds = await exit.boundingBox();
-    const view = () => page.evaluate(() => {
-      const { camera } = window.__preview;
-      return { position: camera.position.toArray(), direction: camera.getWorldDirection(camera.position.clone()).toArray() };
-    });
-    const before = await view();
+    const before = await view(page);
     await exit.press('ArrowUp');
     await canvas.press('Shift+ArrowUp');
-    assert.deepEqual(await view(), before);
+    assert.deepEqual(await view(page), before);
     assert.equal(await hint('walk.tilt').isVisible(), firstVisit);
     await canvas.press('ArrowUp');
-    const after = await view();
+    const after = await view(page);
     assert.deepEqual(after.position, before.position);
     assert.ok(after.direction[1] > before.direction[1]);
     assert.equal(await hint('walk.tilt').isVisible(), false);
@@ -206,6 +212,53 @@ test('standalone floor views preserve roof visibility and learn only successful 
   assert.deepEqual(await visible(), ['observatory']);
   assert.equal(await roofVisible(), false);
   await walkAndReturn(upper, true, async () => {
+    await page.evaluate(() => {
+      history.replaceState(history.state, '', '#room=review-fixture&token=fixture-invitation');
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: async () => { throw Error('Clipboard blocked'); },
+      } });
+    });
+    const senderUrl = page.url();
+    const shared = await view(page);
+    await copy.press('Space');
+    const copyDialog = page.getByRole('dialog', { name: 'Copy walkthrough link' });
+    const field = copyDialog.getByRole('textbox', { name: 'Walkthrough link' });
+    await field.waitFor();
+    const manualLink = await field.inputValue();
+    assert.equal(await field.evaluate(node => node.value.slice(node.selectionStart, node.selectionEnd)), manualLink);
+    await page.keyboard.press('Escape');
+    await copyDialog.waitFor({ state: 'hidden' });
+    assert.ok(await exit.isVisible());
+    await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text; }; });
+    await copy.press('Enter');
+    const link = new URL(await page.evaluate(() => window.copied));
+    assert.equal(link.href, manualLink);
+    assert.equal(page.url(), senderUrl);
+    assert.equal(link.origin, new URL(page.url()).origin);
+    assert.equal(link.searchParams.get('floor'), 'observatory');
+    assert.equal(link.searchParams.get('cutaway'), 'off');
+    assert.equal(link.searchParams.has('walkthrough'), false);
+    const fragment = new URLSearchParams(link.hash.slice(1));
+    assert.deepEqual([...fragment.keys()], ['walkthrough'], 'the camera fragment omits the live invitation');
+    assert.ok(fragment.get('walkthrough'));
+    const recipient = await browser.newPage({ viewport: { width: 900, height: 700 }, reducedMotion: 'reduce' });
+    try {
+      recipient.on('pageerror', error => errors.push(error.message));
+      await recipient.goto(link.href);
+      const recipientExit = recipient.getByRole('button', { name: 'Exit walkthrough' });
+      await recipientExit.waitFor();
+      const reopened = await view(recipient);
+      for (const field of ['position', 'direction']) {
+        assert.ok(Math.hypot(...reopened[field].map((value, i) => value - shared[field][i])) < .001, field);
+      }
+      assert.ok(Math.abs(reopened.zoom - shared.zoom) < .001);
+      await recipientExit.press('Space');
+      await recipientExit.waitFor({ state: 'hidden' });
+      assert.ok(await recipient.getByRole('button', { name: 'Copy walkthrough link' }).isHidden());
+      assert.ok(await recipient.getByRole('button', { name: 'Whole house' }).isVisible());
+    } finally {
+      await recipient.close();
+    }
     // Only the innermost action should claim Escape.
     await canvas.press('Shift+Escape');
     assert.equal(await hint('walk.exit').isVisible(), true);
@@ -242,6 +295,7 @@ test('standalone floor views preserve roof visibility and learn only successful 
     assert.equal(await hint('walk.exit').isVisible(), true);
     await page.keyboard.press('Escape');
   });
+  assert.ok(await copy.isHidden());
   assert.deepEqual(await visible(), ['observatory']);
   assert.equal(await page.locator('canvas').evaluate(node => node === document.activeElement), true);
   await page.locator('#back-to-house').click();
