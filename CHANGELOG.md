@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.47.1
+
+Opening or switching review History and Previews keeps the walkthrough link in the address bar. Going back or forward between those panels keeps your current camera. This fix is viewer-only.
+
 ## 0.47.0
 
 Use **Copy walkthrough link** to share your position, viewing direction and zoom. Opening the link starts a walkthrough from that view in the selected design. The camera pose lives in the URL fragment. This feature is viewer-only.

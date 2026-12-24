@@ -367,10 +367,14 @@ test('hosted walkthrough links reopen the exact camera on the pinned revision', 
   await page.getByRole('button',{name:'Exit walkthrough'}).waitFor();
   await page.locator('#review-stage > canvas').press('ArrowRight');
   async function copyWalkthrough(target) {
-    await target.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{
-      writeText:async text=>{window.copied=text;},
-    }}));
+    await target.evaluate(()=>{
+      window.copied = null;
+      Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+        writeText:async text=>{window.copied=text;},
+      }});
+    });
     await target.getByRole('button',{name:'Copy walkthrough link'}).press('Enter');
+    await target.waitForFunction(()=>window.copied);
     return new URL(await target.evaluate(()=>window.copied));
   }
   const shared = await copyWalkthrough(page);
@@ -382,11 +386,42 @@ test('hosted walkthrough links reopen the exact camera on the pinned revision', 
   assert.notEqual(shared.hash,seed.hash,'the copied view includes the local turn');
   const recipient = await browser.newPage({viewport:{width:1000,height:750},reducedMotion:'reduce'});
   recipient.setDefaultTimeout(15000);
+  await recipient.route('**/records/v3/review.json', route => route.fulfill({json:{ ...descriptor, evidenceUrl:'evidence.json' }}));
+  await recipient.route('**/records/v3/evidence.json', route => route.fulfill({json:{
+    schemaVersion:1, sourceRevision:'receipt-v1', images:[],
+    models:[{id:'original', scope:'level/garden', title:'Original floor'}],
+  }}));
+  await recipient.route('**/api/projects/arboretum/history?*', route => route.fulfill({json:{revisions:[]}}));
   try {
     await recipient.goto(shared.href);
     const exit = recipient.getByRole('button',{name:'Exit walkthrough'});
     await exit.waitFor();
     assert.equal((await copyWalkthrough(recipient)).href,shared.href);
+
+    await recipient.locator('.tk-review-evidence > summary').click();
+    for (const [name, history, previews] of [
+      ['Changes in this view','on',null],
+      ['Photos & previews',null,'on'],
+      ['Compare',null,null],
+    ]) {
+      await recipient.getByRole('button',{name,exact:true}).click();
+      await recipient.waitForURL(url => url.searchParams.get('history') === history && url.searchParams.get('previews') === previews);
+      assert.equal(new URL(recipient.url()).hash,shared.hash,name);
+      assert.equal(await exit.isVisible(),true,name);
+    }
+
+    await recipient.locator('#review-stage > canvas').press('ArrowRight');
+    const turned = await copyWalkthrough(recipient);
+    assert.notEqual(turned.hash,shared.hash);
+    await recipient.goBack();
+    await recipient.waitForURL(url => url.searchParams.get('previews') === 'on');
+    assert.equal(new URL(recipient.url()).hash,shared.hash);
+    assert.equal((await copyWalkthrough(recipient)).href,turned.href);
+    await recipient.goForward();
+    await recipient.waitForURL(url => !url.searchParams.has('previews'));
+    assert.equal(new URL(recipient.url()).hash,shared.hash);
+    assert.equal((await copyWalkthrough(recipient)).href,turned.href);
+
     await exit.press('Space');
     await exit.waitFor({state:'hidden'});
     assert.equal(new URL(recipient.url()).hash,'');
