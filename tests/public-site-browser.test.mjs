@@ -102,7 +102,7 @@ test('the public demo and MCP guide work without accessing a project', {
   const focused = await pixels();
   await canvas.press('Shift+ArrowLeft');
   assert.ok(focused === await pixels());
-  const orbitHint = demo.locator('[data-tk-shortcut="demo.orbit"]');
+  const orbitHint = demo.locator('[data-tk-shortcut="dollhouse.orbit"]');
   assert.ok(await orbitHint.isVisible(),'an ignored key leaves the orbit hint in place');
   const opening = await dimensions.locator('g').first().getAttribute('transform');
   await canvas.press('ArrowLeft');
@@ -112,6 +112,9 @@ test('the public demo and MCP guide work without accessing a project', {
   assert.ok(focused !== rotated);
   await canvas.press('ArrowUp');
   assert.ok(rotated !== await pixels());
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await page.getByRole('tooltip').filter({hasText:'Orbit'}).waitFor({timeout:5000});
   assert.equal(await scrollsPage(),false,'Zoom is available after focusing the canvas');
   await button('Plan').press('Enter');
   const plan = demo.getByRole('img',{name:'Plan of Main floor'});
@@ -176,6 +179,14 @@ test('the public demo and MCP guide work without accessing a project', {
 
   await page.setViewportSize({width:390,height:844});
   await checkViewer(.88);
+  await button('Show hints').press('Enter');
+  await canvas.focus();
+  await orbitHint.waitFor({timeout:5000});
+  const hintBounds = await orbitHint.boundingBox();
+  const viewportBounds = await canvas.boundingBox();
+  const toolbarBounds = await demo.locator('.tk-review-tools').boundingBox();
+  assert.ok(hintBounds.x >= viewportBounds.x && hintBounds.x + hintBounds.width <= viewportBounds.x + viewportBounds.width);
+  assert.ok(hintBounds.y + hintBounds.height <= toolbarBounds.y, 'The orbit hint clears the mobile toolbar');
   await button('Measure distance').press('Enter');
   await page.keyboard.press('Escape');
   assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false','Escape works after the toolbar redraws');

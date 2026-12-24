@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.44.0
+
+Focus the interactive dollhouse and use the arrow keys to orbit. Left and right rotate around the model, and up and down change the viewing angle. This is a viewer-only shortcut.
+
+Reload the hosted viewer to use the shortcut. Retained source previews pick it up when rebuilt with this package.
+
 ## 0.43.0
 
 The hosted interactive viewer automatically shows other signed-in members looking at the same project. Select someone on the same revision to follow their camera. Public visitors stay private. Shared cursors, presentations and furniture drafts still require an invited review.
