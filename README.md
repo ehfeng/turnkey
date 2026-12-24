@@ -14,7 +14,9 @@ Explore [Mallorn House](https://turnkey.place/projects/mallorn-house) without si
 
 The 3D view fills the window. Select the **project name** at the top left to change floors, rooms and wall elevations. The same menu holds project versions, furniture, visual review, collaboration and account settings when available. Select **View controls** at the bottom right to switch between 3D and Plan, fit the view or measure a distance. Choose **Walk through** from Plan to pick a starting point.
 
-When a newer revision is available or you're on another branch, select **Latest main** at the top right to open the current design. Turnkey keeps your floor, room or wall selection when it still exists. You stay on the revision you're viewing until you choose to switch. When you're up to date, the project menu shows **✓ Latest main**.
+When you're viewing an older revision of `main`, the viewer shows **New design available**. Choose **View latest** to open the newest design. On another branch, a quieter **Latest main** link lets you return to `main`. When you're up to date, the project menu shows **✓ Latest main** and the canvas stays clear.
+
+Turnkey waits for you to switch and keeps your selected floor, room or wall when it still exists.
 
 Use Tab to reach either menu and Enter or Space to open it. Escape closes the innermost menu first. A measurement or walkthrough stays active while you browse the menus.
 

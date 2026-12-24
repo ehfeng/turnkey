@@ -1,4 +1,4 @@
-import {latestMainUrl, versionsUrl} from './browser-links.mjs';
+import {latestMainUrl, newDesignLabel, versionsUrl} from './browser-links.mjs';
 import {browserBrand, homeBrand} from '../shared/browser-brand.mjs';
 import {accountIcons, accountIconSvg, isAccountIcon} from '../shared/account-icons.mjs';
 import {REVIEW_NAME_MAX_LENGTH} from '../shared/collaboration-protocol.mjs';
@@ -114,8 +114,13 @@ export function reviewPage(request, {
     ? `<a id="project-versions"${workspaceUrl == null ? ' data-sync-room' : ''} href="${escape(localPath(versions, base))}">Project versions</a>` : '';
   const currentMain = branch === 'main' && revisionId === mainRevisionId;
   const mainStatus = currentMain ? '<span id="current-main" role="status">✓ Latest main</span>' : '';
-  const mainPrompt = mainRevisionId && !currentMain
-    ? `<a id="latest-main" href="${escape(localPath(latestMainUrl(base, scope), base))}">Latest main</a>` : '';
+  let mainPrompt = '';
+  if (mainRevisionId && !currentMain) {
+    const href = escape(localPath(latestMainUrl(base, scope), base));
+    mainPrompt = branch === 'main'
+      ? `<a id="latest-main" href="${href}" aria-labelledby="view-latest" aria-describedby="design-update">${newDesignLabel}</a>`
+      : `<a id="latest-main" href="${href}">Latest main</a>`;
+  }
   // A signed-in visitor can view a public project without being a member.
   const signedIn = Boolean(member || homes || signOutUrl);
   const switcher = projectTitle({title,projectId,homes,canCreate,linkHome:signedIn && !signOutUrl,switchOnly:true});
@@ -137,7 +142,7 @@ export function reviewPage(request, {
     ${switcher}${accountMenu(base, {signOutUrl, displayName, icon})}${record}
   </div>
 </div>
-<div id="main-update" aria-live="polite" aria-atomic="true">${branch === 'main' ? '<span>Update available</span>' : ''}${mainPrompt}</div>
+<div id="main-update" aria-live="polite" aria-atomic="true">${mainPrompt}</div>
 <div id="review-people"></div></header>
 <main id="review-stage" data-drawing-board aria-label="House design"></main>
 <div id="review-warnings"></div><p id="review-status" role="status">Opening design…</p>`;

@@ -136,7 +136,7 @@ test('only explicit switches and creations change the selected home across devic
   assert.equal(await destination('secondDevice'), '/mill');
 });
 
-test('Latest main leaves a saved revision or another branch while Project versions keeps the selection', async t => {
+test('older main gets an update prompt and other branches get a shortcut while Project versions keeps the selection', async t => {
   const {get} = await fixture(t);
   function link(html, label) {
     const anchor = [...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)]
@@ -148,7 +148,9 @@ test('Latest main leaves a saved revision or another branch while Project versio
     return url;
   }
   const saved = await (await get('/design-pier?projectRevision=rev-b&scope=room/cabin&compare=before&history=on&session=stale','both')).text();
-  const latest = link(saved, 'Latest main');
+  assert.match(saved, /New design available/);
+  assert.doesNotMatch(saved, /Latest main/);
+  const latest = link(saved, 'View latest');
   assert.equal(latest.pathname, '/design-pier');
   assert.deepEqual(Object.fromEntries(latest.searchParams), {branch:'main', scope:'room/cabin'});
   const versions = link(saved, 'Project versions');
@@ -161,12 +163,12 @@ test('Latest main leaves a saved revision or another branch while Project versio
   for (const html of [current, await (await get('/design-pier?revision=shared','both')).text(),
     await (await get('/mill?checkpoint=saved')).text()]) {
     assert.match(html, /<span id="current-main" role="status">✓ Latest main<\/span>/);
-    assert.doesNotMatch(html, /id="latest-main"/);
+    assert.doesNotMatch(html, /id="latest-main"|New design available|View latest/);
   }
-  assert.doesNotMatch(saved, /✓ Latest main/);
 
   // Both branches point to the same revision. Switching still changes the active branch.
   const alternative = await (await get('/?projectId=b&designBranch=alternate&checkpoint=saved','both')).text();
+  assert.doesNotMatch(alternative, /New design available|View latest|✓ Latest main/);
   const main = link(alternative, 'Latest main');
   assert.equal(main.pathname, '/');
   assert.deepEqual(Object.fromEntries(main.searchParams), {projectId:'b', branch:'main'});
@@ -198,7 +200,7 @@ test('a published non-default branch can load its revision-pinned review data', 
   a.publishedBranch = 'release';
   assert.equal((await get('/mill?branch=main')).status,404);
   const page = await (await get('/mill?branch=release')).text();
-  assert.doesNotMatch(page, /Latest main/);
+  assert.doesNotMatch(page, /Latest main|New design available|View latest/);
   const path = /data-review-data="([^"]+)"/.exec(page)?.[1];
   assert.ok(path);
   assert.equal((await (await get(path)).json()).title, 'Mill');

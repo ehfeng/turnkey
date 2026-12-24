@@ -311,7 +311,7 @@ test('the hosted browser loads a different project with no house checkout and re
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
     args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
   t.after(()=>browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({hasTouch:true});
   await page.goto('http://127.0.0.1:'+server.address().port+'/?scope=wall/fernery/W8&revision=receipt-v3');
   await page.getByLabel('From left (in)').waitFor({timeout:10000}).catch(async err => { throw Error(await page.locator('body').innerText(),{cause:err}); });
   assert.equal(await page.getByRole('heading',{name:options.title}).isVisible(),true);
@@ -338,19 +338,22 @@ test('the hosted browser loads a different project with no house checkout and re
   assert.equal(await page.locator('#review-tools').isVisible(),false);
   assert.ok((await page.locator('.house-header').boundingBox()).height < 60);
   await checkUnbrandedHeader(page);
-  const latest = page.getByRole('link',{name:'Latest main'});
+  const latest = page.getByRole('link',{name:'Latest main',exact:true});
+  const viewLatest = page.getByRole('link',{name:'View latest',exact:true});
+  const message = page.getByText('New design available',{exact:true});
   const panel = page.locator('.project-panel');
   const current = panel.getByRole('status').filter({hasText:'✓ Latest main'});
-  async function checkUpdatePrompt() {
-    await latest.click({trial:true,timeout:5000});
+  async function checkAction(link) {
+    await link.tap({trial:true,timeout:5000});
     assert.ok(await panel.isHidden());
-    const box = await latest.boundingBox();
+    const box = await link.boundingBox();
     const {width,height} = page.viewportSize();
     assert.ok(box.width>=44 && box.height>=44);
     assert.ok(box.x>=0 && box.y>=0 && box.x+box.width<=width && box.y+box.height<=height);
   }
   async function checkCurrentMain() {
-    assert.equal(await latest.count(),0);
+    assert.equal(await page.locator('#latest-main').count(),0);
+    assert.ok(await message.isHidden());
     assert.equal(new URL(page.url()).searchParams.get('scope'),'wall/fernery/W8');
     await openProject(page);
     assert.equal(await latest.count(),0);
@@ -358,7 +361,10 @@ test('the hosted browser loads a different project with no house checkout and re
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await closeProject(page);
   }
-  await checkUpdatePrompt();
+  const shortcutBackground = await latest.evaluate(el=>getComputedStyle(el).backgroundColor);
+  await checkAction(latest);
+  assert.ok(await message.isHidden());
+  assert.equal(await viewLatest.count(),0);
   const versions = page.getByRole('link',{name:'Project versions'});
   const destination = async link => new URL(await link.getAttribute('href'),page.url());
   assert.equal((await destination(latest)).searchParams.get('scope'),'wall/fernery/W8');
@@ -385,12 +391,23 @@ test('the hosted browser loads a different project with no house checkout and re
   await page.locator('#project-menu-toggle').focus();
   setMain('receipt-v5');
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-  await checkUpdatePrompt();
+  await viewLatest.waitFor({timeout:5000});
   assert.ok(await page.locator('#project-menu-toggle').evaluate(el=>el.matches(':focus')));
   assert.equal(await page.locator('#current-main').count(),0);
-  assert.equal((await destination(latest)).searchParams.get('scope'),'wall/fernery/W8');
+  assert.equal(await latest.count(),0);
+  assert.notEqual(await viewLatest.evaluate(el=>getComputedStyle(el).backgroundColor),shortcutBackground);
+  assert.equal((await destination(viewLatest)).searchParams.get('scope'),'wall/fernery/W8');
   assert.equal(new URL(page.url()).searchParams.get('revision'),'receipt-v4');
-  await latest.click();
+  for (const viewport of [{width:951,height:585},page.viewportSize()]) {
+    await page.setViewportSize(viewport);
+    await checkAction(viewLatest);
+    assert.ok(await message.isVisible());
+    // A clipped live-region label can have a bounding box but still be unreadable.
+    assert.equal(await message.evaluate(el=>getComputedStyle(el).clipPath),'none');
+    const box = await message.boundingBox();
+    assert.ok(box.x>=0 && box.y>=0 && box.x+box.width<=viewport.width && box.y+box.height<=viewport.height);
+  }
+  await viewLatest.tap();
   await page.waitForURL(url => url.searchParams.get('revision')==='receipt-v5');
   await checkCurrentMain();
 });

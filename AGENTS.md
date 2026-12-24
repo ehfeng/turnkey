@@ -7,6 +7,13 @@ Work in this repository for the reusable viewer, build and project-loading code,
 - Check a change against an independent fixture with its own room and level IDs. The package must be testable and buildable with no particular customer's project on disk. For UI work, also review the relevant behavior in a local preview.
 - Ship reusable changes in a versioned package. Check the packed file list for application code and templates before release, and test installation from that archive. A project upgrade pins one release and its lockfile. Changes to a particular project or deployment belong in that project repository.
 
+## Designing the hosted overview
+
+- Assume agents drive most edits. Help people understand the design, see what changed and give input when needed.
+- Keep the canvas full-window, especially on short screens. Put routine actions in the project and view menus. Reserve prominent prompts for changes or choices that need attention.
+- On `main`, show no prompt when the displayed revision is current. When a newer revision is available, show **New design available** with **View latest**. Treat another branch as a deliberate choice and offer a quieter **Latest main** link.
+- Let people choose when to switch revisions. Preserve the selected floor, room or wall when it still exists.
+
 ## When adding or changing a control
 
 - Consider its keyboard path during design. Start with native Tab, Enter and Space behavior. Give a dedicated shortcut to a frequent action with a clear benefit. Leaving a key unassigned keeps room for future tools.

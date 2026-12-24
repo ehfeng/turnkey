@@ -585,31 +585,39 @@ body[data-overview] {
 [data-overview] #review-people { pointer-events: auto; flex: none; }
 [data-overview] #review-stage .tk-peer-stack { top: var(--overview-top); }
 /* Keep the live region ready for updates without reserving header space. */
-#main-update { position: absolute; }
-#main-update > span { display: none; }
-#main-update:has(a) {
-  position: static; margin-left: auto; flex: none; display: flex; align-items: center;
-  color: var(--slate); background: var(--paper); border-radius: 1rem;
-  box-shadow: 0 3px 12px #231f1b12;
-}
-#main-update:has(a) > span { display: block; padding-inline: .9rem; }
+#main-update { margin-left: auto; flex: none; }
+#main-update:empty { position: absolute; }
 #latest-main {
-  display: inline-flex; align-items: center; gap: .55rem; min-height: var(--control-height);
-  padding-inline: 1rem; border-radius: 1rem; background: var(--terracotta); color: white;
-  pointer-events: auto; font-size: .9375rem; font-weight: 600;
+  display: flex; align-items: center; min-height: var(--control-height);
+  border-radius: 1rem; background: var(--paper); color: var(--slate);
+  box-shadow: 0 3px 12px #231f1b12; pointer-events: auto; white-space: nowrap;
 }
-#latest-main::after {
+/* Another branch is a deliberate selection. Only changes on main need emphasis. */
+#latest-main:not(:has(#view-latest)) { padding-inline: .9rem; border: 1px solid #231f1b26; }
+#latest-main:hover { text-decoration: none; background: var(--wash); }
+#design-update { padding-inline: .9rem; }
+#view-latest {
+  display: flex; align-items: center; gap: .55rem; min-height: var(--control-height);
+  padding-inline: 1rem; border-radius: inherit; background: var(--terracotta); color: white;
+  font-size: .9375rem; font-weight: 600;
+}
+#view-latest::after {
   content: ''; width: .4rem; height: .4rem; transform: rotate(-45deg);
   border: solid currentColor; border-width: 0 2px 2px 0;
 }
-#latest-main:hover { background: var(--espresso); text-decoration: none; }
+#latest-main:hover #view-latest { background: var(--espresso); }
 @media (max-width: 64rem) {
   /* The participant strip scrolls horizontally when space runs short. */
   .review-header:has(#latest-main) #review-people { max-width: clamp(3rem, 100% - 16rem, 34vw); }
 }
 @media (max-width: 44rem) {
-  #main-update:has(a) > span { position: absolute; clip-path: inset(50%); padding: 0; }
-  #latest-main { padding-inline: .8rem; gap: .4rem; }
+  #latest-main:has(#view-latest) {
+    flex-direction: column; justify-content: center; gap: .12rem;
+    padding: .35rem .75rem; min-height: 3rem; background: var(--terracotta); color: white;
+  }
+  #latest-main:hover:has(#view-latest) { background: var(--espresso); }
+  #design-update { padding: 0; font-size: .8rem; }
+  #view-latest { padding: 0; min-height: 0; gap: .4rem; }
 }
 @media (max-width: 30rem) {
   #project-menu-toggle { gap: .5rem; padding-inline: .7rem; }
@@ -618,8 +626,8 @@ body[data-overview] {
     position: absolute; inset: 0 auto auto 0; clip-path: inset(50%);
   }
 }
-@media (max-width: 23rem) {
-  [data-overview] .review-header:has(#latest-main) #review-location {
+@media (max-width: 25rem) {
+  [data-overview] .review-header:has(#view-latest) #review-location {
     position: absolute; inset: 0 auto auto 0; clip-path: inset(50%);
   }
 }

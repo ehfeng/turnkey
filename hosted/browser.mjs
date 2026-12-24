@@ -7,7 +7,7 @@ import {prepareAccountMenu, prepareMenuShortcut, prepareSwitcher, rememberInvita
 import {prepareProjectMenu} from './browser-project-menu.mjs';
 import {prepareViewTools} from './browser-view-tools.mjs';
 import {watchMain} from '../preview/watch-main.mjs';
-import {latestMainUrl, versionsUrl} from './browser-links.mjs';
+import {latestMainUrl, newDesignLabel, versionsUrl} from './browser-links.mjs';
 import {clearWalkthroughFragment, readWalkthroughPose} from '../preview/walkthrough-link.mjs';
 
 const settings = document.body.dataset;
@@ -50,9 +50,15 @@ function updateLatestMain(head) {
   if (control?.id === id) return;
   const next = document.createElement(current ? 'span' : 'a');
   next.id = id;
-  next.textContent = current ? '✓ Latest main' : 'Latest main';
-  if (current) next.setAttribute('role', 'status');
-  else next.href = latestMainUrl(new URL(location.href), new URLSearchParams(location.search).get('scope'));
+  if (current) {
+    next.textContent = '✓ Latest main';
+    next.setAttribute('role', 'status');
+  } else {
+    next.href = latestMainUrl(new URL(location.href), new URLSearchParams(location.search).get('scope'));
+    next.setAttribute('aria-labelledby', 'view-latest');
+    next.setAttribute('aria-describedby', 'design-update');
+    next.innerHTML = newDesignLabel;
+  }
   control?.remove();
   document.querySelector(current ? '.review-versions' : '#main-update').append(next);
 }
