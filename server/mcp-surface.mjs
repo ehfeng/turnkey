@@ -124,6 +124,12 @@ const workflows = [
     tools:['list_homes','update_home','archive_home','restore_home','prepare_delete_home','delete_home'],
     requires:['list_homes','update_home','prepare_delete_home','delete_home'],
   },
+  {
+    id:'manage_home_members', title:'Manage private home access',
+    guide:'Use list_homes with includeArchived to check your role. To invite someone, use their verified Google sign-in address and share the returned invitation URL. For existing access, use list_home_members to identify the member or pending invitation before changing it.',
+    tools:['list_homes','list_home_members','invite_home_member','update_home_member','remove_home_member','cancel_home_invitation'],
+    requires:['list_home_members','invite_home_member'],
+  },
 ];
 
 export function withMcpWorkflows(doc) {

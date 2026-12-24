@@ -49,7 +49,8 @@ export function createBearerProjectAuthorizer({ verifyToken, projectId, resource
       if (!isReviewerCopyId(claims.reviewerCopyId)) unauthorized();
       return {actor,canWrite,reviewerCopyId:claims.reviewerCopyId};
     }
-    return { actor, canWrite, ...(canWrite && claims.canManageHomes === true && {canManageHomes:true}) };
+    return { actor, canWrite, ...(canWrite && claims.canManageHomes === true && {canManageHomes:true}),
+      ...(canWrite && claims.canManageProjectMembers === true && {canManageProjectMembers:true}) };
   };
 }
 

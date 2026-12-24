@@ -85,7 +85,7 @@ export function reviewPage(request, {
   projectId, title = projectId, revisionId, branch = 'main', output, reviewDataUrl, renderUrl,
   member = false, editorKey = '', workspaceUrl, mainRevisionId, signInUrl = '/edit', layoutApi = '/api/review-layout/', nativeLayout,
   presenceApi, roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate, designRequests, signOutUrl,
-  displayName, icon,
+  displayName, icon, membersUrl,
 }) {
   if (!projectId || !revisionId || !output) throw Error('A project, selected revision, and model output are required.');
   const base = new URL(request.url);
@@ -123,13 +123,14 @@ export function reviewPage(request, {
   const toolsRow = attrs['presence-api'] || attrs['rooms-api'] || attrs['layout-api'] || (!member && !homes && attrs['sign-in']) ||
     (signOutUrl && reviewDataUrl && !sheet);
   const requestsLink = designRequests ? `<a href="/design-requests?projectId=${encodeURIComponent(projectId)}">${member?'Design requests':'Fork design'}</a>` : '';
+  const membersLink = membersUrl ? `<a href="${escape(localPath(membersUrl, base))}">Project members</a>` : '';
   // Abbreviate UUIDs and digests for display only. Keep readable project IDs intact.
   const revision = String(revisionId).replace(/^(?:sha256:)?([a-f0-9]{8})[a-f0-9-]{24,}$/i, '$1');
   const record = `<div class="house-record" title="${escape(branch)} · ${escape(revisionId)}"><span id="house-counts"></span> Rev ${escape(revision)}${branch === 'main' ? '' : ' / '+escape(branch)}</div>`;
   const content = `<header class="house-header review-header"${toolsRow ? ' data-tools-row' : ''}>${signedIn ? '' : projectBrand}
 <div class="house-project"><div class="house-title">${heading}${record}</div></div>
 <div class="review-actions">
-  <nav class="review-versions" aria-label="Project history">${versionsLink}${mainControl}${requestsLink}</nav>
+  <nav class="review-versions" aria-label="Project navigation">${versionsLink}${mainControl}${requestsLink}${membersLink}</nav>
   <div id="review-tools" role="group" aria-label="House review controls"></div>
 </div>
 <div id="review-people"></div>${accountMenu(base, {signOutUrl, displayName, icon})}</header>
@@ -173,7 +174,8 @@ function setup({title, projectId, projectUrl, mcpUrl}, base) {
 }
 
 export function onboardingPage(request, options) {
-  const {state, title, projectId, homes, canCreate, signInUrl, signOutUrl, displayName, icon, revisionId, copyLayout} = options;
+  const {state, title, projectId, homes, canCreate, signInUrl, signOutUrl, displayName, icon, revisionId, copyLayout,
+    canEdit = true, membersUrl} = options;
   const base = new URL(request.url);
   const signIn = signInUrl ? `<a class="home-primary" id="google-login" href="${escape(localPath(signInUrl, base))}">Continue with Google</a>` : '';
   let heading, controls;
@@ -196,8 +198,8 @@ export function onboardingPage(request, options) {
       controls = '<p>Couldn’t check for a previous copy. Please try again.</p><button class="home-primary" id="check-status">Try again</button>';
       break;
     case 'empty':
-      heading = 'Start your first model';
-      controls = setup(options, base);
+      heading = canEdit ? 'Start your first model' : 'No model yet';
+      controls = canEdit ? setup(options, base) : '<p>A project owner or admin can set up the first model.</p>';
       break;
     case 'building':
       heading = 'Building your first preview…';
@@ -205,7 +207,8 @@ export function onboardingPage(request, options) {
       break;
     case 'failed':
       heading = 'The preview failed to build';
-      controls = '<p>Your model is saved. Try building this revision again.</p><button class="home-primary" id="retry-preview">Retry preview</button>';
+      controls = canEdit ? '<p>Your model is saved. Try building this revision again.</p><button class="home-primary" id="retry-preview">Retry preview</button>'
+        : '<p>A project owner or admin can retry the preview.</p>';
       break;
     case 'unavailable':
       heading = 'Preview status unavailable';
@@ -224,8 +227,9 @@ export function onboardingPage(request, options) {
   const section = ['create','empty'].includes(state) ? 'Project setup' :
     ['building','failed','unavailable'].includes(state) ? 'Model preview' : 'Account access';
   const account = accountMenu(base, {signOutUrl, displayName, icon}) || (!header && state !== 'missing' ? '<a href="/">Home</a>' : '');
+  const membersLink = membersUrl ? `<a class="home-secondary" href="${escape(localPath(membersUrl, base))}">Project members</a>` : '';
   const content = `<header class="house-header">${header}<span class="house-section">${section}</span>${account}</header>
-<main class="home-content"><h1>${heading}</h1>${controls}<div class="home-error" id="home-error" role="alert"></div></main>`;
+<main class="home-content"><h1>${heading}</h1>${controls}${membersLink}<div class="home-error" id="home-error" role="alert"></div></main>`;
   const attrs = {onboarding:state, 'project-id':projectId ?? '', 'project-revision':revisionId ?? ''};
   const status = state === 'missing' ? 404 : ['unavailable','copy-unavailable'].includes(state) ? 503 : 200;
   const response = page(request,{title:title || heading, content, attrs, script:'/app/onboarding.js', state, status});

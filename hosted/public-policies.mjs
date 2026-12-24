@@ -48,6 +48,7 @@ export function policyContent(kind, settings, {draft = false} = {}) {
   const sections = privacy ? [
     ['account','Account and sign-in', [
       'Turnkey uses your Google account identifier to sign you in and check which homes you can open. If invitations are pending, Turnkey can ask Google for your verified email address and match a hash of it against invitations. You can set a display name and choose a collaborator icon.',
+      'When someone invites you to a project, Turnkey stores the email address they enter. Owners and admins of that project can see it while the invitation is pending and after you join through it. Turnkey removes the address from active records when the invitation is canceled, your membership is removed, or your account or the home is deleted. An invitation hash can remain to prevent reuse.',
       'Turnkey uses cookies to complete sign-in and keep your session active. The sign-in step expires after 10 minutes. A browser session lasts up to 30 days unless you sign out earlier.',
     ]],
     ['designs','Your plans and designs', [

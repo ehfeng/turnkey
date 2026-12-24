@@ -87,7 +87,8 @@ const data = document.body.dataset, error = document.querySelector('#home-error'
 const login = document.querySelector('#google-login');
 if (login) rememberInvitation(login);
 if (data.onboarding === 'create') prepareCreation(document.querySelector('#create-home'));
-if (data.onboarding === 'empty') prepareCopy(document.querySelector('#copy-setup'));
+const copySetup = document.querySelector('#copy-setup');
+if (copySetup) prepareCopy(copySetup);
 if (['building','empty'].includes(data.onboarding)) watchModel(data.onboarding, error);
 document.querySelector('#check-status')?.addEventListener('click', () => location.reload());
 document.querySelector('#retry-preview')?.addEventListener('click', event => {

@@ -1,3 +1,5 @@
+import {canEditProject} from '../shared/project-members.mjs';
+
 const headers={'Cache-Control':'private, no-store','Vary':'Cookie, Origin'};
 const answer=(status,error)=>Response.json({error},{status,headers});
 const maxBytes=8*1024*1024;
@@ -33,6 +35,7 @@ export async function routeLayoutRequest(request,coordinator,resolveMember,api='
   try{
     const member=await resolveMember();
     if(!member)return answer(401,'Sign in with a project editor account.');
+    if(!canEditProject(member.role))return answer(403,'Only an owner or admin can edit this layout.');
     const input=action==='catalog'?{revisionId:url.searchParams.get('revision')}:await layoutBody(request);
     const response=await coordinator.productionLayout(member.subject,action,input);
     return Response.json(response.value,{status:response.status,headers});

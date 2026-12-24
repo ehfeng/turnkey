@@ -37,7 +37,7 @@ function combinedBatchInput(first, next) {
 
 // The transport passes a fresh grant down the call stack. No selected home,
 // token or membership information is stored on the service between requests.
-export function createAccountMcpService({authenticate:authorize, projectService, createHome, manageHome, mallorn, publicDesign, publicDesignEnabled=()=>true, toolGroup=id=>id}) {
+export function createAccountMcpService({authenticate:authorize, projectService, createHome, manageHome, listProjectMembers, changeProjectMember, mallorn, publicDesign, publicDesignEnabled=()=>true, toolGroup=id=>id}) {
   async function authenticate(request, action='read') {
     const origin = request.headers.get('Origin');
     if (origin !== null && origin !== new URL(request.url).origin)
@@ -48,7 +48,7 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     return grant;
   }
 
-  const homes = accountHomeTools({createHome,manageHome,authenticate,mallorn});
+  const homes = accountHomeTools({createHome,manageHome,listProjectMembers,changeProjectMember,authenticate,mallorn});
 
   async function listTools(request, grant) {
     // Hosts with identical coordinators can discover one representative per
@@ -90,7 +90,8 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     if (isHomeTool(name)) return homes.execute(name, args, request, grant);
     if (!Object.hasOwn(args,'projectId') || typeof args.projectId !== 'string' || !args.projectId.trim())
       throw new DesignError(400,'invalid_arguments','Supply the projectId from list_homes.', {path:'/projectId'});
-    const member=grant.homes.some(home => home.id === args.projectId);
+    const home=grant.homes.find(home => home.id === args.projectId);
+    const member=Boolean(home);
     const designEnabled = publicDesign && publicDesignEnabled(args.projectId);
     const docs = name === 'get_model_documentation';
     const schemaTopic = docs && typeof args.topic==='string' && args.topic.startsWith('tool/') && args.topic.slice(5);
@@ -113,7 +114,7 @@ export function createAccountMcpService({authenticate:authorize, projectService,
       validateToolArguments(args,tool.inputSchema);
       if (tool.mutates && !grant.canWrite)
         throw new DesignError(403,'insufficient_scope','Grant Turnkey write access to submit design changes.');
-      const result=await publicDesign(name,args,{subject:grant.actor.id,member});
+      const result=await publicDesign(name,args,{subject:grant.actor.id,member:member && home.role!=='reviewer'});
       if (result.status!==200) {
         const {code,message,details}=result.error;
         throw new DesignError(result.status,code,message,details);
@@ -163,6 +164,7 @@ export function createAccountMcpService({authenticate:authorize, projectService,
       'For your own designs, start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. '+
       (createHome ? 'For an explicitly requested new project use create_home when listed, then refresh tools with the returned projectId. ' : '')+
       (manageHome ? 'For owner operations use list_homes with includeArchived when available. For permanent deletion call prepare_delete_home and give the owner the approvalUrl. Wait for them to approve in Turnkey before calling delete_home. ' : '')+
+      (changeProjectMember ? 'For an explicitly requested private invitation use invite_home_member. Pass the exact projectId, recipient email and role. Share the returned invitationUrl with the user for them to send. Reviewers can inspect the private design. Admins can edit the design and manage reviewers. ' : '')+
       'Pass the selected projectId to get_model_documentation and every project tool. Its workflow index uses tools available for that home. Use list_branches with includeAccess to check permissions. For an empty project read the setup topic. Otherwise pass revisionId to get_model_documentation to check editPath. Check the expected heads before committing or merging.',
   };
 }
