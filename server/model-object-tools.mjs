@@ -25,12 +25,12 @@ function* modelObjects(state, rooms, walls, builtOnlyMeshes) {
     yield {type:'level', id:level.id, name:level.name, elevationMm:level.elevationMm};
   }
   for (const room of rooms.values()) {
-    yield {type:'room', id:room.id, name:room.name, levelId:room.levelId, finishId:room.finishId, hasFootprint:Array.isArray(room.polygonMm)};
+    yield {type:'room', id:room.id, name:room.name, levelId:room.levelId, finishId:room.finishId, outdoor:room.outdoor, hasFootprint:Array.isArray(room.polygonMm)};
   }
   for (const wall of walls.values()) {
     const lengthMm = Math.hypot(wall.endMm[0] - wall.startMm[0], wall.endMm[1] - wall.startMm[1]);
     yield {type:'wall', id:wall.id, name:label(wall) ?? wall.id, ...wallLocation(wall), lengthMm,
-      heightMm:wall.heightMm, thicknessMm:wall.thicknessMm, finishId:wall.finishId};
+      heightMm:wall.heightMm, thicknessMm:wall.thicknessMm, finishId:wall.finishId, classification:wall.classification};
   }
   for (const opening of openings.values()) {
     yield {type:opening.kind, id:opening.id, name:label(opening) ?? opening.id, wallId:opening.wallId,

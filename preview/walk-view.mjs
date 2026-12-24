@@ -7,7 +7,7 @@ import { createFloorPicker, WALK_EYE_HEIGHT } from './walk-floor.mjs';
 const INTERIOR_FOV = 68;
 
 export function createWalkView({ canvas, scene, camera, controls, canSteer, canEnter = () => false,
-  runAction, onChange, onExit, escapeTarget, invalidate }) {
+  runAction, onChange, onExit, escapeTarget, isCutAway, invalidate }) {
   const view = canvas.ownerDocument.defaultView;
   const interiorZoom = Math.tan(MathUtils.degToRad(camera.fov / 2)) / Math.tan(MathUtils.degToRad(INTERIOR_FOV / 2));
   const ray = new Raycaster();
@@ -51,7 +51,7 @@ export function createWalkView({ canvas, scene, camera, controls, canSteer, canE
     pointer.set(2 * x - 1, 1 - 2 * y);
     camera.updateWorldMatrix(true, false);
     ray.setFromCamera(pointer, camera);
-    return picker?.pickDestination(ray, { allowSeats: gestures.entered }) ?? null;
+    return picker?.pickDestination(ray, { allowSeats: gestures.entered, isCutAway: gestures.entered ? undefined : isCutAway }) ?? null;
   }
 
   function updateMarker() {

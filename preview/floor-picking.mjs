@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /** Point at a floor in the assembled house. Keyboard users can open any level from Scope. */
-export function enableFloorPicking(canvas, { getHouse, getCamera, onHover, onFloor }) {
+export function enableFloorPicking(canvas, { getHouse, getCamera, isCutAway, onHover, onFloor }) {
   const doc = canvas.ownerDocument;
   const view = doc.defaultView;
   const ray = new THREE.Raycaster();
@@ -22,11 +22,11 @@ export function enableFloorPicking(canvas, { getHouse, getCamera, onHover, onFlo
     hits.length = 0;
     ray.intersectObject(house, true, hits);
 
-    for (const { object, face } of hits) {
+    for (const { object, face, point } of hits) {
       const material = Array.isArray(object.material) ? object.material[face?.materialIndex] : object.material;
       if (!object.visible || !material?.visible) continue;
       const opacity = material.userData.floorHoverSourceOpacity ?? (material.transparent ? material.opacity : 1);
-      if (opacity <= 0.03) continue;
+      if (opacity <= 0.03 || isCutAway?.(object, point)) continue;
       let floor = object;
       while (floor.parent && floor.parent !== house && floor.parent.visible) floor = floor.parent;
       if (floor.parent === house && floor.userData.levelId) return floor.userData.levelId;

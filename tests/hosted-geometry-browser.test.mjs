@@ -232,7 +232,7 @@ test('private reload rechecks the page once, isolates sessions and revisions, an
   const before = checks();
   assert.deepEqual(await load('first',true),[]);
   assert.equal(checks(),before+1);
-  assert.equal(await page.evaluate(()=>localStorage.getItem('turnkey:framing:v1')),null);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('turnkey:framing:v2')),null);
 
   await page.getByLabel('Floor',{exact:true}).selectOption('loft');
   await page.getByLabel('Room',{exact:true}).selectOption('studio');
@@ -359,7 +359,7 @@ test('a missing retained asset leaves the other details visible and replaces the
   await waitForFrame(page,'missing');
   await page.getByRole('status').filter({hasText:'Some geometry is unavailable'}).waitFor({state:'visible'});
   await page.locator('.tk-review-loading').waitFor({state:'hidden'});
-  assert.equal(await page.evaluate(()=>localStorage.getItem('turnkey:framing:v1')),null);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('turnkey:framing:v2')),null);
 });
 
 test('a repeated output opens at its detailed framing and a new extent can refit', browserTest, async t=>{
@@ -385,7 +385,7 @@ test('a repeated output opens at its detailed framing and a new extent can refit
   async function frames(revision) {
     await waitForFrame(page,revision);
     await page.locator('.tk-review-loading').waitFor({state:'hidden'});
-    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('turnkey:framing:v1') ?? '[]')
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('turnkey:framing:v2') ?? '[]')
       .some(row=>row.view===document.body.dataset.output+'house' && row.fadedWalls));
     const frames = await page.evaluate(()=>window.viewFrames);
     assert.ok(frames[0].triangles < frames.at(-1).triangles,'both measured and detailed frames were drawn');

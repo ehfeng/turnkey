@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from 'three';
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial } from 'three';
 import { validateProjectModel } from '../shared/project-model.mjs';
 import { sourcePreviewOutput } from '../server/authoring-output.mjs';
 
@@ -29,6 +29,7 @@ export async function interiorWallPreview() {
   });
   const divider = new Mesh(new BoxGeometry(4,2.6,.12),new MeshStandardMaterial({color:'#0044ff'}));
   divider.position.set(0,1.3,-4);
+  divider.updateMatrix();
   const bytes=Buffer.from(JSON.stringify(divider.toJSON()));
   const assetRevision=createHash('sha256').update(bytes).digest('hex');
   blobs.set(assetRevision,bytes);
@@ -43,10 +44,7 @@ export async function interiorWallPreview() {
   return sourcePreviewOutput({state,blobs});
 }
 
-test('the rendered source preview keeps its blue partition while the camera-facing exterior cuts away', {
-  skip: !process.env.PLAYWRIGHT_MODULE,
-}, async t => {
-  const {files} = await interiorWallPreview();
+async function openSourcePreview(t, {files}) {
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
     args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -66,6 +64,22 @@ test('the rendered source preview keeps its blue partition while the camera-faci
   await page.goto('http://turnkey-fixture.test/');
   await page.waitForFunction(() => window.ready);
   const canvas = page.frameLocator('iframe').locator('main canvas');
+  async function lookFrom(position, target) {
+    await page.evaluate(({position,target}) => {
+      window.captured=false;
+      const frame=document.querySelector('iframe').contentWindow;
+      frame.postMessage({type:'turnkey.compare.setCamera',pose:{position,target,zoom:1}},'*');
+      frame.postMessage({type:'turnkey.preview.capture',id:'settled'},'*');
+    },{position,target});
+    await page.waitForFunction(() => window.captured);
+  }
+  return {canvas,lookFrom};
+}
+
+test('the rendered source preview keeps its blue partition while the camera-facing exterior cuts away', {
+  skip: !process.env.PLAYWRIGHT_MODULE,
+}, async t => {
+  const {canvas,lookFrom} = await openSourcePreview(t, await interiorWallPreview());
   const countBlue = () => canvas.evaluate(canvas => {
     const copy=document.createElement('canvas');
     copy.width=400;copy.height=280;
@@ -79,13 +93,87 @@ test('the rendered source preview keeps its blue partition while the camera-faci
   // At eye height the exterior wall would completely block the divider, so
   // these pixels prove both sides of the policy simultaneously.
   for (const z of [10,-18]) {
-    await page.evaluate(z => {
-      window.captured=false;
-      const frame=document.querySelector('iframe').contentWindow;
-      frame.postMessage({type:'turnkey.compare.setCamera',pose:{position:[0,1.4,z],target:[0,1.4,-4],zoom:1}},'*');
-      frame.postMessage({type:'turnkey.preview.capture',id:'settled'},'*');
-    },z);
-    await page.waitForFunction(() => window.captured);
+    await lookFrom([0,1.4,z],[0,1.4,-4]);
     assert.ok(await countBlue()>300,'the blue partition stays visible through the cutaway from either side');
   }
+});
+
+test('a captured mixed wall preserves its partition and fades cladding, glazing and fixtures', {
+  skip: !process.env.PLAYWRIGHT_MODULE,
+}, async t => {
+  const levelId = 'gallery-floor';
+  const rooms = [
+    {id:'gallery',name:'Gallery',levelId,polygonMm:[[-4000,0],[4000,0],[4000,4000],[-4000,4000]]},
+    {id:'archive',name:'Archive',levelId,polygonMm:[[0,-3000],[4000,-3000],[4000,0],[0,0]]},
+    {id:'veranda',name:'Veranda',levelId,outdoor:true,polygonMm:[[-4000,-3000],[0,-3000],[0,0],[-4000,0]]},
+  ];
+  const wall = {id:'gallery-crosswall',startMm:[-4000,0],endMm:[4000,0],levelId,roomIds:rooms.map(room=>room.id),
+    finishId:'paint',thicknessMm:120,heightMm:2600};
+  const glazing = {id:'veranda-window',kind:'window',wallId:wall.id,offsetMm:1600,widthMm:800,sillMm:150,heightMm:500};
+  const {startMm,endMm,thicknessMm} = wall;
+  const wallFrame = {startMm,endMm,thicknessMm};
+  const blobs = new Map();
+  function captured(id, object, extra) {
+    object.updateMatrixWorld(true);
+    const bytes = Buffer.from(JSON.stringify(object.toJSON()));
+    const assetRevision = createHash('sha256').update(bytes).digest('hex');
+    blobs.set(assetRevision,bytes);
+    return {id,levelId,assetRevision,editableParameters:[],...extra};
+  }
+  function box(size,position,color,userData) {
+    const mesh = new Mesh(new BoxGeometry(...size),new MeshBasicMaterial({color}));
+    mesh.position.set(...position);
+    if (userData) mesh.userData = userData;
+    return mesh;
+  }
+  const surface = box([8,2.6,.12],[0,1.3,0],'#ff1000');
+  const cladding = box([1.8,.6,.04],[-2,1,.25],'#00ffaa',{wallId:wall.id});
+  const fixture = box([1.2,.6,.12],[-2,1.9,.65],'#ff00dd',{wallId:wall.id,itemId:'portrait-lamp'});
+  const pane = box([.8,.5,.04],[-2,.4,.08],'#ffee00');
+  const backdrop = box([3.8,2.6,.12],[-2,1.3,-1.2],'#0055ff');
+  const ceiling = box([8,.12,4],[0,2.66,-2],'#eee6d6',{ceiling:true});
+  const meshes = [
+    captured('captured-crosswall',surface,{replaces:{group:'walls',id:wall.id,record:wall,openings:[glazing]}}),
+    captured('captured-window',pane,{replaces:{group:'openings',id:glazing.id,record:glazing,wallFrame}}),
+    captured('detached-cladding',cladding), captured('detached-lamp',fixture), captured('gallery-backdrop',backdrop),
+    captured('gallery-ceiling',ceiling),
+  ];
+  const state = {
+    model:{schemaVersion:1,levels:[{id:levelId,name:'Gallery floor',elevationMm:0}],rooms,walls:[wall],
+      openings:[glazing],meshes,finishes:[{id:'paint',color:'#ff1000'}]},
+    design:{schemaVersion:1,geometryRevision:'fixture',instances:[]},
+  };
+  validateProjectModel(state.model,undefined,state.design);
+  const {canvas,lookFrom} = await openSourcePreview(t, await sourcePreviewOutput({state,blobs}));
+  const colors = () => canvas.evaluate(source => {
+    const copy = document.createElement('canvas');
+    copy.width = 400;
+    copy.height = 280;
+    const ctx = copy.getContext('2d');
+    ctx.drawImage(source,0,0,copy.width,copy.height);
+    const {data} = ctx.getImageData(0,0,copy.width,copy.height);
+    const result = {leftRed:0,rightRed:0,blue:0,cyan:0,magenta:0,yellow:0};
+    for (let i=0; i<data.length; i+=4) {
+      const [r,g,b] = [data[i],data[i+1],data[i+2]];
+      if (r>180 && g<40 && b<40) result[i/4%copy.width<copy.width/2 ? 'leftRed' : 'rightRed']++;
+      if (b>180 && g<120 && r<40) result.blue++;
+      if (g>180 && b>100 && r<40) result.cyan++;
+      if (r>180 && b>100 && g<40) result.magenta++;
+      if (r>180 && g>180 && b<40) result.yellow++;
+    }
+    return result;
+  });
+
+  await lookFrom([0,1.3,10],[0,1.3,0]);
+  const outside = await colors();
+  assert.ok(outside.rightRed>1000, 'the archive partition stays opaque');
+  assert.ok(outside.blue>1000, 'the gallery is visible through its porch-facing wall span');
+  assert.equal(outside.leftRed,0,'the exterior span no longer draws opaque red');
+  assert.equal(outside.cyan,0,'detached cladding fades with its canonical wall');
+  assert.equal(outside.magenta,0,'the detached fixture fades with its canonical wall');
+  assert.equal(outside.yellow,0,'the retained window fades with its canonical wall');
+
+  await lookFrom([0,1.3,-10],[0,1.3,0]);
+  const inside = await colors();
+  assert.ok(inside.leftRed>1000, 'the archive partition remains opaque from the opposite side');
 });

@@ -5,8 +5,8 @@ import {isSeatLabel, isWalkSeat} from '../shared/walk-seat.mjs';
 // source metadata travel only through the authenticated project API.
 const pick = (row, fields) => Object.fromEntries(fields.split(' ').filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]));
 const fields = {
-  levels:'id name elevationMm', finishes:'id color', rooms:'id name levelId finishId originMm polygonMm yawDeg',
-  walls:'id levelId roomIds startMm endMm thicknessMm heightMm finishId',
+  levels:'id name elevationMm', finishes:'id color', rooms:'id name levelId finishId originMm polygonMm yawDeg outdoor',
+  walls:'id levelId roomIds startMm endMm thicknessMm heightMm finishId classification',
   openings:'id kind wallId offsetMm widthMm sillMm heightMm',
 };
 const digest = value => /^(?:sha256:)?([a-f0-9]{64})$/.exec(value)?.[1];
@@ -63,7 +63,7 @@ export function publicProjection(state) {
     if(row.wallMount) r.wallMount=pick(row.wallMount,'side wallId');
     return r;
   })};
-  const roomContext = (state.roomContext ?? []).map(r=>({...pick(r,'roomId meshId'),assetRevision:include(r.assetRevision)}));
+  const roomContext = (state.roomContext ?? []).map(r=>({...pick(r,'roomId meshId representedBy'),assetRevision:include(r.assetRevision)}));
   const presentationAssets = {};
   for (const [from,to] of Object.entries(state.presentationAssets ?? {})) {
     if(hashes.has(from)) presentationAssets[from]=include(to);
@@ -77,7 +77,7 @@ export function publicProjection(state) {
 function renderHints(data) {
   const out={};
   for(const k of ['roomId','wallId','wallRoomId','itemId','levelId','kind','entityId']) if(typeof data[k]==='string') out[k]=data[k];
-  for(const k of ['roomSurface','roomRegion','ceiling','wallFinish','reviewLabel','demolitionHighlight','walkable']) if(typeof data[k]==='boolean') out[k]=data[k];
+  for(const k of ['roomSurface','roomRegion','ceiling','interiorWall','wallFinish','reviewLabel','demolitionHighlight','walkable']) if(typeof data[k]==='boolean') out[k]=data[k];
   const vector = (v,size) => Array.isArray(v) && v.length===size && v.every(Number.isFinite);
   if(data.roomRegion && vector(data.roomRegion.min,3) && vector(data.roomRegion.max,3)) {
     const {min,max,footprint}=data.roomRegion;

@@ -5,7 +5,7 @@ const TRAVEL_MS = 900;
 
 // A signed position keeps both leaves on a single track. Changing sides always
 // seats the moving leaf before the opposite one can come forward.
-export function createDoorControls(canvas, { getCamera, enabled, invalidate }) {
+export function createDoorControls(canvas, { getCamera, enabled, invalidate, isCutAway }) {
   const view = canvas.ownerDocument.defaultView;
   const ray = new Raycaster();
   const moving = new Map();
@@ -19,8 +19,8 @@ export function createDoorControls(canvas, { getCamera, enabled, invalidate }) {
     // Most hover rays miss every panel. Only check the rest of the scene
     // for obstructions when there is a possible hit.
     if (!ray.intersectObjects(doors).length) return;
-    for (const { object, face } of ray.intersectObject(model)) {
-      if (!object.isMesh) continue;
+    for (const { object, face, point } of ray.intersectObject(model)) {
+      if (!object.isMesh || isCutAway?.(object, point)) continue;
       const material = Array.isArray(object.material) ? object.material[face.materialIndex] : object.material;
       if (!material?.visible || !material.colorWrite || (material.transparent && material.opacity <= 0.03)) continue;
       let node = object;

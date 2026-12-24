@@ -8,7 +8,7 @@ import { unpackGeometryBuffers } from '../shared/geometry-buffers.mjs';
 import { createTextureLoader } from './texture-loader.mjs';
 import { prepareRender } from './prepare-render.mjs';
 import { createWallTransparency } from './wall-transparency.mjs';
-import { modelInteriorWalls } from './wall-classification.mjs';
+import { modelWallClassifications, isOutdoorRoom } from './wall-classification.mjs';
 import { createFloorFocus } from './floor-focus.mjs';
 import { enableFloorPicking } from './floor-picking.mjs';
 import { createRenderScheduler } from './render-scheduler.mjs';
@@ -204,10 +204,11 @@ export function createProjectStage(container, options = {}) {
   const fixtures = options.reviewFixtures ? createReviewFixtures({
     canvas, panel: options.reviewTools ?? container, getRoot: () => model.root, getCamera: () => camera,
     enabled: () => !disposed && !endPick && !floorFocus?.transitioning && !reviewReference && !container.hasAttribute('data-review-measuring'),
-    isHidden: node => cutaway?.isCutAway(node), invalidate: animation.request,
+    isHidden: (node, point) => cutaway?.isCutAway(node, point), invalidate: animation.request,
   }) : null;
   const doors = createDoorControls(canvas, {
     getCamera: () => camera, invalidate: animation.request,
+    isCutAway: (node, point) => !walkView?.stage && cutaway?.isCutAway(node, point),
     enabled: () => !disposed && !endPick && !walkView?.moving && !floorFocus?.transitioning &&
       !reviewReference && !fixtures?.claimed && !container.hasAttribute('data-review-measuring') &&
       (!floorFocus || floorFocus.focusedId || walkView?.stage),
@@ -217,6 +218,7 @@ export function createProjectStage(container, options = {}) {
   const orbitHint = navigation && !options.still ? keyHint('dollhouse.orbit') : null;
   const walkView = options.floorNavigation ? createWalkView({
     canvas, scene, camera, controls, escapeTarget: options.escapeTarget,
+    isCutAway: (node, point) => cutaway?.isCutAway(node, point),
     canSteer: () => !disposed && !endPick && !fixtures?.claimed && !container.hasAttribute('data-review-measuring'),
     // Replacing the measured shell resets the walkable surfaces and camera.
     canEnter: () => Boolean(displayedState && floorFocus?.focusedId && !floorFocus.transitioning && walkView.available && !endPick && !reviewReference),
@@ -241,6 +243,7 @@ export function createProjectStage(container, options = {}) {
   const floorPicker = options.floorNavigation ? enableFloorPicking(canvas, {
     getHouse: () => !container.hasAttribute('data-review-measuring') && !fixtures?.claimed && !walkView?.stage && floorFocus && !floorFocus.focusedId && !floorFocus.transitioning && !endPick && !reviewReference ? model.root : null,
     getCamera: () => camera,
+    isCutAway: (node, point) => cutaway?.isCutAway(node, point),
     onHover: id => floorFocus?.hover(id),
     onFloor: id => {
       selectFloor(id, { animate: true });
@@ -546,7 +549,7 @@ export function createProjectStage(container, options = {}) {
         for(const hit of ray.intersectObject(model.root,true)) {
           let owner,visible=true;
           for(let n=hit.object;n;n=n.parent) {if(!n.visible) visible=false;if(n.userData.entityId) owner=n;}
-          if(!visible || !owner || cutaway?.isCutAway(hit.object))continue;
+          if(!visible || !owner || cutaway?.isCutAway(hit.object, hit.point))continue;
           clean();resolve({point:hit.point.toArray(),id:owner.userData.entityId,kind:owner.userData.kind});return;
         }
         clean();reject(Error('Pick a visible floor or wall.'));
@@ -566,7 +569,7 @@ export function createProjectStage(container, options = {}) {
       );
       const hit = ray.intersectObject(model.root, true).find(entry => {
         for (let node = entry.object; node; node = node.parent) if (!node.visible) return false;
-        return !cutaway?.isCutAway(entry.object);
+        return !cutaway?.isCutAway(entry.object, entry.point);
       });
       return hit;
   }
@@ -718,25 +721,58 @@ export function createProjectStage(container, options = {}) {
           if (selectedFloor) floorFocus?.focus(selectedFloor, { immediate: true });
           setWalkFloor();
         }
-        if (!roomId && !options.authored && !state.source && !state.roomContext?.length) return;
+        if (!roomId && !options.authored && !options.floorNavigation && !state.source && !state.roomContext?.length) return;
         const { bounds, region, sampleObjects } = roomId
           ? roomViewBounds(model.root, state.model, roomId, state.roomContext,state.roomViewOptions?.[roomId]) : {};
         selectedBounds = bounds;
-        const knownWalls = new Set(state.model.walls.map(wall => wall.id));
-        const interiorWalls = modelInteriorWalls(state.model);
-        const wallMeshes = new Map((state.model.meshes ?? []).filter(mesh => mesh.replaces?.group === 'walls')
-          .map(mesh => [mesh.id, mesh.replaces.id]));
+        const classifications = modelWallClassifications(state.model);
+        renderer.localClippingEnabled = [...classifications.values()].some(wall => wall.spans.length > 1);
+        const outdoor = new Set(state.model.rooms.filter(isOutdoorRoom).map(room => room.id));
+        const openers = new Map(state.model.openings.map(opening => [opening.id, opening]));
+        const meshes = state.model.meshes ?? [];
+        const meshRooms = new Map(), wallMeshes = new Map(), mountedOpenings = new Map();
+        for (const mesh of meshes) {
+          const baseline = mesh.replaces;
+          meshRooms.set(mesh.id, mesh.roomId ?? (baseline?.group === 'rooms' ? baseline.id : undefined));
+          if (baseline?.group === 'walls') wallMeshes.set(mesh.id, baseline.id);
+          if (baseline?.group === 'openings') {
+            const opening = openers.get(baseline.id);
+            if (opening?.kind === 'window') wallMeshes.set(mesh.id, opening.wallId);
+            if (opening?.kind === 'door') mountedOpenings.set(mesh.id, opening.wallId);
+          }
+        }
+        const representedWalls = new Map();
+        for (const { roomId: scope, meshId, representedBy } of state.roomContext ?? []) {
+          if (scope !== roomId || !representedBy || !wallMeshes.has(meshId)) continue;
+          const wallId = wallMeshes.get(meshId);
+          const previous = representedWalls.get(representedBy);
+          representedWalls.set(representedBy, previous === undefined || previous === wallId ? wallId : null);
+        }
+        // A captured room can represent several walls, each with its own
+        // authored wallId. Bind the wrapper only for a single represented wall.
+        for (const [meshId, wallId] of representedWalls) if (wallId) wallMeshes.set(meshId, wallId);
         createCutaway = initial => createWallTransparency(model.root, {
           // A furniture-only load won't bring new floor sightlines.
-          shell: initial && (roomId || state.model.meshes?.length)
-            ? {wallIds:knownWalls, fadedWallIds:opening?.fadedWalls} : undefined,
-          roomRegion: region, sampleObjects, measuredFloorSamples: options.measuredFloorSamples,
+          shell: initial && (roomId || meshes.length)
+            ? {wallIds:classifications, fadedWallIds:opening?.fadedWalls} : undefined,
+          roomRegion: region, sampleObjects, measuredFloorSamples: options.measuredFloorSamples ?? true,
           willShow: floorFocus?.willShow, editMaterial: floorFocus?.editMaterial,
-          interiorWallFor: id => knownWalls.has(id) ? interiorWalls.has(id) : undefined,
+          wallClassificationFor: id => classifications.get(id),
+          sampleSpace(node) {
+            for (let parent = node; parent; parent = parent.parent) {
+              const { roomId: id, kind, entityId } = parent.userData;
+              if (outdoor.has(id) || kind === 'room' && outdoor.has(entityId) ||
+                  kind === 'mesh' && outdoor.has(meshRooms.get(entityId))) return false;
+            }
+            return !outdoor.has(roomId);
+          },
           wallFor(node) {
             const { kind, entityId } = node.userData;
             if (kind === 'wall') return entityId;
             if (kind === 'mesh') return wallMeshes.get(entityId);
+          },
+          attachmentWallFor(node) {
+            if (node.userData.kind === 'mesh') return mountedOpenings.get(node.userData.entityId);
           },
         });
         cutaway = createCutaway(shell);

@@ -1,5 +1,7 @@
-// Classification is a presentation concern, not a change to the house model.
-// All coordinates in this module are metres in one horizontal plane.
+// All geometry used for inference is in metres in one horizontal plane.
+const PROBE_GAPS = [.025, .15, .3];
+const OPEN_DIRECTIONS = [0, -.75, .75, -2, 2, -4, 4];
+
 export function insideFootprint([x, z], polygon) {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
@@ -9,45 +11,214 @@ export function insideFootprint([x, z], polygon) {
   return inside;
 }
 
-// Test immediately beyond the two wall faces, along the wall's actual span.
-// A larger probe accommodates traced floor outlines that stop short of a wall.
-// A single interior segment protects the entire wall, rather than obscuring a
-// partition when the same structural wall also extends beyond the house.
-export function hasFloorOnBothSides(start, end, halfThickness, contains) {
+export function isOutdoorRoom(room) {
+  // Older room records may have only a display name for this information.
+  const name = room.name?.trim() ?? '';
+  return room.outdoor ?? (
+    !/\b(?:indoor|enclosed)\b/i.test(name) &&
+    /\b(?:balcony|courtyard|deck|patio|porch|terrace)$/i.test(name)
+  );
+}
+
+function wallFrame(start, end, halfThickness) {
   const dx = end[0] - start[0], dz = end[1] - start[1], length = Math.hypot(dx, dz);
-  if (!length) return false;
-  const nx = -dz / length, nz = dx / length;
-  const count = Math.min(256, Math.ceil(length / .25));
+  const tangent = [dx / (length || 1), dz / (length || 1)];
+  const normal = [-tangent[1], tangent[0]];
+  return { start, end, length, halfThickness, tangent, normal, dx, dz };
+}
+
+function probe(frame, center, sign, gap) {
+  const offset = sign * (frame.halfThickness + gap);
+  return [center[0] + frame.normal[0] * offset, center[1] + frame.normal[1] * offset];
+}
+
+function centerAt(frame, t) {
+  return [frame.start[0] + frame.dx * t, frame.start[1] + frame.dz * t];
+}
+
+function hasFloor(frame, center, sign, contains) {
+  return PROBE_GAPS.some(gap => contains(probe(frame, center, sign, gap)));
+}
+
+// Legacy builders provide a floor test but may have no plan data for spans.
+export function hasFloorOnBothSides(start, end, halfThickness, contains) {
+  const frame = wallFrame(start, end, halfThickness);
+  if (!frame.length) return false;
+  const count = Math.min(256, Math.ceil(frame.length / .25));
   for (let i = 0; i < count; i++) {
-    const t = (i + .5) / count;
-    const x = start[0] + dx * t, z = start[1] + dz * t;
-    const occupied = sign => [.025, .15, .3].some(gap => {
-      const offset = sign * (halfThickness + gap);
-      return contains([x + nx * offset, z + nz * offset]);
-    });
-    if (occupied(1) && occupied(-1)) return true;
+    const center = centerAt(frame, (i + .5) / count);
+    if (hasFloor(frame, center, 1, contains) && hasFloor(frame, center, -1, contains)) return true;
   }
   return false;
 }
 
-export function modelInteriorWalls(model) {
-  const rooms = new Map(model.rooms.map(room => [room.id, room]));
-  const byLevel = new Map();
-  for (const room of rooms.values()) {
-    if (!room.polygonMm?.length) continue;
-    if (!byLevel.has(room.levelId)) byLevel.set(room.levelId, []);
-    byLevel.get(room.levelId).push(room.polygonMm.map(point => point.map(mm => mm / 1000)));
+function structuralFootprint({ start, end, tangent, normal, halfThickness }) {
+  // Extend the ends by half the thickness to cover ordinary butt joints.
+  return [[start, -1, -1], [start, -1, 1], [end, 1, 1], [end, 1, -1]]
+    .map(([point, along, across]) => point.map((value, axis) =>
+      value + halfThickness * (along * tangent[axis] + across * normal[axis])));
+}
+
+function rayHitsFootprint(origin, [dx, dz], polygon) {
+  if (insideFootprint(origin, polygon)) return true;
+  let [x, z] = polygon.at(-1);
+  x -= origin[0]; z -= origin[1];
+  let previousAcross = x * dz - z * dx, previousAlong = x * dx + z * dz;
+  for (const point of polygon) {
+    x = point[0] - origin[0]; z = point[1] - origin[1];
+    const across = x * dz - z * dx, along = x * dx + z * dz;
+    if ((across > 0) !== (previousAcross > 0) &&
+        previousAlong - previousAcross * (along - previousAlong) / (across - previousAcross) > 0) return true;
+    previousAcross = across; previousAlong = along;
   }
-  const protectedIds = new Set();
+  return false;
+}
+
+function openSide(frame, center, sign, boundaries) {
+  const origin = probe(frame, center, sign, .01);
+  let clear = 0;
+  for (const skew of OPEN_DIRECTIONS) {
+    const direction = frame.normal.map((n, axis) => sign * n + skew * frame.tangent[axis]);
+    if (!boundaries.some(polygon => rayHitsFootprint(origin, direction, polygon)) && ++clear === 2) return true;
+  }
+  return false;
+}
+
+function distanceToWall([x, z], { start, tangent, length }) {
+  const dx = x - start[0], dz = z - start[1];
+  const along = Math.max(0, Math.min(length, dx * tangent[0] + dz * tangent[1]));
+  return Math.hypot(dx - along * tangent[0], dz - along * tangent[1]);
+}
+
+function joins(point, frame, neighbor) {
+  return distanceToWall(point, neighbor) <= frame.halfThickness + neighbor.halfThickness + .025;
+}
+
+function backsOntoBoundary(frame, center, sign, neighbor) {
+  const dx = center[0] - neighbor.start[0], dz = center[1] - neighbor.start[1];
+  const along = dx * neighbor.tangent[0] + dz * neighbor.tangent[1];
+  const offset = -sign * ((dx - along * neighbor.tangent[0]) * frame.normal[0] +
+    (dz - along * neighbor.tangent[1]) * frame.normal[1]);
+  const nearFace = offset - frame.halfThickness - neighbor.halfThickness;
+  return along >= 0 && along <= neighbor.length && nearFace >= -.01 && nearFace <= .15;
+}
+
+const fullSpan = interior => [{ start: 0, end: 1, interior }];
+
+function explicitlyClassified(wall) {
+  return wall.classification === 'interior' || wall.classification === 'exterior';
+}
+
+function spansFor(wall, frame, rooms, footprints, neighbors) {
+  if (explicitlyClassified(wall)) {
+    return fullSpan(wall.classification === 'interior');
+  }
+  const assignedRooms = wall.roomIds.map(id => rooms.get(id));
+  if (!frame.length || assignedRooms.some(room => !room || (!room.outdoor && !room.footprint))) return fullSpan(true);
+
+  const contains = point => footprints.some(polygon => insideFootprint(point, polygon));
+  const count = Math.min(256, Math.ceil(frame.length / .15));
+  const centers = Array.from({ length: count }, (_, i) => centerAt(frame, (i + .5) / count));
+  const assignedFootprints = assignedRooms.flatMap(({ footprint }) => footprint ? [footprint] : []);
+  // A partition may meet the floor outline flush with its outer face,
+  // leaving no floor to probe beyond it. A thicker parallel wall against
+  // that side is evidence that the partition sits inside the envelope.
+  const parallelBoundaries = neighbors.filter(({ frame: other, footprint }) => footprint &&
+    other.halfThickness > frame.halfThickness &&
+    Math.abs(frame.normal[0] * other.tangent[0] + frame.normal[1] * other.tangent[1]) < .02);
+  const partitions = centers.map(center => {
+    const left = hasFloor(frame, center, 1, contains), right = hasFloor(frame, center, -1, contains);
+    if (left === right) return left;
+    return assignedFootprints.some(polygon => insideFootprint(center, polygon)) &&
+      parallelBoundaries.some(({ frame: other }) => backsOntoBoundary(frame, center, left ? -1 : 1, other));
+  });
+  const unmapped = !wall.roomIds.length;
+  if (!unmapped && !partitions.some(Boolean)) return fullSpan(false);
+
+  if (unmapped && (!footprints.length || ![frame.start, frame.end].every(point =>
+    neighbors.some(({ frame: neighbor }) => joins(point, frame, neighbor))))) return fullSpan(true);
+
+  const boundaries = [...footprints, ...neighbors.flatMap(({ footprint }) => footprint ? [footprint] : [])];
+  const exposed = centers.map((center, i) => {
+    if (partitions[i]) return 0;
+    const left = openSide(frame, center, 1, boundaries);
+    const right = openSide(frame, center, -1, boundaries);
+    return Number(left) - Number(right);
+  });
+
+  if (unmapped) {
+    // A joined enclosure with consistent exposure gives evidence for a facade
+    // at a void or a stair landing, where neither face has a nearby room floor.
+    const sides = [1, -1].map(sign => exposed.filter(side => side === sign).length);
+    return fullSpan(partitions.some(Boolean) || Math.max(...sides) <= count / 2 || sides.every(Boolean));
+  }
+
+  // Gaps between traced room outlines are common at wall joins. Only cut away
+  // a mixed span where the plan provides a meaningful run of exterior exposure.
+  const spans = [];
+  const minExterior = Math.min(frame.length / 2, Math.max(.3, 2 * frame.halfThickness));
+  for (let start = 0; start < count;) {
+    const exterior = exposed[start] !== 0;
+    let end = start + 1;
+    while (end < count && (exposed[end] !== 0) === exterior) end++;
+    const interior = !exterior || (end - start) / count * frame.length < minExterior;
+    if (spans.at(-1)?.interior === interior) spans.at(-1).end = end / count;
+    else spans.push({ start: start / count, end: end / count, interior });
+    start = end;
+  }
+  return spans;
+}
+
+// Each span is a fractional interval along the canonical wall in level-plan coordinates.
+export function modelWallClassifications(model) {
+  const rooms = new Map();
+  const footprintsByLevel = new Map();
+  for (const room of model.rooms) {
+    const { id, levelId } = room;
+    const outdoor = isOutdoorRoom(room);
+    const footprint = !outdoor && room.polygonMm?.length
+      ? room.polygonMm.map(point => point.map(mm => mm / 1000)) : undefined;
+    rooms.set(id, { outdoor, footprint, levelId });
+    if (!footprint) continue;
+    if (!footprintsByLevel.has(levelId)) footprintsByLevel.set(levelId, []);
+    footprintsByLevel.get(levelId).push(footprint);
+  }
+  const wallsByLevel = new Map(), walls = [];
   for (const wall of model.walls) {
-    const footprints = byLevel.get(wall.levelId ?? rooms.get(wall.roomIds[0])?.levelId) ?? [];
-    // An unmapped wall or adjoining room provides insufficient evidence to
-    // cut that wall away. Multiple mapped rooms may border one exterior wall
-    // on the same side, and should not protect that facade.
-    const uncertain = !wall.roomIds.length || wall.roomIds.some(id => !rooms.get(id)?.polygonMm?.length);
-    if (uncertain || hasFloorOnBothSides(wall.startMm.map(mm => mm / 1000),
-      wall.endMm.map(mm => mm / 1000), wall.thicknessMm / 2000,
-      point => footprints.some(polygon => insideFootprint(point, polygon)))) protectedIds.add(wall.id);
+    const levelId = wall.levelId ?? rooms.get(wall.roomIds[0])?.levelId;
+    const frame = wallFrame(wall.startMm.map(mm => mm / 1000), wall.endMm.map(mm => mm / 1000), wall.thicknessMm / 2000);
+    // Railings and screens attached only to outdoor rooms don't enclose the house.
+    const indoorBoundary = !wall.roomIds.length || wall.roomIds.some(id => !rooms.get(id)?.outdoor);
+    const entry = { wall, frame, levelId, footprint: frame.length && indoorBoundary ? structuralFootprint(frame) : undefined };
+    walls.push(entry);
+    if (!wallsByLevel.has(levelId)) wallsByLevel.set(levelId, []);
+    if (frame.length) wallsByLevel.get(levelId).push(entry);
   }
-  return protectedIds;
+
+  const classifications = new Map();
+  for (const { wall, frame, levelId } of walls) {
+    const neighbors = (wallsByLevel.get(levelId) ?? []).filter(entry => entry.wall !== wall);
+    const spans = spansFor(wall, frame, rooms, footprintsByLevel.get(levelId) ?? [], neighbors);
+    classifications.set(wall.id, { startMm: wall.startMm, endMm: wall.endMm, spans });
+  }
+
+  // Tiny unmapped returns can lie entirely in the overlap of a facade joint.
+  // A collinear, joined exterior wall identifies the facade at that overlap.
+  const fullyExterior = new Set([...classifications].filter(([, { spans }]) => spans.every(span => !span.interior)).map(([id]) => id));
+  for (const { wall, frame, levelId } of walls) {
+    if (explicitlyClassified(wall) || wall.roomIds.length || !frame.length || frame.length > 2 * frame.halfThickness) continue;
+    const continuation = wallsByLevel.get(levelId).some(({ wall: neighbor, frame: other }) =>
+      neighbor !== wall && Math.abs(frame.tangent[0] * other.normal[0] + frame.tangent[1] * other.normal[1]) < .01 &&
+      [frame.start, frame.end].every(point => joins(point, frame, other) &&
+        Math.abs((point[0] - other.start[0]) * other.normal[0] + (point[1] - other.start[1]) * other.normal[1]) < .025) &&
+      fullyExterior.has(neighbor.id));
+    if (continuation) classifications.get(wall.id).spans = fullSpan(false);
+  }
+  return classifications;
+}
+
+export function modelInteriorWalls(model) {
+  return new Set([...modelWallClassifications(model)]
+    .filter(([, classification]) => classification.spans.every(span => span.interior))
+    .map(([id]) => id));
 }

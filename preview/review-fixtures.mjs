@@ -152,7 +152,7 @@ export function createReviewFixtures({canvas, getRoot, getCamera, enabled, isHid
     for (const hit of ray.intersectObject(getRoot(),true)) {
       const material=Array.isArray(hit.object.material)?hit.object.material[hit.face?.materialIndex]:hit.object.material;
       if (!hit.object.isMesh || !material?.visible || material.colorWrite===false ||
-          (material.transparent && material.opacity<=.05) || isHidden(hit.object)) continue;
+          (material.transparent && material.opacity<=.05) || isHidden(hit.object, hit.point)) continue;
       let fixture;
       let hidden=false;
       for(let n=hit.object;n;n=n.parent) {

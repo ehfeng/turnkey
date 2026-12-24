@@ -102,6 +102,8 @@ test('furniture and railings block floor taps, while labels and faded cutaways a
   assert.ok(picker.pick(ray));
   blocker.material.opacity = .23;
   assert.equal(picker.pick(ray), null);
+  assert.ok(picker.pickDestination(ray, { isCutAway: (object, point) => object === blocker && point.x <= 0 }));
+  assert.equal(picker.pickDestination(ray, { isCutAway: (object, point) => object === blocker && point.x > 0 }), null);
   blocker.visible = false;
   assert.ok(picker.pick(ray));
   assert.equal(createFloorPicker(new THREE.Group().add(tile())).hasFloors, false);
