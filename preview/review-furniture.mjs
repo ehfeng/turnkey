@@ -12,6 +12,7 @@ const isPrefix=(prefix,full)=>prefix.length<=full.length && prefix.every((e,i)=>
 export function mountReviewFurniture({host,tools,stage,state,revisionId,branch,projectId,lengthUnit,service,getParams,navigate,onDraft}) {
   const ui=createFurniturePanel({host,tools,state,lengthUnit,onImport,act});
   const {panel,status,items,sharing,alternative,decisions}=ui;
+  if(service.allowImports===false)ui.add.hidden=true;
   const loadError=document.createElement('output');
   loadError.setAttribute('role','alert');
   const room=()=>state.model.rooms.find(r=>'room/'+r.id===getParams().get('scope'));

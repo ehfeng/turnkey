@@ -83,7 +83,7 @@ export function designRequestsPage(request, {projectId,owner,signedIn,signInUrl,
 
 export function reviewPage(request, {
   projectId, title = projectId, revisionId, branch = 'main', output, reviewDataUrl, renderUrl,
-  member = false, editorKey = '', workspaceUrl, mainRevisionId, signInUrl = '/edit', layoutApi = '/api/review-layout/',
+  member = false, editorKey = '', workspaceUrl, mainRevisionId, signInUrl = '/edit', layoutApi = '/api/review-layout/', nativeLayout,
   presenceApi, roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate, designRequests, signOutUrl,
   displayName, icon,
 }) {
@@ -100,6 +100,7 @@ export function reviewPage(request, {
     'review-data': reviewDataUrl ? localPath(reviewDataUrl, base) : '',
     member: member ? 'true' : 'false', 'editor-key': member ? editorKey : '',
     'layout-api': member && layoutApi ? localPath(layoutApi, base) : '',
+    ...(member && nativeLayout ? {'native-layout':'true'} : {}),
     'sign-in': signInUrl ? localPath(signInUrl, base) : '',
     ...(member && presenceApi ? {'presence-api':localPath(presenceApi, base)} : {}),
     'rooms-api': roomsApi ? localPath(roomsApi, base) : '',
@@ -138,14 +139,23 @@ export function reviewPage(request, {
   return page(request, {title, attrs, content, script:scriptUrl, style:styleUrl, fetchPreloads, state:homes ? 'ready' : undefined});
 }
 
-function creationForm(host) {
-  return `<p>Choose a name and a web address for your private project. You can add floor plans later.</p>
-<form id="create-home" method="post" action="/api/homes">
-<label>Home name<input name="name" maxlength="128" required autocomplete="off"></label>
+function creationForm(host, {copyLayout, pending}) {
+  const layout = copyLayout === 'table-for-eight' ? 'Table for eight' : 'Fireside';
+  const description = pending ? `Finish saving your private copy of <strong>${layout}</strong>.` : copyLayout
+    ? `Your copy starts with <strong>${layout}</strong>. Open <strong>Furniture</strong> to try new arrangements without changing the public project.`
+    : 'Choose a name and a web address for your private project. You can add floor plans later.';
+  const name = pending?.name ?? 'Mallorn House';
+  const slug = copyLayout && (pending?.slug ?? 'mallorn-house-' + crypto.randomUUID().slice(0,8));
+  const value = text => copyLayout ? ` value="${escape(text)}"${pending ? ' readonly' : ''}` : '';
+  const copy = copyLayout ? ` data-copy-layout="${escape(copyLayout)}"` : '';
+  const resume = pending ? ` data-copy-request="${escape(pending.requestId)}"` : '';
+  return `<p>${description}</p>
+<form id="create-home" method="post" action="/api/homes"${copy}${resume}>
+<label>Home name<input name="name" maxlength="128" required autocomplete="off"${value(name)}></label>
 <label>Project URL<span class="home-url"><span aria-hidden="true">${escape(host)}/</span><input name="slug" required
-  autocapitalize="none" autocomplete="off" spellcheck="false" aria-describedby="url-error"></span></label>
+  autocapitalize="none" autocomplete="off" spellcheck="false" aria-describedby="url-error"${value(slug)}></span></label>
 <div id="url-error" class="home-error" role="alert"></div>
-<button class="home-primary" type="submit">Create project</button></form>`;
+<button class="home-primary" type="submit">${pending ? 'Finish private copy' : copyLayout ? 'Create private copy' : 'Create project'}</button></form>`;
 }
 
 function setup({title, projectId, projectUrl, mcpUrl}, base) {
@@ -163,22 +173,27 @@ function setup({title, projectId, projectUrl, mcpUrl}, base) {
 }
 
 export function onboardingPage(request, options) {
-  const {state, title, projectId, homes, canCreate, signInUrl, signOutUrl, displayName, icon, revisionId} = options;
+  const {state, title, projectId, homes, canCreate, signInUrl, signOutUrl, displayName, icon, revisionId, copyLayout} = options;
   const base = new URL(request.url);
   const signIn = signInUrl ? `<a class="home-primary" id="google-login" href="${escape(localPath(signInUrl, base))}">Continue with Google</a>` : '';
   let heading, controls;
   switch (state) {
     case 'sign-in':
-      heading = 'Open your home';
-      controls = '<p>Sign in to review your plans or start a new project.</p>' + signIn;
+      heading = copyLayout ? 'Copy Mallorn House' : 'Open your home';
+      controls = (copyLayout ? '<p>Sign in to make a private copy you can edit and save.</p>'
+        : '<p>Sign in to review your plans or start a new project.</p>') + signIn;
       break;
     case 'no-homes':
       heading = 'No homes on this account';
       controls = '<p>Choose a Google account that has access to your home.</p>' + signIn;
       break;
     case 'create':
-      heading = 'Create your home';
-      controls = creationForm(base.host);
+      heading = copyLayout ? 'Copy Mallorn House' : 'Create your home';
+      controls = creationForm(base.host, options);
+      break;
+    case 'copy-unavailable':
+      heading = 'Copy unavailable';
+      controls = '<p>Couldn’t check for a previous copy. Please try again.</p><button class="home-primary" id="check-status">Try again</button>';
       break;
     case 'empty':
       heading = 'Start your first model';
@@ -212,7 +227,7 @@ export function onboardingPage(request, options) {
   const content = `<header class="house-header">${header}<span class="house-section">${section}</span>${account}</header>
 <main class="home-content"><h1>${heading}</h1>${controls}<div class="home-error" id="home-error" role="alert"></div></main>`;
   const attrs = {onboarding:state, 'project-id':projectId ?? '', 'project-revision':revisionId ?? ''};
-  const status = state === 'missing' ? 404 : state === 'unavailable' ? 503 : 200;
+  const status = state === 'missing' ? 404 : ['unavailable','copy-unavailable'].includes(state) ? 503 : 200;
   const response = page(request,{title:title || heading, content, attrs, script:'/app/onboarding.js', state, status});
   response.headers.set('X-Robots-Tag', 'noindex');
   return response;

@@ -175,20 +175,51 @@ export function createHomeDirectory(DurableObject) {
     }
     revoke(subject, id) { return this.#directory.revoke(subject, id); }
 
+    // A failed copy has no membership yet. Recover its original form only
+    // for the account and layout that reserved the project URL.
+    pendingMallorn(subject, layout, credential) {
+      if (credential === undefined || !this.#browserAccess(subject, credential) ||
+          !['fireside','table-for-eight'].includes(layout)) return null;
+      const [claim] = this.#storage.sql.exec(`SELECT h.name, h.slug, c.request AS requestId
+        FROM home_claims c JOIN homes h ON h.id=c.home JOIN home_starters s ON s.home=c.home
+        WHERE c.subject=? AND h.ready=0 AND s.starter=? ORDER BY c.rowid LIMIT 1`,
+        subject, 'mallorn-house/' + layout);
+      return claim ? {...claim} : null;
+    }
+
     async changeHome(subject, action, input, credential) {
       try {
         if (isReviewerSubject(subject)) return {status:403,code:'access_denied',error:'This sample is read-only.'};
         if (action === 'select' && !this.#browserAccess(subject, credential))
           return {status:403, code:'access_denied', error:'Sign in to continue.'};
         if (action === 'select') return {project:this.#directory.selectHome(subject, input.id)};
-        if (action === 'create' || action === 'createFromMcp') {
+        const fork = action === 'forkMallorn' || action === 'forkMallornFromMcp';
+        if (action === 'create' || action === 'createFromMcp' || fork) {
+          const browser = action === 'create' || action === 'forkMallorn';
+          // Only the original creation RPC predates bound write credentials.
+          if (fork && credential === undefined)
+            return {status:403, code:'access_denied', error:'Sign in to continue.'};
           let stillAuthorized;
-          if (action === 'create') stillAuthorized = () => this.#browserAccess(subject, credential);
+          if (browser) stillAuthorized = () => this.#browserAccess(subject, credential);
           else if (credential === undefined) {
             const issuer = this.#accountOAuth();
             stillAuthorized = () => this.#allowsUnboundWrites() && issuer.hasCreationGrant(subject);
           } else stillAuthorized = await this.#accountOAuth().creationCheck(credential, subject);
-          return {project:await this.#directory.createHome(subject, input, {select:action === 'create', stillAuthorized})};
+          let starter;
+          if (fork) {
+            const {layout, bundle} = input ?? {};
+            if (!['fireside','table-for-eight'].includes(layout) || !bundle || typeof bundle !== 'object' || Array.isArray(bundle))
+              return {status:400, code:'invalid_arguments', error:'Choose a valid Mallorn House layout.'};
+            starter = {
+              id:'mallorn-house/' + layout,
+              provision:async project => {
+                const receipt = await this.#coordinator(project.id).provisionMallornProject(project, {subject, layout, bundle});
+                if (receipt?.projectId !== project.id || typeof receipt.revisionId !== 'string' || !receipt.revisionId.trim())
+                  throw Error('Incomplete Mallorn House copy.');
+              },
+            };
+          }
+          return {project:await this.#directory.createHome(subject, input, {select:browser, stillAuthorized, starter})};
         }
         if (action === 'list_homes') {
           const owners = this.#directory.ownerHomes(subject);
@@ -269,15 +300,15 @@ export function createHomeDirectory(DurableObject) {
                 [...this.#storage.sql.exec('SELECT 1 FROM homes WHERE id=? UNION ALL SELECT 1 FROM deleted_homes WHERE id=?',id,id)].length)
               return {status:403,code:'access_denied',message:'Invalid reviewer copy.'};
             return {actor:grant.actor,reviewer:true,canWrite:true,canManageHomes:false,
-              supportsHomeCreation:false,supportsHomeManagement:false,
+              supportsHomeCreation:false,supportsHomeManagement:false,supportsMallorn:false,
               homes:[{id,name:'Maple House',slug:'review-maple-house',publicBranches:[]}]};
           }
           const project = await this.#reviewerHome();
           if (!this.#reviewer.current(grant.actor.id)) return {status:401,code:'invalid_token',message:'Sign in again.'};
           return {...grant, reviewer:true, canWrite:false, canManageHomes:false,
-            supportsHomeCreation:false, supportsHomeManagement:false, homes:[project]};
+            supportsHomeCreation:false, supportsHomeManagement:false, supportsMallorn:false, homes:[project]};
         }
-        return {...grant, supportsHomeCreation:true, supportsHomeManagement:true};
+        return {...grant, supportsHomeCreation:true, supportsHomeManagement:true, supportsMallorn:true};
       } catch (error) {
         if (![401,403].includes(error.status)) throw error;
         return {status:error.status, code:error.code, message:error.message, headers:error.headers};

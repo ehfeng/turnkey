@@ -37,7 +37,7 @@ function combinedBatchInput(first, next) {
 
 // The transport passes a fresh grant down the call stack. No selected home,
 // token or membership information is stored on the service between requests.
-export function createAccountMcpService({authenticate:authorize, projectService, createHome, manageHome, publicDesign, publicDesignEnabled=()=>true, toolGroup=id=>id}) {
+export function createAccountMcpService({authenticate:authorize, projectService, createHome, manageHome, mallorn, publicDesign, publicDesignEnabled=()=>true, toolGroup=id=>id}) {
   async function authenticate(request, action='read') {
     const origin = request.headers.get('Origin');
     if (origin !== null && origin !== new URL(request.url).origin)
@@ -48,7 +48,7 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     return grant;
   }
 
-  const homes = accountHomeTools({createHome,manageHome,authenticate});
+  const homes = accountHomeTools({createHome,manageHome,authenticate,mallorn});
 
   async function listTools(request, grant) {
     // Hosts with identical coordinators can discover one representative per
@@ -161,7 +161,7 @@ export function createAccountMcpService({authenticate:authorize, projectService,
       'Do not request payment details or shipping addresses for Turnkey. It cannot book contractors or control physical devices. '+
       (publicDesign?'For a shared design URL, take its projectId and read get_model_documentation with topic design_requests, even without membership. ':'')+
       'For your own designs, start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. '+
-      (createHome ? 'For an explicitly requested new project use create_home when listed, then refresh tools and read setup with the returned projectId. ' : '')+
+      (createHome ? 'For an explicitly requested new project use create_home when listed, then refresh tools with the returned projectId. ' : '')+
       (manageHome ? 'For owner operations use list_homes with includeArchived when available. For permanent deletion call prepare_delete_home and give the owner the approvalUrl. Wait for them to approve in Turnkey before calling delete_home. ' : '')+
       'Pass the selected projectId to get_model_documentation and every project tool. Its workflow index uses tools available for that home. Use list_branches with includeAccess to check permissions. For an empty project read the setup topic. Otherwise pass revisionId to get_model_documentation to check editPath. Check the expected heads before committing or merging.',
   };

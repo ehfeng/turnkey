@@ -1,4 +1,5 @@
-import {isReviewerCopyId,isReviewerSubject} from '../shared/reviewer.mjs';
+import {isReviewerCopyId,isReviewerHomeId,isReviewerSubject} from '../shared/reviewer.mjs';
+import {mallornHouseState} from './mallorn-house.mjs';
 import {reviewerCopyLifetime} from './reviewer-copy-lifetime.mjs';
 import {createProjectCoordinator} from './project-coordinator.mjs';
 import {retainProjectInventory} from './project-inventory.mjs';
@@ -73,6 +74,7 @@ export function createProjectAppCoordinator(DurableObject, options) {
     #home;
     #copies;
     #pending=new Set();
+    #mallorn;
     #purge;
     #storage;
     constructor(ctx,env) {
@@ -88,11 +90,14 @@ export function createProjectAppCoordinator(DurableObject, options) {
     }
     // Only private directory RPCs provision a home. Its name must match the
     // actual Durable Object ID, including after an isolate restart.
-    provisionProject({id,slug,publicBranches:branches=[]}) {
+    provisionProject(project) {
+      return this.#register(project);
+    }
+    #register({id,slug,publicBranches:branches=[]},mallorn) {
       if (typeof id!=='string' || isReviewerCopyId(id) || !/^[a-zA-Z0-9_-]{1,128}$/.test(id) ||
           typeof slug!=='string' || !validSlug(slug) ||
           !this.#env.PROJECTS.idFromName(id).equals(this.#project.ctx.id)) throw Error('Invalid project registration.');
-      const home={id,slug,publicBranches:publicBranches(branches)};
+      const home={id,slug,publicBranches:publicBranches(branches),...(mallorn && {mallorn})};
       const document=JSON.stringify(home);
       if (this.#home && JSON.stringify(this.#home)!==document) throw Error('Project registration already exists.');
       if (!this.#home) {
@@ -102,6 +107,29 @@ export function createProjectAppCoordinator(DurableObject, options) {
         this.#project=new Project(this.#project.ctx,this.#env);
       }
       return {id};
+    }
+    // Only the directory supplies the verified owner and the deployment's
+    // sample. Bind both owner and layout before the first storage write.
+    async provisionMallornProject(project,{subject,layout='fireside',bundle}) {
+      if (typeof subject!=='string' || !/^[\x21-\x7e]{1,255}$/.test(subject) || isReviewerSubject(subject) ||
+          !['fireside','table-for-eight'].includes(layout) || publicBranches(project.publicBranches).length ||
+          isReviewerHomeId(project.id) || project.id===this.#env.PROJECT_ID || project.id===this.#env.SOURCE_PROJECT_ID)
+        throw Error('Invalid Mallorn House registration.');
+      this.#register(project,{subject,layout});
+      return this.#mallorn??=this.#track(this.#seedMallorn(bundle)).finally(()=>{this.#mallorn=undefined;});
+    }
+    async #seedMallorn(bundle) {
+      const {subject,layout}=this.#home.mallorn;
+      const {store,previews,retained,sourceAuthoring}=this.#runtime();
+      if (!previews || sourceAuthoring) throw Error('A native home is required.');
+      // The sample's Three.js UUIDs can change between deployments. Only
+      // prepare the initial state for an empty home. The store checks the
+      // stable request against its receipt or rejects unrelated history.
+      const initial=previews.status().state==='empty' ? await mallornHouseState(bundle,retained,layout) : null;
+      const {projectId,revisionId}=store.initializeProject({
+        operationId:'mallorn-house',branch:'main',actor:{id:subject},layout,state:{},
+      },draft=>Object.assign(draft,initial));
+      return {projectId,revisionId};
     }
     // Only native registrations backed by this exact named object are
     // eligible. A source deployment may also own separate repositories.
@@ -333,7 +361,8 @@ export function createProjectAppCoordinator(DurableObject, options) {
         const {state}=store.getRevision(id);
         const native=state.viewer?.renderer===nativeRenderer;
         const outputId=native ? runtime.previews?.output(id) : state.source?.build?.outputId;
-        return {revisionId:id,branch,outputId:outputId || null,...(native?{native:true}:{}),geometry:state.design?.geometryRevision || null,
+        return {revisionId:id,branch,outputId:outputId || null,...(native?{native:true}:{}),
+          ...(native && !publicOnly && this.#home?.mallorn && {nativeLayout:true}),geometry:state.design?.geometryRevision || null,
           rooms:(state.model?.rooms || []).map(({id,name})=>({id,name}))};
       }catch(error){if(error.status===404)return null;throw error;}
     }
@@ -389,7 +418,10 @@ export function createProjectAppCoordinator(DurableObject, options) {
     }
     productionLayout(subject,action,input) {
       const runtime=this.#runtime();
-      return runtime?this.#track(productionLayout(runtime,subject,action,input)):{status:404,value:{error:'Project unavailable.'}};
+      if (!runtime) return {status:404,value:{error:'Project unavailable.'}};
+      return this.#track(productionLayout(runtime,subject,action,input,{
+        nativeLayout:Boolean(this.#home?.mallorn),transaction:fn=>this.#project.ctx.storage.transactionSync(fn),
+      }));
     }
     // Private binding for the account connector and browser. A fork grants
     // access to its own public copy only, never a normal project API grant.

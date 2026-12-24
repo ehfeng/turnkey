@@ -4,6 +4,7 @@ import {privateHeaders} from './worker-storage.mjs';
 import {guideContent} from './public-guide.mjs';
 import {policyContent} from './public-policies.mjs';
 import {homeContent, mallornPath, projectContent} from './public-home.mjs';
+import {canCopyMallorn} from './worker-mallorn.mjs';
 
 // Keep all project selectors and unrecognized legacy queries on the viewer path.
 export function isLandingVisit(params) {
@@ -55,7 +56,11 @@ export function publicResource(request, url, landing, env) {
   if (policy) return page(request, origin, {docs:true, policies, policy});
   if (pathname === guide) return page(request, origin, {docs:true, policies});
   if (pathname === apartment) return page(request, origin, {policies});
-  if (pathname === mallornPath) return page(request, origin, {project:true});
+  if (pathname === mallornPath) {
+    // The native link is usable before the viewer and its layout controls load.
+    const layout = url.searchParams.get('layout') === 'table-for-eight' ? 'table-for-eight' : 'fireside';
+    return page(request, origin, {project:true, copyLayout:canCopyMallorn(env) && layout});
+  }
   if (pathname === '/robots.txt') return send(request,
     `User-agent: *
 Disallow: /auth/
@@ -87,7 +92,7 @@ Sitemap: ${origin}/sitemap.xml
 - [Account MCP server](${origin}/mcp) — Streamable HTTP with OAuth.
 - [Protected resource metadata](${origin}/.well-known/oauth-protected-resource/mcp)
 
-With the user's authorization, call \`list_homes\` to find accessible homes. Confirm the intended home before editing. The Mallorn House demo and its read-only project run locally in the viewer and have no account project ID.
+With the user's authorization, call \`list_homes\` to find accessible homes. Confirm the intended home before editing. The Mallorn House demo and its read-only project run locally in the viewer and have no account project ID.${canCopyMallorn(env) ? ' To make a requested private copy, use `create_home` with `template` set to `mallorn-house` when available. Edit only the returned project ID.' : ''}
 `, 'text/plain');
 }
 
@@ -95,7 +100,7 @@ export function landingPage(request, policies) {
   return page(request, new URL(request.url).origin, {landing:true, policies});
 }
 
-function page(request, origin, {docs = false, landing = false, project = false, policies, policy} = {}) {
+function page(request, origin, {docs = false, landing = false, project = false, copyLayout, policies, policy} = {}) {
   const article = policy && policyContent(policy, policies);
   const links = policies?.approved === true ? '<a href="/docs/privacy">Privacy</a><a href="/docs/terms">Terms</a>' : '';
   const canonical = origin + (project ? mallornPath : policy ? '/docs/'+policy : docs ? guide : '/');
@@ -132,7 +137,7 @@ ${browserBrand}
 ${docs ? '<link rel="stylesheet" href="/app/public-guide.css">' : '<link rel="stylesheet" id="tk-preview-styles" href="/app/review-navigation.css">'}
 ${article ? '' : '<script type="module" src="/app/public.js"></script>'}
 </head><body${project ? ' data-public-project' : docs ? '' : ' data-onboarding="sign-in"'}>
-${project ? projectContent() : `<header class="mast wrap">${brand}
+${project ? projectContent(copyLayout) : `<header class="mast wrap">${brand}
 <nav aria-label="Main">
 ${docs ? '<a class="sign-in" href="/">Open Turnkey <span aria-hidden="true">↗</span></a>' :
   `${guideLink}

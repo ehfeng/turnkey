@@ -79,8 +79,10 @@ function furnitureService(localAssets) {
   const post = (command, body) => json(new URL(command, endpoint), {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
   });
+  const native = settings.nativeLayout === 'true';
   return {
     editorId: settings.editorKey,
+    allowImports: !native,
     load(revision) {
       const url = new URL('catalog', endpoint);
       url.searchParams.set('revision', revision);
@@ -91,7 +93,8 @@ function furnitureService(localAssets) {
       const file = new Blob([JSON.stringify(item.document)],{type:'application/json'});
       localAssets.set(item.asset.sha256, URL.createObjectURL(file));
     },
-    review: payload => post('review', payload),
+    // Native copies validate and apply the typed changes in a single save.
+    review: payload => native ? {commit:payload} : post('review', payload),
     save: receipt => post('save', receipt.commit),
     openSaved(result) { location.assign(savedLayoutLocation(location.href, result)); },
   };

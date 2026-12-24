@@ -24,6 +24,14 @@ const createHomeTool = {
     description:'Fresh identifier such as a UUID. Reuse it only for identical retries.'}}),
   annotations:write,
 };
+const copyHomeTool = {
+  ...createHomeTool,
+  description:'Create a private project for the signed-in account. Omit template for an empty project or set template to mallorn-house to copy the public demo with its editable furniture. Refresh tools and use the returned projectId. Only empty homes need initialization.',
+  inputSchema:schema({...createHomeTool.inputSchema.properties,
+    template:{type:'string',enum:['mallorn-house'],description:'Copy Mallorn House only when the user requests it.'},
+    layout:{type:'string',enum:['fireside','table-for-eight'],description:'Starting furniture layout for mallorn-house. Defaults to fireside. Omit for empty homes.'},
+  },createHomeTool.inputSchema.required),
+};
 const ownerTools = [
   {name:'update_home', title:'Update home',
     description:'Owner only. Change the display name, URL slug or both on a home. Changing the slug retires its previous URL. The projectId and design stay the same.',
@@ -54,11 +62,12 @@ function homeSummary(home, request, reviewer = false) {
 
 // Directory deployments can lag behind the account app. The same capability
 // checks apply during discovery and execution, including calls from cached clients.
-export function accountHomeTools({createHome,manageHome,authenticate}) {
+export function accountHomeTools({createHome,manageHome,authenticate,mallorn}) {
   function available(grant) {
     const management = manageHome && grant.supportsHomeManagement === true;
     const tools = [management ? listAll : listHomes];
-    if (createHome && grant.supportsHomeCreation === true) tools.push(createHomeTool);
+    if (createHome && grant.supportsHomeCreation === true)
+      tools.push(mallorn && grant.supportsMallorn === true ? copyHomeTool : createHomeTool);
     if (management) tools.push(...ownerTools);
     return tools;
   }
@@ -67,6 +76,8 @@ export function accountHomeTools({createHome,manageHome,authenticate}) {
     const tool = available(grant).find(t=>t.name === toolName);
     if (!tool) throw new DesignError(404,'unsupported_tool','This home operation is unavailable on this host.');
     validateToolArguments(args, tool.inputSchema);
+    if (toolName === 'create_home' && args.layout !== undefined && !args.template)
+      throw new DesignError(400,'invalid_arguments','Choose a project template before specifying a layout.');
     if (toolName === 'list_homes' && !args.includeArchived)
       return {homes:grant.homes.map(home => homeSummary(home, request, grant.reviewer === true))};
     if (toolName === 'update_home' && args.name === undefined && args.slug === undefined)

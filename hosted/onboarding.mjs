@@ -2,6 +2,7 @@ import {suggestSlug} from '../shared/project-slug.mjs';
 import {prepareAccountMenu, prepareSwitcher, rememberInvitation, submitHomeAction} from './browser-homes.mjs';
 
 function prepareCreation(form) {
+  const {copyLayout:layout, copyRequest} = form.dataset;
   const name = form.elements.namedItem('name'), slug = form.elements.namedItem('slug');
   const submit = form.querySelector('button[type=submit]'), error = form.querySelector('[role=alert]');
   let edited = false, attempt;
@@ -18,10 +19,14 @@ function prepareCreation(form) {
     if (submit.disabled) return;
     // Resubmission after a dropped response must replay the same claim.
     if (attempt?.name !== name.value || attempt.slug !== slug.value)
-      attempt = {name:name.value, slug:slug.value, requestId:crypto.randomUUID()};
+      attempt = {name:name.value, slug:slug.value, requestId:copyRequest ?? crypto.randomUUID(),
+        ...(layout ? {template:'mallorn-house', layout} : {})};
     name.readOnly = slug.readOnly = true;
+    const label = submit.textContent;
+    if (layout) submit.textContent = 'Copying…';
     const suggestion = await submitHomeAction('', attempt, submit, error);
-    name.readOnly = slug.readOnly = false;
+    submit.textContent = label;
+    name.readOnly = slug.readOnly = !!copyRequest;
     if (!suggestion) return;
     const use = document.createElement('button');
     use.type = 'button';
