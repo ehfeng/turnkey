@@ -6,6 +6,7 @@ import {readFile} from 'node:fs/promises';
 import {build} from 'vite';
 import {fileURLToPath} from 'node:url';
 import {BoxGeometry, Group, Mesh, MeshBasicMaterial, PointLight} from 'three';
+import {createRoomService} from '../server/rooms.mjs';
 import {reviewPage} from '../hosted/browser-page.mjs';
 import {brandFonts, checkBrandHeader, checkUnbrandedHeader, checkTypography} from './fixtures/brand.mjs';
 import {projectReview,savedLayoutLocation} from '../hosted/browser-review.mjs';
@@ -56,11 +57,15 @@ test('wall aliases and fixtures follow the exact model and saved links preserve 
   assert.equal(saved.hash,'');
 });
 
-async function serveFixture(t,renderUrl) {
+async function serveFixture(t,renderUrl,rooms) {
   const root = fileURLToPath(new URL('../',import.meta.url));
   const bundled = await build({root,configFile:false,envFile:false,publicDir:false,logLevel:'silent',
     build:{write:false,lib:{entry:root+'hosted/browser.mjs',formats:['es'],fileName:()=>'house-review.js'}}});
   const scripts = (Array.isArray(bundled)?bundled:[bundled]).flatMap(result=>result.output);
+  const sceneModel = rooms ? {...model, walls:[
+    {...model.walls[0],thicknessMm:140},
+    {...model.walls[0],id:'side-wall',endMm:[0,3000],thicknessMm:140},
+  ]} : model;
   const assets = new Map([
     ...scripts.map(file=>['/app/'+file.fileName,['text/javascript', file.code]]),
     ['/app/house.css',['text/css',await readFile(new URL('../hosted/browser.css',import.meta.url))]],
@@ -73,13 +78,14 @@ async function serveFixture(t,renderUrl) {
     ])),
     [options.reviewDataUrl,['application/json',JSON.stringify(descriptor)]],
     ['/records/v3/fixtures.json',['application/json','{}']],
-    ['/api/outputs/approved/scene.json',['application/json',JSON.stringify({model,design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]}})]],
+    ['/api/outputs/approved/scene.json',['application/json',JSON.stringify({model:sceneModel,design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]}})]],
   ]);
   let mainHead = 'receipt-v4';
   let displayName;
   const hits = [];
   const server = createServer(async (req,res) => {
     const url = new URL(req.url, 'http://'+req.headers.host);
+    if (rooms && url.pathname==='/api/rooms') return rooms.handleHttp(req,res);
     if (['/','/arboretum','/member','/public','/legacy'].includes(url.pathname)) {
       const main = url.searchParams.get('branch') === 'main';
       const response = reviewPage(new Request(url),url.pathname === '/' ? {...options,workspaceUrl:'/design.html?custom=1'} : {
@@ -103,6 +109,7 @@ async function serveFixture(t,renderUrl) {
     hits.push(url.pathname);
     res.writeHead(200,{'Content-Type':asset[0]});res.end(asset[1]);
   });
+  if (rooms) server.on('upgrade',rooms.handleUpgrade);
   await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
   t.after(()=>server.close());
   return {server,hits,setMain:head=>{mainHead=head;},setDisplayName:name=>{displayName=name;}};
@@ -162,6 +169,11 @@ test('the saved Account name fills collaboration and leaves one-off names editab
   }
   async function connect(action,name) {
     await button(action).click();
+    if (action==='Join review') {
+      await page.locator('.tk-peer[data-self]').waitFor();
+      assert.equal(await button('Leave review').isVisible(),false);
+      await collaborate.click();
+    }
     await page.locator('#review-tools output').filter({hasText:name}).waitFor();
     assert.equal(joins.at(-1),name);
     await button('Leave review').click();
@@ -505,5 +517,140 @@ test('hosted 3D renders retained meshes and accepts navigation before review dat
   await page.getByText('Review information unavailable.').waitFor();
   await page.getByRole('button',{name:'Plan',exact:true}).click();
   await page.getByRole('img',{name:'Plan of Garden floor'}).waitFor();
+  assert.deepEqual(errors,[]);
+});
+
+test('live review bubbles switch cameras independently of room steering', {
+  skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000,
+}, async t => {
+  const rooms = createRoomService();
+  t.after(()=>rooms.close());
+  const {server} = await serveFixture(t,undefined,rooms);
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+  t.after(()=>browser.close());
+  const errors = [];
+  const button = (page,name) => page.getByRole('button',{name,exact:true});
+  const menu = page => page.getByText('Collaborate',{exact:true});
+  async function join(url,name,width) {
+    const page = await browser.newPage({viewport:{width,height:780},reducedMotion:'reduce'});
+    page.setDefaultTimeout(10000);
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(url);
+    if (!url.includes('#')) await menu(page).click();
+    await page.getByLabel('Your name',{exact:true}).fill(name);
+    await button(page,url.includes('#')?'Join review':'Start review').click();
+    await page.locator('.tk-peer[data-self]').waitFor();
+    if (!url.includes('#')) await menu(page).click();
+    return page;
+  }
+  const host = await join('http://127.0.0.1:'+server.address().port+'/member','Avery Quinn',1100);
+  const invite = await host.getByLabel('Review invitation').inputValue();
+  const second = await join(invite,'Mira Park',1100);
+  const guest = await join(invite,'Jules Lewis',390);
+  const view = (page,mode) => page.locator('#review-stage[data-review-view="'+mode+'"]').waitFor();
+  assert.equal(await guest.locator('.tk-peer').count(),3);
+  assert.equal(await guest.locator('.tk-following').isVisible(),false);
+  assert.equal(await guest.locator('.tk-review-reading').textContent(),'');
+  const follow = button(guest,'Follow Avery Quinn');
+  const avatarPositions = () => guest.locator('.tk-peer').evaluateAll(peers => peers.map(peer => {
+    const {x,y} = peer.getBoundingClientRect();
+    return [x,y];
+  }));
+  const positions = await avatarPositions();
+  async function checkDock() {
+    const sheet = await guest.locator('.tk-review-sheet').first().boundingBox();
+    const dock = await guest.locator('.tk-review-tools').boundingBox();
+    assert.ok(sheet.y + sheet.height < dock.y, 'the drawing clears the camera controls');
+  }
+  async function checkBadge(name) {
+    const badge = button(guest,'Stop following '+name);
+    await badge.waitFor();
+    assert.equal(await badge.innerText(),name);
+    assert.ok(await badge.locator('svg[aria-hidden="true"]').isVisible(),'the eye replaces the visible action label');
+    const frame = await guest.locator('.tk-presence').boundingBox();
+    const bounds = await badge.boundingBox();
+    assert.ok(Math.abs(frame.y-bounds.y)<1 && bounds.x+bounds.width<frame.x+frame.width,
+      'the badge meets the top edge only');
+    const participants = await guest.locator('.review-header .tk-peers').boundingBox();
+    assert.ok(participants.x>frame.width/2 && participants.y+participants.height<=frame.y,
+      'the participants are above the frame on the right');
+    assert.deepEqual(await avatarPositions(),positions,'following keeps the avatars in place');
+  }
+  await follow.press('Enter');
+  await checkBadge('Avery Quinn');
+  assert.equal(await follow.getAttribute('aria-pressed'),'true');
+  const pixels = () => document.querySelector('#review-stage > canvas').toDataURL();
+  const initial = await guest.evaluate(pixels);
+  const canvas = await host.locator('#review-stage > canvas').boundingBox();
+  await host.mouse.move(canvas.x+canvas.width/2,canvas.y+canvas.height/2);
+  const pointer = guest.locator('.review-pointer').filter({hasText:'Avery Quinn'});
+  await pointer.waitFor();
+  await host.mouse.wheel(0,-180);
+  await guest.waitForFunction(before=>document.querySelector('#review-stage > canvas').toDataURL()!==before,initial);
+  await button(host,'Plan').click();
+  await view(guest,'plan');
+  await pointer.waitFor({state:'detached'});
+  await checkDock();
+  await view(second,'3d');
+  // Both the border and the badge use the selected participant's color.
+  assert.ok(await follow.evaluate(el=>{
+    const frame = document.querySelector('#review-stage .tk-presence');
+    const color = getComputedStyle(el).backgroundColor;
+    const nav = document.querySelector('.tk-review-nav').getBoundingClientRect();
+    return getComputedStyle(frame).boxShadow.includes(color) &&
+      getComputedStyle(frame.querySelector('.tk-following')).backgroundColor===color &&
+      nav.right<frame.querySelector('.tk-following').getBoundingClientRect().left && document.documentElement.scrollWidth<=innerWidth;
+  }));
+  await button(guest,'Follow Mira Park').click();
+  await view(guest,'3d');
+  await checkBadge('Mira Park');
+  // Room presentation stays separate from an explicit camera selection.
+  await menu(host).click();
+  await button(host,'Take control').click();
+  await view(second,'plan');
+  // Mira can still explore locally during the presentation. Jules follows Mira.
+  await view(guest,'plan');
+  await button(second,'3D').click();
+  await view(guest,'3d');
+  await button(guest,'Stop following Mira Park').press('Space');
+  await guest.getByText('Avery Quinn is steering',{exact:true}).waitFor();
+  await button(host,'Release control').click();
+  await guest.locator('.tk-presence[data-led]').waitFor({state:'detached'});
+  await follow.click();
+  await view(guest,'plan');
+  await button(guest,'3D').click();
+  await guest.locator('.tk-presence[data-led]').waitFor({state:'detached'});
+  await follow.press('Space');
+  await view(guest,'plan');
+  await guest.setViewportSize({width:320,height:780});
+  assert.ok(await menu(guest).evaluate(el => {
+    const row = el.closest('.review-actions').getBoundingClientRect();
+    const button = el.getBoundingClientRect();
+    return button.left >= row.left && button.right <= row.right + 1 && row.right <= innerWidth;
+  }), 'the collaboration menu stays fully visible on narrow phones');
+  // The desktop furniture panel occupies the right edge. The badge should
+  // meet the top border there and leave the panel controls accessible.
+  await guest.setViewportSize({width:1100,height:780});
+  await checkDock();
+  const actions = await guest.locator('.review-actions').boundingBox();
+  const people = await guest.locator('.review-header .tk-peers').boundingBox();
+  assert.ok(actions.x + actions.width < people.x, 'the desktop header keeps actions clear of participants');
+  await guest.route('**/api/review-layout/catalog?*',route=>route.fulfill({json:{
+    design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]},
+  }}));
+  await button(guest,'Furniture').click();
+  await guest.locator('.review-layout').waitFor();
+  assert.ok(await button(guest,'Stop following Avery Quinn').evaluate(el=>{
+    const badge = el.getBoundingClientRect();
+    const frame = el.closest('.tk-presence').getBoundingClientRect();
+    return Math.abs(badge.top-frame.top)<1 && badge.right<document.querySelector('.review-layout').getBoundingClientRect().left;
+  }));
+  await button(host,'Leave review').click();
+  await follow.waitFor({state:'detached'});
+  assert.equal(await guest.locator('.tk-peer').count(),2);
+  assert.equal(await guest.locator('.tk-following').isVisible(),false);
+  assert.equal(await guest.locator('.tk-presence[data-led]').count(),0);
   assert.deepEqual(errors,[]);
 });

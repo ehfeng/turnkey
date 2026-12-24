@@ -1,4 +1,5 @@
 import {createPresencePeer} from './board-presence.mjs';
+import {mountCameraPresence} from './camera-presence.mjs';
 
 const vector = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 const validPose = pose => pose && vector(pose.position) && vector(pose.target) &&
@@ -12,16 +13,17 @@ const samePose = (a,b) => a === b || a && b && sameVector(a.position,b.position)
 // The stage supplies immutable camera coordinates, world-space hit testing and
 // viewport CSS projection. The room, branch and authenticated editor come from
 // the live session. No draft or project mutation is involved.
-export function attachWalkthroughPresence({element,controlsElement,stage,getSession,getScope,
+export function attachWalkthroughPresence({element,controlsElement,peerHost,stage,getSession,getScope,
   getName = ()=>'Editor',iceServers = []}) {
   const doc = element.ownerDocument;
-  const status = doc.createElement('span'), follow = doc.createElement('button'), marker = doc.createElement('span');
-  follow.type = 'button'; follow.textContent = 'Follow camera'; follow.setAttribute('aria-pressed','false');
-  follow.disabled = true; controlsElement.append(status,follow);
-  Object.assign(marker.style,{position:'fixed',pointerEvents:'none',zIndex:'1000',borderLeft:'3px solid var(--terracotta, #B34420)',
-    background:'var(--espresso, #231F1B)',color:'var(--parchment, #F3EDE1)',padding:'2px 5px'});
+  const status = doc.createElement('span'), marker = doc.createElement('span');
+  controlsElement.append(status);
+  const presence = mountCameraPresence({viewport:element,peerHost,onFollow:followCamera});
+  Object.assign(marker.style,{position:'fixed',pointerEvents:'none',zIndex:'1000',
+    color:'white',borderRadius:'0 5px 5px',padding:'2px 5px'});
   doc.body.append(marker); marker.hidden = true;
   let session,room,name,peer,available=false,following=false,remote=null,applied=null;
+  let peerId,remoteId,applying=false;
   let position=null,localPose=null,localPoint=null,sentAt=-Infinity,timer,disposed=false;
 
   function render() {
@@ -35,10 +37,14 @@ export function attachWalkthroughPresence({element,controlsElement,stage,getSess
     }
   }
   function updateControls() {
-    follow.disabled = !available || !remote?.pose && !following;
-    follow.setAttribute('aria-pressed',String(following));
-    follow.textContent = following ? 'Stop following' : 'Follow camera';
-    status.textContent = !room ? '' : available ? (remote?.name ?? 'Editor')+' connected' : 'Live walkthrough unavailable';
+    if (disposed) return;
+    const connected = available && remote && remoteId;
+    presence.update({peerId:room && peerId,name,
+      peers:connected ? [{id:remoteId,name:remote.name,disabled:!remote.pose}] : [],
+      following:following ? remoteId : null});
+    if (connected) marker.style.background = presence.color(remoteId);
+    status.textContent = !room ? '' : connected ? remote.name+' connected' :
+      peerId && !remoteId ? 'Waiting for another camera' : 'Live walkthrough unavailable';
   }
   function send(reliable = false) {
     clearTimeout(timer); timer=undefined;
@@ -53,23 +59,31 @@ export function attachWalkthroughPresence({element,controlsElement,stage,getSess
     const next = stage.readPose();
     const changed = !samePose(next,localPose);
     if (changed) {
+      // A local change (including keyboard movement or Fit view) takes over.
       localPose = validPose(next) ? next : null;
       if (position) localPoint = stage.raycast(...position);
-      if (!following || position) send(false);
+      if (following && !applying) followCamera(null);
+      else if (!following || position) send(false);
     }
     if (remote?.point) render();
   }
-  function followCamera(value) {
-    following = Boolean(value && remote?.pose && available);
-    if (following) { applied = remote.pose; stage.applyPose(applied); }
+  function applyCamera(pose) {
+    applied = pose;
+    applying = true;
+    try { stage.applyPose(pose); localPose=stage.readPose(); }
+    finally { applying = false; }
+  }
+  function followCamera(id) {
+    following = Boolean(id && id === remoteId && remote?.pose && available);
+    if (following) applyCamera(remote.pose);
     else { applied = null; localPose=stage.readPose(); }
     updateControls(); send(true);
   }
   function receive(value) {
     const old = remote;
     remote = value;
-    if (following && value?.pose && !samePose(applied,value.pose)) { applied=value.pose; stage.applyPose(applied); }
-    if (following && !value) followCamera(false);
+    if (following && value?.pose && !samePose(applied,value.pose)) applyCamera(value.pose);
+    if (following && !value?.pose) followCamera(null);
     if (old?.name !== value?.name || Boolean(old?.pose) !== Boolean(value?.pose)) updateControls();
     render();
   }
@@ -81,7 +95,11 @@ export function attachWalkthroughPresence({element,controlsElement,stage,getSess
       peer?.dispose(); session=nextSession;
       peer=session?.walkthroughPresence ? createPresencePeer({presence:session.walkthroughPresence,
         topic:'walkthrough',iceServers,acceptSample:sample,onSample:receive,
-        onAvailability:ok=>{ available=ok; if (!ok) following=false; updateControls(); }}) : null;
+        onAvailability:(ok,self,other)=>{
+          available=ok; peerId=self; remoteId=other;
+          if (!ok) following=false;
+          updateControls();
+        }}) : null;
       room = undefined;
     }
     const nextName = getName();
@@ -92,14 +110,18 @@ export function attachWalkthroughPresence({element,controlsElement,stage,getSess
   }
   function move(event) {
     if (!room) return;
+    if (event.target.closest('.tk-presence')) {
+      if (position) leave();
+      return;
+    }
     position = [event.clientX,event.clientY];
     localPoint = stage.raycast(...position);
     send();
   }
   function leave() { position=localPoint=null; send(true); }
-  function gesture() { if (following) followCamera(false); }
-  function toggle() { followCamera(!following); }
-  follow.addEventListener('click',toggle);
+  function gesture(event) {
+    if (following && !event.target.closest('.tk-presence')) followCamera(null);
+  }
   element.addEventListener('pointermove',move); element.addEventListener('pointerleave',leave);
   element.addEventListener('pointerdown',gesture); element.addEventListener('wheel',gesture,{passive:true});
   doc.addEventListener('visibilitychange',refresh);
@@ -107,9 +129,9 @@ export function attachWalkthroughPresence({element,controlsElement,stage,getSess
   refresh();
   return {refresh,dispose() {
     disposed=true; clearTimeout(timer); unframe(); peer?.dispose();
-    doc.removeEventListener('visibilitychange',refresh); follow.removeEventListener('click',toggle);
+    doc.removeEventListener('visibilitychange',refresh);
     element.removeEventListener('pointermove',move); element.removeEventListener('pointerleave',leave);
     element.removeEventListener('pointerdown',gesture); element.removeEventListener('wheel',gesture);
-    status.remove(); follow.remove(); marker.remove();
+    status.remove(); presence.dispose(); marker.remove();
   }};
 }

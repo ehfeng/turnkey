@@ -105,6 +105,7 @@ async function checkPackage(archive) {
   };
   const requiredFiles = [
     'index.html', 'design.html', 'preview/viewer.mjs', 'preview/project-workspace.mjs',
+    'preview/camera-presence.mjs', 'preview/collaboration-transport.mjs', 'preview/review-session.mjs',
     'preview/keyboard-hints.mjs', 'preview/keyboard-hint-styles.mjs', 'preview/keyboard-shortcuts.mjs',
     'docs/keyboard-shortcuts.md', 'hosted/public-policies.mjs',
     'schemas/project-v1.json', 'hosted/worker.mjs', 'hosted/build-worker.mjs',

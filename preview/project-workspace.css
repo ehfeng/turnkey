@@ -126,6 +126,9 @@ main {
   border: 0;
 }
 .stage-floor-navigation { position: absolute; top: .75rem; left: .75rem; }
+#stage .tk-following { justify-self: end; }
+header .tk-peers button.tk-peer:enabled:hover,
+#stage .tk-presence button:enabled:hover { background: var(--peer); border-color: white; }
 .model-footer { grid-column: 1 / -1; display: flex; }
 .model-footer .tk-show-hints { flex: none; border-radius: 0; border-top: 0; }
 #model-info:not(:empty) + .tk-show-hints { border-left: 0; }
@@ -230,6 +233,7 @@ dialog::backdrop { background: #231f1b88; }
 @media (max-width: 580px) {
   :root { --gutter: .75rem; }
   .branch-field {
+    order: 1;
     flex-basis: 100%;
     border-inline-start: 0;
     border-block-start: 1px solid var(--linen);

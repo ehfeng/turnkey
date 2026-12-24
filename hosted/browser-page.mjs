@@ -109,8 +109,13 @@ export function reviewPage(request, {
   // Abbreviate UUIDs and digests for display only. Keep readable project IDs intact.
   const revision = String(revisionId).replace(/^(?:sha256:)?([a-f0-9]{8})[a-f0-9-]{24,}$/i, '$1');
   const record = `<div class="house-record" title="${escape(branch)} · ${escape(revisionId)}"><span id="house-counts"></span> Rev ${escape(revision)}${branch === 'main' ? '' : ' / '+escape(branch)}</div>`;
-  const content = `<header class="house-header"${toolsRow ? ' data-tools-row' : ''}>${signedIn ? '' : projectBrand}<div class="house-project"><div class="house-title">${heading}${record}</div>${versionsLink}${requestsLink}${mainControl}</div>
-<div id="review-tools" role="group" aria-label="House review controls"></div>${accountMenu(base, {signOutUrl, displayName})}</header>
+  const content = `<header class="house-header review-header"${toolsRow ? ' data-tools-row' : ''}>${signedIn ? '' : projectBrand}
+<div class="house-project"><div class="house-title">${heading}${record}</div></div>
+<div class="review-actions">
+  <nav class="review-versions" aria-label="Project history">${versionsLink}${mainControl}${requestsLink}</nav>
+  <div id="review-tools" role="group" aria-label="House review controls"></div>
+</div>
+<div id="review-people"></div>${accountMenu(base, {signOutUrl, displayName})}</header>
 <main id="review-stage" data-drawing-board aria-label="House design"></main><p id="review-status" role="status">Opening design…</p>`;
   // A link preload cannot send the private viewer's cache partition header.
   const fetchPreloads = [!privateViewKey(directory) && directory+'scene.json?render='+RENDER_VERSION, attrs['review-data']].filter(Boolean);

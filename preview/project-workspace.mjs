@@ -144,9 +144,12 @@ function showModel(state, { fit = false, room, trial = dirty } = {}) {
       if (room !== undefined && room !== roomId) return;
       const preview = sourcePreviewUrl(state?.source?.build,root);
       const authored = authoredStage.show(trial ? null : preview, roomId);
-      el('stage').hidden = authored;
+      if (el('stage').hidden !== authored) {
+        el('stage').hidden = authored;
+        el('walkthrough').hidden = authored || !walkthrough;
+        walkthrough?.refresh();
+      }
       if (authored) {
-        el('walkthrough').hidden = true;
         el('model-info').textContent = 'Verified source build · ' + (roomId || 'Whole house');
         return;
       }
@@ -1066,9 +1069,10 @@ async function start() {
     walkthrough = attachWalkthroughPresence({
       element: el('stage'),
       controlsElement: el('walkthrough-controls'),
+      peerHost: document.querySelector('body > header'),
       stage,
       getSession: () => session,
-      getScope: () => (plan ? null : { roomId: roomId ? 'room/' + roomId : 'house' }),
+      getScope: () => (plan || authoredStage.visible() ? null : { roomId: roomId ? 'room/' + roomId : 'house' }),
       getName,
       iceServers,
     });

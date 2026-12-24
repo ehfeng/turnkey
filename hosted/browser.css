@@ -58,28 +58,42 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 #house-counts:not(:empty)::after { content: " ·"; color: var(--terracotta); }
 .house-section { text-transform: uppercase; }
 .account-menu { position: relative; grid-column: -2; grid-row: 1; justify-self: end; --menu-width: 12rem; }
+/* Identity and presence stay together when the action strip moves below them. */
+.review-header { display: flex; gap: .85rem; padding-block: .55rem; border-color: var(--rule); }
+.review-header .house-project { flex: 1 1 0; min-width: 5rem; }
+@media (width > 72rem) { .review-header .home-brand:has(picture) { margin-block: -.55rem; } }
+.review-actions, .review-versions { display: flex; align-items: center; gap: .9rem; }
+.review-actions { flex: none; min-width: 0; }
+.review-versions { flex: none; }
+.review-versions:empty, #review-people:not(:has(.tk-peers:not([hidden]))) { display: none; }
+#review-people { max-width: min(23vw, 20rem); min-width: 0; }
 #project-versions { font-weight: 600; }
-#current-main {
-  flex: none; white-space: nowrap; color: var(--slate); font-weight: 500;
-}
-#latest-main {
-  padding: .35rem .75rem; border-radius: 2px;
-  background: var(--espresso); color: var(--parchment); font-weight: 500;
-}
-#latest-main:hover { background: var(--terracotta); text-decoration: none; }
-.house-project > a, #review-tools > :is(a,button), #review-tools > details > summary, .account-menu > summary {
+#current-main { color: var(--slate); }
+#latest-main { color: var(--terracotta); font-weight: 600; }
+.review-versions > *, #review-tools > :is(a,button), #review-tools > details > summary, .account-menu > summary {
   display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
   min-height: var(--control-height); font: inherit; white-space: nowrap; cursor: pointer;
 }
+.review-versions > span { cursor: default; }
 .house-header a { text-decoration: none; }
 .house-header a:hover { text-decoration: underline; text-underline-offset: .2em; }
-#review-tools { justify-content: flex-end; min-height: var(--control-height); }
+#review-tools { gap: .35rem; min-height: var(--control-height); }
+.review-versions:not(:empty) + #review-tools::before {
+  content: ""; width: 1px; height: 1.4rem; background: var(--rule);
+}
+.review-header .account-menu { flex: none; }
+.review-header .account-menu > summary { border-radius: 2rem; }
+#review-tools > .review-collaboration > summary {
+  background: var(--espresso); color: var(--paper); border-color: var(--espresso);
+}
+#review-tools > .review-collaboration[open] > summary,
+#review-tools > .review-collaboration > summary:hover { background: var(--slate); }
 #review-tools:not(:has(> :not([hidden]))) { display: none; }
 #review-tools > :is(a,button), #review-tools > details > summary, .account-menu > summary {
   padding: .35rem .75rem; color: var(--espresso); background: var(--paper);
   border: 1px solid var(--field-border); border-radius: 0;
 }
-#review-tools > :is(a,button,details):not([hidden]) ~ :is(a,button,details) { margin-left: -1px; }
+#review-tools > :is(a,button), #review-tools > details > summary { border-radius: .5rem; border-color: transparent; background: transparent; }
 #review-tools > details { position: relative; }
 :is(#review-tools > details, .account-menu) > summary { list-style: none; }
 :is(#review-tools, .account-menu) summary::-webkit-details-marker { display: none; }
@@ -96,13 +110,13 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 /* The native disclosure keeps its summary in the toolbar while its content overlays the model. */
 :is(#review-tools > details, .account-menu) > div {
   position: absolute; inset: calc(100% + .4rem) 0 auto auto;
-  width: min(var(--menu-width, 20rem), calc(100vw - 2 * var(--house-gutter)));
+  z-index: 3; width: min(var(--menu-width, 20rem), calc(100vw - 2 * var(--house-gutter)));
   max-height: min(28rem, 60dvh); overflow: auto; overscroll-behavior: contain;
   padding: .75rem; border: 1px solid var(--espresso);
   background: var(--paper); box-shadow: 3px 3px 0 #231f1b24;
 }
 .account-menu > summary { display: flex; }
-.account-menu > div { z-index: 1; }
+.account-menu > div { z-index: 4; }
 .account-menu:has(.account-profile) { --menu-width: 17rem; }
 .account-menu button { width: 100%; min-height: var(--control-height); text-align: start; }
 .account-menu a { display: flex; align-items: center; min-height: var(--control-height); padding-inline: .6rem; }
@@ -128,12 +142,6 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   margin: .4rem 0 .15rem; color: var(--slate);
 }
 
-@media (54rem < width <= 64rem) {
-  /* Allow both project links and the full set of editing tools to coexist. */
-  .house-project:has(a[href^="/design-requests"]) > a:not(#latest-main) {
-    width: 5em; text-align: center; white-space: normal;
-  }
-}
 @media (max-width: 72rem) {
   .house-header:has(.house-project) { column-gap: .6rem; padding-block: .45rem; }
   .home-brand:has(picture) { padding-right: 0; border: 0; margin: 0; }
@@ -144,63 +152,47 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 }
 @media (max-width: 58rem) {
   .house-header:has(> .account-menu) { grid-template-columns: minmax(0,1fr) auto; }
-  .house-header:has(> .account-menu) #review-tools { grid-column: 1 / -1; grid-row: 2; }
   .house-project + .house-section { display: none; }
-  .house-header[data-tools-row]:has(> .account-menu):not(:has(+ .review-fallback)) #review-tools:not(:has(> :not([hidden]))) {
-    display: flex; visibility: hidden;
+}
+@media (max-width: 64rem) {
+  .review-header { flex-wrap: wrap; }
+  .review-header[data-tools-row]:not(:has(+ .review-fallback)) .review-actions,
+  .review-header:has(#review-tools > :not([hidden])) .review-actions {
+    flex: 0 0 100%; order: 1; border-top: 1px solid var(--linen); padding-top: .3rem;
   }
+  /* Keep the menu panels positioned relative to the header, outside the
+     horizontal scroll area. The row is reserved while controls load. */
+  .review-actions {
+    min-height: var(--control-height); overflow-x: auto; scrollbar-width: thin;
+    justify-content: space-between;
+  }
+  /* Keep Collaborate reachable while browsing a long list of project links. */
+  .review-actions > .review-versions {
+    flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin;
+    scroll-snap-type: x proximity;
+  }
+  .review-versions > * { flex: none; scroll-snap-align: start; }
+  .review-actions > #review-tools { flex: none; }
+  .review-versions:not(:empty) + #review-tools::before { content: none; }
+  #review-tools > details { position: static; }
+  #review-tools > details > div { inset: calc(100% + .25rem) var(--house-gutter) auto auto; }
+  .review-actions :focus-visible { outline-offset: -3px; }
+  #review-people { max-width: 42vw; }
 }
 @media (max-width: 54rem) {
-  .house-header:has(.house-project) { gap: .15rem .5rem; padding-block: .25rem .45rem; }
-  .house-header[data-tools-row]:has(> .home-brand) { grid-template-columns: auto minmax(0,1fr); }
-  .house-header[data-tools-row]:not(:has(> .account-menu, > .home-brand)) { grid-template-columns: minmax(0,1fr); }
+  .house-header:has(.house-project) { gap: .2rem .5rem; padding-block: .25rem .4rem; }
   .house-header:has(.house-project, > .account-menu) { --control-height: 2.75rem; }
   .home-brand picture img { height: 2.125rem; }
   .house-record { display: none; }
-  .house-header[data-tools-row] #review-tools { grid-column: 1 / -1; }
-  .house-header[data-tools-row] .house-project { min-height: 0; }
-  /* Reserve one row from first paint through late metadata and controls.
-     A plan-only fallback has no 3D tools to wait for. */
-  .house-header[data-tools-row]:not(:has(+ .review-fallback)) #review-tools:not(:has(> :not([hidden]))) {
-    display: flex; visibility: hidden;
-  }
-  .house-header:not([data-tools-row], :has(> .account-menu)):has(#review-tools) { gap: .4rem; }
-  .house-project { gap: .65rem; }
-  .house-project > :first-child { margin-inline-end: auto; }
-  #project-versions { padding: 0 .15rem; }
-  /* Keep the scrolling strip unpositioned. Its menus are positioned against
-     the header and can extend over the canvas without being clipped. */
-  #review-tools { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
-  #review-tools > * { flex: none; }
-  #review-tools > details { position: static; }
-  #review-tools > :is(a,button), #review-tools > details > summary { padding-inline: .6rem; }
-  #review-tools > details > div { inset: calc(100% + .25rem) auto auto var(--house-gutter); }
-}
-@media (max-width: 32rem) {
-  /* One optional menu can share a single line with the project switcher. */
-  .house-header:not([data-tools-row], :has(> .account-menu)):has(#review-tools > :not([hidden])) :is(#project-versions,#current-main,#latest-main) {
-    max-width: 4.8em; white-space: normal; text-align: center; padding: 0;
-  }
-  .house-header:not([data-tools-row], :has(> .account-menu)) #review-tools { max-width: 6.8em; }
-  .house-header:not([data-tools-row], :has(> .account-menu)) #review-tools > details > summary {
-    white-space: normal; text-align: center; width: 6.8em; padding: 0 .2rem;
-  }
 }
 @media (max-width: 35rem) {
   .house-project h1 { font-size: 1.125rem; }
-  .house-project:has(a[href^="/design-requests"]) {
-    display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 0 .5rem;
-  }
-  .house-project:has(a[href^="/design-requests"]) > :first-child { margin: 0; }
-  .house-project:has(a[href^="/design-requests"]) > a { justify-self: start; }
+  .review-versions, .review-actions { gap: .65rem; }
+  .review-actions, #review-tools { font-size: .8125rem; }
+  #review-tools { gap: .15rem; }
+  #review-tools > :is(a,button), #review-tools > details > summary { padding-inline: .5rem; }
 }
 @media (max-width: 26rem) {
-  .house-project:has(#latest-main, #current-main):not(:has(a[href^="/design-requests"])) #project-versions {
-    flex-basis: 4rem; text-align: center; white-space: normal;
-  }
-  .house-header:has(> .account-menu) :is(#current-main,#latest-main) {
-    max-width: 4.8em; white-space: normal; text-align: center;
-  }
   .account-menu > summary { position: relative; width: 2.75rem; padding: 0; border-radius: 50%; }
   .account-menu > summary > span {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
@@ -214,9 +206,8 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 }
 @media (max-width: 24rem) {
   .house-project { gap: .4rem; font-size: .8125rem; }
-  .house-header:not([data-tools-row]) .house-project { gap: .25rem; }
+  .review-versions, .review-actions { gap: .4rem; }
   .house-project .home-switcher h1 button { gap: .35rem; padding-right: 0; }
-  #latest-main { padding-inline: .5rem; }
   #review-tools { font-size: .8125rem; }
   #review-tools > :is(a,button), #review-tools > details > summary { gap: .25rem; padding-inline: .25rem; }
 }
@@ -235,6 +226,39 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   position: absolute; inset: 45% auto auto 50%; transform: translateX(-50%);
   padding: .6rem 1rem; background: var(--paper); border-left: 3px solid var(--terracotta);
   font: .875rem/1.45 var(--mono);
+}
+#review-stage:has(.tk-presence[data-led]) > .tk-review-nav {
+  max-width: calc(58% - 2 * var(--house-gutter));
+}
+#review-stage:has(.tk-presence[data-led]) .tk-review-nav > * { max-width: 100%; }
+@media (min-width: 52rem) {
+  #review-stage:has(.review-layout:not([hidden])) .tk-peer-stack { --badge-right: 20.5rem; }
+  #review-stage:has(.review-layout:not([hidden])):has(.tk-presence[data-led]) > .tk-review-nav {
+    max-width: calc(58% - 21rem - var(--house-gutter));
+  }
+}
+
+/* Camera modes and drawing tools share one compact dock. */
+#review-stage > .tk-review-nav > :is(select,button) { border-radius: .5rem; }
+#review-stage:not(.review-fallback) > .tk-review-tools:not(:empty) {
+  padding: 3px; background: var(--paper); border: 1px solid var(--rule);
+  border-radius: .75rem; box-shadow: 0 2px 6px #231f1b14;
+  flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin;
+}
+#review-stage:not(.review-fallback) > .tk-review-sheets { padding-bottom: 4.65rem; }
+#review-stage:not(.review-fallback) > .tk-review-reading { bottom: 4.65rem; }
+#review-stage:not(.review-fallback, [data-review-view="3d"]:has(.stage-floor-navigation:not([hidden]))) > .tk-review-tools {
+  left: 50%; transform: translateX(-50%);
+}
+#review-stage .tk-review-tools button {
+  flex: none; margin: 0; border: 0; border-radius: .5rem;
+  font-weight: 500; white-space: nowrap; outline-offset: -3px;
+}
+@media (max-width: 32rem) {
+  #review-stage .tk-review-tools button { padding-inline: .4rem; font-size: 13px; }
+}
+@media (max-width: 22rem) {
+  #review-stage .tk-review-tools button { padding-inline: .22rem; }
 }
 .review-pointer { position: absolute; pointer-events: none; z-index: 7; background: var(--terracotta); color: var(--parchment); padding: .2rem .4rem; border-radius: 2px; }
 #review-tools > button[aria-expanded=true] { color: var(--parchment); background: var(--terracotta); border-color: var(--terracotta); }
@@ -317,9 +341,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   .review-layout .layout-product { flex: 0 0 12rem; padding-inline: .55rem; border: 0; border-right: 1px solid var(--rule); }
   #review-stage:has(.review-layout:not([hidden])) .tk-review-sheets { bottom: calc(40% + 1.5rem); }
   #review-stage:has(.review-layout:not([hidden])) .tk-review-sheet:only-child { min-height: 0; }
-  #review-stage:has(.review-layout:not([hidden])) .tk-review-tools {
-    flex-wrap: nowrap; overflow-x: auto; white-space: nowrap;
-  }
+
 }
 .review-fixture-hover { cursor: pointer; }
 
@@ -327,7 +349,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 .house-project > h1, .house-title > h1, .home-switcher h1 span {
   display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
-.house-project > a { flex-shrink: 0; }
+
 .home-switcher { position: relative; min-width: 0; }
 .home-switcher h1 button {
   display: flex; align-items: center; gap: .6rem; padding: 0 .2rem 0 0;
@@ -344,7 +366,7 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
   .house-title #home-list { top: calc(100% + 1.5rem); }
 }
 #home-list {
-  position: absolute; inset: calc(100% + .4rem) auto auto 0;
+  z-index: 4; position: absolute; inset: calc(100% + .4rem) auto auto 0;
   max-height: min(28rem, 65dvh); overflow: auto; overscroll-behavior: contain;
   width: min(20rem, calc(100vw - 2 * var(--house-gutter)));
   padding: .375rem; background: var(--paper); border: 1px solid var(--espresso);

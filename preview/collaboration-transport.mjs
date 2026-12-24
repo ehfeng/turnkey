@@ -7,7 +7,7 @@ const CURSOR_SETTLE_MS = 180;
 // Limit queued movement on slow links. Control, final pose, and hide messages stay reliable.
 const BUFFER_LIMIT = 8192;
 
-export function createCollaboration({ room, token, revision, design, protocolVersion = COLLABORATION_PROTOCOL_VERSION, name = '', icon = '', signalingUrl, iceServers = [], onState = () => {}, onSnapshot = () => {}, onCursor = () => {}, onDesign = () => {}, onPreview = () => {}, onStatus = () => {} }) {
+export function createCollaboration({ room, token, revision, design, protocolVersion = COLLABORATION_PROTOCOL_VERSION, name = '', icon = '', signalingUrl, iceServers = [], onState = () => {}, onSnapshot = () => {}, readCamera, onCamera, onCursor = () => {}, onDesign = () => {}, onPreview = () => {}, onStatus = () => {} }) {
   let socket = null;
   let stopped = true;
   let retryTimer = null;
@@ -69,13 +69,84 @@ export function createCollaboration({ room, token, revision, design, protocolVer
       try { onDesign(JSON.parse(encoded), from); } catch { /* Ignore an invalid transfer. */ }
     }
   }
-  const publish = () => onState({ ...state, peers: state.peers.map(peer => ({ ...peer })) });
+  const publish = () => onState({ ...state, following, peers: state.peers.map(peer => ({ ...peer })) });
   const status = (value, message, fatal = false) => onStatus({ status: value, fatal, ...(message ? { message } : {}) });
   const send = message => {
     if (socket?.readyState !== WebSocket.OPEN) return false;
     socket.send(JSON.stringify(message));
     return true;
   };
+  // A follow is private to the requesting viewer. The ordered room relay
+  // carries camera-only samples, never the room's persisted view or draft.
+  const validCamera = camera => camera && typeof camera === 'object' && !Array.isArray(camera) && !('draft' in camera);
+  const followers = new Map();
+  let following = null, request = 0, followTimer, cameraTimer, lastCamera;
+  const relay = (to, data) => send({ type: 'relay', to, data });
+  function endFollow() {
+    clearTimeout(followTimer);
+    following = null;
+  }
+  function unavailable() {
+    followCamera(null);
+    onStatus({status:'error', code:'camera-unavailable', message:'This camera is unavailable. Choose another participant.'});
+  }
+  function followCamera(id) {
+    if (id === following) return true;
+    if (id !== null && (!onCamera || !state.peerId || id === state.peerId || !state.peers.some(p => p.id === id))) return false;
+    if (following) relay(following, { type: 'camera-stop', request });
+    endFollow();
+    if (id !== null) {
+      // Avoid forwarding someone else's camera, including reciprocal follows.
+      for (const [to, token] of followers) relay(to, { type: 'camera', request: token, camera: null });
+      followers.clear();
+      if (state.lease?.peerId === state.peerId) {
+        flushView(true);
+        send({ type: 'lease-release' });
+      }
+      following = id;
+      relay(id, { type: 'camera-follow', request: ++request });
+      // Older viewers ignore these optional relay messages.
+      followTimer = setTimeout(unavailable, 5000);
+    }
+    publish();
+    return true;
+  }
+  function publishCamera() {
+    if (!followers.size || cameraTimer != null) return;
+    // Read the latest pose when the timer fires, including the last frame
+    // after movement stops, and coalesce frames during backpressure.
+    cameraTimer = setTimeout(() => {
+      cameraTimer = null;
+      if (!followers.size) return;
+      if (socket?.bufferedAmount > BUFFER_LIMIT) return publishCamera();
+      const camera = readCamera() ?? null;
+      const encoded = JSON.stringify(camera);
+      if (encoded === lastCamera) return;
+      lastCamera = encoded;
+      const valid = validCamera(camera) && encoded.length <= 15500;
+      for (const [to, token] of followers) relay(to, { type: 'camera', request: token, camera: valid ? camera : null });
+      if (!valid) followers.clear();
+    }, VIEW_INTERVAL_MS);
+  }
+  function acceptCamera(data, from) {
+    if (!state.peers.some(peer => peer.id === from) || !Number.isSafeInteger(data.request)) return;
+    if (data.type === 'camera-follow') {
+      if (!readCamera || following) {
+        relay(from, { type: 'camera', request: data.request, camera: null });
+        return;
+      }
+      followers.set(from, data.request);
+      lastCamera = undefined;
+      publishCamera();
+    } else if (data.type === 'camera-stop') {
+      if (followers.get(from) === data.request) followers.delete(from);
+    } else if (from === following && data.request === request) {
+      const { camera } = data;
+      if (!validCamera(camera)) return unavailable();
+      clearTimeout(followTimer);
+      onCamera(camera, from);
+    }
+  }
   function sendToPeer(channel, encoded) {
     if (channel?.readyState !== 'open' || channel.bufferedAmount > BUFFER_LIMIT) return false;
     try { channel.send(encoded); return true; }
@@ -106,6 +177,10 @@ export function createCollaboration({ room, token, revision, design, protocolVer
     }
   }
   function clearMotion() {
+    endFollow();
+    followers.clear();
+    clearTimeout(cameraTimer);
+    cameraTimer = null;
     clearViewQueue();
     clearTimeout(cursorTimer);
     cursorTimer = null;
@@ -219,6 +294,8 @@ export function createCollaboration({ room, token, revision, design, protocolVer
       case 'peer-left':
         if (message.design) state.design = message.design;
         if (design) onPreview(null, message.peerId);
+        if (following === message.peerId) endFollow();
+        followers.delete(message.peerId);
         cursorSequences.delete(message.peerId);
         dropQueue(message.peerId);
         closePeer(message.peerId);
@@ -226,11 +303,16 @@ export function createCollaboration({ room, token, revision, design, protocolVer
         publish();
         break;
       case 'design-state': state.design = message.design; publish(); break;
-      case 'relay': acceptDesign(message.data, message.from); break;
+      case 'relay':
+        if (['camera-follow', 'camera-stop', 'camera'].includes(message.data?.type)) acceptCamera(message.data, message.from);
+        else acceptDesign(message.data, message.from);
+        break;
       case 'signal': handleSignal(message.from, message.data); break;
       case 'lease':
         if (state.lease?.epoch !== message.lease?.epoch) { clearViewQueue(); sequence = 0; lastEpoch = null; lastSequence = -1; }
-        state.lease = message.lease || null; publish(); break;
+        state.lease = message.lease || null;
+        if (following && state.lease?.peerId === state.peerId) send({ type: 'lease-release' });
+        publish(); break;
       case 'view': acceptView(message, message.from); break;
       case 'cursor':
         acceptCursor(message.cursor, message.from);
@@ -274,7 +356,7 @@ export function createCollaboration({ room, token, revision, design, protocolVer
       if (!stopped) return;
       stopped = false;
       renewTimer = setInterval(() => {
-        if (state.lease?.peerId === state.peerId && state.peerId) send({ type: 'lease-renew' });
+        if (!following && state.lease?.peerId === state.peerId && state.peerId) send({ type: 'lease-renew' });
       }, 5000);
       open();
     },
@@ -293,8 +375,9 @@ export function createCollaboration({ room, token, revision, design, protocolVer
       state = { peerId: null, role: null, peers: [], lease: null };
       publish(); status('disconnected');
     },
+    followCamera, publishCamera,
     sendSnapshot(view) {
-      if (!state.peerId || state.lease?.peerId !== state.peerId) return false;
+      if (following || !state.peerId || state.lease?.peerId !== state.peerId) return false;
       const message = { type: 'view', view, seq: sequence++, epoch: state.lease.epoch };
       pendingView = { message, sentToPeers: false };
       const wait = VIEW_INTERVAL_MS - (performance.now() - lastViewSentAt);
@@ -348,7 +431,7 @@ export function createCollaboration({ room, token, revision, design, protocolVer
       Object.assign(design, { head, branch });
       send({ type: 'design-head', head, branch });
     },
-    requestControl() { return send({ type: 'lease-request' }); },
+    requestControl() { return !following && send({ type: 'lease-request' }); },
     releaseControl() {
       flushView(true);
       return send({ type: 'lease-release' });
