@@ -151,22 +151,28 @@ async function start() {
     ...(state.catalog?.assets ?? []).map(asset => asset.sha256), ...Object.values(state.presentationAssets ?? {}),
   ].filter(Boolean).map(hash => hash.replace(/^sha256:/, '')));
   const assetBase = new URL('blobs/', output).href;
-  function setLocation(params, replace = false) {
+  let activeFragment = location.hash;
+  function setLocation(params, {replace = false, preserveWalkthrough = false} = {}) {
     const next = reviewLocation(location.href, params, revisionId);
-    if (!replace) clearWalkthroughFragment(next);
+    if (!replace && !preserveWalkthrough) clearWalkthroughFragment(next);
     if (next.href !== location.href) {
       if (replace) history.replaceState(null, '', next);
       else history.pushState(null, '', next);
     }
+    activeFragment = next.hash;
     updateVersionLinks(params);
   }
-  function showView({navigation, restore}) {
-    setLocation(navigation.getParams(), true);
+  function showView({navigation, restore, stage}) {
+    setLocation(navigation.getParams(), {replace:true});
     window.addEventListener('popstate', () => {
       const params = new URLSearchParams(location.search);
       if (params.get('revision') === revisionId) {
+        // Panel changes make separate history entries with the same linked pose.
+        // Keep a camera that has since moved when revisiting those panels.
+        const keepCamera = stage?.isWalking && location.hash === activeFragment;
+        activeFragment = location.hash;
         updateVersionLinks(params);
-        void restore(params, readWalkthroughPose(location.hash));
+        void restore(params, keepCamera ? undefined : readWalkthroughPose(activeFragment));
       }
       else location.reload();
     });
@@ -208,7 +214,7 @@ async function start() {
   }
   prepareToolbar();
   // A wall selected during loading may now have a project-specific alias.
-  setLocation(app.navigation.getParams(), true);
+  setLocation(app.navigation.getParams(), {replace:true});
   if (settings.member === 'true' && settings.branch === 'main') watchMain(projectId, updateLatestMain);
 }
 

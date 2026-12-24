@@ -34,13 +34,13 @@ export async function mountHouseReview({host, tools, peerHost, state, assetBase,
   let navigation, evidence, furniture, session, locationReplay = false;
   const updateLocation = next => {
     activeParams = new URLSearchParams(next);
-    if (!locationReplay) onLocation?.(activeParams);
+    if (!locationReplay) onLocation?.(activeParams, {preserveWalkthrough:stage.isWalking});
     evidence?.refresh?.(activeParams);
     furniture?.refresh();
     session?.publish();
   };
   function firstView() {
-    onFirstView?.({navigation,restore});
+    onFirstView?.({navigation,restore,stage});
     onFirstView = undefined;
   }
   navigation = mountReviewNavigation({host,stage,state,params:initial,revisionId,lengthUnit,onChange:updateLocation,onShell:firstView,
