@@ -150,7 +150,8 @@ test('standalone floor views preserve roof visibility, learn successful shortcut
     await page.mouse.click(pixel.x, pixel.y);
   }
   const exit = page.locator('#exit-walk');
-  const copy = page.getByRole('button', { name: 'Copy walkthrough link' });
+  const fragment = url => new URLSearchParams(url.hash.slice(1));
+  const pose = () => fragment(new URL(page.url())).get('walkthrough');
   const view = target => target.evaluate(() => {
     const { camera } = window.__preview;
     return {
@@ -159,8 +160,16 @@ test('standalone floor views preserve roof visibility, learn successful shortcut
       zoom: camera.zoom,
     };
   });
-  assert.ok(await copy.isHidden());
-  async function walkAndReturn(point, firstVisit, leave) {
+  async function walkAndReturn(point, firstVisit, leave, { invitation = false } = {}) {
+    const historyLength = await page.evaluate(() => history.length);
+    const baseUrl = page.url();
+    async function expectAddressUpdate(previous) {
+      if (invitation) assert.equal(page.url(), baseUrl);
+      else await page.waitForURL(url => {
+        const current = fragment(url).get('walkthrough');
+        return Boolean(current && current !== previous);
+      });
+    }
     await clickFloor(point, true);
     await exit.waitFor();
     assert.equal(await exit.getAttribute('aria-keyshortcuts'), 'Escape');
@@ -174,33 +183,43 @@ test('standalone floor views preserve roof visibility, learn successful shortcut
       const { camera, model } = window.__preview;
       return Math.abs(camera.position.y - y) < 0.001 && model.getObjectByName('observatory-roof').visible;
     }, point[1] + 1.6);
+    await expectAddressUpdate(null);
+    if (!invitation) assert.equal(await page.getByRole('button', { name: 'Copy walkthrough link' }).count(), 0);
     const exitBounds = await exit.boundingBox();
     const before = await view(page);
+    const beforeTilt = pose();
     await exit.press('ArrowUp');
     await canvas.press('Shift+ArrowUp');
     assert.deepEqual(await view(page), before);
+    assert.equal(pose(), beforeTilt);
     assert.equal(await hint('walk.tilt').isVisible(), firstVisit);
     await canvas.press('ArrowUp');
     const after = await view(page);
     assert.deepEqual(after.position, before.position);
     assert.ok(after.direction[1] > before.direction[1]);
+    await expectAddressUpdate(beforeTilt);
     assert.equal(await hint('walk.tilt').isVisible(), false);
     assert.equal(await hint('walk.move').isVisible(), firstVisit);
     for (const key of ['w', 'd']) {
       if (key === 'd') assert.equal(await hint('walk.strafe').isVisible(), firstVisit);
       const start = await page.evaluate(() => window.__preview.camera.position.toArray());
+      const beforeMove = pose();
       await page.keyboard.press(key);
       await page.waitForFunction(([x, y, z]) => {
         const { position } = window.__preview.camera;
         return Math.hypot(position.x - x, position.z - z) > 0.02 && Math.abs(position.y - y) < 0.001;
       }, start, { timeout: 5000 });
+      await expectAddressUpdate(beforeMove);
     }
     assert.equal(await hint('walk.move').isVisible(), false);
     assert.equal(await hint('walk.strafe').isVisible(), false);
     assert.equal(await hint('walk.turn').isVisible(), true);
     assert.deepEqual(await exit.boundingBox(), exitBounds);
+    assert.equal(await page.evaluate(() => history.length), historyLength);
     await leave();
     await exit.waitFor({ state: 'hidden' });
+    await page.waitForURL(url => !fragment(url).has('walkthrough'));
+    if (invitation) assert.equal(page.url(), baseUrl);
     await page.waitForFunction(() => !window.__preview.model.getObjectByName('observatory-roof').visible);
   }
 
@@ -212,35 +231,12 @@ test('standalone floor views preserve roof visibility, learn successful shortcut
   assert.deepEqual(await visible(), ['observatory']);
   assert.equal(await roofVisible(), false);
   await walkAndReturn(upper, true, async () => {
-    await page.evaluate(() => {
-      history.replaceState(history.state, '', '#room=review-fixture&token=fixture-invitation');
-      Object.defineProperty(navigator, 'clipboard', { value: {
-        writeText: async () => { throw Error('Clipboard blocked'); },
-      } });
-    });
-    const senderUrl = page.url();
     const shared = await view(page);
-    await copy.press('Space');
-    const copyDialog = page.getByRole('dialog', { name: 'Copy walkthrough link' });
-    const field = copyDialog.getByRole('textbox', { name: 'Walkthrough link' });
-    await field.waitFor();
-    const manualLink = await field.inputValue();
-    assert.equal(await field.evaluate(node => node.value.slice(node.selectionStart, node.selectionEnd)), manualLink);
-    await page.keyboard.press('Escape');
-    await copyDialog.waitFor({ state: 'hidden' });
-    assert.ok(await exit.isVisible());
-    await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text; }; });
-    await copy.press('Enter');
-    const link = new URL(await page.evaluate(() => window.copied));
-    assert.equal(link.href, manualLink);
-    assert.equal(page.url(), senderUrl);
-    assert.equal(link.origin, new URL(page.url()).origin);
+    const link = new URL(page.url());
     assert.equal(link.searchParams.get('floor'), 'observatory');
     assert.equal(link.searchParams.get('cutaway'), 'off');
     assert.equal(link.searchParams.has('walkthrough'), false);
-    const fragment = new URLSearchParams(link.hash.slice(1));
-    assert.deepEqual([...fragment.keys()], ['walkthrough'], 'the camera fragment omits the live invitation');
-    assert.ok(fragment.get('walkthrough'));
+    assert.ok(fragment(link).get('walkthrough'));
     const recipient = await browser.newPage({ viewport: { width: 900, height: 700 }, reducedMotion: 'reduce' });
     try {
       recipient.on('pageerror', error => errors.push(error.message));
@@ -254,7 +250,7 @@ test('standalone floor views preserve roof visibility, learn successful shortcut
       assert.ok(Math.abs(reopened.zoom - shared.zoom) < .001);
       await recipientExit.press('Space');
       await recipientExit.waitFor({ state: 'hidden' });
-      assert.ok(await recipient.getByRole('button', { name: 'Copy walkthrough link' }).isHidden());
+      assert.equal(new URL(recipient.url()).hash, '');
       assert.ok(await recipient.getByRole('button', { name: 'Whole house' }).isVisible());
     } finally {
       await recipient.close();
@@ -274,11 +270,13 @@ test('standalone floor views preserve roof visibility, learn successful shortcut
       assert.equal(await fullscreen.locator('kbd').isVisible(), false);
     }
     const dialog = page.locator('#design-history');
+    const beforeEvidence = pose();
     await page.locator('#open-history').click();
     assert.equal(await dialog.locator('#close-history kbd').isVisible(), true);
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(await exit.isVisible(), true);
+    assert.equal(pose(), beforeEvidence);
     await page.locator('#open-history').click();
     assert.equal(await hint('history.close').isVisible(), false);
     await page.locator('#close-history').click();
@@ -295,7 +293,6 @@ test('standalone floor views preserve roof visibility, learn successful shortcut
     assert.equal(await hint('walk.exit').isVisible(), true);
     await page.keyboard.press('Escape');
   });
-  assert.ok(await copy.isHidden());
   assert.deepEqual(await visible(), ['observatory']);
   assert.equal(await page.locator('canvas').evaluate(node => node === document.activeElement), true);
   await page.locator('#back-to-house').click();
@@ -306,7 +303,19 @@ test('standalone floor views preserve roof visibility, learn successful shortcut
   await page.locator('#scope').selectOption('level/observatory');
   await page.waitForFunction(() => window.__preview.model?.name === 'level/observatory');
   assert.equal(await roofVisible(), false);
-  await walkAndReturn([4, 0, 4], false, () => exit.click());
+  await page.evaluate(() => history.replaceState(history.state, '', '#room=review-fixture&token=fixture-invitation'));
+  await walkAndReturn([4, 0, 4], false, async () => {
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async text => { window.copied = text; },
+    } }));
+    await page.getByRole('button', { name: 'Copy walkthrough link' }).press('Enter');
+    const href = await page.waitForFunction(() => window.copied).then(value => value.jsonValue());
+    const params = fragment(new URL(href));
+    assert.deepEqual([...params.keys()], ['walkthrough']);
+    assert.ok(params.get('walkthrough'));
+    await exit.click();
+  }, { invitation: true });
+  await page.evaluate(() => history.replaceState(history.state, '', location.pathname + location.search));
 
   await page.locator('#place-furniture').click();
   await page.locator('#placement-room').selectOption('study');

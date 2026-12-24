@@ -1,5 +1,14 @@
 const viewKeys = ['scope','view','option','condition','compare','previews','history','floor','cutaway','drawings','assembly','sheetLayout'];
 
+const panelKeys = ['previews', 'history'];
+const cameraKeys = viewKeys.filter(key => !panelKeys.includes(key));
+
+export function reviewPanelsChanged(previous, next) {
+  // The host can canonicalize project and revision selectors while the view is open.
+  return panelKeys.some(key => previous.get(key) !== next.get(key)) &&
+    cameraKeys.every(key => previous.get(key) === next.get(key));
+}
+
 // Change views inside the current revision. Host routing and active sessions stay in place.
 export function reviewLocation(url, params, revisionId) {
   const next = new URL(url);

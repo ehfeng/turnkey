@@ -1,6 +1,6 @@
 import {createProjectStage} from './project-stage.mjs';
 import {mountReviewNavigation} from './review-navigation.mjs';
-import {clearWalkthroughFragment,readWalkthroughPose,writeWalkthroughLink} from './walkthrough-link.mjs';
+import {clearWalkthroughFragment,readWalkthroughPose} from './walkthrough-link.mjs';
 
 const notice = document.getElementById('status');
 function roomCamera(host, stage, roomId, params) {
@@ -35,15 +35,13 @@ try {
   // Isolated authoring routes contain a short-lived access grant in the path.
   const signed = /^\/(?:[\w-]+|[a-f\d]{64}\/\d+)\/[a-f\d]{64}\/index\.html$/i.test(location.pathname);
   const published = /^\/api\/public\/[^/]+\/preview\/[a-f\d]{64}\/index\.html$/i.test(location.pathname);
-  const mayShare = !still && !signed && (published || window.origin !== 'null');
-  const walkthroughLink = mayShare ? (levelId, pose) => {
-    const url = new URL(location.href);
+  const mayShareWalkthrough = !still && !signed && (published || window.origin !== 'null');
+  const walkthroughAddress = mayShareWalkthrough ? (url, levelId) => {
     url.searchParams.set('scope', 'level/'+levelId);
-    for (const key of ['view','room','floor','still','orbitDeg']) url.searchParams.delete(key);
-    return writeWalkthroughLink(url, pose);
+    for (const key of ['view','room','floor']) url.searchParams.delete(key);
   } : undefined;
   const stage = createProjectStage(host,{still,assetBase:'./blobs/',authored:true,
-    draftPreview:issues.length > 0,floorNavigation:params.get('floorNavigation') !== 'off',walkthroughLink});
+    draftPreview:issues.length > 0,floorNavigation:params.get('floorNavigation') !== 'off',walkthroughAddress});
   const [kind, id] = (params.get('scope')??'house').split('/');
   const roomId = kind === 'room' || kind === 'wall' ? id : null;
   if (roomId && !state.model.rooms.some(row => row.id === roomId)) throw Error('This room is unavailable in this revision.');
@@ -63,22 +61,19 @@ try {
     if (!stage.status().complete) throw Error('The retained preview has unavailable geometry.');
     stage.fit(roomId);
     if (!still) {
-      let linkedWalk = false;
       function replayWalkthrough() {
         const pose = readWalkthroughPose(location.hash);
         const scope = new URLSearchParams(location.search).get('scope');
         const levelId = /^level\/([^/]+)$/.exec(scope ?? '')?.[1];
-        if (linkedWalk) stage.endReviewWalk();
-        linkedWalk = Boolean(pose && levelId && stage.restoreWalkthrough(levelId, pose));
+        if (stage.isWalking) stage.endReviewWalk();
+        if (pose && levelId) stage.restoreWalkthrough(levelId, pose);
       }
       replayWalkthrough();
       window.addEventListener('popstate', replayWalkthrough);
       host.addEventListener('turnkey:walk-exit', () => {
-        if (!linkedWalk) return;
-        linkedWalk = false;
         const url = clearWalkthroughFragment(new URL(location.href));
         // A sandbox can load a published shared view without changing its URL.
-        try { history.replaceState(null, '', url); } catch {}
+        try { if (url.href !== location.href) history.replaceState(history.state, '', url); } catch {}
       });
     }
     if (roomId && !params.has('compareCamera')) roomCamera(host, stage, roomId, params);
