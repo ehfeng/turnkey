@@ -13,12 +13,12 @@ const samePose = (a,b) => a === b || a && b && sameVector(a.position,b.position)
 // The stage supplies immutable camera coordinates, world-space hit testing and
 // viewport CSS projection. The room, branch and authenticated editor come from
 // the live session. No draft or project mutation is involved.
-export function attachWalkthroughPresence({element,controlsElement,stage,getSession,getScope,
+export function attachWalkthroughPresence({element,controlsElement,peerHost,stage,getSession,getScope,
   getName = ()=>'Editor',iceServers = []}) {
   const doc = element.ownerDocument;
   const status = doc.createElement('span'), marker = doc.createElement('span');
   controlsElement.append(status);
-  const presence = mountCameraPresence({viewport:element,container:element,onFollow:followCamera});
+  const presence = mountCameraPresence({viewport:element,peerHost,onFollow:followCamera});
   Object.assign(marker.style,{position:'fixed',pointerEvents:'none',zIndex:'1000',
     color:'white',borderRadius:'0 5px 5px',padding:'2px 5px'});
   doc.body.append(marker); marker.hidden = true;

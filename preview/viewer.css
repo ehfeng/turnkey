@@ -356,6 +356,28 @@ footer a:last-child { margin-left: auto; }
 .collab-panel p { font-size: 0.85rem; line-height: 1.5; }
 .collab-panel button { margin: 0.2rem; }
 #collab-invite { width: 100%; }
+#collab-participants { grid-area: people; justify-self: end; max-width: min(42vw, 20rem); }
+#collab-participants:not(:has(.tk-peers:not([hidden]))) { display: none; }
+header:has(.tk-peers:not([hidden])) {
+  grid-template-columns: max-content minmax(0, 1fr) auto auto;
+  grid-template-areas: "title tools collaborate people";
+}
+@media (max-width: 1200px) {
+  header:has(.tk-peers:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "title collaborate people" "tools tools tools";
+  }
+}
+@media (max-width: 820px) {
+  header:has(.tk-peers:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title people" "tools collaborate";
+  }
+}
+#viewport:fullscreen:has(.tk-peers:not([hidden])) { padding-top: 3.25rem; }
+#viewport:fullscreen #collab-participants {
+  position: absolute; inset: .125rem .8rem auto auto; grid-area: auto; max-width: calc(100% - 1.6rem);
+}
 #scene .tk-presence { z-index: 4; } /* Keep the invitation menu above live controls. */
 #collab-cursors { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
 .collab-cursor { position: absolute; left: 0; top: 0; padding: 0.25rem 0.5rem; background: var(--peer-color); border: 1px solid var(--paper); border-radius: 2px; color: var(--paper); font-size: 0.75rem; white-space: nowrap; }

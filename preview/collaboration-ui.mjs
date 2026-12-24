@@ -18,8 +18,16 @@ export function setupCollaboration({ stunUrl, getView, applyView, setSteering, f
   const scene = document.querySelector('#scene');
   const layer = document.querySelector('#collab-cursors');
   let session, state, credentials, pendingView, applyingView = false, gesture = false, actionCount = 0, acquireWaiters = [], connected = false, lastView, lastAppliedView, generation = 0, releasedEpoch = null, viewWaiters = [];
+  const peerHost = document.querySelector('#collab-participants');
+  const header = peerHost.parentElement;
+  const viewport = document.querySelector('#viewport');
+  // The normal header is outside the browser's full-screen element.
+  document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement === viewport) viewport.prepend(peerHost);
+    else header.append(peerHost);
+  });
   const presence = mountCameraPresence({
-    viewport: scene, container: scene, onFollow: id => session?.followCamera(id),
+    viewport: scene, peerHost, onFollow: id => session?.followCamera(id),
   });
   const server = new URL(import.meta.env.VITE_COLLAB_SERVER || location.origin);
   const stun = import.meta.env.VITE_COLLAB_STUN_URL ?? stunUrl;

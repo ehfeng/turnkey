@@ -50,6 +50,21 @@ test('standalone reviewers follow a live camera, take back control, and clear de
   const guest = await joinReview(invite, 'Leon', 390);
   const bubble = guest.getByRole('button', { name: 'Follow Mira', exact: true });
   const stop = guest.getByRole('button', { name: 'Stop following Mira', exact: true });
+  async function checkHeader(page) {
+    const peers = page.locator('header .tk-peers');
+    await peers.waitFor();
+    const row = await peers.boundingBox();
+    const scene = await page.locator('#scene').boundingBox();
+    assert.ok(row.y + row.height <= scene.y, 'participants sit above the viewport');
+    assert.ok(row.x + row.width > page.viewportSize().width - 36, 'participants align to the right');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await checkHeader(host);
+  await checkHeader(guest);
+  await guest.locator('#collaboration > summary').click();
+  const menu = await guest.locator('.collab-panel').boundingBox();
+  assert.ok(menu.x >= 0 && menu.x + menu.width <= 390);
+  await guest.keyboard.press('Escape');
   await host.mouse.move(70, 250);
   await host.mouse.down();
   const steering = guest.getByRole('button', { name: 'Mira is steering' });
@@ -77,6 +92,15 @@ test('standalone reviewers follow a live camera, take back control, and clear de
   await stop.waitFor({ state: 'hidden' });
   await bubble.click();
   await stop.waitFor();
+  await guest.locator('#fullscreen').click();
+  await guest.locator('#viewport:fullscreen .tk-peers').waitFor();
+  assert.ok(await guest.evaluate(() => {
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    return box('.tk-peers').bottom <= box('#scene').top &&
+      Math.abs(box('.tk-following').top - box('#scene').top) < 1;
+  }), 'fullscreen keeps the participants above the frame and the badge flush with its top');
+  await guest.locator('#fullscreen').click();
+  await checkHeader(guest);
   await host.close();
   await stop.waitFor({ state: 'hidden' });
   assert.equal(await bubble.isVisible(), false);

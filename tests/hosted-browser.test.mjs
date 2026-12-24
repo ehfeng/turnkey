@@ -559,14 +559,23 @@ test('live review bubbles switch cameras independently of room steering', {
     return [x,y];
   }));
   const positions = await avatarPositions();
+  async function checkDock() {
+    const sheet = await guest.locator('.tk-review-sheet').first().boundingBox();
+    const dock = await guest.locator('.tk-review-tools').boundingBox();
+    assert.ok(sheet.y + sheet.height < dock.y, 'the drawing clears the camera controls');
+  }
   async function checkBadge(name) {
     const badge = button(guest,'Stop following '+name);
     await badge.waitFor();
     assert.equal(await badge.innerText(),name);
     assert.ok(await badge.locator('svg[aria-hidden="true"]').isVisible(),'the eye replaces the visible action label');
-    const gap = await badge.evaluate(el =>
-      el.closest('.tk-presence').getBoundingClientRect().right - el.getBoundingClientRect().right);
-    assert.ok(Math.abs(gap)<1,'the badge meets the right edge of the frame');
+    const frame = await guest.locator('.tk-presence').boundingBox();
+    const bounds = await badge.boundingBox();
+    assert.ok(Math.abs(frame.y-bounds.y)<1 && bounds.x+bounds.width<frame.x+frame.width,
+      'the badge meets the top edge only');
+    const participants = await guest.locator('.review-header .tk-peers').boundingBox();
+    assert.ok(participants.x>frame.width/2 && participants.y+participants.height<=frame.y,
+      'the participants are above the frame on the right');
     assert.deepEqual(await avatarPositions(),positions,'following keeps the avatars in place');
   }
   await follow.press('Enter');
@@ -576,19 +585,23 @@ test('live review bubbles switch cameras independently of room steering', {
   const initial = await guest.evaluate(pixels);
   const canvas = await host.locator('#review-stage > canvas').boundingBox();
   await host.mouse.move(canvas.x+canvas.width/2,canvas.y+canvas.height/2);
+  const pointer = guest.locator('.review-pointer').filter({hasText:'Avery Quinn'});
+  await pointer.waitFor();
   await host.mouse.wheel(0,-180);
   await guest.waitForFunction(before=>document.querySelector('#review-stage > canvas').toDataURL()!==before,initial);
   await button(host,'Plan').click();
   await view(guest,'plan');
+  await pointer.waitFor({state:'detached'});
+  await checkDock();
   await view(second,'3d');
   // Both the border and the badge use the selected participant's color.
   assert.ok(await follow.evaluate(el=>{
-    const frame = el.closest('.tk-presence');
+    const frame = document.querySelector('#review-stage .tk-presence');
     const color = getComputedStyle(el).backgroundColor;
     const nav = document.querySelector('.tk-review-nav').getBoundingClientRect();
     return getComputedStyle(frame).boxShadow.includes(color) &&
       getComputedStyle(frame.querySelector('.tk-following')).backgroundColor===color &&
-      nav.right<el.getBoundingClientRect().left && document.documentElement.scrollWidth<=innerWidth;
+      nav.right<frame.querySelector('.tk-following').getBoundingClientRect().left && document.documentElement.scrollWidth<=innerWidth;
   }));
   await button(guest,'Follow Mira Park').click();
   await view(guest,'3d');
@@ -611,9 +624,19 @@ test('live review bubbles switch cameras independently of room steering', {
   await guest.locator('.tk-presence[data-led]').waitFor({state:'detached'});
   await follow.press('Space');
   await view(guest,'plan');
+  await guest.setViewportSize({width:320,height:780});
+  assert.ok(await menu(guest).evaluate(el => {
+    const row = el.closest('.review-actions').getBoundingClientRect();
+    const button = el.getBoundingClientRect();
+    return button.left >= row.left && button.right <= row.right + 1 && row.right <= innerWidth;
+  }), 'the collaboration menu stays fully visible on narrow phones');
   // The desktop furniture panel occupies the right edge. The badge should
   // meet the top border there and leave the panel controls accessible.
   await guest.setViewportSize({width:1100,height:780});
+  await checkDock();
+  const actions = await guest.locator('.review-actions').boundingBox();
+  const people = await guest.locator('.review-header .tk-peers').boundingBox();
+  assert.ok(actions.x + actions.width < people.x, 'the desktop header keeps actions clear of participants');
   await guest.route('**/api/review-layout/catalog?*',route=>route.fulfill({json:{
     design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]},
   }}));

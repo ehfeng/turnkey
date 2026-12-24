@@ -51,7 +51,7 @@ function updateLatestMain(head) {
   if (current) next.setAttribute('role', 'status');
   else next.href = latestMainUrl(new URL(location.href), new URLSearchParams(location.search).get('scope'));
   if (control) control.replaceWith(next);
-  else document.querySelector('.house-project').append(next);
+  else document.querySelector('.review-versions').append(next);
 }
 
 function reviewWarning(message, error) {
@@ -168,7 +168,7 @@ async function start() {
     notice.hidden = true;
   }
   const review = {
-    host: document.querySelector('#review-stage'), tools: toolbar, state, revisionId, projectId, branch:settings.branch,
+    host: document.querySelector('#review-stage'), tools: toolbar, peerHost: document.querySelector('#review-people'), state, revisionId, projectId, branch:settings.branch,
     assetBase, assetUrl:hash => localAssets.get(hash) ?? (published.has(hash) || !service
       ? assetBase+hash+'?render='+RENDER_VERSION : '/api/projects/'+encodeURIComponent(projectId)+'/blobs/'+hash),
     fetchAsset:geometryFetcher(output, projectId, state),

@@ -4,41 +4,41 @@ const styles = `
   position: absolute; inset: 0; z-index: 8; pointer-events: none;
   font: 600 14px/1.25 var(--sans, system-ui, sans-serif);
 }
-.tk-presence[hidden], .tk-presence .tk-following[hidden] { display: none; }
+.tk-peers[hidden], .tk-presence[hidden], .tk-presence .tk-following[hidden] { display: none; }
 .tk-presence[data-led] { box-shadow: inset 0 0 0 3px var(--leader); }
 .tk-peer-stack {
-  position: absolute; top: var(--peers-top, .8rem); right: var(--peers-right, 0);
-  display: grid; grid-template-columns: minmax(0,1fr); justify-items: end; gap: .55rem; width: calc(42% + .9rem);
+  position: absolute; top: 0; right: var(--badge-right, .9rem);
+  display: grid; grid-template-columns: minmax(0,1fr); justify-items: end; gap: .55rem; width: 42%;
 }
-.tk-peers, .tk-peer-notice { margin-right: .9rem; max-width: calc(100% - .9rem); }
 .tk-peers {
-  display: flex; flex-wrap: wrap; justify-content: end; gap: 5px 0;
-  padding: 3px 0; min-width: 0;
+  display: flex; align-items: center; justify-content: safe end; padding: 4px;
+  overflow-x: auto; scrollbar-width: none; min-width: 0; max-width: 100%; box-sizing: border-box;
+  font: 600 13px/1.25 var(--sans, system-ui, sans-serif);
 }
-.tk-presence .tk-peer, .tk-presence .tk-following {
+.tk-peers .tk-peer, .tk-presence .tk-following {
   appearance: none; position: relative; pointer-events: auto; margin: 0;
   box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
   font: inherit; color: white; background: var(--peer); border: 2px solid white;
   box-shadow: 0 1px 4px #231f1b30; cursor: pointer; text-transform: none;
 }
-.tk-presence .tk-peer {
-  padding: 0; width: 36px; height: 36px; min-width: 0; min-height: 0;
+.tk-peers .tk-peer {
+  flex: none; padding: 0; width: 36px; height: 36px; min-width: 0; min-height: 0;
   border-radius: 50%; font-size: 13px; letter-spacing: .02em;
 }
-.tk-presence .tk-peer + .tk-peer { margin-left: -3px; }
-.tk-presence .tk-peer[data-self] { cursor: default; }
+.tk-peers .tk-peer + .tk-peer { margin-left: -3px; }
+.tk-peers .tk-peer[data-self] { cursor: default; }
 .tk-peer[data-self]::after {
   content: ""; position: absolute; right: -2px; bottom: -2px;
   width: 8px; height: 8px; background: #199665; border: 2px solid white; border-radius: 50%;
 }
-.tk-presence .tk-peer:disabled { cursor: default; opacity: .75; }
-.tk-presence .tk-peer[data-leading] {
+.tk-peers .tk-peer:disabled { cursor: default; opacity: .75; }
+.tk-peers .tk-peer[data-leading] {
   z-index: 1; box-shadow: 0 0 0 2px var(--peer), 0 2px 6px #231f1b42;
 }
-.tk-presence .tk-peer:is(:hover,:focus-visible) { z-index: 2; }
-.tk-presence button:focus-visible { outline: 2px solid var(--espresso, #231f1b); outline-offset: 3px; }
+.tk-peers .tk-peer:is(:hover,:focus-visible) { z-index: 2; }
+.tk-peers button:focus-visible { outline: 2px solid var(--espresso, #231f1b); outline-offset: 2px; }
 .tk-peer:is(:hover,:focus-visible)::before {
-  content: attr(aria-label); position: absolute; right: -4px; top: calc(100% + 9px);
+  content: attr(aria-label); position: fixed; right: var(--tip-right); top: var(--tip-top);
   width: max-content; max-width: min(38vw, 15rem); overflow-wrap: anywhere;
   padding: 6px 9px; border-radius: 6px; background: #231f1b; color: white;
   font: 500 13px/1.35 var(--sans, system-ui, sans-serif); letter-spacing: normal;
@@ -47,7 +47,7 @@ const styles = `
 .tk-peer[aria-pressed=true]::before { display: none; }
 .tk-presence .tk-following {
   --peer: var(--leader); max-width: 100%; min-width: 0; gap: 7px; padding: 6px 13px 6px 10px;
-  border: 0; border-radius: 9px 0 0 9px; min-height: 32px; box-shadow: none;
+  border: 0; border-radius: 0 0 9px 9px; min-height: 32px; box-shadow: none;
 }
 .tk-presence .tk-following:focus-visible {
   outline: 2px solid white; outline-offset: -4px;
@@ -62,10 +62,13 @@ const styles = `
 }
 .tk-following svg { flex: none; }
 .tk-following:enabled::after { content: "×"; font: 18px/1 system-ui; }
-.tk-presence button.tk-peer:enabled:hover { filter: brightness(1.1); }
+.tk-peers button.tk-peer:enabled:hover { border-color: var(--parchment, #f3ede1); }
 .tk-following:enabled:hover::after { font-weight: 700; }
+@media (max-width: 22rem) {
+  .tk-presence .tk-following { gap: 5px; padding-inline: 7px; font-size: 13px; }
+}
 @media (pointer: coarse) {
-  .tk-presence .tk-peer { width: 40px; height: 40px; }
+  .tk-peers .tk-peer { width: 40px; height: 40px; }
   .tk-presence .tk-following { min-height: 40px; }
 }
 `;
@@ -79,7 +82,7 @@ function initials(name) {
   return (first(words[0]) + (words.length > 1 ? first(words.at(-1)) : '')).toUpperCase();
 }
 
-export function mountCameraPresence({viewport, container = viewport, onFollow}) {
+export function mountCameraPresence({viewport, peerHost, onFollow}) {
   const doc = viewport.ownerDocument;
   const root = doc.createElement('div');
   root.className = 'tk-presence';
@@ -91,8 +94,21 @@ export function mountCameraPresence({viewport, container = viewport, onFollow}) 
         <path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/>
       </svg><span aria-live="polite"></span>
     </button><span class="tk-peer-notice" role="status"></span></div>`;
-  container.append(root);
+  viewport.append(root);
   const row = root.querySelector('.tk-peers');
+  if (peerHost) peerHost.append(row);
+  else viewport.before(row);
+  row.hidden = true;
+  // Keep names outside the scrolling strip, even when there are many people.
+  function positionName(event) {
+    const bubble = event.target.closest('.tk-peer');
+    if (!bubble) return;
+    const rect = bubble.getBoundingClientRect();
+    bubble.style.setProperty('--tip-top', rect.bottom + 8 + 'px');
+    bubble.style.setProperty('--tip-right', Math.max(6, doc.documentElement.clientWidth - rect.right) + 'px');
+  }
+  row.addEventListener('pointerover', positionName);
+  row.addEventListener('focusin', positionName);
   const badge = root.querySelector('.tk-following');
   const label = badge.querySelector('span');
   const notice = root.querySelector('.tk-peer-notice');
@@ -113,7 +129,7 @@ export function mountCameraPresence({viewport, container = viewport, onFollow}) 
   function update({peerId, name, peers, following, lease, hideLease}) {
     const members = peerId ? [...peers] : [];
     if (peerId && !members.some(p => p.id === peerId)) members.push({id:peerId, name});
-    root.hidden = !members.length;
+    root.hidden = row.hidden = !members.length;
     if (following || root.hidden) notice.textContent = '';
     selected = following;
     const driver = following || (!hideLease && lease?.peerId);
@@ -159,5 +175,5 @@ export function mountCameraPresence({viewport, container = viewport, onFollow}) 
     badge.title = following && leader ? 'Stop following ' + leader.name : '';
     if (leader) root.style.setProperty('--leader', color(leader.id));
   }
-  return {update, color, unavailable, dispose() { clearTimeout(noticeTimer); root.remove(); }};
+  return {update, color, unavailable, dispose() { clearTimeout(noticeTimer); row.remove(); root.remove(); }};
 }

@@ -2,8 +2,9 @@ import { mountCameraPresence } from './camera-presence.mjs';
 import { createCollaboration } from './collaboration-transport.mjs';
 import { COLLABORATION_PROTOCOL_VERSION, REVIEW_NAME_MAX_LENGTH } from '../shared/collaboration-protocol.mjs';
 
-export function mountSharedReview({host,tools,stage,revisionId,branch='main',getParams,navigate,furniture,navigation,roomsApi='/api/rooms',accountName}) {
+export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='main',getParams,navigate,furniture,navigation,roomsApi='/api/rooms',accountName}) {
   const panel=document.createElement('details'), title=document.createElement('summary');
+  panel.className='review-collaboration';
   title.textContent='Collaborate';panel.append(title);
   const name=document.createElement('input');name.placeholder='Your name';name.setAttribute('aria-label','Your name');name.maxLength=REVIEW_NAME_MAX_LENGTH;
   let defaultName = accountName?.value ?? '';
@@ -32,7 +33,7 @@ export function mountSharedReview({host,tools,stage,revisionId,branch='main',get
   let connection, peers,credentials, applying=false, latest, lastView, lastSent=0,flow=0;
   const markers=new Map(),pointers=new Map();
   let pendingDraft;
-  const presence = mountCameraPresence({viewport:host, onFollow:id => connection?.followCamera(id)});
+  const presence = mountCameraPresence({viewport:host, peerHost:peerHost ?? tools, onFollow:id => connection?.followCamera(id)});
   // A personal follow shares only the camera and drawing context. Keep URL
   // parameters, furniture and revision history local to the viewer.
   function readCamera() {
@@ -101,7 +102,10 @@ export function mountSharedReview({host,tools,stage,revisionId,branch='main',get
     marker.textContent=peers?.peers.find(p=>p.id===id)?.name??'Guest';
   }
   function pointer(e) {
-    if(!connection || e.target.closest('.tk-presence') || performance.now()-lastSent<40)return;lastSent=performance.now();
+    if(!connection)return;
+    if(e.target.closest('.tk-presence, .tk-review-tools, .tk-review-nav, .stage-floor-navigation, .review-layout'))return leavePointer();
+    if(performance.now()-lastSent<40)return;
+    lastSent=performance.now();
     const r=host.getBoundingClientRect(),sheet=navigation?.readSheetView();
     const world=sheet?navigation.sheetRaycast(e.clientX,e.clientY):
       e.target.tagName==='CANVAS'?stage.raycast(e.clientX,e.clientY):null;
@@ -109,7 +113,10 @@ export function mountSharedReview({host,tools,stage,revisionId,branch='main',get
     connection.sendCursor({visible:true,space:getParams().get('scope'),world,
       x:Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),y:Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))});
   }
-  function leavePointer(){connection?.sendCursor({visible:false});}
+  function leavePointer(){
+    if(lastSent)connection?.sendCursor({visible:false});
+    lastSent=0;
+  }
   function stop(){
     ++flow;const old=connection;connection=null;old?.stop();credentials=undefined;latest=pendingDraft=null;lastView=null;
     for(const marker of markers.values())marker.remove();markers.clear();pointers.clear();steer.hidden=link.hidden=copy.hidden=true;

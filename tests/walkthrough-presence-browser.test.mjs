@@ -42,9 +42,20 @@ test('walkthrough bubbles follow the selected camera only while sharing the same
   const stop=viewer.getByRole('button',{name:'Stop following Jo Park',exact:true});
   await bubble.press('Enter');
   await stop.waitFor();
-  const topRight=await bubble.boundingBox();
-  const desktopBadge=await stop.boundingBox();
-  assert.ok(desktopBadge.x+desktopBadge.width>topRight.x,'badge aligns under participants');
+  async function checkPresenceLayout() {
+    const frame=await viewer.locator('#stage .tk-presence').boundingBox();
+    const badge=await stop.boundingBox();
+    assert.ok(Math.abs(badge.y-frame.y)<1,'the badge meets the top border');
+    assert.ok(badge.x>=frame.x && badge.x+badge.width<frame.x+frame.width,'the badge clears both sides');
+    const bubbles=viewer.locator('header .tk-peer');
+    assert.equal(await bubbles.count(),2);
+    for (const peer of await bubbles.all()) {
+      const box=await peer.boundingBox();
+      assert.ok(box.y+box.height<=frame.y && box.x>viewer.viewportSize().width/2 &&
+        box.x+box.width<=viewer.viewportSize().width,'participants stay above the frame in the upper right');
+    }
+  }
+  await checkPresenceLayout();
   const pixels=()=>document.querySelector('#stage canvas').toDataURL();
   const initial=await viewer.evaluate(pixels);
   const box=await leader.locator('#stage canvas').boundingBox();
@@ -66,11 +77,9 @@ test('walkthrough bubbles follow the selected camera only while sharing the same
   await stop.waitFor();
   assert.equal(await bubble.evaluate(node=>getComputedStyle(node).backgroundColor),
     await stop.evaluate(node=>getComputedStyle(node).backgroundColor),'hover preserves the leader color');
-  const viewport=await viewer.locator('#stage').boundingBox();
-  const badge=await stop.boundingBox();
-  assert.ok(badge.x>=viewport.x && badge.x+badge.width<=viewport.x+viewport.width,'mobile badge stays in view');
+  await checkPresenceLayout();
   await leader.locator('#room').selectOption('');
   await stop.waitFor({state:'hidden'});
-  assert.equal(await viewer.locator('#stage .tk-peer').count(),1,'only the local editor remains');
+  assert.equal(await viewer.locator('header .tk-peer').count(),1,'only the local editor remains');
   assert.deepEqual(errors,[]);
 });
