@@ -1,4 +1,6 @@
 import {validateReviewImport} from '../shared/review-import.mjs';
+import {isReviewerSubject} from '../shared/reviewer.mjs';
+import {nativeRenderer} from './project-native-preview.mjs';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const label = (s,n=256) => typeof s==='string' && s.trim()===s && s.length>0 && s.length<=n && !/[\u0000-\u001f]/.test(s);
@@ -15,11 +17,54 @@ function reviewSummary(report,branch) {
 }
 
 function validateReview(input) {
-  if(!uuid.test(input.operationId)||!label(input.revisionId)||!label(input.branch,120)||
+  if(typeof input.operationId!=='string'||!uuid.test(input.operationId)||!label(input.revisionId)||!label(input.branch,120)||
     (input.alternative!=null && input.alternative!=='' && !label(input.alternative,120))||
     !Array.isArray(input.edits)||input.edits.length>100||!Array.isArray(input.imports)||input.imports.length>8||
     (!input.edits.length&&!input.imports.length)||input.edits.some(e=>!object(e)||!['place_furniture','move_furniture','remove_furniture'].includes(e.type)))
     fail(400,'Choose a furniture change and a branch to review.');
+}
+
+function requireNativeLayout(state) {
+  if(state.viewer?.renderer!==nativeRenderer || state.source)
+    fail(409,'Open a native project revision to edit furniture.');
+}
+
+function hasReceipt(store,operationId) {
+  try { store.receipt(operationId); return true; }
+  catch(error) { if(error.code==='not_found')return false; throw error; }
+}
+
+function saveNativeLayout(store,input,{actor},transaction) {
+  validateReview(input);
+  if(input.imports.length || Object.keys(input).some(k=>!['revisionId','branch','alternative','operationId','edits','imports'].includes(k)))
+    fail(400,'Save furniture changes using items from this project.');
+  const {revisionId:baseRevisionId,branch:sourceBranch,edits}=input;
+  const branch=input.alternative || sourceBranch, alternative=branch!==sourceBranch;
+  if(!store.allowsBranchWrite(branch,actor))fail(403,'You cannot change this branch.');
+  requireNativeLayout(store.getRevision(baseRevisionId).state);
+  const operationId='house-layout:'+input.operationId+':save';
+  function save() {
+    // Only a committed receipt can bypass the head check. applyEdits checks
+    // the complete request and actor again, even after a later branch advance.
+    if(!hasReceipt(store,operationId)) {
+      const current=head(store,sourceBranch);
+      if(alternative) {
+        if(!current || current!==baseRevisionId && store.commonBase(current,baseRevisionId)!==baseRevisionId)
+          fail(409,'Choose a revision from this branch.');
+        if(head(store,branch))fail(409,'Choose a new alternative name.');
+        store.createBranch({actor,name:branch,fromRevisionId:baseRevisionId,operationId:operationId+':branch'});
+      } else if(current!==baseRevisionId) {
+        fail(409,'The branch has advanced. Your draft is preserved. Save it as a new alternative or reopen the branch.');
+      }
+    }
+    const {revisionId}=store.applyEdits({actor,operationId,sourceBranch,branch,baseRevisionId,edits,
+      message:'Update furniture layout on '+branch});
+    return {revisionId,branch};
+  }
+  if(!alternative)return save();
+  // Roll back the new branch as well as its receipt if placement validation fails.
+  if(!transaction)fail(503,'Saving alternatives is unavailable.');
+  return transaction(save);
 }
 
 async function reviewedLayout(source,draft,ctx) {
@@ -103,22 +148,26 @@ async function saveLayout({store,sourceAuthoring:source},input,ctx) {
   return {revisionId:result.revisionId,branch:draft.branch};
 }
 
-export async function productionLayout(runtime,subject,action,input) {
+export async function productionLayout(runtime,subject,action,input,{nativeLayout=false,transaction}={}) {
   try{
-    if(!label(subject))fail(403,'Sign in with a project editor account.');
+    if(!label(subject)||isReviewerSubject(subject))fail(403,'Sign in with a project editor account.');
     if(!object(input))fail(400,'Invalid layout request.');
     const ctx={actor:{id:subject}};
-    if(!runtime.sourceAuthoring)fail(503,'Source authoring is unavailable.');
+    if(!nativeLayout && !runtime.sourceAuthoring)fail(503,'Source authoring is unavailable.');
     let value;
     if(action==='catalog'){
       if(!label(input.revisionId))fail(400,'Choose a revision.');
       const {state}=runtime.store.getRevision(input.revisionId);
-      if(!state.source?.build?.outputId)fail(409,'Open a source-backed revision to edit furniture.');
+      if(nativeLayout)requireNativeLayout(state);
+      else if(!state.source?.build?.outputId)fail(409,'Open a source-backed revision to edit furniture.');
       const assets=(state.catalog?.assets??[]).map(asset=>{
         const item=select(asset,['id','name','label','widthMm','depthMm','heightMm','offsetMm','format','sha256','placementEnvelope']);
         return item;
       });
       value={design:state.design,catalog:{schemaVersion:1,assets}};
+    }else if(nativeLayout) {
+      if(action!=='save')fail(404,'Unknown layout action.');
+      value=saveNativeLayout(runtime.store,input,ctx,transaction);
     }else if(action==='review')value=await prepareLayout(runtime,input,ctx);
     else if(action==='save')value=await saveLayout(runtime,input,ctx);
     else fail(404,'Unknown layout action.');

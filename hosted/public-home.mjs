@@ -18,7 +18,7 @@ function layoutButtons(withPlans) {
 const poster = `<img class="project-poster" width="1500" height="1200" src="/app/living-room.jpg" fetchpriority="high"
   alt="Mallorn House wraps three levels and a winding stair around an ancient tree. ${layouts[0].description}">`;
 
-export function projectContent() {
+export function projectContent(copyLayout) {
   return `<header class="house-header review-header">${projectBrand}
   <div class="house-project"><div class="house-title">
     <h1>Mallorn House</h1>
@@ -27,6 +27,10 @@ export function projectContent() {
   <div id="review-tools" class="switch" role="group" aria-label="Furniture layout" hidden>
     ${layoutButtons(false)}
   </div>
+  ${copyLayout ? `<a class="copy-project" href="/new?template=mallorn-house&amp;layout=${copyLayout}">
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/><path d="M3.5 13H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v.5"/>
+    </svg>Make a copy</a>` : ''}
 </header>
 <main id="review-stage" data-drawing-board aria-label="Mallorn House viewer" tabindex="-1" inert></main>
 ${poster}`;

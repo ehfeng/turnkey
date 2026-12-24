@@ -255,6 +255,19 @@ main, iframe { display: block; width: 100%; height: 100%; border: 0; }
 [data-public-project] #review-tools > button[aria-pressed=true] {
   background: var(--terracotta); color: var(--parchment);
 }
+[data-public-project] .copy-project {
+  display: inline-flex; gap: .45rem; align-items: center; min-height: var(--control-height);
+  padding: .5rem .85rem; border-radius: .5rem; color: var(--parchment); background: var(--espresso);
+  font-weight: 600; text-decoration: none; white-space: nowrap;
+}
+[data-public-project] .copy-project:hover { background: var(--slate); }
+@media (max-width: 36rem) {
+  [data-public-project] .review-header:has(.copy-project) #review-tools {
+    order: 1; flex: 1 0 100%; border-top: 1px solid var(--linen); padding-top: .3rem;
+  }
+  [data-public-project] .review-header:has(.copy-project) #review-tools button { flex: 1; justify-content: center; }
+  [data-public-project] .copy-project { font-size: .8125rem; padding-inline: .65rem; }
+}
 /* Keep the sheet below the floor and room controls, even when they wrap. */
 [data-public-project] #review-stage:is([data-review-view="plan"], [data-review-view="wall"]) {
   display: grid;

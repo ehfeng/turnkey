@@ -216,7 +216,7 @@ async function dispatch(request, env, fetchLegacy, assets, ctx, url = new URL(re
     const parts = path.slice(route.length).split('/');
     const [version, hash, expectedFile] = parts;
     // Open v5 tabs expect ordinary Three.js arrays. Newer viewers read packed data.
-    if (parts.length !== 3 || !['v'+RENDER_VERSION, 'v7', 'v6', 'v5'].includes(version) ||
+    if (parts.length !== 3 || !['v'+RENDER_VERSION, 'v8', 'v7', 'v6', 'v5'].includes(version) ||
         !digestPattern.test(hash) || !digestPattern.test(expectedFile)) return missing();
     const output = request.headers.get('X-Turnkey-Output');
     if (!digestPattern.test(output)) return missing();
@@ -386,7 +386,8 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
       mainRevisionId:await mainRevision(coordinator, sel, selected, !viewer),
       homes:context.homes, canCreate:context.canCreate, designRequests:context.designRequests, signInUrl, signOutUrl:context.signOutUrl,
       displayName:context.displayName, icon:context.icon,
-      layoutApi:selected.native ? '' : scoped+'review-layout/',
+      layoutApi:selected.native && !selected.nativeLayout ? '' : scoped+'review-layout/',
+      nativeLayout:selected.nativeLayout,
       presenceApi:context.presenceApi,
       roomsApi:rooms ? scoped+'rooms' : ''});
   } catch (error) {
@@ -398,12 +399,12 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
 
 export function createHostedWorker(compatibilityFetch, appAssets) {
   return {
-    fetch(request, env, ctx) {
-      const fetchLegacy = compatibilityFetch ? req => compatibilityFetch(req, env, ctx)
-        : env.COMPATIBILITY && (req => env.COMPATIBILITY.fetch(req));
+    fetch(request, bindings, ctx) {
+      const fetchLegacy = compatibilityFetch ? req => compatibilityFetch(req, bindings, ctx)
+        : bindings.COMPATIBILITY && (req => bindings.COMPATIBILITY.fetch(req));
       const url = new URL(request.url);
-      const assets = appAssets ?? env.APP_ASSETS;
-      if (appAssets && env.BROWSER) env = {...env,APP_ASSETS:appAssets};
+      const env = appAssets ? {...bindings,APP_ASSETS:appAssets} : bindings;
+      const assets = env.APP_ASSETS;
       if (url.pathname === '/mcp' || url.pathname === '/.well-known/oauth-protected-resource/mcp' || url.pathname.startsWith('/oauth/') ||
           url.pathname === '/.well-known/oauth-authorization-server/oauth/account')
         return routeConnector(request, url, env, req => dispatch(req, env, fetchLegacy, assets, ctx), ctx);

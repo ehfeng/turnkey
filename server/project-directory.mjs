@@ -51,6 +51,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     run('CREATE TABLE IF NOT EXISTS home_preferences (subject TEXT PRIMARY KEY, home TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_claims (subject TEXT NOT NULL, request TEXT NOT NULL, home TEXT NOT NULL, PRIMARY KEY(subject, request))');
     run('CREATE INDEX IF NOT EXISTS home_claim_owner ON home_claims(home, subject)');
+    run('CREATE TABLE IF NOT EXISTS home_starters (home TEXT PRIMARY KEY, starter TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS managed_homes (home TEXT PRIMARY KEY)');
     run('CREATE TABLE IF NOT EXISTS home_originals (home TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_retired_slugs (slug TEXT PRIMARY KEY, home TEXT NOT NULL)');
@@ -174,7 +175,13 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     });
   }
 
-  function claim(subject, {name, slug}, requestId) {
+  function claim(subject, {name, slug}, requestId, starter) {
+    // A blank-home retry must never activate a partially initialized copy.
+    // Only the starter identity belongs here. Its assets live in the project.
+    function checkStarter(id) {
+      if (first('SELECT starter FROM home_starters WHERE home=?', id)?.starter !== starter)
+        fail(409, 'request_conflict', 'This request was already used for a different project.');
+    }
     const previous = first(`SELECT homes.*, o.name AS originalName, o.slug AS originalSlug
       FROM home_claims c JOIN homes ON c.home=homes.id LEFT JOIN home_originals o ON o.home=homes.id
       WHERE c.subject=? AND c.request=?`, subject, requestId);
@@ -182,6 +189,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       if (previous.ready > 1) fail(404, 'unavailable', 'Project unavailable.');
       if ((previous.originalName ?? previous.name) !== name || (previous.originalSlug ?? previous.slug) !== slug)
         fail(409, 'request_conflict', 'This request was already used for a different project.');
+      checkStarter(previous.id);
       return previous;
     }
     // After a tab closes mid-provisioning the same account can recover the
@@ -189,15 +197,17 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     const pending = first('SELECT homes.* FROM homes JOIN home_claims ON id=home WHERE slug=? AND name=? AND subject=? AND ready=0 LIMIT 1',
       slug, name, subject);
     const id = pending?.id ?? crypto.randomUUID();
-    if (!pending) {
+    if (pending) checkStarter(id);
+    else {
       checkSlug(slug, name);
       run('INSERT INTO homes VALUES (?,?,?, ?,0)', id, name, slug, '[]');
+      if (starter) run('INSERT INTO home_starters VALUES (?,?)', id, starter);
     }
     run('INSERT INTO home_claims VALUES (?,?,?)', subject, requestId, id);
     return first('SELECT * FROM homes WHERE id=?', id);
   }
 
-  async function createHome(subject, input, {select = true, stillAuthorized} = {}) {
+  async function createHome(subject, input, {select = true, stillAuthorized, starter} = {}) {
     checkSubject(subject);
     const fields = homeFields(input);
     const {requestId} = input;
@@ -210,11 +220,12 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       if (stillAuthorized && !stillAuthorized()) fail(403, 'access_denied', 'Sign in to continue.');
       if (first('SELECT 1 FROM deleted_home_claims WHERE digest=?', digest))
         fail(409, 'request_conflict', 'This request has already been used.');
-      return claim(subject, fields, requestId);
+      return claim(subject, fields, requestId, starter?.id);
     });
     if (!row.ready) {
       try {
-        await provision(project(row));
+        if (starter) await starter.provision(project(row));
+        else await provision(project(row));
       } catch {
         fail(503, 'provision_failed', 'Could not finish creating your project. Try again.');
       }
@@ -376,7 +387,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
         cleanup?.(projectId);
         run('INSERT INTO deleted_homes VALUES (?)', projectId);
         for (const digest of digests) run('INSERT INTO deleted_home_claims VALUES (?)', digest);
-        for (const table of ['home_members','home_preferences','home_invitations','home_claims',
+        for (const table of ['home_members','home_preferences','home_invitations','home_claims','home_starters',
           'home_originals','home_retired_slugs','home_deletion_requests','managed_homes']) run('DELETE FROM '+table+' WHERE home=?', projectId);
         run('DELETE FROM homes WHERE id=?', projectId);
       });

@@ -5,6 +5,7 @@ import {handleProjectMcpRequest} from '../server/project-mcp.mjs';
 import {renderView} from './worker-render.mjs';
 import {viewTools, viewDocumentation, renderViewImage} from './worker-render-mcp.mjs';
 import {projectStorage} from './worker-homes.mjs';
+import {canCopyMallorn, createAccountHome} from './worker-mallorn.mjs';
 import {connectorPath} from '../shared/project-links.mjs';
 import {isReviewerCopyId,isReviewerHomeId,isReviewerSubject} from '../shared/reviewer.mjs';
 import {DesignError} from '../shared/design.mjs';
@@ -27,8 +28,9 @@ export function serveAccountMcp(request, env, directory, render = renderView, ct
       return grant;
     },
     createHome:env.ALLOW_CREATION === true
-      ? (subject, input) => directory.changeHome(subject, 'createFromMcp', input, request.headers.get('Authorization'))
+      ? (subject, input) => createAccountHome(env, directory, subject, input, request.headers.get('Authorization'), true)
       : undefined,
+    mallorn:canCopyMallorn(env),
     manageHome:(subject, action, input) => directory.changeHome(subject, action, input),
     // The original home may have source authoring tools. All other homes run
     // the same self-service coordinator, so only one catalog is needed for them.

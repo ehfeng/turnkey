@@ -10,6 +10,10 @@ The homepage and `/demo/apartment` show a compact preview of Mallorn House. Shar
 
 The Worker build validates both layouts and bundles their synthetic model and catalog in `/app/sample-apartment.json`. Both pages use this bundle without accessing a home or requiring sign-in. Mallorn House has no account project ID or MCP access. If WebGL is unavailable, visitors can switch between stills in the homepage preview.
 
+With `allowCreation` enabled, **Make a copy** carries the selected layout through sign-in. Confirming the form creates a private home with its own project ID, retained geometry, furniture catalog and editable main revision. **Furniture** lets members rearrange items from the catalog and save layouts. The public project stays read-only. The [account connector](project-api.md#connect-a-chat-client) also supports copying the template.
+
+Deploy the native project coordinator with `provisionMallornProject` first, then the directory with `pendingMallorn` and the copy actions, then the app Worker. The combined home backend updates the first two together. An interrupted copy stays private and pending. Reopen **Make a copy** with the same layout and account to finish it. In staging, verify that changing a chair survives reload, the public house stays unchanged and another account cannot open the copy.
+
 After deployment, check `/robots.txt`, `/sitemap.xml` and `/llms.txt` on the canonical HTTPS origin. The sitemap should list `/`, `/projects/mallorn-house` and `/docs/mcp`. Verify the public demo, Mallorn House project, guide and discovery files are identical with and without a session, and keep private home names, links and IDs out of public examples. Submit the sitemap in Google Search Console and Bing Webmaster Tools.
 
 These optional settings serve verification files on the HTTPS identity origin. Set them for the production build and deploy before verifying the property. Keep the values out of source control and leave the files available for repeat checks.

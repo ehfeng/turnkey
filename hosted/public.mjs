@@ -23,6 +23,7 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 async function prepareDemo(demo) {
   const projectView = demo.hasAttribute('data-public-project') ? new URLSearchParams(location.search) : null;
   const link = demo.querySelector('.project-link');
+  const copy = demo.querySelector('.copy-project');
   const poster = demo.querySelector('.project-poster, .scene img');
   const host = demo.querySelector('.sample-viewer, #review-stage');
   const status = demo.querySelector('[role="status"]');
@@ -70,6 +71,7 @@ async function prepareDemo(demo) {
   });
   function selectLayout(button) {
     layout = Number(button.dataset.layout);
+    if (copy) copy.search = '?template=mallorn-house&layout=' + (layout ? 'table-for-eight' : 'fireside');
     for (const option of layouts)
       option.setAttribute('aria-pressed', String(option === button));
     if (room) room.setLayout(layout);

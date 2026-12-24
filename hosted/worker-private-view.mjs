@@ -11,9 +11,9 @@ export async function privateViewSegment(request, projectId, revisionId, outputI
   if (!viewer?.subject || !projectId || !revisionId || !digestPattern.test(outputId)) return '';
   const [account, editor] = await Promise.all([accountSessionDigest(request), legacyEditorSessionDigest(request)]);
   if (!account && !editor) return '';
-  // Allow already-open v6 and v7 tabs to finish loading, with all the same checks.
+  // Allow already-open tabs to finish loading, with all the same checks.
   // Newly served pages always request the latest partition.
-  const version = [6, 7].find(value => requested?.startsWith('cache-v'+value+'-')) ?? RENDER_VERSION;
+  const version = [6, 7, 8].find(value => requested?.startsWith('cache-v'+value+'-')) ?? RENDER_VERSION;
   const key = JSON.stringify(['turnkey:private-view', version, projectId, revisionId, outputId,
     viewer.subject, account, editor]);
   return 'cache-v'+version+'-' + await digest(encoder.encode(key));

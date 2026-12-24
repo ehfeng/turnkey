@@ -13,13 +13,11 @@ import {homeApp, origin} from './fixtures/home-app.mjs';
 const demoPath = '/demo/apartment';
 const projectPath = '/projects/mallorn-house';
 
-test('the demo, Mallorn House project and MCP guide work without accessing a private home', {
-  skip:!process.env.PLAYWRIGHT_MODULE, timeout:120000,
-}, async t => {
-  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+async function buildAppAssets() {
   const root = fileURLToPath(new URL('../hosted/', import.meta.url));
   const [bundle] = await build({root, configFile:false, envDir:false, publicDir:false, logLevel:'silent',
-    build:{write:false, lib:{entry:root+'public.mjs', formats:['es'], fileName:()=>'public.js'}}});
+    build:{write:false, lib:{entry:{public:root+'public.mjs',onboarding:root+'onboarding.mjs','house-review':root+'browser.mjs'},
+      formats:['es'], fileName:(_,name)=>name+'.js'}}});
   const assets = {};
   function add(name, bytes) {
     assets['/app/'+name] = {body:bytes.toString('base64'), size:bytes.length, etag:'test'};
@@ -28,10 +26,19 @@ test('the demo, Mallorn House project and MCP guide work without accessing a pri
   add('sample-apartment.json', Buffer.from(JSON.stringify(sampleApartment())));
   add('review-navigation.css', Buffer.from(reviewNavigationStyles + keyboardHintStyles));
   add('house.css', await readFile(root+'browser.css'));
-  for (const file of ['public.css','public-guide.css','living-room.jpg','living-room-b.jpg'])
+  for (const file of ['public.css','public-guide.css','living-room.jpg','living-room-b.jpg','private-view.js'])
     add(file, await readFile(root+file));
   for (const file of ['brand.css',...brandFonts.map(name=>'brand/'+name),'brand/lockup.svg','brand/mark.svg','brand/icon-light.svg','brand/icon-dark.svg','brand/favicon.ico','brand/apple-touch-icon.png'])
     add(file, await readFile(root+'../preview/'+file));
+  return assets;
+}
+
+let appAssets;
+test('the demo, Mallorn House project and MCP guide work without accessing a private home', {
+  skip:!process.env.PLAYWRIGHT_MODULE, timeout:120000,
+}, async t => {
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const assets = appAssets ??= await buildAppAssets();
   const {env, request} = homeApp(t);
   env.APP_ASSETS = createAppAssets(assets);
   env.PUBLIC_POLICIES = {approved:true, operator:'Example Studio', contact:'hello@studio.example',
@@ -264,7 +271,10 @@ test('the demo, Mallorn House project and MCP guide work without accessing a pri
   assert.ok(projectNav.y + projectNav.height <= planTitle.y, 'Wrapped navigation clears the plan title');
   assert.equal(await button('Table for eight').getAttribute('aria-pressed'),'true');
   assert.equal(await feastChairs.count(),8);
+  const copy = page.getByRole('link',{name:'Make a copy'});
+  assert.equal(await copy.evaluate(a=>a.href),origin+'/new?template=mallorn-house&layout=table-for-eight');
   await button('Fireside').press('Space');
+  assert.equal(await copy.evaluate(a=>a.href),origin+'/new?template=mallorn-house&layout=fireside');
   assert.equal(await sofa.getAttribute('points'),original);
   assert.ok(!new URL(page.url()).searchParams.has('layout'));
   await button('Measure distance').click();
@@ -359,4 +369,78 @@ test('the demo, Mallorn House project and MCP guide work without accessing a pri
     assert.ok(await page.locator('a[href="mailto:hello@studio.example"]').isVisible());
   }
   assert.deepEqual(errors, []);
+});
+
+test('a visitor keeps the chosen layout through sign-in and can save a chair move in the private copy', {
+  skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000,
+}, async t => {
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const assets = appAssets ??= await buildAppAssets();
+  const {env, request, login, directory, settle} = homeApp(t);
+  env.APP_ASSETS = createAppAssets(assets);
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE, args:['--enable-unsafe-swiftshader']});
+  t.after(() => browser.close());
+  const page = await browser.newPage({reducedMotion:'reduce',viewport:{width:1180,height:820},serviceWorkers:'block'});
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*',async route=>{
+    const req=route.request(), url=new URL(req.url());
+    if (url.origin!==origin) return route.abort();
+    const response=await request(url,{method:req.method(),headers:await req.allHeaders(),body:req.postData()});
+    if (response.status>=400) errors.push([response.status,url.pathname]);
+    await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
+  });
+  const button=name=>page.getByRole('button',{name,exact:true});
+  const copy=page.getByRole('link',{name:'Make a copy'});
+  await page.goto(origin+projectPath);
+  await page.locator('#review-stage canvas').first().waitFor();
+  await button('Table for eight').press('Space');
+  await page.keyboard.press('Tab');
+  assert.ok(await copy.evaluate(link=>link.matches(':focus-visible')));
+  assert.equal(new URL(page.url()).pathname,projectPath);
+  for (const width of [320,390,580]) {
+    await page.setViewportSize({width,height:760});
+    assert.ok(await copy.isVisible());
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+  }
+  await copy.press('Enter');
+  // Complete the Google round trip with the fixture's identity provider.
+  const signIn=await page.getByRole('link',{name:'Continue with Google'}).getAttribute('href');
+  const destination=new URL(signIn,origin).searchParams.get('returnTo');
+  assert.equal(destination,'/new?template=mallorn-house&layout=table-for-eight');
+  const [name,value]=(await login('robin',destination)).split('=');
+  await page.context().addCookies([{url:origin,name,value,secure:true,httpOnly:true}]);
+  await page.goto(origin+destination);
+  await button('Create private copy').waitFor();
+  assert.match(await page.locator('main').innerText(),/Table for eight/);
+  assert.equal(await page.getByLabel('Home name').inputValue(),'Mallorn House');
+  assert.match(await page.getByLabel('Project URL').inputValue(),/^mallorn-house-[a-f0-9]{8}$/);
+  assert.equal(directory.homes('robin').length,0);
+  await page.setViewportSize({width:1240,height:920});
+  await page.getByLabel('Home name').fill('House of the Golden Wood');
+  await button('Create private copy').press('Enter');
+  await button('Furniture').waitFor();
+  assert.equal(new URL(page.url()).pathname,'/house-of-the-golden-wood');
+  const revision=await page.locator('body').getAttribute('data-project-revision');
+  await button('Furniture').press('Enter');
+  const panel=page.getByRole('region',{name:'Furniture layout'});
+  await panel.getByLabel('Placement room').selectOption('living');
+  await button('Plan').click();
+  await panel.getByLabel('Placed item').selectOption('feast-chair-1');
+  assert.ok(await panel.getByText('Import product').isHidden());
+  await page.locator('#review-stage').press('ArrowRight');
+  await panel.getByText('1 unsaved').waitFor();
+  await button('Save layout').press('Enter');
+  await page.waitForURL(url=>url.searchParams.has('revision') && url.searchParams.get('revision')!==revision);
+  await settle();
+  await button('Furniture').waitFor();
+  await page.reload();
+  await button('Furniture').waitFor();
+  const catalog=page.waitForResponse(r=>r.url().includes('/review-layout/catalog?'));
+  await button('Furniture').click();
+  const {design}=await (await catalog).json();
+  assert.equal(design.instances.find(item=>item.id==='feast-chair-1').xMm,4005.4);
+  assert.equal(directory.homes('robin').length,1);
+  assert.deepEqual(errors,[]);
 });

@@ -10,6 +10,7 @@ import {isAccountIcon} from '../shared/account-icons.mjs';
 import {accountSessionDigest, legacyEditorSessionDigest} from '../server/account-google.mjs';
 import {missing, privateHeaders} from './worker-storage.mjs';
 import {readJsonRequest} from '../server/project-api.mjs';
+import {canCopyMallorn, createAccountHome} from './worker-mallorn.mjs';
 
 export function legacyDirectory(env) {
   return env.SESSION_DIRECTORY.get(env.SESSION_DIRECTORY.idFromName(env.SESSION_OBJECT));
@@ -141,7 +142,9 @@ async function changeHome(request, env, directory, user) {
   if (creating && env.ALLOW_CREATION !== true) return unavailable();
   if (!creating && (pathname !== '/api/homes/select' || typeof input.id !== 'string')) return unavailable();
   const credential = await writeCredential(request, env, user);
-  const result = await directory.changeHome(user.subject, creating ? 'create' : 'select', input, credential);
+  const result = creating
+    ? await createAccountHome(env, directory, user.subject, input, credential)
+    : await directory.changeHome(user.subject, 'select', input, credential);
   if (result.error) return answer({error:result.error, suggestion:result.suggestion}, result.status);
   return answer({url:homePath(result.project)});
 }
@@ -242,12 +245,20 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       return changeHome(request, env, directory, await user());
     if (pathname === '/new' || landing) {
       if (!canRead(request)) return new Response(null, {status:405, headers:{Allow:'GET, HEAD'}});
+      let copyLayout;
+      if (pathname === '/new' && (searchParams.has('template') || searchParams.has('layout'))) {
+        copyLayout = searchParams.get('layout') ?? 'fireside';
+        if (!canCopyMallorn(env) || searchParams.get('template') !== 'mallorn-house' ||
+            searchParams.getAll('template').length !== 1 || searchParams.getAll('layout').length > 1 ||
+            !['fireside','table-for-eight'].includes(copyLayout)) return missing();
+      }
       const current = await user();
       if (!current) {
         // A first login may claim a home. Resolve that membership before showing the creation form.
         if (landing) return landingPage(request,env.PUBLIC_POLICIES);
-        const afterLogin = publicSite ? signInPath('/') : signInUrl;
-        return onboardingPage(request, {state:'sign-in', signInUrl:afterLogin});
+        const afterLogin = copyLayout ? signInPath('/new?template=mallorn-house&layout='+copyLayout)
+          : publicSite ? signInPath('/') : signInUrl;
+        return onboardingPage(request, {state:'sign-in', signInUrl:afterLogin, copyLayout});
       }
       if (legacyConnector && current.legacyEditor && !await directory.membership(current.subject,originalId))
         return redirect(signInUrl);
@@ -257,7 +268,15 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
         if (legacyConnector && current.legacyEditor) return redirect(signInPath('/'));
       }
       if (!canCreate) return root ? onboardingPage(request, {state:'no-homes', signInUrl, ...await accountOptions(current)}) : redirect('/');
-      return onboardingPage(request, {state:'create', canCreate, ...await accountOptions(current), homes:await directory.homes(current.subject)});
+      let pending;
+      if (copyLayout) {
+        try {
+          pending = await directory.pendingMallorn(current.subject, copyLayout, await writeCredential(request, env, current));
+        } catch {
+          return onboardingPage(request, {state:'copy-unavailable', ...await accountOptions(current)});
+        }
+      }
+      return onboardingPage(request, {state:'create', canCreate, copyLayout, pending, ...await accountOptions(current), homes:await directory.homes(current.subject)});
     }
     // Workspace bundles are application code shared by all authenticated homes.
     if (pathname.startsWith('/app/workspace/')) return serveWorkspaceAsset(request, user, assets);

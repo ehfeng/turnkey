@@ -6,7 +6,7 @@ The Cloudflare Worker opens a hosted project at a branch, checkpoint, or exact r
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
-Explore [Mallorn House](https://turnkey.place/projects/mallorn-house), a public, read-only project. Walk through three levels, measure the floor plan and swap the fireside seating for a table for eight. No sign-in required.
+Explore [Mallorn House](https://turnkey.place/projects/mallorn-house) without signing in. Walk through three levels, measure the floor plan and swap the fireside seating for a table for eight. Choose **Make a copy** to save the selected layout in your account. Open **Furniture** in your private copy to try your own arrangements.
 
 [Changelog](CHANGELOG.md)
 
