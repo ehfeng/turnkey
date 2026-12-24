@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Hosted `/edit` responses send `X-Robots-Tag: noindex` so search engines can crawl the sign-in URL and exclude it from search results.
+
 ## 0.46.0
 
 Choose **Make a copy** on the public Mallorn House project to start a private project with the layout you’re viewing. Open **Furniture** to move pieces, save changes or try an alternative. Each copy includes all three levels and furniture from both layouts. The public house stays read-only.
