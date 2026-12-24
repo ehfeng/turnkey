@@ -53,6 +53,10 @@ function fixedHost(t) {
 
 test('the fixed project accepts new and old connectors through the retained OAuth authority', async t => {
   const request = fixedHost(t);
+  const usage = [];
+  t.mock.method(console, 'info', entry => {
+    if (entry?.event === 'mcp_tool_call') usage.push(entry);
+  });
   for (const path of ['/api/mcp', '/mcp']) {
     const agent = await connectAgent(request, 'ivy', 'session=owner', path);
     const response = await agent('get_model_documentation', {});
@@ -63,6 +67,8 @@ test('the fixed project accepts new and old connectors through the retained OAut
     assert.equal((await request('https://elsewhere.example'+metadata)).status, 404);
     assert.equal((await request(metadata, {method:'HEAD'})).status, 200);
   }
+  assert.deepEqual(usage.map(({tool, scope, outcome}) => ({tool, scope, outcome})),
+    Array(2).fill({tool:'get_model_documentation', scope:'project', outcome:'success'}));
   const large = new URLSearchParams({resource:origin+'/mcp', extra:'x'.repeat(16384)});
   assert.equal((await request('/oauth/token', {method:'POST', body:large})).status, 413);
 });

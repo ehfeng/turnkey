@@ -7,7 +7,7 @@ const metadata = '/.well-known/oauth-protected-resource';
 
 // Directory hosts give /mcp its own account issuer. Fixed hosts keep the
 // original single-project authority and its existing grants.
-export async function routeConnector(request, url, env, dispatch) {
+export async function routeConnector(request, url, env, dispatch, ctx) {
   const {origin, pathname} = url;
   if (env.HOME_DIRECTORY) {
     if (origin !== env.IDENTITY_ORIGIN) return missing();
@@ -17,7 +17,7 @@ export async function routeConnector(request, url, env, dispatch) {
       if (request.method === 'GET' && request.headers.get('Sec-Fetch-Mode') === 'navigate' &&
           await directory.projectBySlug('mcp')) return dispatch(request);
       if (url.searchParams.has('projectId') || request.headers.has('Upgrade')) return missing();
-      return serveAccountMcp(request, env, directory);
+      return serveAccountMcp(request, env, directory, undefined, ctx);
     }
     if (pathname === metadata+'/mcp' || pathname === '/.well-known/oauth-authorization-server/oauth/account' ||
         pathname.startsWith('/oauth/account/')) return fetchAccountPage(directory, request, pathname);

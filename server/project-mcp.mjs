@@ -72,14 +72,31 @@ function modernResult(result) {
   return { resultType:'complete', ...result, _meta:{...result?._meta, 'io.modelcontextprotocol/serverInfo':serverInfo} };
 }
 
+const replyOutcomes = new WeakMap();
+export const mcpReplyOutcome = response => replyOutcomes.get(response);
+
+export function mcpRpcOutcome(rpc) {
+  if (rpc?.jsonrpc !== '2.0') return;
+  if (rpc.error && typeof rpc.error === 'object') return 'rpc_error';
+  if (rpc.result?.isError === true) return 'tool_error';
+  if (rpc.result?.isError === false || Array.isArray(rpc.result?.content)) return 'success';
+}
+
+function rpcReply(rpc) {
+  const response = jsonResponse(rpc);
+  const outcome = mcpRpcOutcome(rpc);
+  if (outcome) replyOutcomes.set(response,outcome);
+  return response;
+}
+
 // Account tools can relay legacy JSON-RPC from a project. Keep its envelope,
 // OAuth challenges and streaming responses intact across the protocol boundary.
 export async function mcpReply(id, result, legacy) {
-  if (!(result instanceof Response)) return jsonResponse({ jsonrpc:'2.0', id, result:legacy ? result : modernResult(result) });
+  if (!(result instanceof Response)) return rpcReply({ jsonrpc:'2.0', id, result:legacy ? result : modernResult(result) });
   if (legacy || !result.ok || !result.headers.get('Content-Type')?.startsWith('application/json')) return result;
   const rpc = await result.json();
   if (rpc.result) rpc.result = modernResult(rpc.result);
-  return jsonResponse(rpc);
+  return rpcReply(rpc);
 }
 
 // Refresh text and structured results together when a host changes discovery.

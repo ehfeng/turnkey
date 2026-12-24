@@ -32,11 +32,117 @@ export function mcpTools(tools, editTypes) {
     !(covered.has(name) && legacyEditNames.has(name)) && !(images && name === 'upload_floor_plan'));
 }
 
+const workflows = [
+  {
+    id:'find_home', title:'Find or create a home',
+    guide:'Match the requested home by name or URL. Ask if the choice is ambiguous. Use its projectId for each project call. To set up a newly created home, refresh tools and read the setup topic.',
+    tools:['list_homes','create_home'],
+  },
+  {
+    id:'setup', title:'Set up an empty home',
+    guide:'Read the setup topic for the measured model and room mapping. Use a verified PNG asset ID when initializing the first revision.',
+    tools:['upload_project_image','upload_floor_plan','initialize_project'],
+    requires:['initialize_project'],
+  },
+  {
+    id:'inspect_design', title:'Inspect a saved design',
+    guide:'Resolve the exact branch head. Use object IDs from that revision to read a room or measure geometry. For an image, choose a room schematic or a saved 3D view where available.',
+    tools:['list_branches','get_project_revision','find_model_objects','get_room_context','measure_geometry','render_room',
+      'render_view','get_model_documentation'],
+    requires:['list_branches','get_project_revision'],
+  },
+  {
+    id:'edit_model', title:'Edit a native model', editPath:'typed',
+    guide:'Use this path when documentation for the exact revision reports editPath typed. Pass the selected branch and observed base revision. Put room, opening, furniture or record operations in one batch.',
+    tools:['apply_project_edits'],
+  },
+  {
+    id:'edit_source', title:'Edit a source-backed model', editPath:'working_copy',
+    guide:'Use this path when documentation for the exact revision reports editPath working_copy. Open a private draft and edit the model or its files. Preview for a room, camera or still request. Strict review returns the report ID required to commit. If the head moves, reconcile and review the new draft.',
+    tools:['open_working_copy','get_working_copy','list_working_files','search_working_files','read_working_file','read_working_files',
+      'read_working_input','edit_working_model','edit_working_files','preview_working_copy','review_working_copy',
+      'commit_working_copy','reconcile_working_copy'],
+    requires:['open_working_copy','review_working_copy','commit_working_copy'],
+  },
+  {
+    id:'references', title:'Collect room references',
+    guide:'Find the board and existing pins at the exact revision. Use a verified upload ID to attach an exact image, and keep its original source URL. Board changes use the observed branch head.',
+    tools:['list_boards','search_pins','get_pin','upload_project_image','save_pins','attach_pin_image','set_pin_status',
+      'assign_pin_room','edit_pin_notes','reorder_pin','assign_board_pins','set_floor_plan'],
+    requires:['list_boards'],
+  },
+  {
+    id:'compare_alternatives', title:'Explore and compare alternatives',
+    guide:'Use exact revision IDs to read the history or compare designs. Check branch permissions before creating or deleting an alternative.',
+    tools:['list_branches','get_branch_tree','list_project_history','get_revision_neighbors','create_branch','compare_revisions','delete_branch'],
+    requires:['list_branches','compare_revisions'],
+  },
+  {
+    id:'recover_design', title:'Checkpoint or restore a design',
+    guide:'Name an acknowledged revision and use its exact revision ID when restoring to the expected branch head. If a write response is lost, look up its original operation ID.',
+    tools:['create_design_checkpoint','list_design_checkpoints','get_design_checkpoint','revert_revision','get_operation_receipt'],
+  },
+  {
+    id:'request_model_update', title:'Request a room model proposal',
+    guide:'Queue the proposal for a room at the exact branch head. Read its job status for the proposed revision and preview.',
+    tools:['request_room_model_update','get_project_job'],
+    requires:['request_room_model_update','get_project_job'],
+  },
+  {
+    id:'merge_alternatives', title:'Review and merge alternatives',
+    guide:'Check branch permissions and pin both heads. Inspect the prepared plan, resolve any conflicts, and commit the reviewed plan only after validation passes.',
+    tools:['list_branches','prepare_merge','get_merge_plan','resolve_merge_conflicts','commit_merge'],
+    requires:['list_branches','prepare_merge','get_merge_plan','commit_merge'],
+  },
+  {
+    id:'contribute_to_shared_design', title:'Propose changes to a shared design',
+    guide:'Use the projectId from the shared link. Open the public snapshot and fork its publication into a private draft. Preview the selected change IDs and submit them at the same fork version.',
+    tools:['get_public_design','fork_design','list_design_forks','get_design_fork','edit_design_fork','preview_design_request','submit_design_request'],
+    requires:['get_public_design','fork_design','get_design_fork','edit_design_fork','preview_design_request','submit_design_request'],
+  },
+  {
+    id:'review_design_requests', title:'Review shared design requests',
+    guide:'Read the proposal and its changes before discussing it. The designated owner can request changes or close the proposal.',
+    tools:['list_design_requests','get_design_request','review_design_request'],
+    requires:['list_design_requests','get_design_request'],
+  },
+  {
+    id:'merge_design_request', title:'Accept a shared design request', ownerOnly:true,
+    guide:'The designated owner prepares a comparison against main and reviews the exact request version. Merge using the review ID while the proposal and main head still match.',
+    tools:['get_design_request','prepare_design_merge','merge_design_request'],
+    requires:['get_design_request','prepare_design_merge','merge_design_request'],
+  },
+  {
+    id:'publish_design', title:'Publish or withdraw a shared design', ownerOnly:true,
+    guide:'The designated owner checks the current main head and publication. Publish the exact saved revision for public viewing and forking, or withdraw the current snapshot using its publication ID.',
+    tools:['get_public_design','publish_design','unpublish_design'],
+    requires:['get_public_design','publish_design','unpublish_design'],
+  },
+  {
+    id:'manage_homes', title:'Manage homes as an owner',
+    guide:'List homes with includeArchived to check role and status. For permanent deletion, wait for the owner to approve in Turnkey before using the confirmation token.',
+    tools:['list_homes','update_home','archive_home','restore_home','prepare_delete_home','delete_home'],
+    requires:['list_homes','update_home','prepare_delete_home','delete_home'],
+  },
+];
+
+export function withMcpWorkflows(doc) {
+  if (!Array.isArray(doc.tools) || (doc.topic && doc.topic !== 'design_requests')) return doc;
+  const names = new Set([...doc.tools,...(doc.accountTools ?? [])].map(tool => tool.name));
+  const available = workflows.flatMap(({requires = [], editPath, ownerOnly, tools: entries, ...workflow}) => {
+    if (ownerOnly && doc.capabilities?.designOwner === false) return [];
+    if (requires.some(name => !names.has(name)) || (editPath && doc.editPath && doc.editPath !== editPath)) return [];
+    const tools = entries.filter(name => names.has(name));
+    return tools.length ? [{...workflow,tools}] : [];
+  });
+  return {...doc,workflows:available};
+}
+
 export function mcpDocumentation(doc) {
-  return {...doc,
+  return withMcpWorkflows({...doc,
     ...(Array.isArray(doc.tools) && {tools:mcpTools(doc.tools, doc.capabilities?.editTypes)}),
     ...(Array.isArray(doc.topics) && {topics:doc.topics.filter(topic => !internalTopics.has(topic))}),
-  };
+  });
 }
 
 export function checkMcpCall(name, args) {

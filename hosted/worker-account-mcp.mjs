@@ -1,3 +1,4 @@
+import {observeMcpToolCall} from '../server/mcp-usage.mjs';
 import {createAccountMcpService} from '../server/account-mcp.mjs';
 import {designEventEndpoint} from '../server/design-event-mcp.mjs';
 import {handleProjectMcpRequest} from '../server/project-mcp.mjs';
@@ -10,7 +11,8 @@ import {DesignError} from '../shared/design.mjs';
 
 // The directory verifies the bearer token. Only the resulting subject and
 // scope cross the private binding to a coordinator, never a cookie or token.
-export function serveAccountMcp(request, env, directory, render = renderView) {
+export function serveAccountMcp(request, env, directory, render = renderView, ctx) {
+  let reviewer = false;
   const options = {
     async authenticate(req, action) {
       const grant = await directory.authorizeAccount(req.headers.get('Authorization'), action);
@@ -21,6 +23,7 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
             grant.homes[0].id === env.PROJECT_ID || grant.homes[0].id === env.SOURCE_PROJECT_ID)
           throw new DesignError(403,'forbidden','Invalid reviewer permissions.');
       }
+      reviewer = grant.reviewer === true;
       return grant;
     },
     createHome:env.ALLOW_CREATION === true
@@ -97,5 +100,6 @@ export function serveAccountMcp(request, env, directory, render = renderView) {
       invoke:input=>projectStorage(env,input.params.arguments.projectId).coordinator.productionDesignEvent(input),
     });
   }
-  return handleProjectMcpRequest(request, service);
+  return observeMcpToolCall(request, () => handleProjectMcpRequest(request, service),
+    {scope:'account',ctx,isReviewer:()=>reviewer});
 }

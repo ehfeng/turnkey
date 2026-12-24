@@ -31,7 +31,13 @@ test('reviewer OAuth exposes one sample, including the five read workflows, with
   const cookie = await signIn(app);
   const rpc = await connectRpc(request,cookie);
   const {catalog,projectId,head} = await verifyMapleHouse(rpc,origin,'review-maple-house',{reviewer:true});
+  const usage = [];
+  t.mock.method(console, 'info', entry => {
+    if (entry?.event === 'mcp_tool_call') usage.push(entry);
+  });
   const docs = await call(rpc,'get_model_documentation',{projectId,revisionId:head});
+  assert.deepEqual(usage.map(({tool, reviewer}) => ({tool, reviewer})),
+    [{tool:'get_model_documentation', reviewer:true}]);
   assert.ok(docs.tools.some(tool=>tool.name==='measure_geometry'));
   assert.deepEqual(docs.accountTools.map(tool=>tool.name),['list_homes']);
   assert.equal(docs.capabilities?.designRequests,undefined);

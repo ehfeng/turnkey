@@ -1,6 +1,7 @@
 import {renderView} from './worker-render.mjs';
 import {serveProjectRenderMcp} from './worker-render-mcp.mjs';
 import {readJsonRequest} from '../server/project-api.mjs';
+import {observeMcpToolCall} from '../server/mcp-usage.mjs';
 import {routeConnector} from './worker-connector.mjs';
 import {signInPath} from '../shared/project-links.mjs';
 import {legacyDirectory, modelPage, resolveHome} from './worker-homes.mjs';
@@ -96,7 +97,7 @@ function mayUseArchive(q) {
     q.get('view')==='plan' || q.has('scope') && !/^(?:house|(?:level|room)\/[^/]+|wall\/[^/]+\/[^/]+)$/.test(q.get('scope'));
 }
 
-async function dispatch(request, env, fetchLegacy, assets, url = new URL(request.url)) {
+async function dispatch(request, env, fetchLegacy, assets, ctx, url = new URL(request.url)) {
   const path=url.pathname;
   const isRead=request.method==='GET'||request.method==='HEAD';
   if(path.startsWith('/app/') && !path.startsWith('/app/workspace/')) return isRead?assets.fetch(request):readonly();
@@ -114,10 +115,11 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
     // Consent, OAuth scopes, callback challenges and session revocation all stay
     // in the existing identity authority. Forward the original credentials.
     const directory = legacyDirectory(env);
-    if (env.BROWSER && path === '/api/mcp') {
+    if (path === '/api/mcp') return observeMcpToolCall(request, () => {
+      if (!env.BROWSER) return directory.fetch(request);
       const coordinator = env.PROJECTS.get(env.PROJECTS.idFromName(env.PROJECT_ID));
       return serveProjectRenderMcp(request,env,env.PROJECT_ID,coordinator,req=>directory.fetch(req));
-    }
+    }, {scope:'project',ctx});
     return directory.fetch(request);
   }
   if (fetchLegacy && ['/edit','/google-login.css'].includes(path)) return fetchLegacy(request);
@@ -133,9 +135,9 @@ async function dispatch(request, env, fetchLegacy, assets, url = new URL(request
   // Old unscoped API routes always select the original project. New viewer
   // pages embed scoped URLs in the HTML, including layout and review sockets.
   const api = directory && path.startsWith(prefix) ? prefix : '/api/';
-  if (directory && path === prefix+'mcp') return env.BROWSER
+  if (directory && path === prefix+'mcp') return observeMcpToolCall(request, () => env.BROWSER
     ? serveProjectRenderMcp(request,env,id,coordinator,req=>coordinator.fetch(req))
-    : coordinator.fetch(request);
+    : coordinator.fetch(request), {scope:'project',ctx});
   const renders = prefix+'render-view/';
   if (path.startsWith(renders)) {
     if (!env.BROWSER) return missing();
@@ -404,8 +406,8 @@ export function createHostedWorker(compatibilityFetch, appAssets) {
       if (appAssets && env.BROWSER) env = {...env,APP_ASSETS:appAssets};
       if (url.pathname === '/mcp' || url.pathname === '/.well-known/oauth-protected-resource/mcp' || url.pathname.startsWith('/oauth/') ||
           url.pathname === '/.well-known/oauth-authorization-server/oauth/account')
-        return routeConnector(request, url, env, req => dispatch(req, env, fetchLegacy, assets));
-      const response = dispatch(request, env, fetchLegacy, assets, url);
+        return routeConnector(request, url, env, req => dispatch(req, env, fetchLegacy, assets, ctx), ctx);
+      const response = dispatch(request, env, fetchLegacy, assets, ctx, url);
       const cookie = request.method === 'POST' && signOutCookies.get(url.pathname);
       return cookie ? response.then(result => clearCacheOnSignOut(result, cookie)) : response;
     },
