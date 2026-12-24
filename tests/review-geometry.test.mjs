@@ -17,6 +17,9 @@ test('the plan derives an off-center footprint from an envelope in a rotated roo
   assert.deepEqual(footprintDimensions(asset),{widthMm:800,depthMm:400,offsetMm:[200,220]});
   const points=footprint({catalog:{assets:[asset]}},room,item);
   assert.deepEqual(points.map(p=>p.map(Math.round)),[[1200,980],[400,980],[400,580],[1200,580]]);
+  const outline=[[0,-1],[1,0],[0,1],[-1,0]];
+  const custom=footprint({catalog:{assets:[asset]}},room,item,outline);
+  assert.deepEqual(custom.map(p=>p.map(Math.round)),[[800,980],[400,780],[800,580],[1200,780]]);
 });
 
 test('explicit footprint measurements override envelope defaults independently',()=>{

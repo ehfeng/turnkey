@@ -88,7 +88,7 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document,hintsHost,assemblyLabel='Whole house',frameSelectedFloor=false}) {
+export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document,hintsHost,assemblyLabel='Whole house',frameSelectedFloor=false,planOutline}) {
   let {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
   function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
@@ -343,7 +343,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
         drawSourceObjects(sheet,r.id,coords);
         for(const item of state.design?.instances??[]){
           if(item.roomId!==r.id)continue;
-          const shape=footprint(state,r,item);if(!shape)continue;
+          const shape=footprint(state,r,item,planOutline?.(item));if(!shape)continue;
           const obj=svg('polygon',{points:coords(shape),fill:'#c7ad83',stroke:'#775e3f','stroke-width':9},sheet);
           obj.dataset.room=r.id;obj.dataset.instanceId=item.id;
           const asset=state.catalog.assets.find(a=>a.id===item.assetRevision);

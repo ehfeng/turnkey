@@ -24,12 +24,16 @@ async function prepareDemo(demo) {
   const poster = demo.querySelector('img');
   const host = demo.querySelector('.sample-viewer');
   const status = demo.querySelector('[role="status"]');
-  const layouts = ['Sofa facing the hearth.', 'Sofa under the window.'];
+  const layouts = demo.querySelectorAll('[data-layout]');
   let room, layout = 0;
+
+  // A cached /demo/apartment page can outlive the script it was built
+  // with. Its two layout buttons have labels but no description or action.
+  const description = () => layouts[layout].dataset.description ?? layouts[layout].textContent.trim();
 
   function showPoster() {
     poster.src = layout ? '/app/living-room-b.jpg' : '/app/living-room.jpg';
-    poster.alt = 'Elven treehouse with a loft and lookout deck. ' + layouts[layout];
+    poster.alt = 'Mallorn House wraps three levels and a winding stair around an ancient tree. ' + description();
     poster.hidden = false;
   }
 
@@ -42,22 +46,22 @@ async function prepareDemo(demo) {
   }
 
   // Both layouts also work as stills without WebGL or on a slow connection.
-  const moveSofa = demo.querySelector('[data-move-sofa]');
-  moveSofa.addEventListener('click', () => {
-    const alternate = demo.querySelector('[data-layout][aria-pressed="false"]');
+  const swapLayout = demo.querySelector('[data-swap-layout], [data-move-sofa]');
+  swapLayout.addEventListener('click', () => {
+    const alternate = layouts[1-layout];
     alternate.click();
     alternate.focus({preventScroll:true});
     alternate.scrollIntoView({block:'nearest'});
   });
-  for (const button of demo.querySelectorAll('[data-layout]')) {
+  for (const button of layouts) {
     button.addEventListener('click', () => {
       layout = Number(button.dataset.layout);
-      for (const option of demo.querySelectorAll('[data-layout]'))
+      for (const option of layouts)
         option.setAttribute('aria-pressed', String(option === button));
       if (room) room.setLayout(layout);
       else showPoster();
-      moveSofa.textContent = layout ? 'Put it back' : 'Move the sofa';
-      status.textContent = layouts[layout];
+      swapLayout.textContent = button.dataset.action ?? layouts[1-layout].textContent.trim();
+      status.textContent = description();
     });
   }
   demo.querySelector('.switch').hidden = false;

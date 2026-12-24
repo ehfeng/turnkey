@@ -1,17 +1,22 @@
 import {keyPlan} from './public-layouts.mjs';
 
+const layouts = [
+  {name:'Fireside', description:'A sofa and armchair flank a coffee table by the hearth.', action:'Make room for the Fellowship'},
+  {name:'Table for eight', description:'Eight chairs surround a round dining table by the hearth.', action:'Bring back the sofa'},
+];
+
 function demo() {
-  return `<figure class="drawing" aria-label="Interactive elven treehouse demo" data-drawing-board>
+  return `<figure class="drawing" aria-label="Interactive Mallorn House demo" data-drawing-board>
     <figcaption>
-      <span>Elven treehouse</span>
+      <span>Mallorn House</span>
       <small>3 levels</small>
     </figcaption>
     <div class="scene">
       <img width="1500" height="1200" src="/app/living-room.jpg" fetchpriority="high"
-        alt="Elven treehouse with a loft, lookout deck and living room sofa facing the hearth">
-      <div class="sample-viewer" aria-label="Treehouse viewer" role="region" tabindex="-1" data-drawing-board inert></div>
+        alt="Mallorn House wraps three levels and a winding stair around an ancient tree. ${layouts[0].description}">
+      <div class="sample-viewer" aria-label="Mallorn House viewer" role="region" tabindex="-1" data-drawing-board inert></div>
     </div>
-    <span class="sr-only" role="status">Sofa facing the hearth.</span>
+    <span class="sr-only" role="status">${layouts[0].description}</span>
   </figure>`;
 }
 
@@ -26,11 +31,12 @@ export function homeContent(login) {
   <div class="demo-tools switch" role="group" aria-label="Furniture layout" hidden>
     <div class="layout-heading">Compare layouts <span>Living room</span></div>
     <div class="key-plans">
-      ${[0,1].map(i=>`<button type="button" data-layout="${i}" aria-pressed="${i===0}">
-        ${keyPlan(i)}<span>Layout ${i?'B':'A'}</span>
+      ${layouts.map(({name,description,action},i)=>`<button type="button" data-layout="${i}"
+        data-description="${description}" data-action="${action}" aria-pressed="${i===0}">
+        ${keyPlan(i)}<span>${name}</span>
       </button>`).join('')}
     </div>
-    <button type="button" class="secondary" data-move-sofa>Move the sofa</button>
+    <button type="button" class="secondary" data-swap-layout>${layouts[0].action}</button>
   </div>
 </section>`;
 }
