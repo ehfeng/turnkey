@@ -101,11 +101,14 @@ export function footprintDimensions(asset) {
   return {widthMm,depthMm,offsetMm};
 }
 
-export function footprint(state,room,item) {
+// A drawing can supply a normalized outline, scaled to the asset's half
+// extents. Other plans and placement tools retain rectangular bounds.
+const rectangle=[[-1,-1],[1,-1],[1,1],[-1,1]];
+export function footprint(state,room,item,outline=rectangle) {
   const size=footprintDimensions(state.catalog?.assets?.find(a=>a.id===item.assetRevision));
   if (!size) return null;
   const a=(item.yawDeg??0)*Math.PI/180;
-  return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([sx,sy])=>{
+  return outline.map(([sx,sy])=>{
     const x=sx*size.widthMm/2+size.offsetMm[0], y=sy*size.depthMm/2+size.offsetMm[1];
     return roomToLevel(room,item.xMm+x*Math.cos(a)-y*Math.sin(a),item.yMm+x*Math.sin(a)+y*Math.cos(a));
   });

@@ -1,14 +1,53 @@
 import * as T from 'three';
-import {livingPerimeter,loftPerimeter,lookoutRails} from './public-layouts.mjs';
+import {canopyFurniture} from './public-canopy.mjs';
+import {canopyLevels,model,placeAngles,rugCenter} from './public-layouts.mjs';
+
+// Fine seams trace the edges of the deck panels. Batch these with the
+// living room's unpatterned linen rug in one mesh per floor.
+function inlay({inner,outer,id}) {
+  const vertices=[],colors=[],faces=[];
+  const seam=new T.Color('#a89e8c'), hem=new T.Color('#c4bcac'), linen=new T.Color('#e4dfd3');
+  function polygon(color,layer,points) {
+    const start=vertices.length/3;
+    for(const [x,y] of points) {
+      vertices.push(Math.round(x),layer*1.5,-Math.round(y));
+      colors.push(...color.toArray().map(channel=>Math.round(channel*255)));
+    }
+    for(let i=2;i<points.length;i++)faces.push(start,start+i-1,start+i);
+  }
+  for(let i=0;i<outer.length;i++) {
+    const next=(i+1)%outer.length;
+    const at=(u,v)=>inner[i].map((x,j)=>T.MathUtils.lerp(
+      T.MathUtils.lerp(x,inner[next][j],u),T.MathUtils.lerp(outer[i][j],outer[next][j],u),v));
+    for(const v of [.055,.934]) {
+      polygon(seam,1,[at(0,v),at(1,v),at(1,v+.012),at(0,v+.012)]);
+    }
+    polygon(hem,1,[at(0,.067),at(.013,.067),at(.013,.934),at(0,.934)]);
+  }
+  if(id==='main') {
+    const circle=r=>Array.from({length:64},(_,i)=>[rugCenter[0]+Math.cos(Math.PI*i/32)*r,rugCenter[1]+Math.sin(Math.PI*i/32)*r]);
+    polygon(hem,3,circle(1710));
+    polygon(linen,4,circle(1660));
+  }
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+  geometry.setAttribute('color',new T.Uint8BufferAttribute(colors,3,true));
+  geometry.setIndex(faces);
+  const mesh=new T.Mesh(geometry,new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,flatShading:true}));
+  mesh.scale.setScalar(.001);
+  return mesh;
+}
 
 // Metres, Y up, front at +Z. Furniture anchors are at the footprint centre on the floor.
 export function sampleFurniture() {
   const assets={}, materials=new Map();
   const cube=new T.BoxGeometry(), drum=new T.CylinderGeometry(.5,.5,1,32);
-  const walnut='#78543d', oak='#ba9168', espresso='#49382c', stone='#ded8cb';
-  const ivory='#f5f1e7', linen='#d3c6af', moss='#75806a', clay='#b67350';
-  const white='#fafafa', steel='#969d9c', glass='#2c353b', chrome='#545e60';
-  const copper='#bc8051', forest='#325a4b', paleGold='#dbb977';
+  const walnut='#84786b', oak='#b5a591', graphite='#504d49', stone='#ddd8cc';
+  const ivory='#f1eee7', linen='#d1ccc1', white='#f8f7f3';
+  const steel='#999b99', chrome='#666965', pewter='#6e716e', ash='#a29686', brass='#c2b398';
+  const slate='#526771', mist='#86969a', light='#fbf5e6';
+  const jewel=new T.OctahedronGeometry(.5), cushion=new T.SphereGeometry(.5,16,10);
+  materials.set(light,new T.MeshStandardMaterial({color:light,emissive:'#fff1ce',emissiveIntensity:.24}));
   const upright=new T.Vector3(0,1,0);
   function part(id,color,x,y,z,w,h,d,geometry=cube) {
     const root=assets[id]??=new T.Group();
@@ -32,181 +71,123 @@ export function sampleFurniture() {
   }
 
   legs('sofa',1.08,.35,.135,.06);
-  part('sofa','#975e40',0,.212,0,2.4,.154,.92);
-  part('sofa',clay,0,.538,-.381,2.4,.526,.178);
+  part('sofa',slate,0,.212,0,2.4,.154,.92);
+  part('sofa',brass,0,.261,0,2.4,.035,.94);
+  part('sofa',slate,0,.538,-.381,2.4,.526,.178);
   for(const side of [-1,1]) {
-    part('sofa',clay,side*1.105,.46,0,.19,.364,.94);
-    part('sofa','#c5855d',side*.505,.37,.082,1,.162,.774);
-    part('sofa','#bd7952',side*.505,.658,-.224,1,.428,.178).rotation.x=-.13;
-    const pillow=part('sofa',side<0?linen:moss,side*.796,.605,-.022,.349,.335,.135);
-    pillow.rotation.set(-.28,-side*.16,side*.09);
+    part('sofa',slate,side*1.105,.46,0,.19,.364,.94);
+    part('sofa',brass,side*1.105,.637,0,.19,.035,.94);
+    part('sofa',mist,side*1.105,.68,0,.188,.114,.94,cushion);
+    part('sofa',slate,side*.505,.37,.082,1,.162,.774);
+    part('sofa',slate,side*.505,.658,-.224,1,.428,.178).rotation.x=-.13;
+    const pillow=part('sofa',side<0?linen:mist,side*.783,.637,-.02,.35,.35,.142);
+    pillow.rotation.set(-.28,-side*.16,side*.6);
   }
   legs('chair',.374,.29,.57,.044);
-  for(const x of [-.374,.374])part('chair',walnut,x,.58,0,.072,.046,.75);
+  for(const x of [-.374,.374])part('chair',brass,x,.58,0,.072,.046,.75);
   part('chair',walnut,0,.262,0,.784,.061,.78);
-  part('chair',moss,0,.37,.045,.69,.158,.69);
-  part('chair','#687660',0,.615,-.257,.69,.51,.166).rotation.x=-.2;
-  for(const x of [-.388,.388])part('coffee-table',walnut,x,.169,0,.064,.338,.5);
-  part('coffee-table',oak,0,.36,0,1.2,.044,.62);
-  part('coffee-table',moss,-.317,.401,.02,.295,.038,.21);
-  part('coffee-table',ivory,-.312,.45,.025,.26,.06,.21).rotation.y=.085;
+  part('chair',mist,0,.37,.045,.69,.158,.69);
+  part('chair',mist,0,.615,-.257,.69,.51,.166).rotation.x=-.2;
+  part('coffee-table',walnut,0,.169,0,.55,.338,.34,drum);
+  part('coffee-table',walnut,0,.346,0,1.2,.048,.62,drum);
+  part('coffee-table',stone,0,.373,0,1.12,.035,.55,drum);
 
   part('hearth',walnut,0,.06,0,1.65,.12,.45);
-  part('hearth',espresso,0,.412,-.11,1.36,.65,.19);
+  part('hearth',graphite,0,.412,-.11,1.36,.65,.19);
   for(const side of [-1,1]) {
-    part('hearth',copper,.59*side,.397,.062,.105,.55,.18);
-    beam('hearth',copper,[side*.59,.667,.062],[0,1.125,.062],.112);
-    part('hearth','#ffe2a0',side*.157,.321,.079,.26,.372,.076,drum).rotation.z=side*.18;
+    part('hearth',pewter,.59*side,.397,.062,.105,.55,.18);
+    beam('hearth',pewter,[side*.59,.667,.062],[0,1.125,.062],.112);
+    part('hearth',light,side*.157,.321,.079,.26,.372,.076,drum).rotation.z=side*.18;
   }
-  part('hearth','#d36c34',0,.259,.111,.52,.226,.089,drum);
+  part('hearth',brass,0,.259,.111,.52,.226,.089,drum);
   part('hearth',walnut,0,.148,.167,.95,.075,.14);
-  part('hearth',forest,0,1.19,-.075,.36,.155,.17);
 
   part('bed',walnut,0,.13,0,1.67,.26,2.07);
-  part('bed',oak,0,.51,-1.005,1.7,1.02,.09);
+  part('bed',ash,0,.51,-1.005,1.7,1.02,.09);
   part('bed',stone,0,.377,.045,1.64,.234,1.997);
   part('bed',ivory,0,.513,.269,1.695,.115,1.562);
   part('bed',linen,0,.582,-.392,1.692,.041,.229);
-  part('bed','#728689',0,.587,.702,1.699,.057,.439);
-  part('bed','#91a5a5',0,.622,.515,1.696,.02,.077);
+  part('bed',mist,0,.587,.702,1.699,.057,.439);
   for(const x of [-.389,.389])part('bed',white,x,.563,-.73,.73,.149,.422).rotation.x=.1;
   part('nightstand',walnut,0,.23,0,.44,.46,.4);
   part('nightstand',oak,0,.472,0,.46,.028,.42);
   part('nightstand',oak,0,.34,.204,.411,.166,.012);
-  part('wardrobe',walnut,0,1.125,-.014,1.8,2.25,.572);
-  for(const x of [-.675,-.225,.225,.675]) {
-    part('wardrobe',stone,x,1.154,.28,.443,2.177,.022);
-    part('wardrobe',espresso,Math.sign(x)*(Math.abs(x)>.45?.49:.41),1.061,.295,.014,.485,.01);
-  }
+
+  part('nightstand',brass,0,.525,0,.22,.088,.22,drum);
+  part('nightstand',light,0,.723,0,.225,.4,.225,jewel);
+  part('nightstand',brass,0,.915,0,.105,.173,.105,jewel);
 
   legs('table',.644,.337,.706,.057);
   part('table',oak,0,.728,0,1.48,.044,.84);
   legs('dining-chair',.187,.191,.412,.038);
-  part('dining-chair',moss,0,.442,0,.45,.06,.46);
+  part('dining-chair',linen,0,.442,0,.45,.06,.46);
   for(const x of [-.187,.187])part('dining-chair',walnut,x,.621,-.192,.038,.413,.038);
   part('dining-chair',oak,0,.784,-.192,.45,.151,.061);
 
-  // A larder, copper hob and earthenware make up the cooking nook.
+  // A flared pedestal leaves the full perimeter free for the chairs.
+  const feast='feast-table';
+  part(feast,walnut,0,.03,0,.83,.06,.83,drum);
+  part(feast,ash,0,.22,0,1,.32,1,new T.CylinderGeometry(.12,.36,1,24));
+  part(feast,ash,0,.535,0,1,.31,1,new T.CylinderGeometry(.49,.12,1,24));
+  part(feast,brass,0,.715,0,1.86,.05,1.86,drum);
+  part(feast,slate,0,.745,0,1.8,.01,1.8,drum);
+  part(feast,brass,0,.775,0,.32,.05,.32,drum);
+  part(feast,light,0,.936,0,.19,.31,.19,jewel);
+  for(const degrees of placeAngles) {
+    const angle=T.MathUtils.degToRad(degrees), x=Math.cos(angle), z=-Math.sin(angle);
+    part(feast,ivory,.71*x,.76,.71*z,.267,.02,.267,drum);
+    part(feast,brass,.57*x-.15*z,.795,.57*z+.15*x,.078,.09,.078,drum);
+  }
+
+  // The open, pointed backs echo the arches of the surrounding gallery.
+  const seat='feast-chair';
+  legs(seat,.19,.19,.407,.036);
+  part(seat,slate,0,.44,0,.46,.066,.46);
+  for(const x of [-.19,.19]) {
+    part(seat,walnut,x,.687,-.198,.036,.492,.036);
+    beam(seat,brass,[x,.93,-.198],[0,1.11,-.198],.036);
+  }
+  part(seat,slate,0,.775,-.198,.39,.635,.06,jewel);
+
+  // A larder, hob and earthenware make up the cooking nook.
   part('kitchen',walnut,-1.36,1.01,-.02,.68,2.02,.6);
-  part('kitchen',forest,-1.36,.351,.3,.669,.579,.04);
-  part('kitchen',forest,-1.36,1.338,.3,.669,1.335,.04);
-  for(const y of [.45,1.27])part('kitchen',paleGold,-1.15,y,.328,.033,.13,.024);
-  part('kitchen',espresso,.34,.428,-.024,2.72,.856,.557);
-  for(const x of [-.68,0,.68,1.36])part('kitchen',x===1.36?espresso:forest,x,.472,.268,.67,.756,.035);
+  part('kitchen',ash,-1.36,.351,.3,.669,.579,.04);
+  part('kitchen',ash,-1.36,1.338,.3,.669,1.335,.04);
+  for(const y of [.45,1.27])part('kitchen',brass,-1.15,y,.328,.033,.13,.024);
+  part('kitchen',graphite,.34,.428,-.024,2.72,.856,.557);
+  for(const x of [-.68,0,.68,1.36])part('kitchen',x===1.36?graphite:ash,x,.472,.268,.67,.756,.035);
   part('kitchen',stone,.34,.877,0,2.72,.046,.64);
-  part('kitchen',copper,1.36,.907,.015,.591,.014,.483);
+  part('kitchen',pewter,1.36,.907,.015,.591,.014,.483);
   for(const x of [1.22,1.5])for(const z of [-.098,.128])part('kitchen',chrome,x,.916,z,.178,.005,.178,drum);
   part('kitchen',walnut,.34,1.54,-.182,2.72,.066,.275);
-  for(const [x,color] of [[-.73,ivory],[-.33,clay],[.22,moss],[.49,ivory],[1.29,copper]]) {
+  for(const [x,color] of [[-.73,ivory],[-.33,linen],[.49,ivory],[1.29,pewter]]) {
     part('kitchen',color,x,1.694,-.17,.19,.245,.19,drum);
     part('kitchen',color,x,1.835,-.17,.13,.071,.13,drum);
   }
   function sink(id,x,y,z,w,d) {
     part(id,steel,x,y+.005,z,w,.01,d);
-    part(id,'#bec9c8',x,y+.011,z,w-.051,.005,d-.051);
+    part(id,linen,x,y+.011,z,w-.051,.005,d-.051);
     part(id,chrome,x,y+.108,z-d/2-.038,.032,.216,.032,drum);
     part(id,chrome,x,y+.204,z-d/2+.044,.032,.031,.178);
   }
   sink('kitchen',-.68,.9,.046,.576,.411);
-  part('basin',walnut,0,.41,0,.758,.82,.472);
-  for(const y of [.299,.649])part('basin',oak,0,y,.241,.744,.342,.017);
-  part('basin',white,0,.843,0,.8,.046,.5);
-  sink('basin',0,.866,.032,.539,.301);
-  part('bath',white,0,.233,0,1.65,.466,.78);
-  for(const z of [-.35,.35])part('bath',white,0,.504,z,1.65,.076,.08);
-  for(const x of [-.775,.775])part('bath',white,x,.504,0,.1,.076,.62);
-  part('bath',chrome,.611,.468,0,.054,.005,.054,drum);
-  part('toilet',ivory,0,.373,-.252,.407,.746,.196);
-  part('toilet',white,0,.757,-.252,.44,.022,.196);
-  part('toilet',ivory,0,.176,.016,.286,.352,.38,drum);
-  part('toilet',white,0,.371,.092,.416,.125,.516,drum);
-  part('toilet',stone,0,.445,.092,.39,.029,.485,drum);
 
   legs('bench',.724,.191,.412,.05);
   for(const z of [-.179,-.059,.061,.181])part('bench',oak,0,.437,z,1.6,.05,.099);
   for(const x of [-.724,.724])part('bench',walnut,x,.647,-.213,.045,.466,.045);
   for(const y of [.702,.824])part('bench',oak,0,y,-.209,1.6,.096,.039);
 
-  part('planter',forest,0,.197,0,.52,.394,.52,drum);
-  part('planter',copper,0,.34,0,.528,.038,.528,drum);
-  part('planter',espresso,0,.394,0,.46,.015,.46,drum);
-  const leaf=new T.IcosahedronGeometry(.5,1);
-  part('planter',walnut,0,.576,0,.043,.36,.043,drum);
-  part('planter',moss,-.113,.76,.048,.4,.372,.319,leaf);
-  part('planter','#657952',.12,.867,.026,.352,.485,.365,leaf);
-  part('planter','#889476',-.046,1.002,-.093,.36,.407,.357,leaf);
+  part('beacon',ash,0,.28,0,.42,.56,.42,drum);
+  for(const y of [.07,.56,1.33])part('beacon',brass,0,y,0,.51,.065,.51,drum);
+  part('beacon',light,0,.95,0,.53,.98,.53,jewel);
+  for(const x of [-.2,.2])beam('beacon',pewter,[x,.57,0],[x,1.33,0],.035);
+  part('beacon',ash,0,1.38,0,.47,.52,.47,jewel);
 
-  // Each flight rises 1.4 m. The return landing connects them at the back
-  // of the stairwell, leaving both approaches on the south side.
-  function flight(x,startZ,direction) {
-    const firstHeight=direction<0?.175:1.575;
-    for(let step=0;step<8;step++) {
-      const y=firstHeight+step*.175;
-      const z=startZ+direction*step*.27;
-      part('stairs',oak,x,y-.03,z,.79,.06,.278);
-    }
-    const endZ=startZ+direction*1.89, rise=1.225;
-    for(const offset of [-.29,.29]) {
-      part('stairs',walnut,x+offset,firstHeight+rise/2-.11,(startZ+endZ)/2,
-        .066,.13,Math.hypot(rise,1.89)).rotation.x=direction*-Math.atan2(rise,1.89);
-    }
-    const handrailX=1.08+direction*.021, railHeight=.76;
-    for(const [y,z] of [[firstHeight,startZ],[firstHeight+rise,endZ]])
-      part('stairs',forest,handrailX,y+railHeight/2,z,.036,railHeight,.036);
-    part('stairs',forest,handrailX,firstHeight+rise/2+railHeight,(startZ+endZ)/2,
-      .043,.043,Math.hypot(rise,1.89)).rotation.x=direction*-Math.atan2(rise,1.89);
+  Object.assign(assets,canopyFurniture());
+  for(const level of canopyLevels) {
+    const deck=model.meshes.find(mesh=>mesh.levelId===level.id);
+    assets[deck.assetRevision].add(inlay(level));
   }
-  flight(.65,-1.04,-1);
-  flight(1.51,-2.93,1);
-  part('stairs',oak,1.08,1.35,-3.306,1.65,.1,.486);
-
-  function edgePoints([x,y],[u,v]) {
-    return (t,height)=>[(x+(u-x)*t)/1000,height,-(y+(v-y)*t)/1000];
-  }
-  // The projecting timber rims tie the angular levels together visually.
-  for(const [id,perimeter] of [['living-platform',livingPerimeter],['loft-platform',loftPerimeter]]) {
-    for(const [i,start] of perimeter.entries()) {
-      const edge=edgePoints(start,perimeter[(i+1)%perimeter.length]);
-      beam(id,walnut,edge(0,-.127),edge(1,-.127),.23,.24);
-      beam(id,copper,edge(0,-.048),edge(1,-.048),.265,.05);
-    }
-  }
-  // Each open rail panel has a lance-shaped copper leaf between timber posts.
-  for(const [start,end] of lookoutRails) {
-    const id='lookout-rail', edge=edgePoints(start,end);
-    const spans=Math.ceil(Math.hypot(end[0]-start[0],end[1]-start[1])/850);
-    beam(id,forest,edge(0,.91),edge(1,.91),.082,.09);
-    beam(id,forest,edge(0,.26),edge(1,.26),.058,.06);
-    for(let i=0;i<=spans;i++) {
-      const t=i/spans;
-      beam(id,walnut,edge(t,.14),edge(t,.99),.075);
-      const [x,y,z]=edge(t,1.017);
-      part(id,paleGold,x,y,z,.083,.048,.083,drum);
-    }
-    for(let i=0;i<spans;i++) {
-      const p=(i+.5)/spans, width=.3/spans;
-      const leaf=[edge(p,.32),edge(p-width,.55),edge(p,.86),edge(p+width,.62)];
-      for(const [j,tip] of leaf.entries())beam(id,copper,tip,leaf[(j+1)%leaf.length],.035);
-      beam(id,forest,edge(p,.26),edge(p,.47),.028);
-    }
-  }
-  // Pointed tracery fits the standard measured opening. Its wall ID lets
-  // the ornament follow that facade when the viewer cuts it away.
-  for(const [id,wallId] of [['kitchen-window','kitchen-north'],['loft-window','bedroom-north']]) {
-    const z=.053;
-    for(const side of [-1,1]) {
-      const x=side*.68;
-      beam(id,forest,[x,.018,z],[x,.76,z],.065);
-      beam(id,copper,[x,.756,z],[side*.48,1.05,z],.049);
-      beam(id,copper,[side*.48,1.05,z],[0,1.374,z],.049);
-      beam(id,copper,[side*.38,.018,z],[side*.38,.78,z],.034);
-      beam(id,copper,[side*.38,.78,z],[0,1.055,z],.034);
-    }
-    beam(id,forest,[-.738,.022,z],[.738,.022,z],.082);
-    beam(id,copper,[0,.027,z],[0,1.374,z],.041);
-    assets[id].userData.wallId=wallId;
-  }
-
   for(const asset of Object.values(assets))asset.updateMatrixWorld(true);
   return assets;
 }

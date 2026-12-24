@@ -92,7 +92,9 @@ export function createProjectStage(container, options = {}) {
   container.append(renderer.domElement);
   const scene = new THREE.Scene();
   const overviewScenery = options.overviewScenery;
+  const levelScenery = options.levelScenery;
   if (overviewScenery) scene.add(overviewScenery);
+  if (levelScenery?.size) scene.add(...levelScenery.values());
   scene.add(new THREE.HemisphereLight(0xffffff, 0x9b9b90, 1.8));
   const light = new THREE.DirectionalLight(0xfff7e9, 2.2);
   light.position.set(4, 8, 6);
@@ -405,7 +407,12 @@ export function createProjectStage(container, options = {}) {
     draw();
   };
   function draw() {
-    if (overviewScenery) overviewScenery.visible = wholeModel && !floorFocus?.focusedId && !walkView?.stage && !reviewReference;
+    if (overviewScenery || levelScenery?.size) {
+      const showScenery = wholeModel && !walkView?.stage && !reviewReference;
+      const level = floorFocus?.focusedId;
+      if (overviewScenery) overviewScenery.visible = showScenery && !level;
+      for (const [id, object] of levelScenery ?? []) object.visible = showScenery && (!level || level === id);
+    }
     if (prepareFirstDraw) {
       prepareFirstDraw = false;
       prepareRender(renderer, scene, camera);
@@ -600,7 +607,7 @@ export function createProjectStage(container, options = {}) {
     setReviewLevel: selectFloor,
     frameReviewLevel(id) {
       const orbit = camera.position.clone().sub(controls.target).normalize();
-      fitCamera(defaultFrame(null, id), orbit);
+      fitCamera(options.reviewLevelFrame?.(id) ?? defaultFrame(null, id), orbit);
     },
     endReviewWalk: () => exitWalk({notify:false}),
     startReviewWalk(levelId, point) {

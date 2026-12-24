@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.44.4
+
+The homepage demo, Mallorn House, wraps three pale timber pavilions around a sectioned trunk. Select a floor to lift its roof and inspect the layout around the trunk. Choose **Make room for the Fellowship** to swap the fireside seating for a round table set for eight. The public demo runs in the browser without MCP or project access.
+
 ## 0.44.3
 
 Dollhouse cutaway follows exterior wall spans around outdoor rooms, stairs and recessed spaces. Interior spans stay opaque. Finishes, windows and mounted fixtures follow their host. Reload the updated hosted viewer. Retained source previews pick up the cutaway when rebuilt with this package.

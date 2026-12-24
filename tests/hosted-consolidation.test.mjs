@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 import {buildWorker,workerConfig} from '../hosted/build-worker.mjs';
 import {localWorkerConfig} from '../hosted/build-local-compatibility.mjs';
+import {insideFootprint} from '../preview/wall-classification.mjs';
 
 test('the Worker build embeds app assets while retaining existing archive storage and object classes',async t=>{
   const root=await mkdtemp(join(tmpdir(),'turnkey-consolidation-'));
@@ -229,9 +230,20 @@ test('the Worker build embeds app assets while retaining existing archive storag
       const {state,blobs,scenery} = await file.json();
       assert.deepEqual(Object.keys(state).sort(),['catalog','design','model']);
       assert.deepEqual(state.model.levels.map(level=>level.id),['main','upper','roof']);
-      assert.deepEqual(state.model.rooms.map(room=>room.id).sort(),['bath','bedroom','deck','entry','kitchen','landing','living','stair-hall']);
+      for (const {id} of state.model.levels) {
+        const rooms = state.model.rooms.filter(room=>room.levelId===id);
+        assert.ok(rooms.length, id+' has selectable rooms');
+        assert.ok(!rooms.some(room=>insideFootprint([0,0],room.polygonMm)), id+' has an opening for the trunk');
+        for (const point of [[3400,1350],[-1350,3400],[-3400,-1350],[1350,-3400]]) {
+          assert.ok(rooms.some(room=>insideFootprint(point,room.polygonMm)), id+' wraps all the way around the trunk');
+        }
+        assert.ok(scenery.object.children.some(node=>node.name==='trunk-'+id), id+' has a matching trunk section');
+        const pavilion = state.model.meshes.find(mesh=>mesh.levelId===id);
+        const asset = state.catalog.assets.find(item=>item.id===pavilion.assetRevision);
+        assert.ok(blobs[asset.sha256].object.children.some(node=>node.userData?.roof),
+          id+' has a removable roof for the focused floor view');
+      }
       for (const asset of state.catalog.assets) assert.ok(blobs[asset.sha256]?.object,asset.id);
-      assert.ok(scenery.object.children.length, 'The tree is bundled with the public model');
     } else assert.ok((await file.arrayBuffer()).byteLength > 0,name);
   }
 

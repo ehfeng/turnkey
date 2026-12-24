@@ -63,8 +63,9 @@ test('the public demo and MCP guide work without accessing a project', {
   assert.equal(await page.locator('#google-login').evaluate(node => getComputedStyle(node).backgroundColor),'rgb(179, 68, 32)');
   const demo = page.locator('#demo');
   const button = name => demo.getByRole('button',{name,exact:true});
-  const treehouse = demo.getByRole('figure',{name:/treehouse/i});
-  const canvas = treehouse.locator('canvas');
+  const house = demo.getByRole('figure',{name:'Interactive Mallorn House demo',exact:true});
+  assert.ok(await house.getByText('Mallorn House',{exact:true}).isVisible());
+  const canvas = house.locator('canvas');
   async function checkViewer(minimumFraction) {
     await demo.locator('.scene img').waitFor({state:'hidden'});
     await canvas.waitFor({state:'visible'});
@@ -77,8 +78,17 @@ test('the public demo and MCP guide work without accessing a project', {
   }
   await checkViewer(.5);
   const dimensions = demo.locator('.dimensions');
-  const exterior = ['10120 mm','6520 mm'];
-  assert.ok((await dimensions.locator('text:visible').allTextContents()).includes(exterior[0]));
+  const exterior = ['11034.4 mm','11824.2 mm'];
+  assert.deepEqual((await dimensions.locator('text').allTextContents()).slice(0,2),exterior);
+  const drawnDimensions = await dimensions.evaluate(svg => {
+    const sheet = svg.getBoundingClientRect();
+    return [...svg.querySelectorAll('text')].filter(label => {
+      const box = label.getBoundingClientRect();
+      return getComputedStyle(label).visibility==='visible' &&
+        box.left >= sheet.left && box.top >= sheet.top && box.right <= sheet.right && box.bottom <= sheet.bottom;
+    }).map(label => label.textContent);
+  });
+  assert.deepEqual(drawnDimensions,exterior,'Both opening dimensions fit on the drawing sheet');
   const keyPlans = demo.locator('[data-layout] .key-plan');
   assert.equal(await keyPlans.count(),2);
   assert.notEqual(await keyPlans.first().innerHTML(),await keyPlans.last().innerHTML());
@@ -89,13 +99,13 @@ test('the public demo and MCP guide work without accessing a project', {
   const outside = page.locator('#google-login');
   assert.equal(await floor.inputValue(),'');
   assert.deepEqual(await floor.locator('option').evaluateAll(options => options.map(option => [option.value, option.textContent])),
-    [['', 'Whole treehouse'], ['main', 'Living floor'], ['upper', 'Loft'], ['roof', 'Lookout deck']]);
+    [['', 'Whole house'], ['main', 'Living floor'], ['upper', 'Loft'], ['roof', 'Lookout deck']]);
   const openingCanvas = await canvas.boundingBox();
   // The lookout deck is visible above the living room in the demo's opening pose.
-  await canvas.click({position:{x:openingCanvas.width*.57,y:openingCanvas.height*.34}});
+  await canvas.click({position:{x:openingCanvas.width*.5,y:openingCanvas.height*.44}});
   await demo.locator('[data-review-scope="level/roof"]').waitFor();
   assert.equal(await floor.inputValue(),'roof');
-  await button('Up to Whole treehouse').click();
+  await button('Up to Whole house').click();
   await dimensions.waitFor({state:'visible'});
   // Read the drawing buffer so a keyboard focus ring cannot count as a change.
   const pixels = () => canvas.evaluate(node => node.toDataURL());
@@ -104,13 +114,14 @@ test('the public demo and MCP guide work without accessing a project', {
     [canvasHandle, before]);
   const initial = await pixels();
   const comparison = demo.getByRole('group',{name:'Furniture layout'});
-  const moveSofa = comparison.getByRole('button',{name:'Move the sofa',exact:true});
+  const makeRoom = comparison.getByRole('button',{name:'Make room for the Fellowship',exact:true});
   await outside.focus();
   await page.keyboard.press('Tab');
   assert.equal(await comparison.evaluate(node => node.contains(document.activeElement)),false);
-  await moveSofa.press('Space');
-  assert.ok(await button('Put it back').isVisible());
-  assert.equal(await button('Layout B').getAttribute('aria-pressed'),'true');
+  await makeRoom.press('Space');
+  assert.ok(await button('Bring back the sofa').isVisible());
+  assert.match(await house.locator('.sr-only[role="status"]').textContent(),/Eight chairs/);
+  assert.equal(await button('Table for eight').getAttribute('aria-pressed'),'true');
   await waitForDrawingChange(initial);
   await canvas.focus();
   const focused = await pixels();
@@ -146,23 +157,35 @@ test('the public demo and MCP guide work without accessing a project', {
   await dimensions.waitFor({state:'visible'});
   await floor.selectOption('roof');
   await button('Plan').press('Enter');
-  await button('Put it back').press('Enter');
+  await button('Bring back the sofa').press('Enter');
   const plan = demo.getByRole('img',{name:'Plan of Living floor'});
   await plan.waitFor();
   assert.equal(await floor.inputValue(),'main','Comparing from the deck brings the sofa back into view');
   const sofa = plan.locator('[data-instance-id="sofa"]');
   const original = await sofa.getAttribute('points');
-  await button('Layout B').press('Space');
-  assert.notEqual(await sofa.getAttribute('points'),original);
+  await button('Table for eight').press('Space');
+  assert.equal(await sofa.count(),0);
+  const feastChairs = plan.locator('[data-instance-id^="feast-chair-"]');
+  assert.equal(await feastChairs.count(),8);
+  const feastTable = plan.locator('[data-instance-id="feast-table"]');
+  assert.ok(await feastTable.evaluate(table=>table.points.length>4),'The round tabletop follows its curved outline');
   assert.equal(await dimensions.isVisible(), false);
   assert.deepEqual(await plan.locator('.tk-dimensions text').allTextContents(),exterior);
-  await button('Layout A').press('Space');
-  assert.ok(await moveSofa.isVisible());
+  await button('Fireside').press('Space');
+  assert.ok(await makeRoom.isVisible());
   assert.equal(await sofa.getAttribute('points'),original);
+  assert.equal(await feastChairs.count(),0);
+  async function clickPlanAt(xMm,yMm) {
+    const point = await plan.evaluate((svg,[x,y]) => {
+      const p = new DOMPoint(x,-y).matrixTransform(svg.getScreenCTM());
+      return [p.x,p.y];
+    },[xMm,yMm]);
+    await page.mouse.click(...point);
+  }
   await button('Measure distance').click();
   assert.equal(await plan.locator('[aria-keyshortcuts="Enter"]').count(),0,'Enter cannot interrupt a measurement');
-  await plan.click({position:{x:75,y:100}});
-  await plan.click({position:{x:170,y:100}});
+  await clickPlanAt(4675,-2800);
+  await clickPlanAt(4675,-1800);
   assert.match(await demo.locator('.tk-review-reading').innerText(),/^Distance /);
   await page.keyboard.press('Escape');
   assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false');
@@ -171,12 +194,7 @@ test('the public demo and MCP guide work without accessing a project', {
   await demo.getByLabel('Room',{exact:true}).selectOption('living');
   async function walkFromPlan() {
     await button('Walk through').click();
-    // Choose open floor between the coffee table and hearth in model coordinates.
-    const spot = await plan.evaluate(svg => {
-      const point = new DOMPoint(8100,-1300).matrixTransform(svg.getScreenCTM());
-      return [point.x,point.y];
-    });
-    await page.mouse.click(...spot);
+    await clickPlanAt(4675,-2800);
     await button('Exit walkthrough').waitFor();
   }
   await walkFromPlan();
@@ -200,8 +218,9 @@ test('the public demo and MCP guide work without accessing a project', {
   await button('Measure distance').click();
   assert.equal(await button('Exit walkthrough').isVisible(),false,'Measuring returns to the floor overview');
   const {width,height} = await canvas.boundingBox();
-  await canvas.click({position:{x:width/2,y:height/2}});
-  await canvas.click({position:{x:width/2+15,y:height/2}});
+  // Measure the near arc of the living platform, outside the trunk opening.
+  await canvas.click({position:{x:width*.35,y:height*.62}});
+  await canvas.click({position:{x:width*.44,y:height*.62}});
   assert.match(await demo.locator('.tk-review-reading').innerText(),/^Distance /);
   await page.keyboard.press('Escape');
   assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false');
@@ -243,22 +262,23 @@ test('the public demo and MCP guide work without accessing a project', {
   await button('Fit view').press('Escape');
   await plan.waitFor();
   await canvas.evaluate(node => node.dispatchEvent(new Event('webglcontextlost')));
-  await button('Layout B').click();
+  await button('Table for eight').click();
   assert.equal(await demo.locator('img').evaluate(img => !img.hidden && img.src.endsWith('living-room-b.jpg')),true);
   await page.setViewportSize({width:320,height:660});
   await page.addInitScript(() => Object.defineProperty(window,'WebGL2RenderingContext',{value:undefined}));
   await page.reload();
-  await moveSofa.click();
+  await makeRoom.click();
   assert.equal(await page.locator('#demo img').getAttribute('src'), '/app/living-room-b.jpg');
+  assert.match(await page.locator('#demo img').getAttribute('alt'),/Eight chairs/);
   assert.equal(await canvas.isVisible(), false);
   await checkBrandHeader(page);
 
   // A stacked drawing can be taller than the screen. The focused layout
   // should remain visible even when the demo is using its backup stills.
   await page.setViewportSize({width:700,height:420});
-  await button('Put it back').press('Enter');
-  assert.ok(await moveSofa.isVisible());
-  assert.ok(await button('Layout A').evaluate(node=>{
+  await button('Bring back the sofa').press('Enter');
+  assert.ok(await makeRoom.isVisible());
+  assert.ok(await button('Fireside').evaluate(node=>{
     const box=node.getBoundingClientRect();
     return node===document.activeElement && box.top>=0 && box.bottom<=innerHeight+1;
   }), 'The demo reveals the focused option on short screens');
