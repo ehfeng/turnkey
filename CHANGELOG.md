@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.49.0
 
 Share the address from the browser while walking through a design. The URL fragment updates with the camera, and opening the address restores the saved view. History and Previews keep the walkthrough fragment. This change is viewer-only.
 
