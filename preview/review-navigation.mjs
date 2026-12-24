@@ -88,7 +88,7 @@ function zoomPan(drawing,save,restore) {
   drawing.addEventListener('click',event=>{if(dragged){event.stopImmediatePropagation();dragged=false;}},true);
 }
 
-export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document,hintsHost,assemblyLabel='Whole house',frameSelectedFloor=false,planOutline}) {
+export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanAsset,showStill,state,params=new URLSearchParams(),revisionId,onChange,onShell,lengthUnit=state.review?.lengthUnit,escapeTarget=document,hintsHost,assemblyLabel='Whole house',frameSelectedFloor=false,planOutline,compactTools=false}) {
   let {unit, mmPerUnit, pickStepMm, input, dimension} = reviewLengths(lengthUnit);
   function lengthLabel(a,b){return dimension(Math.hypot(a[0]-b[0],a[1]-b[1]));}
   const {rooms,levels}=state.model;
@@ -261,10 +261,12 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
         closeStill=showStill({scope,name:room?.name??level?.name??assemblyLabel,sheets,dock});
         return;
       }
-      measureButton=button('Measure distance',()=>setTool('measure'));
-      measureButton.setAttribute('aria-pressed',String(measuring));
-      if(measuring)addShortcut(measureButton,'measurement.cancel');
-      dock.append(measureButton);
+      if(!compactTools){
+        measureButton=button('Measure distance',()=>setTool('measure'));
+        measureButton.setAttribute('aria-pressed',String(measuring));
+        if(measuring)addShortcut(measureButton,'measurement.cancel');
+        dock.append(measureButton);
+      }
       if(stage&&mode==='plan'){
         walkButton=button('Walk through',()=>setTool('walk'));
         walkButton.setAttribute('aria-pressed',String(walkPick));
@@ -274,7 +276,7 @@ export function mountReviewNavigation({host,stage,loadPlanAsset=stage?.loadPlanA
       if(mode==='plan')drawPlans();
     }else drawWall();
     if(mode==='wall')sheets.append(message);else host.append(message);
-    dock.append(button('Fit view',()=>{
+    if(!compactTools)dock.append(button('Fit view',()=>{
       if(mode==='3d')stage.fit(room?.id,room?null:level?.id??null);
       else{for(const key of [...savedViews.keys()])if(key.startsWith(scope+'|'))savedViews.delete(key);render();}
     }));

@@ -3,7 +3,7 @@ import {signInPath} from '../shared/project-links.mjs';
 import {privateHeaders} from './worker-storage.mjs';
 import {guideContent} from './public-guide.mjs';
 import {policyContent} from './public-policies.mjs';
-import {homeContent} from './public-home.mjs';
+import {homeContent, mallornPath, projectContent} from './public-home.mjs';
 
 // Keep all project selectors and unrecognized legacy queries on the viewer path.
 export function isLandingVisit(params) {
@@ -16,7 +16,7 @@ export function isLandingVisit(params) {
 const guide = '/docs/mcp';
 const apartment = '/demo/apartment';
 const summary = 'Plan a home renovation in 3D. Compare floor plans, finishes and furniture layouts.';
-const infoPaths = new Set([guide, guide+'/', apartment, apartment+'/', '/robots.txt', '/sitemap.xml', '/llms.txt']);
+const infoPaths = new Set([guide, guide+'/', apartment, apartment+'/', mallornPath, mallornPath+'/', '/robots.txt', '/sitemap.xml', '/llms.txt']);
 
 function send(request, body, type, headers = {}) {
   return new Response(request.method === 'HEAD' ? null : body, {headers:{
@@ -44,7 +44,7 @@ export function publicResource(request, url, landing, env) {
   if (!landing && !infoPaths.has(pathname) && !proof && !policy) return;
   if (!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405,headers:{Allow:'GET, HEAD'}});
   if (proof) return send(request, proof.body, proof.type, {'Cache-Control':'public, max-age=0, no-transform'});
-  const trailingSlash = (policy && pathname.endsWith('/')) || pathname === guide+'/' || pathname === apartment+'/';
+  const trailingSlash = pathname.endsWith('/') && (policy || infoPaths.has(pathname));
   if (url.protocol === 'http:' || trailingSlash) {
     const target = new URL(url);
     target.protocol = 'https:';
@@ -55,6 +55,7 @@ export function publicResource(request, url, landing, env) {
   if (policy) return page(request, origin, {docs:true, policies, policy});
   if (pathname === guide) return page(request, origin, {docs:true, policies});
   if (pathname === apartment) return page(request, origin, {policies});
+  if (pathname === mallornPath) return page(request, origin, {project:true});
   if (pathname === '/robots.txt') return send(request,
     `User-agent: *
 Disallow: /auth/
@@ -66,6 +67,7 @@ Sitemap: ${origin}/sitemap.xml
     `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>${origin}/</loc></url>
+  <url><loc>${origin}${mallornPath}</loc></url>
   <url><loc>${origin}${guide}</loc></url>
 </urlset>
 `, 'application/xml');
@@ -77,6 +79,7 @@ Sitemap: ${origin}/sitemap.xml
 
 - [3D renovation planner](${origin}/)
 - [Interactive Mallorn House demo](${origin}${apartment})
+- [Open the public Mallorn House project](${origin}${mallornPath})
 - [Connect ChatGPT or Claude to Turnkey](${origin}${guide})
 
 ## Model Context Protocol
@@ -84,7 +87,7 @@ Sitemap: ${origin}/sitemap.xml
 - [Account MCP server](${origin}/mcp) — Streamable HTTP with OAuth.
 - [Protected resource metadata](${origin}/.well-known/oauth-protected-resource/mcp)
 
-With the user's authorization, call \`list_homes\` to find accessible homes. Confirm the intended home before editing. The Mallorn House demo runs locally in the viewer and has no project ID.
+With the user's authorization, call \`list_homes\` to find accessible homes. Confirm the intended home before editing. The Mallorn House demo and its read-only project run locally in the viewer and have no account project ID.
 `, 'text/plain');
 }
 
@@ -92,13 +95,14 @@ export function landingPage(request, policies) {
   return page(request, new URL(request.url).origin, {landing:true, policies});
 }
 
-function page(request, origin, {docs = false, landing = false, policies, policy} = {}) {
+function page(request, origin, {docs = false, landing = false, project = false, policies, policy} = {}) {
   const article = policy && policyContent(policy, policies);
   const links = policies?.approved === true ? '<a href="/docs/privacy">Privacy</a><a href="/docs/terms">Terms</a>' : '';
-  const canonical = origin + (policy ? '/docs/'+policy : docs ? guide : '/');
+  const canonical = origin + (project ? mallornPath : policy ? '/docs/'+policy : docs ? guide : '/');
   const image = origin + '/app/living-room.jpg';
-  const title = article ? article.title+' · turnkey.place' : docs ? 'MCP setup guide for ChatGPT and Claude · turnkey.place' : '3D Renovation Planner · turnkey.place';
-  const description = article ? article.title+' for Turnkey and connected assistants.' : docs ? 'Connect ChatGPT or Claude to the Turnkey MCP server. Check access to your homes, review measurements and try a new furniture layout.' : summary;
+  const title = (project ? 'Mallorn House' : article ? article.title : docs ? 'MCP setup guide for ChatGPT and Claude' : '3D Renovation Planner')+' · turnkey.place';
+  const description = project ? 'Explore three levels of Mallorn House in 3D, measure the floor plans and compare two furniture layouts.'
+    : article ? article.title+' for Turnkey and connected assistants.' : docs ? 'Connect ChatGPT or Claude to the Turnkey MCP server. Check access to your homes, review measurements and try a new furniture layout.' : summary;
   const data = docs
     ? {'@type':'TechArticle', headline:title, url:canonical, description}
     : {'@type':'WebApplication', name:'turnkey.place', alternateName:'Turnkey', url:canonical, description, applicationCategory:'DesignApplication',
@@ -124,18 +128,18 @@ ${browserBrand}
 <meta property="og:image:alt" content="Mallorn House wrapped around an ancient tree in Turnkey’s 3D viewer">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">${structured}</script>
-<link rel="stylesheet" href="/app/public.css">
+<link rel="stylesheet" href="/app/${project ? 'house' : 'public'}.css">
 ${docs ? '<link rel="stylesheet" href="/app/public-guide.css">' : '<link rel="stylesheet" id="tk-preview-styles" href="/app/review-navigation.css">'}
 ${article ? '' : '<script type="module" src="/app/public.js"></script>'}
-</head><body${docs ? '' : ' data-onboarding="sign-in"'}>
-<header class="mast wrap">${brand}
+</head><body${project ? ' data-public-project' : docs ? '' : ' data-onboarding="sign-in"'}>
+${project ? projectContent() : `<header class="mast wrap">${brand}
 <nav aria-label="Main">
 ${docs ? '<a class="sign-in" href="/">Open Turnkey <span aria-hidden="true">↗</span></a>' :
   `${guideLink}
 <a class="sign-in" rel="nofollow" href="${login}">Sign in <span aria-hidden="true">↗</span></a>`}
 </nav></header>
 <main>${article ? article.html : docs ? guideContent(origin, policies) : homeContent(login)}</main>
-<footer class="foot wrap">${brand}${links}${docs ? guideLink : ''}<a href="https://github.com/ehfeng/turnkey">GitHub <span aria-hidden="true">↗</span></a></footer>
+<footer class="foot wrap">${brand}${links}${docs ? guideLink : ''}<a href="https://github.com/ehfeng/turnkey">GitHub <span aria-hidden="true">↗</span></a></footer>`}
 </body></html>`, 'text/html', {
     'Referrer-Policy':'no-referrer',
     'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'",

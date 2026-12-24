@@ -4,7 +4,9 @@ import test from 'node:test';
 import {homeApp, origin} from './fixtures/home-app.mjs';
 
 const demo = '/demo/apartment';
-const resources = [demo, '/docs/mcp', '/robots.txt', '/sitemap.xml', '/llms.txt'];
+const mallorn = '/projects/mallorn-house';
+const projectLink = new RegExp('<a\\b[^>]*\\shref="'+mallorn+'"');
+const resources = [demo, mallorn, '/docs/mcp', '/robots.txt', '/sitemap.xml', '/llms.txt'];
 const paths = ['/', ...resources];
 
 test('ownership checks serve only configured files on the HTTPS account host', async t => {
@@ -39,7 +41,7 @@ test('ownership checks serve only configured files on the HTTPS account host', a
 test('public HTML prevents edge script injection and keeps its cache and script policies', async t => {
   const {request} = homeApp(t);
   for (const method of ['GET', 'HEAD']) {
-    for (const path of ['/', demo, '/docs/mcp']) {
+    for (const path of ['/', demo, mallorn, '/docs/mcp']) {
       const {headers} = await request(path, {method});
       const policy = path === '/' ? 'private, no-store' : 'public, max-age=300';
       assert.equal(headers.get('Cache-Control'), policy+', no-transform', method+' '+path);
@@ -77,6 +79,7 @@ test('signed-out landing pages explain Turnkey before JavaScript or login', asyn
     assert.match(html, /Continue with Google/);
     assert.match(html, /href="\/docs\/mcp"/);
     assert.match(html, /id="demo"/);
+    assert.match(html, projectLink);
     assert.doesNotMatch(html, /sample-campaign|noindex/i);
   }
   const creation = await request('/new');
@@ -98,7 +101,7 @@ test('the public home and guide share the same logo and theme-aware tab icons', 
   }
 });
 
-test('the public demo, guide and discovery files are session-independent and preserve project routes', async t => {
+test('the public demo, project, guide and discovery files are session-independent and preserve home routes', async t => {
   const {directory, login, request} = homeApp(t);
   const owner = {headers:{Cookie:await login('owner')}};
   const created = await request('/api/homes', {method:'POST',
@@ -133,6 +136,7 @@ test('the public demo, guide and discovery files are session-independent and pre
   assert.match(pages[demo], /id="demo"/);
   assert.match(pages[demo], /Mallorn House/);
   assert.match(pages[demo], /Table for eight/);
+  assert.match(pages[demo], projectLink);
   assert.match(pages['/llms.txt'], /Mallorn House/);
   assert.ok(pages[demo].includes('rel="canonical" href="'+origin+'/"'));
   const guide = pages['/docs/mcp'];
@@ -141,16 +145,39 @@ test('the public demo, guide and discovery files are session-independent and pre
   assert.match(guide, /list_homes/);
   assert.match(guide, /create_home/);
   assert.match(guide, /prepare_delete_home.*wait for the owner.*delete_home/);
-  for (const path of [demo, '/docs/mcp']) {
+  for (const path of [demo, mallorn, '/docs/mcp']) {
     const trailing = await request(path+'/');
     assert.equal(trailing.status, 308);
     assert.equal(trailing.headers.get('Location'), origin+path);
   }
   assert.ok(pages['/robots.txt'].includes('Sitemap: '+origin+'/sitemap.xml'));
   const links = [...pages['/sitemap.xml'].matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
-  assert.deepEqual(links.sort(), [origin+'/', origin+'/docs/mcp']);
+  assert.deepEqual(links.sort(), [origin+'/', origin+'/docs/mcp', origin+mallorn]);
   assert.ok(pages['/llms.txt'].includes(origin+demo));
+  assert.ok(pages['/llms.txt'].includes(origin+mallorn));
   assert.ok(pages['/llms.txt'].includes(origin+'/docs/mcp'));
+});
+
+test('Mallorn House opens as its own public project without taking over a private home slug', async t => {
+  const {login, request} = homeApp(t);
+  const owner = {headers:{Cookie:await login('owner')}};
+  const created = await request('/api/homes', {method:'POST',
+    headers:{...owner.headers, Origin:origin, 'Content-Type':'application/json'},
+    body:JSON.stringify({name:'Private Cottage', slug:'projects', requestId:'cottage-1'})});
+  assert.equal(created.status, 200);
+  assert.equal((await request('/projects')).status, 404);
+  assert.match(await (await request('/projects', owner)).text(), /Private Cottage/);
+
+  const path = mallorn+'?layout=table-for-eight&scope=level/main&view=plan';
+  const response = await request(path);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.equal(await (await request(path, owner)).text(), html);
+  assert.match(html, /<title>Mallorn House · turnkey\.place<\/title>/);
+  assert.ok(html.includes('rel="canonical" href="'+origin+mallorn+'"'));
+  assert.ok(html.includes('property="og:url" content="'+origin+mallorn+'"'));
+  assert.doesNotMatch(html, /Private Cottage|data-project-id=|\/api\/projects\/|One room to seat them all|Continue with Google/);
+  assert.equal((await request('/projects/private-cottage', owner)).status, 404);
 });
 
 test('public routes support HEAD and are limited to the multi-home identity host', async t => {

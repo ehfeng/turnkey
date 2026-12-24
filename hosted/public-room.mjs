@@ -3,17 +3,14 @@ import {apartmentDimensions} from './public-dimensions.mjs';
 import {createProjectStage} from '../preview/project-stage.mjs';
 import {mountReviewNavigation} from '../preview/review-navigation.mjs';
 
-// The same stage and navigation as a revision preview, with public, bundled
-// geometry in place of a project's blob directory. No page URL or account state.
-export async function mountRoom(host,{state,alternate,blobs,scenery},layout) {
-  const designs=[state.design,alternate];
+// The public project and its embedded preview share one model and asset bundle.
+function mountStage(host,{state,blobs,scenery}) {
   const overviewScenery=scenery && new ObjectLoader().parse(scenery);
   const levelScenery=new Map();
   for(const {id} of state.model.levels) {
     const trunk=overviewScenery?.getObjectByName('trunk-'+id);
     if(trunk)levelScenery.set(id,trunk.removeFromParent());
   }
-  state.design=designs[layout];
   const stage=createProjectStage(host,{
     authored:true,floorNavigation:true,escapeTarget:host,
     overviewScenery,levelScenery,
@@ -24,22 +21,7 @@ export async function mountRoom(host,{state,alternate,blobs,scenery},layout) {
     },
     assetUrl:hash=>hash,fetchAsset:hash=>Response.json(blobs[hash]),
   });
-  // Match the tabletop contours in the plan so corner bounds don't
-  // overlap the chairs arranged around the round table.
-  const oval=Array.from({length:32},(_,i)=>[Math.cos(i*Math.PI/16),Math.sin(i*Math.PI/16)]);
-  const navigation=mountReviewNavigation({host,stage,state,escapeTarget:host,frameSelectedFloor:true,
-    planOutline:({assetRevision})=>['feast-table','coffee-table'].includes(assetRevision)?oval:undefined,
-    hintsHost:host.closest('figure')?.querySelector('figcaption'),revisionId:state.design.geometryRevision});
-  // Scrolling past the homepage preview should still scroll the page.
-  function wheel(event) {
-    if(!host.matches(':focus-within'))event.stopPropagation();
-  }
-  host.addEventListener('wheel',wheel,{capture:true,passive:true});
-  let clearDimensions;
   function dispose() {
-    clearDimensions?.();
-    host.removeEventListener('wheel',wheel,true);
-    navigation.dispose();
     stage.dispose();
     const resources=new Set();
     const collectResources=node=>{
@@ -50,15 +32,60 @@ export async function mountRoom(host,{state,alternate,blobs,scenery},layout) {
     for(const section of levelScenery.values())section.traverse(collectResources);
     for(const resource of resources)resource.dispose();
   }
-  await navigation.ready;
-  if(!stage.isDisplaying(state,null)||!stage.status().complete) {
-    dispose();
-    throw Error('Mallorn House demo unavailable.');
-  }
+  return {stage,dispose};
+}
 
-  // Look across the near terraces so the trunk crossing all three levels is visible.
-  stage.applyPose({position:[17.1,23.9,35.76],target:[0,2.28,-.45],zoom:1.35});
-  clearDimensions=apartmentDimensions(host,stage,state);
+export async function mountRoom(host,bundle,layout,{projectView,compactTools,onChange}={}) {
+  const {state,alternate}=bundle;
+  const designs=[state.design,alternate];
+  state.design=designs[layout];
+  // The full project can still show measurable plans without a 3D context.
+  let model;
+  if(window.WebGL2RenderingContext) {
+    try { model=mountStage(host,bundle); }
+    catch(error) {
+      if(!projectView || error.code!=='webgl_unavailable')throw error;
+    }
+  }
+  const stage=model?.stage;
+  // Match the tabletop contours in the plan so corner bounds don't
+  // overlap the chairs arranged around the round table.
+  const oval=Array.from({length:32},(_,i)=>[Math.cos(i*Math.PI/16),Math.sin(i*Math.PI/16)]);
+  const navigation=mountReviewNavigation({host,stage,state,escapeTarget:host,frameSelectedFloor:true,
+    compactTools,onChange,
+    planOutline:({assetRevision})=>['feast-table','coffee-table'].includes(assetRevision)?oval:undefined,
+    hintsHost:host.closest('figure')?.querySelector('figcaption'),revisionId:state.design.geometryRevision});
+  // Scrolling past the homepage preview should still scroll the page.
+  function wheel(event) {
+    if(!host.matches(':focus-within'))event.stopPropagation();
+  }
+  if(!projectView)host.addEventListener('wheel',wheel,{capture:true,passive:true});
+  let clearDimensions;
+  function dispose() {
+    clearDimensions?.();
+    host.removeEventListener('wheel',wheel,true);
+    navigation.dispose();
+    model?.dispose();
+  }
+  await navigation.ready;
+  if(stage) {
+    if(!stage.isDisplaying(state,null)||!stage.status().complete) {
+      dispose();
+      throw Error('Mallorn House demo unavailable.');
+    }
+    // Look across the terraces. Leave enough room for the stairs in portrait.
+    const zoom=Math.min(1.35,1.65*host.clientWidth/host.clientHeight);
+    stage.applyPose({position:[17.1,23.9,35.76],target:[0,2.28,-.45],zoom});
+    if(!projectView)clearDimensions=apartmentDimensions(host,stage,state);
+  }
+  if(projectView) {
+    // Establish the overview camera before drilling into a linked floor or plan.
+    const params=new URLSearchParams();
+    if(projectView.has('scope'))params.set('scope',projectView.get('scope'));
+    if(projectView.get('view')==='plan')params.set('view','plan');
+    if(params.size)await navigation.navigate(params,{emit:false});
+    onChange?.(navigation.getParams());
+  }
   return {
     dispose,
     setLayout(index) {
