@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { COLLABORATION_PROTOCOL_VERSION } from '../shared/collaboration-protocol.mjs';
 import { createCollaboration } from '../preview/collaboration-transport.mjs';
 
-function setup(t, options = {}) {
+function setup(t, options = {}, joined = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const receiver = { cursors: [], views: [], design: [] };
   const channels = new Map();
@@ -43,7 +43,7 @@ function setup(t, options = {}) {
   });
   session.start();
   socket.onopen();
-  socket.receive({ type: 'joined', peerId: 'a', name: 'Pat', peers: [{ peerId: 'b' }] });
+  socket.receive({ type: 'joined', peerId: 'a', name: 'Pat', peers: [{ peerId: 'b' }], ...joined });
   t.after(() => {
     session.stop();
     globalThis.WebSocket = originalSocket;
@@ -110,6 +110,31 @@ test('join advertises the protocol and receives cursors from an older viewer', t
   channel.receive(message(numbered));
   socket.receive(message(hide));
   assert.deepEqual(receiver.cursors, [move, hide, numbered]);
+});
+
+test('rooms negotiate live icon changes while retaining the current peer and lease', t => {
+  let state;
+  const lease = {peerId:'a', epoch:'active'};
+  const {session, socket} = setup(t, {icon:'cat', onState:next => { state = next; }}, {
+    lease, supportsIconUpdates:true,
+  });
+  assert.equal(socket.sent[0].icon, 'cat');
+  session.setIcon('fox');
+  assert.deepEqual(socket.sent.at(-1), {type:'set-icon', icon:'fox'});
+  assert.equal(state.icon, 'fox');
+  assert.equal(state.peerId, 'a');
+  assert.deepEqual(state.lease, lease);
+  socket.receive({type:'peer-joined', peer:{peerId:'b', icon:'owl'}});
+  assert.equal(state.peers[0].icon, 'owl');
+});
+
+test('older rooms use the saved icon on join without receiving a new message type', t => {
+  let state;
+  const {session, socket} = setup(t, {icon:'cat', onState:next => { state = next; }});
+  assert.equal(socket.sent[0].icon, 'cat');
+  session.setIcon('fox');
+  assert.equal(state.icon, 'fox');
+  assert.equal(socket.sent.some(message => message.type === 'set-icon'), false);
 });
 
 test('design messages use a separately ordered peer channel and reassemble across the relay', t => {
@@ -234,6 +259,11 @@ test('project presence connects without an invitation and exposes only camera fo
   });
   assert.equal(socket.url.href, 'wss://example.test/ws');
   assert.equal(state.name, 'Pat');
+  socket.receive({type:'profile-updated',peerId:'a',name:'Pat',icon:'owl'});
+  assert.equal(state.icon, 'owl');
+  assert.deepEqual(state.peers.map(peer => peer.id), ['b']);
+  socket.receive({type:'profile-updated',peerId:'a',name:'Pat'});
+  assert.equal(state.icon, '');
   assert.deepEqual(Object.keys(session).sort(), ['followCamera','publishCamera','start','stop']);
   socket.receive({type:'peer-joined',peer:{peerId:'c',name:'Dana',disabled:true}});
   assert.equal(state.peers.find(p => p.id === 'c').disabled, true);

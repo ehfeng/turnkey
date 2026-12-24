@@ -6,6 +6,7 @@ import {onboardingPage,designRequestsPage} from './browser-page.mjs';
 import {landingPage, publicResource, isLandingVisit} from './public-site.mjs';
 import {connectorPath, homePath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 import {REVIEW_NAME_MAX_LENGTH} from '../shared/collaboration-protocol.mjs';
+import {isAccountIcon} from '../shared/account-icons.mjs';
 import {accountSessionDigest, legacyEditorSessionDigest} from '../server/account-google.mjs';
 import {missing, privateHeaders} from './worker-storage.mjs';
 import {readJsonRequest} from '../server/project-api.mjs';
@@ -26,6 +27,17 @@ async function account(request, env, directory) {
   return editor ? {...editor, legacyEditor:true} : null;
 }
 
+export async function loadAccountProfile(directory, current) {
+  if (!current.legacyEditor) return {displayName:current.displayName, icon:current.icon};
+  if (!directory) return {};
+  try { return await directory.accountProfile(current.subject); }
+  catch {
+    // The directory can be upgraded independently of the app.
+    try { return {displayName:await directory.accountDisplayName(current.subject)}; }
+    catch { return {}; }
+  }
+}
+
 const redirect = location => new Response(null, {status:302, headers:{...privateHeaders, Location:location}});
 const answer = (value, status = 200) => Response.json(value, {status, headers:privateHeaders});
 const canRead = request => ['GET','HEAD'].includes(request.method);
@@ -38,21 +50,33 @@ const writeCredential = (request, env, user) => user.legacyEditor
 
 async function changeAccountProfile(request, env, directory, user) {
   if (request.method !== 'POST') return new Response(null, {status:405, headers:{...privateHeaders, Allow:'POST'}});
+  const signIn = () => answer({error:'Sign in to save your profile.'}, 403);
   if (!user?.subject || request.headers.get('Origin') !== new URL(request.url).origin)
-    return answer({error:'Sign in to save your display name.'}, 403);
+    return signIn();
   let input;
   try { input = await readJsonRequest(request, 4096); }
   catch (error) { return answer({error:'Invalid account profile.'}, error.status || 400); }
-  const value = input?.displayName;
-  const displayName = typeof value === 'string' ? value.trim() : null;
-  if (displayName === null || displayName.length > REVIEW_NAME_MAX_LENGTH || /[\x00-\x1f\x7f-\x9f]/.test(value))
-    return answer({error:`Enter a display name of up to ${REVIEW_NAME_MAX_LENGTH} characters without line breaks or control characters.`}, 400);
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return answer({error:'Invalid account profile.'}, 400);
+  const hasName = Object.hasOwn(input,'displayName'), hasIcon = Object.hasOwn(input,'icon');
+  if (!hasName && !hasIcon) return answer({error:'Invalid account profile.'}, 400);
+  const {displayName:value, icon} = input;
+  let displayName;
+  if (hasName) {
+    displayName = typeof value === 'string' ? value.trim() : null;
+    if (displayName === null || displayName.length > REVIEW_NAME_MAX_LENGTH || /[\x00-\x1f\x7f-\x9f]/.test(value))
+      return answer({error:`Enter a display name of up to ${REVIEW_NAME_MAX_LENGTH} characters without line breaks or control characters.`}, 400);
+  }
+  if (hasIcon && icon !== '' && !isAccountIcon(icon)) return answer({error:'Choose an available profile icon.'}, 400);
   try {
     const credential = await writeCredential(request, env, user);
+    if (hasIcon) {
+      const profile = await directory.setAccountProfile(user.subject, {displayName, icon}, credential);
+      return profile === false ? signIn() : answer(profile);
+    }
     if (await directory.setAccountDisplayName(user.subject, displayName, credential) === false)
-      return answer({error:'Sign in to save your display name.'}, 403);
+      return signIn();
   } catch {
-    return answer({error:'Could not save your display name. Try again.'}, 503);
+    return answer({error:hasIcon ? 'Could not save your profile icon. Try again.' : 'Could not save your display name. Try again.'}, 503);
   }
   return answer({displayName});
 }
@@ -123,8 +147,8 @@ async function changeHome(request, env, directory, user) {
 }
 
 export function modelPage(request, context, state, revisionId) {
-  const {project, homes, canCreate, mcpPath, signOutUrl, displayName} = context;
-  return onboardingPage(request, {state, revisionId, homes, canCreate, signOutUrl, displayName, title:project.name, projectId:project.id,
+  const {project, homes, canCreate, mcpPath, signOutUrl, displayName, icon} = context;
+  return onboardingPage(request, {state, revisionId, homes, canCreate, signOutUrl, displayName, icon, title:project.name, projectId:project.id,
     projectUrl:new URL(homePath(project), request.url).href, mcpUrl:new URL(mcpPath, request.url).href});
 }
 
@@ -181,13 +205,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
   async function accountOptions(current) {
     const signOutUrl = signOutPath(current);
     if (!signOutUrl || !directory) return {signOutUrl};
-    if (!current.legacyEditor) return {signOutUrl, displayName:current.displayName};
-    try {
-      return {signOutUrl, displayName:await directory.accountDisplayName(current.subject)};
-    } catch {
-      // A site app can be deployed before its independent home directory.
-      return {signOutUrl};
-    }
+    return {signOutUrl, ...await loadAccountProfile(directory,current)};
   }
   const missingPage = async () => {
     const current = await user();

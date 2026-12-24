@@ -4,6 +4,7 @@ import {accountSessionDigest, createGoogleAccounts} from './account-google.mjs';
 import {createReviewerAuth} from './reviewer-auth.mjs';
 import {ensureReviewerHome} from './reviewer-home.mjs';
 import {isReviewerCopyId, isReviewerHomeId, isReviewerSubject} from '../shared/reviewer.mjs';
+import {isAccountIcon} from '../shared/account-icons.mjs';
 import {createAccountOAuth, createProjectOAuth, forgetAccountOAuth, forgetProjectOAuth} from './project-oauth.mjs';
 import {connectorPath, homeDeletionPath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 
@@ -50,6 +51,7 @@ export function createHomeDirectory(DurableObject) {
       });
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS home_reviews (room TEXT PRIMARY KEY, project TEXT, selector TEXT, access TEXT)');
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS account_profiles (subject TEXT PRIMARY KEY NOT NULL, display_name TEXT NOT NULL)');
+      this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS account_profile_icons (subject TEXT PRIMARY KEY NOT NULL, icon TEXT NOT NULL)');
       this.#storage.sql.exec(`CREATE TABLE IF NOT EXISTS account_deletion_requests (
         session TEXT PRIMARY KEY REFERENCES account_sessions(digest) ON DELETE CASCADE,
         token TEXT NOT NULL, expires INTEGER NOT NULL)`);
@@ -79,11 +81,15 @@ export function createHomeDirectory(DurableObject) {
 
     getAccountSession(hash) {
       const session = this.#accounts.getAccountSession(hash);
-      return session && {...session, displayName:this.accountDisplayName(session.subject)};
+      return session && {...session, ...this.accountProfile(session.subject)};
     }
     accountDisplayName(subject) {
       const [row] = this.#storage.sql.exec('SELECT display_name FROM account_profiles WHERE subject=?', subject);
       return row?.display_name ?? '';
+    }
+    accountProfile(subject) {
+      const [row] = this.#storage.sql.exec('SELECT icon FROM account_profile_icons WHERE subject=?', subject);
+      return {displayName:this.accountDisplayName(subject), icon:row?.icon ?? ''};
     }
     // Deploy the directory before the app. The previous trusted app verified
     // callers, but sent no credential on its second, private write RPC. Once
@@ -99,10 +105,24 @@ export function createHomeDirectory(DurableObject) {
         return Boolean(this.membership(subject, credential.legacyProjectId));
       return typeof credential === 'string' && this.#accounts.getAccountSession(credential)?.subject === subject;
     }
-    setAccountDisplayName(subject, displayName, credential) {
-      if (!this.#browserAccess(subject, credential)) return false;
+    #saveDisplayName(subject, displayName) {
       this.#storage.sql.exec('INSERT INTO account_profiles VALUES(?,?) ON CONFLICT(subject) DO UPDATE SET display_name=excluded.display_name',
         subject, displayName);
+    }
+    setAccountDisplayName(subject, displayName, credential) {
+      if (!this.#browserAccess(subject, credential)) return false;
+      this.#saveDisplayName(subject, displayName);
+    }
+    setAccountProfile(subject, {displayName, icon}, credential) {
+      if (credential === undefined || !this.#browserAccess(subject, credential)) return false;
+      if (icon !== '' && !isAccountIcon(icon)) throw Error('Invalid account icon.');
+      const {sql, transaction} = this.#storage;
+      return transaction(() => {
+        if (displayName !== undefined) this.#saveDisplayName(subject, displayName);
+        if (icon) sql.exec('INSERT INTO account_profile_icons VALUES(?,?) ON CONFLICT(subject) DO UPDATE SET icon=excluded.icon', subject, icon);
+        else sql.exec('DELETE FROM account_profile_icons WHERE subject=?', subject);
+        return this.accountProfile(subject);
+      });
     }
 
     // Only the signed-in browser route uses this RPC. It supplies a digest of
@@ -137,6 +157,7 @@ export function createHomeDirectory(DurableObject) {
         if (blockers.length) return {status:409, error:'Resolve your home ownership before deleting your account.', blockers};
         forgetAccountOAuth(sql, subject);
         sql.exec('DELETE FROM account_profiles WHERE subject=?', subject);
+        sql.exec('DELETE FROM account_profile_icons WHERE subject=?', subject);
         sql.exec('DELETE FROM account_sessions WHERE subject=?', subject);
         sql.exec("INSERT OR IGNORE INTO directory_upgrades VALUES ('bound_account_writes')");
         return {status:200, deleted:true};

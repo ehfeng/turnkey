@@ -1,3 +1,5 @@
+import {accountIconSvg, isAccountIcon} from '../shared/account-icons.mjs';
+
 // Kept with the controls so hosts embedding a review get the same overlay.
 const styles = `
 .tk-presence {
@@ -25,6 +27,7 @@ const styles = `
   flex: none; padding: 0; width: 36px; height: 36px; min-width: 0; min-height: 0;
   border-radius: 50%; font-size: 13px; letter-spacing: .02em;
 }
+.tk-peer svg { flex: none; }
 .tk-peers .tk-peer + .tk-peer { margin-left: -3px; }
 .tk-peers .tk-peer[data-self] { cursor: default; }
 .tk-peer[data-self]::after {
@@ -128,9 +131,9 @@ export function mountCameraPresence({viewport, peerHost, onFollow}) {
     onFollow(null);
   };
 
-  function update({peerId, name, peers, following, lease, hideLease, disabledReason = 'Camera unavailable'}) {
+  function update({peerId, name, icon, peers, following, lease, hideLease, disabledReason = 'Camera unavailable'}) {
     const members = peerId ? [...peers] : [];
-    if (peerId && !members.some(p => p.id === peerId)) members.push({id:peerId, name});
+    if (peerId && !members.some(p => p.id === peerId)) members.push({id:peerId, name, icon});
     root.hidden = row.hidden = !members.length;
     if (following || root.hidden) notice.textContent = '';
     selected = following;
@@ -160,7 +163,13 @@ export function mountCameraPresence({viewport, peerHost, onFollow}) {
         bubbles.set(id, bubble);
         row.insertBefore(bubble, self ? null : bubbles.get(peerId) ?? null);
       }
-      bubble.textContent = initials(display);
+      const choice = self ? icon ?? member.icon : member.icon;
+      if (isAccountIcon(choice)) {
+        if (bubble.firstElementChild?.dataset.accountIcon !== choice) bubble.innerHTML = accountIconSvg(choice);
+      } else {
+        const text = initials(display);
+        if (bubble.firstElementChild || bubble.textContent !== text) bubble.textContent = text;
+      }
       bubble.toggleAttribute('data-leading', leader?.id === id);
       bubble.setAttribute('aria-label', self ? display + ' (you)' : member.disabled ? display + ' · ' + disabledReason : 'Follow ' + display);
       if (!self) {

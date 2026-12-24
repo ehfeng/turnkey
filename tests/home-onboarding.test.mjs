@@ -90,6 +90,30 @@ test('account display names persist across sessions, are private, and can be cle
   assert.doesNotMatch(await (await setup(owner)).text(), /Rowan/);
 });
 
+test('account icons persist across sessions and can be edited independently of the name', async t => {
+  const {request, directory, login} = homeApp(t);
+  const owner = await login('icon-owner');
+  const save = (cookie, input) => request('/api/account/profile', {method:'POST', headers:{
+    Origin:origin, Cookie:cookie, 'Content-Type':'application/json',
+  }, body:JSON.stringify(input)});
+  assert.equal((await save('', {icon:'owl'})).status, 403);
+  for (const icon of [null, 1, ['owl'], 'https://example.com/face', 'toString', 'OWL']) {
+    assert.equal((await save(owner, {displayName:'Never written',icon})).status, 400);
+  }
+  assert.deepEqual(directory.accountProfile('icon-owner'), {displayName:'',icon:''});
+
+  const updated = await save(owner, {displayName:'  Rowan  ',icon:'owl',subject:'other-account'});
+  assert.equal(updated.status,200);
+  assert.match(updated.headers.get('Cache-Control'), /no-store/);
+  assert.deepEqual(await updated.json(), {displayName:'Rowan',icon:'owl'});
+  assert.deepEqual(directory.accountProfile('other-account'), {displayName:'',icon:''});
+  const second = await login('icon-owner');
+  assert.deepEqual(await (await save(second, {icon:'cat'})).json(), {displayName:'Rowan',icon:'cat'});
+  assert.deepEqual(await (await save(owner, {displayName:'Robin'})).json(), {displayName:'Robin'});
+  assert.deepEqual(directory.accountProfile('icon-owner'), {displayName:'Robin',icon:'cat'});
+  assert.deepEqual(await (await save(second, {icon:''})).json(), {displayName:'Robin',icon:''});
+});
+
 test('an older account directory still serves signed-in pages during an app upgrade', async t => {
   const {request, env, directory, login} = homeApp(t);
   const account = await login('directory-account');

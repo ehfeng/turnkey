@@ -35,9 +35,9 @@ The viewer derives room plans and wall measurements from the model. Measurements
 
 ### See who is viewing the project
 
-In the hosted interactive viewer, signed-in project members appear in the header when two or more people have the project open in a visible tab. Each account gets one bubble. Open **Account** to set the display name shown to other members. A blank name gets a temporary label such as **Member 2**.
+In the hosted interactive viewer, signed-in project members appear in the header when two or more people have the project open in a visible tab. Each account gets one bubble. Open **Account** to set your display name and choose an animal face for your collaborator bubble. Icon choices save as you select them. Choose **Initials** to use your initials again. A blank name gets a temporary label such as **Member 2**.
 
-Select someone’s initials to follow their camera. You can see who is looking at a different version, but following requires the same revision. Moving your own camera stops following. Hiding or closing the tab disconnects it. Public visitors are excluded.
+Select someone’s bubble to follow their camera. You can see who is looking at a different version, but following requires the same revision. Moving your own camera stops following. Hiding or closing the tab disconnects it. Public visitors are excluded.
 
 An embedded viewer can pass a same-origin `presenceApi` path to `mountHouseReview` for a compatible, authenticated project socket. Omitting it leaves automatic presence off. This option works independently of `reviewSessions`.
 

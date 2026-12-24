@@ -441,13 +441,14 @@ test('automatic presence authenticates members on each project upgrade independe
     get('/api/projects/a/presence?revision=shared&projectId=b','both',{headers}),
   ]) assert.equal((await request).status,404);
   assert.equal(upgrades.length,0);
-  assert.equal((await post('/api/account/profile','both',{displayName:'Éva Park'})).status,200);
-  await get(route('a')+'&name=Spoof','both',{headers:{...headers,'X-Turnkey-Peer':'spoof'}});
+  assert.equal((await post('/api/account/profile','both',{displayName:'Éva Park',icon:'fox'})).status,200);
+  await get(route('a')+'&name=Spoof&icon=cat','both',{headers:{...headers,'X-Turnkey-Peer':'spoof'}});
   await join('a','secondDevice');
   await join('b','both');
   await join('a','onlyA');
   const [first,same,otherHome,otherMember] = upgrades;
   assert.equal(first.identity.name,'Éva Park');
+  assert.equal(first.identity.icon,'fox');
   assert.equal(first.identity.revision,'shared');
   assert.match(first.identity.account,/^[a-f0-9]{64}$/);
   assert.deepEqual(first,same);
@@ -455,6 +456,7 @@ test('automatic presence authenticates members on each project upgrade independe
   assert.notEqual(first.identity.account,otherHome.identity.account);
   assert.equal(first.key,otherMember.key);
   assert.equal(otherMember.identity.name,'');
+  assert.equal(otherMember.identity.icon,'');
   assert.notEqual(first.identity.account,otherMember.identity.account);
 
   const select = a.browserSelection.bind(a);

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.45.0
+
+Choose one of twelve line-drawn animal faces in **Account**. Your selection saves to your account and appears in live collaborator bubbles and shared reviews. Choose **Initials** to reset it. The account menu gives **Save name** a filled button.
+
+This feature is viewer-only. Update the home directory before the hosted viewer and project presence service. Invitation services that advertise live icon updates apply changes during the review. With an older invitation service, rejoin to share the new icon.
+
 ## 0.44.4
 
 The homepage demo, Mallorn House, wraps three pale timber pavilions around a sectioned trunk. Select a floor to lift its roof and inspect the layout around the trunk. Choose **Make room for the Fellowship** to swap the fireside seating for a round table set for eight. The public demo runs in the browser without MCP or project access.
