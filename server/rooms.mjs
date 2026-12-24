@@ -2,6 +2,7 @@ import {
   COLLABORATION_PROTOCOL_VERSION, supportsCollaborationProtocol, INCOMPATIBLE_ROOM_MESSAGE,
   validDesignBase, validDesignHead, newRoomDesign, acceptsDesignJoin, electDesignCoordinator, roomDesignFields,
 } from '../shared/collaboration-protocol.mjs';
+import {isAccountIcon} from '../shared/account-icons.mjs';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 
@@ -127,13 +128,18 @@ export function createRoomService({ allowedOrigin = process.env.TURNKEY_ALLOWED_
         room.peers.set(peer.peerId, peer);
         room.updatedAt = Date.now();
         electDesignCoordinator(room.design, [...room.peers.keys()]);
-        send(socket, { type: 'joined', peerId: peer.peerId, role: peer.role, peers, view: room.view, viewSeq: room.viewSeq, viewEpoch: room.viewEpoch, viewFrom: room.viewFrom, lease: room.lease, ...roomDesignFields(room) });
+        send(socket, { type: 'joined', peerId: peer.peerId, role: peer.role, icon:peer.icon, supportsIconUpdates:true, peers, view: room.view, viewSeq: room.viewSeq, viewEpoch: room.viewEpoch, viewFrom: room.viewFrom, lease: room.lease, ...roomDesignFields(room) });
         broadcast(room, { type: 'peer-joined', peer: publicPeer(peer), ...roomDesignFields(room) }, socket);
         return;
       }
       room.updatedAt = Date.now();
       expireLease(room);
-      if (message.type === 'design-head') {
+      if (message.type === 'set-icon') {
+        if (message.icon !== '' && !isAccountIcon(message.icon)) return error(socket, 'invalid-icon', 'Choose an available profile icon.');
+        if (peer.icon === message.icon) return;
+        peer.icon = message.icon;
+        broadcast(room, {type:'peer-joined', peer:publicPeer(peer), ...roomDesignFields(room)}, socket);
+      } else if (message.type === 'design-head') {
         if (room.design?.coordinatorId !== peer.peerId || !validDesignHead(message)) return error(socket, 'invalid-design-head', 'Only the current coordinator can declare a saved branch and HEAD.');
         Object.assign(room.design, { head: message.head, branch: message.branch });
         broadcast(room, { type: 'design-state', design: room.design });

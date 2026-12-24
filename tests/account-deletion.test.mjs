@@ -93,8 +93,8 @@ test('closing an account preserves a co-owned home and revokes all sessions and 
   sql.exec("INSERT INTO home_members(subject,home,role) VALUES ('co-owner',?,'owner')",projectId);
   const pending = await directory.changeHome('creator','prepare_delete_home',{projectId});
   assert.ok(pending.confirmationToken);
-  directory.setAccountDisplayName('creator','Robin',hash);
-  directory.setAccountDisplayName('co-owner','River',await session(other));
+  directory.setAccountProfile('creator',{displayName:'Robin',icon:'fox'},hash);
+  directory.setAccountProfile('co-owner',{displayName:'River',icon:'owl'},await session(other));
   const credentials = [];
   async function record(path, init) {
     const response = await request(path,init);
@@ -123,12 +123,12 @@ test('closing an account preserves a co-owned home and revokes all sessions and 
   for (const digest of [hash,second]) assert.equal(directory.getAccountSession(digest),null);
   assert.equal(directory.setAccountDisplayName('creator','stale',hash),false);
   assert.equal(directory.accountDisplayName('creator'),'');
-  assert.equal(directory.accountDisplayName('co-owner'),'River');
+  assert.deepEqual(directory.accountProfile('co-owner'),{displayName:'River',icon:'owl'});
   assert.equal(directory.defaultHome('creator'),null);
   assert.equal(directory.membership('co-owner',projectId).role,'owner');
   assert.equal(directory.membership('creator',projectId),null);
   assert.equal(sql.exec('SELECT * FROM account_deletion_requests').length,0);
-  for (const table of ['account_profiles','account_sessions','home_members','home_preferences',
+  for (const table of ['account_profiles','account_profile_icons','account_sessions','home_members','home_preferences',
     'home_deletion_requests','home_claims','turnkey_oauth_grants'])
     assert.equal(sql.exec('SELECT 1 FROM '+table+' WHERE subject=?','creator').length,0,table);
   assert.equal(sql.exec(`SELECT 1 FROM turnkey_oauth_tokens t LEFT JOIN turnkey_oauth_grants g
@@ -145,6 +145,7 @@ test('closing an account preserves a co-owned home and revokes all sessions and 
   assert.equal(directory.projectBySlug(next.slug),null);
   const again = await login('creator');
   assert.equal(directory.getAccountSession(await session(again)).displayName,'');
+  assert.equal(directory.getAccountSession(await session(again)).icon,'');
   assert.deepEqual(directory.homes('creator'),[]);
   assert.equal((await account('tools/list',{})).status,401);
   // Losing the original creator's idempotency key must not turn a managed

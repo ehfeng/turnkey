@@ -151,6 +151,7 @@ test('a profile or creation request already in flight cannot restore a deleted a
   const {request,directory,login} = homeApp(t);
   for (const [method,route,payload] of [
     ['setAccountDisplayName','/api/account/profile',{displayName:'Late write'}],
+    ['setAccountProfile','/api/account/profile',{icon:'fox'}],
     ['changeHome','/api/homes',{name:'Birch',slug:'birch',requestId:'late'}],
   ]) {
     const cookie = await login('reviewer');
@@ -164,6 +165,6 @@ test('a profile or creation request already in flight cannot restore a deleted a
     const response = await request(route,postJson(cookie,payload));
     assert.equal(response.status,403);
   }
-  assert.equal(directory.accountDisplayName('reviewer'),'');
+  assert.deepEqual(directory.accountProfile('reviewer'),{displayName:'',icon:''});
   assert.equal(directory.projectBySlug('birch'),null);
 });

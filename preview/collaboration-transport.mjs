@@ -14,6 +14,7 @@ export function createCollaboration({ room, token, revision, design, protocolVer
   let renewTimer = null;
   let attempts = 0;
   let sequence = 0;
+  let sentJoinIcon;
   let pendingView = null;
   let viewTimer = null;
   let lastViewSentAt = -Infinity;
@@ -277,12 +278,16 @@ export function createCollaboration({ room, token, revision, design, protocolVer
     onSnapshot(message.view, from);
   };
   const handle = message => {
-    if (presenceOnly && !['joined','peer-joined','peer-left','relay'].includes(message.type)) return;
+    if (presenceOnly && !['joined','peer-joined','peer-left','profile-updated','relay'].includes(message.type)) return;
     switch (message.type) {
       case 'joined':
         attempts = 0;
         state = { peerId: message.peerId, peers: (message.peers || []).map(normalize),
-          ...(presenceOnly ? {name:message.name} : {role:message.role, lease:message.lease || null, design:message.design}) };
+          ...(presenceOnly ? {name:message.name, icon:message.icon} : {
+            icon, role:message.role, lease:message.lease || null, design:message.design,
+            supportsIconUpdates:message.supportsIconUpdates === true,
+          }) };
+        if (state.supportsIconUpdates && sentJoinIcon !== icon) send({type:'set-icon', icon});
         lastEpoch = message.viewEpoch || null;
         lastSequence = Number.isSafeInteger(message.viewSeq) ? message.viewSeq : -1;
         sequence = 0;
@@ -290,6 +295,13 @@ export function createCollaboration({ room, token, revision, design, protocolVer
         if (!presenceOnly && message.view != null) onSnapshot(message.view, message.viewFrom || null);
         status('connected');
         for (const peer of state.peers) connectPeer(peer.id, state.peerId < peer.id);
+        break;
+      case 'profile-updated':
+        if (presenceOnly && message.peerId === state.peerId) {
+          state.name = message.name;
+          state.icon = message.icon || '';
+          publish();
+        }
         break;
       case 'peer-joined': {
         const peer = normalize(message.peer);
@@ -342,7 +354,11 @@ export function createCollaboration({ room, token, revision, design, protocolVer
     if (!presenceOnly) endpoint.searchParams.set('room', room);
     try { socket = new WebSocket(endpoint); } catch (error) { status('error', error.message); scheduleReconnect(); return; }
     const current = socket;
-    current.onopen = () => { if (!presenceOnly && current === socket && !stopped) send({ type: 'join', room, token, revision, protocolVersion, name, icon, ...(design ? { design } : {}) }); };
+    current.onopen = () => {
+      if (presenceOnly || current !== socket || stopped) return;
+      sentJoinIcon = icon;
+      send({ type: 'join', room, token, revision, protocolVersion, name, icon, ...(design ? { design } : {}) });
+    };
     current.onmessage = event => { if (current !== socket || stopped) return; try { handle(JSON.parse(event.data)); } catch { /* Ignore malformed messages. */ } };
     current.onerror = () => { if (current === socket && !stopped) status('error', 'Connection interrupted'); };
     current.onclose = () => {
@@ -390,6 +406,14 @@ export function createCollaboration({ room, token, revision, design, protocolVer
   if (presenceOnly) return cameraSession;
   return {
     ...cameraSession,
+    setIcon(next) {
+      if (icon === next) return;
+      icon = next;
+      if (!state.peerId) return;
+      state.icon = icon;
+      if (state.supportsIconUpdates) send({type:'set-icon', icon});
+      publish();
+    },
     sendSnapshot(view) {
       if (following || !state.peerId || state.lease?.peerId !== state.peerId) return false;
       const message = { type: 'view', view, seq: sequence++, epoch: state.lease.epoch };

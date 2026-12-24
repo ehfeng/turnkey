@@ -1,4 +1,5 @@
 import {REVIEW_NAME_MAX_LENGTH} from '../shared/collaboration-protocol.mjs';
+import {isAccountIcon} from '../shared/account-icons.mjs';
 
 const only = (object, keys) => object && typeof object === 'object' && !Array.isArray(object) &&
   Object.keys(object).every(key => keys.includes(key));
@@ -37,11 +38,12 @@ export function createProjectPresence({maxSessions=64, lifetimeMs=15*60_000}={})
     } catch { /* The socket closed before its close event arrived. */ }
     queueMicrotask(() => disconnect(peer,4002));
   }
-  const describe = (peer,viewer) => ({peerId:peer.id, name:peer.name, disabled:peer.revision !== viewer.revision});
+  const identity = peer => ({peerId:peer.id, name:peer.name, ...(peer.icon && {icon:peer.icon})});
+  const describe = (peer,viewer) => ({...identity(peer), disabled:peer.revision !== viewer.revision});
 
   // Advertise one tab per person, preferring a matching revision. Keeping the
   // first match stable avoids interrupting a follow when another tab opens.
-  function refresh(viewer, initial=false) {
+  function refresh(viewer, initial=false, updatedAccount) {
     const visible = new Map();
     for (const peer of sessions.values()) {
       if (peer.account === viewer.account) continue;
@@ -52,7 +54,7 @@ export function createProjectPresence({maxSessions=64, lifetimeMs=15*60_000}={})
     const previous = viewer.visible;
     viewer.visible = visible;
     if (initial) {
-      send(viewer,{type:'joined',peerId:viewer.id,name:viewer.name,
+      send(viewer,{type:'joined',...identity(viewer),
         peers:Array.from(visible.values(), peer => describe(peer,viewer))});
       return;
     }
@@ -60,7 +62,8 @@ export function createProjectPresence({maxSessions=64, lifetimeMs=15*60_000}={})
       if (visible.get(account) !== peer) send(viewer,{type:'peer-left',peerId:peer.id});
     }
     for (const [account,peer] of visible) {
-      if (previous.get(account) !== peer) send(viewer,{type:'peer-joined',peer:describe(peer,viewer)});
+      if (previous.get(account) !== peer || account === updatedAccount)
+        send(viewer,{type:'peer-joined',peer:describe(peer,viewer)});
     }
   }
 
@@ -106,18 +109,23 @@ export function createProjectPresence({maxSessions=64, lifetimeMs=15*60_000}={})
     }
   }
 
-  function attach(socket,{account,name,revision}) {
+  function attach(socket,{account,name,icon,revision}) {
     if (!label(account) || !label(revision)) return socket.close(4003);
     if (sessions.size >= maxSessions) return socket.close(4004);
     // Anonymous labels last only while an account has tabs in this project.
     const active = [...sessions.values()];
     const sameAccount = active.find(peer => peer.account === account);
+    const selectedIcon = icon === '' || isAccountIcon(icon) ? icon : sameAccount?.icon;
+    const iconChanged = sameAccount && sameAccount.icon !== selectedIcon;
+    // A fresh authenticated tab can carry an icon saved while another tab
+    // represented this account. Retain that tab's camera and update its badge.
+    if (iconChanged) for (const peer of active) if (peer.account === account) peer.icon = selectedIcon;
     let number = sameAccount?.number ?? 1;
     if (!sameAccount) {
       const used = new Set(active.map(peer => peer.number));
       while (used.has(number)) number++;
     }
-    const viewer = {socket,id:crypto.randomUUID(),account,revision,number,
+    const viewer = {socket,id:crypto.randomUUID(),account,revision,number,icon:selectedIcon,
       name:(label(name) && name.trim().slice(0,REVIEW_NAME_MAX_LENGTH)) || 'Member '+number};
     sessions.set(viewer.id,viewer);
     socket.addEventListener('message', event => receive(viewer,event.data));
@@ -127,7 +135,11 @@ export function createProjectPresence({maxSessions=64, lifetimeMs=15*60_000}={})
     viewer.timer = setTimeout(() => disconnect(viewer,4001),lifetimeMs);
     viewer.timer.unref?.();
     refresh(viewer,true);
-    for (const other of sessions.values()) if (other !== viewer) refresh(other);
+    for (const other of sessions.values()) {
+      if (other === viewer) continue;
+      if (iconChanged && other.account === account) send(other,{type:'profile-updated',...identity(other)});
+      refresh(other,false,iconChanged ? account : undefined);
+    }
   }
   return {attach};
 }

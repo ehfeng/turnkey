@@ -1,3 +1,4 @@
+import { accountIconSvg, isAccountIcon } from '../shared/account-icons.mjs';
 import { mountCameraPresence } from './camera-presence.mjs';
 import { createCollaboration } from './collaboration-transport.mjs';
 import { COLLABORATION_PROTOCOL_VERSION, REVIEW_NAME_MAX_LENGTH } from '../shared/collaboration-protocol.mjs';
@@ -7,20 +8,26 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
   panel.className='review-collaboration';
   title.textContent='Collaborate';panel.append(title);
   const name=document.createElement('input');name.placeholder='Your name';name.setAttribute('aria-label','Your name');name.maxLength=REVIEW_NAME_MAX_LENGTH;
-  let defaultName = accountName?.value ?? '';
+  let defaultName = accountName?.value ?? '', defaultIcon = accountName?.icon ?? '';
   let followsAccountName = true;
   name.value = defaultName;
   name.addEventListener('input', () => { followsAccountName = name.value === defaultName; });
-  function updateName() {
+  function updateProfile() {
     defaultName = accountName.value;
     // An edit in Collaborate applies to this review.
     if (followsAccountName) name.value = defaultName;
-    // Reauthenticate to pick up the saved name. A one-off review nickname
-    // never changes the identity shown to project members.
-    pausePresence();
-    syncPresence();
+    const icon = accountName.icon ?? '';
+    const iconChanged = defaultIcon !== icon;
+    defaultIcon = icon;
+    if (reviewing) {
+      if (iconChanged) connection?.setIcon(defaultIcon);
+    } else {
+      // Reauthenticate to pick up the saved profile for project presence.
+      pausePresence();
+      syncPresence();
+    }
   }
-  accountName?.addEventListener('change', updateName);
+  accountName?.addEventListener('change', updateProfile);
   const action=document.createElement('button'),steer=document.createElement('button'),link=document.createElement('input'),status=document.createElement('output');
   status.setAttribute('aria-live','polite');
   const invitation=new URLSearchParams(location.hash.slice(1));
@@ -140,7 +147,12 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
     const x=point?point.x-box.left:Number(sample.x)*box.width, y=point?point.y-box.top:Number(sample.y)*box.height;
     if(![x,y].every(Number.isFinite)){marker.hidden=true;return;}
     marker.hidden=false;marker.style.left=x+'px';marker.style.top=y+'px';
-    marker.textContent=peers?.peers.find(p=>p.id===id)?.name??'Guest';
+    const peer=peers?.peers.find(p=>p.id===id);
+    const name=peer?.name??'Guest', icon=isAccountIcon(peer?.icon) ? peer.icon : undefined;
+    if (marker.textContent!==name || marker.firstElementChild?.dataset.accountIcon!==icon) {
+      marker.textContent=name;
+      if(icon)marker.insertAdjacentHTML('afterbegin',accountIconSvg(icon,18));
+    }
   }
   function pointer(e) {
     if(!reviewing||!connection)return;
@@ -188,7 +200,7 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
       invite.hash=new URLSearchParams({room:credentials.room,token:credentials.token});
       link.value=invite.href;link.hidden=copy.hidden=false;link.onclick=()=>link.select();
       const ws=new URL(roomsApi.replace(/\/$/,'')+'/ws',location.href); ws.protocol=ws.protocol==='https:'?'wss:':'ws:';
-      connection=createCollaboration({...credentials,revision:revisionId,name:displayName,signalingUrl:ws.href,
+      connection=createCollaboration({...credentials,revision:revisionId,name:displayName,icon:defaultIcon,signalingUrl:ws.href,
         readCamera, onCamera, onSnapshot:view=>receive(view),onCursor:cursor,onState:next=>{
           presence.update({...next, name:displayName});
           peers=next;steer.disabled=!next.peerId || Boolean(next.lease&&next.lease.peerId!==next.peerId);
@@ -240,7 +252,7 @@ export function mountSharedReview({host,tools,peerHost,stage,revisionId,branch='
       off();
       for (const type of gestures) host.removeEventListener(type, takeBack, true);
       presence.dispose();
-      accountName?.removeEventListener('change', updateName);
+      accountName?.removeEventListener('change', updateProfile);
       host.removeEventListener('turnkey:sheet-view', frame);
       host.removeEventListener('pointermove', pointer);
       host.removeEventListener('pointerleave', leavePointer);

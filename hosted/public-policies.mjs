@@ -47,7 +47,7 @@ export function policyContent(kind, settings, {draft = false} = {}) {
     : 'These terms cover your use of Turnkey, operated by '+operator+', on the website and through connected assistants. Please read them before adding a plan or connecting your account.';
   const sections = privacy ? [
     ['account','Account and sign-in', [
-      'Turnkey uses your Google account identifier to sign you in and check which homes you can open. If invitations are pending, Turnkey can ask Google for your verified email address and match a hash of it against invitations. You can set a display name for collaboration.',
+      'Turnkey uses your Google account identifier to sign you in and check which homes you can open. If invitations are pending, Turnkey can ask Google for your verified email address and match a hash of it against invitations. You can set a display name and choose a collaborator icon.',
       'Turnkey uses cookies to complete sign-in and keep your session active. The sign-in step expires after 10 minutes. A browser session lasts up to 30 days unless you sign out earlier.',
     ]],
     ['designs','Your plans and designs', [
@@ -55,7 +55,7 @@ export function policyContent(kind, settings, {draft = false} = {}) {
       'A floor plan can reveal private details about where you live. Remove addresses, access codes and other identifying details before uploading a file. Earlier versions can contain information that you remove from the latest design.',
     ]],
     ['access','Who can see your data', [
-      'People with access to a home can see shared designs and history. When you have the interactive viewer open, other signed-in members of that home can see your display name and that you are present. Members viewing the same version can follow your view of the design. During an invited review, participants may also see your name, role and cursor. Proposals and comments can be visible to the other participants in a design request.',
+      'People with access to a home can see shared designs and history. When you have the interactive viewer open, other signed-in members of that home can see your display name, your collaborator icon and that you are present. Members viewing the same version can follow your view of the design. During an invited review, participants may see your name, collaborator icon, role and cursor. Proposals and comments can be visible to the other participants in a design request.',
       'If you publish a design, people outside the home can view and copy the shared snapshot, including room names, dimensions, openings and furnishings. Withdrawing it stops new access through that publication. Copies, forks and previously delivered files may remain.',
       'Google provides sign-in. Cloudflare runs the hosted service and stores project records, files and previews. Turnkey processes technical information such as request identifiers, project and revision IDs, timing and errors to operate and troubleshoot the service.',
       'If you email us, we use your address and message to answer your request. Please leave private designs and sign-in details out of email.',
@@ -78,7 +78,7 @@ export function policyContent(kind, settings, {draft = false} = {}) {
     ['choices','Your choices', [
       'To delete your Turnkey account, sign in, open the account menu and choose <a href="/auth/delete-account">Delete account</a>. Confirm on the website. If you are a home’s only owner, arrange another owner or delete that home separately first. This includes archived homes.',
       'Account deletion removes your profile and home memberships and revokes Turnkey account sessions and assistant grants issued by the home directory. Other members keep shared designs, contributions and history. Records used to prevent invitation reuse can remain. Deletion leaves your Google account, assistant chats and separately managed project access intact. Contact us for help with an older project login.',
-      'You can change your display name, manage sharing and disconnect an assistant. For help accessing, correcting or deleting information, including an account or an externally managed home, email '+contact+'. Describe what you want to change. Please keep private floor plans, passwords and authorization codes out of support requests.',
+      'You can change your display name and collaborator icon, manage sharing and disconnect an assistant. For help accessing, correcting or deleting information, including an account or an externally managed home, email '+contact+'. Describe what you want to change. Please keep private floor plans, passwords and authorization codes out of support requests.',
     ]],
   ] : [
     ['account','Using your account', [

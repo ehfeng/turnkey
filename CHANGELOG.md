@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.45.0
+
+Choose one of twelve line-drawn animal faces in **Account**. Your selection saves to your account and appears in live collaborator bubbles and shared reviews. Choose **Initials** to reset it. The account menu gives **Save name** a filled button.
+
+This feature is viewer-only. Update the home directory before the hosted viewer and project presence service. Invitation services that advertise live icon updates apply changes during the review. With an older invitation service, rejoin to share the new icon.
+
 ## 0.44.5
 
 The homepage now introduces Mallorn House with “One room to seat them all.” The new copy highlights how to try furniture layouts in 3D. This viewer-only change leaves MCP tools unchanged.

@@ -59,12 +59,59 @@ export function prepareMenuShortcut(menu, contents) {
   });
 }
 
-function prepareAccountProfile(form) {
+async function saveProfile(url, changes, accepted, fallback) {
+  let response, result;
+  try {
+    response = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(changes)});
+    result = await response.json();
+  } catch {
+    throw Error(fallback);
+  }
+  if (!response.ok || !accepted(result)) {
+    throw Error(typeof result?.error === 'string' ? result.error : fallback);
+  }
+  return result;
+}
+
+function prepareAccountIcons(picker, url, profile) {
+  const radios = [...picker.querySelectorAll('input[type=radio]')];
+  const status = picker.querySelector('[role=status]');
+  const error = picker.querySelector('[role=alert]');
+  let requested = profile.icon = radios.find(radio => radio.checked).value;
+  let saving = false;
+  picker.addEventListener('change', async event => {
+    requested = event.target.value;
+    status.textContent = error.textContent = '';
+    if (saving) return;
+
+    // Keyboard navigation can select several icons before a request finishes.
+    // Send writes in order and keep only the newest pending selection.
+    saving = true;
+    while (requested !== profile.icon) {
+      const icon = requested;
+      try {
+        await saveProfile(url, {icon}, result => result?.icon === icon, 'Couldn’t save your icon. Try again.');
+        profile.icon = icon;
+        profile.dispatchEvent(new Event('change'));
+      } catch (failure) {
+        if (icon !== requested) continue;
+        requested = profile.icon;
+        radios.find(radio => radio.value === requested).checked = true;
+        error.textContent = failure.message;
+      }
+    }
+    saving = false;
+    if (!error.textContent) status.textContent = profile.icon ? 'Icon saved.' : 'Using initials.';
+  });
+}
+
+function prepareAccountProfile(form, picker) {
   const input = form.elements.namedItem('displayName');
   const save = form.querySelector('button[type=submit]');
   const status = form.querySelector('[role=status]');
   const error = form.querySelector('[role=alert]');
-  const accountName = Object.assign(new EventTarget(), {value:input.defaultValue});
+  const profile = Object.assign(new EventTarget(), {value:input.defaultValue});
   function clearFeedback() {
     status.textContent = error.textContent = '';
   }
@@ -75,26 +122,21 @@ function prepareAccountProfile(form) {
     clearFeedback();
     input.readOnly = true;
     save.setAttribute('aria-disabled', 'true');
-    const failed = 'Couldn’t save your name. Try again.';
     try {
-      const response = await fetch(form.action, {method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({displayName:input.value})});
-      const result = await response.json();
-      if (!response.ok || typeof result?.displayName !== 'string') {
-        error.textContent = typeof result?.error === 'string' ? result.error : failed;
-        return;
-      }
-      input.value = accountName.value = result.displayName;
-      accountName.dispatchEvent(new Event('change'));
-      status.textContent = accountName.value ? 'Name saved.' : 'Name cleared.';
-    } catch {
-      error.textContent = failed;
+      const {displayName} = await saveProfile(form.action, {displayName:input.value},
+        result => typeof result?.displayName === 'string', 'Couldn’t save your name. Try again.');
+      input.value = profile.value = displayName;
+      profile.dispatchEvent(new Event('change'));
+      status.textContent = displayName ? 'Name saved.' : 'Name cleared.';
+    } catch (failure) {
+      error.textContent = failure.message;
     } finally {
       input.readOnly = false;
       save.removeAttribute('aria-disabled');
     }
   });
-  return accountName;
+  if (picker) prepareAccountIcons(picker, form.action, profile);
+  return profile;
 }
 
 export function prepareAccountMenu() {
@@ -122,7 +164,7 @@ export function prepareAccountMenu() {
     }
   });
   const profile = menu.querySelector('.account-profile');
-  return profile ? prepareAccountProfile(profile) : undefined;
+  return profile ? prepareAccountProfile(profile, menu.querySelector('.account-icons')) : undefined;
 }
 
 export function prepareSwitcher() {

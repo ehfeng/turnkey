@@ -23,7 +23,7 @@ test('a design room declares its HEAD and hands coordination to the oldest remai
   const invite = await response.json();
   assert.match(invite.design.sessionId, /^[\da-f-]{36}$/);
   assert.equal(invite.design.head, 'first');
-  const join = async (credentials, design) => {
+  const join = async (credentials, design, icon) => {
     const ws = new WebSocket(base.replace('http:', 'ws:') + '/api/rooms/ws');
     const messages = on(ws, 'message');
     const send = message => ws.send(JSON.stringify(message));
@@ -35,7 +35,7 @@ test('a design room declares its HEAD and hands coordination to the oldest remai
       }
     }
     await once(ws, 'open');
-    send({ type: 'join', token: credentials.token, room: credentials.room, design });
+    send({ type: 'join', token: credentials.token, room: credentials.room, design, icon });
     return { ws, next, send };
   };
 
@@ -68,6 +68,21 @@ test('a design room declares its HEAD and hands coordination to the oldest remai
   assert.equal((await third.next('design-state')).design.head, 'third');
 
   const review = await (await create()).json();
-  const reviewer = await join(review);
-  assert.equal((await reviewer.next('joined')).design, undefined);
+  const reviewer = await join(review,undefined,'owl');
+  const reviewerState = await reviewer.next('joined');
+  assert.equal(reviewerState.design,undefined);
+  assert.equal(reviewerState.supportsIconUpdates,true);
+  assert.equal(reviewerState.icon,'owl');
+  const guest = await join(review);
+  assert.equal((await guest.next('joined')).peers[0].icon,'owl');
+  reviewer.send({type:'lease-request'});
+  const {lease} = await guest.next('lease');
+  reviewer.send({type:'set-icon',icon:'<svg/>'});
+  assert.equal((await reviewer.next('error')).code,'invalid-icon');
+  reviewer.send({type:'set-icon',icon:'fox'});
+  const update = (await guest.next('peer-joined')).peer;
+  assert.equal(update.peerId,lease.peerId);
+  assert.equal(update.icon,'fox');
+  reviewer.send({type:'set-icon',icon:''});
+  assert.equal((await guest.next('peer-joined')).peer.icon,'');
 });

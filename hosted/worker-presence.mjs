@@ -1,4 +1,5 @@
 import {createProjectPresence} from './project-presence.mjs';
+import {loadAccountProfile} from './worker-homes.mjs';
 import {digest, missing} from './worker-storage.mjs';
 
 const internal = 'https://presence.invalid/join';
@@ -18,11 +19,7 @@ export async function routeProjectPresence(request, namespace, {member,project,c
   if (!viewer?.subject) return missing();
   const selected = await coordinator.browserSelection({revision,branch}, false);
   if (!selected?.outputId || selected.revisionId !== revision) return missing();
-  let displayName = viewer.displayName;
-  if (viewer.legacyEditor && directory) {
-    try { displayName = await directory.accountDisplayName(viewer.subject); }
-    catch { /* Older directories do not have profiles. */ }
-  }
+  const {displayName, icon} = await loadAccountProfile(directory,viewer);
   const account = await digest(new TextEncoder().encode(JSON.stringify([project.id, viewer.subject])));
   // The project may have been archived or membership revoked during selection.
   if (directory && !await directory.membership(viewer.subject,project.id)) return missing();
@@ -30,7 +27,7 @@ export async function routeProjectPresence(request, namespace, {member,project,c
   return namespace.get(id).fetch(new Request(internal, {headers:{
     Upgrade:'websocket',
     'X-Turnkey-Project':project.id,
-    'X-Turnkey-Peer':encodeURIComponent(JSON.stringify({account,name:displayName,revision})),
+    'X-Turnkey-Peer':encodeURIComponent(JSON.stringify({account,name:displayName,icon,revision})),
   }}));
 }
 

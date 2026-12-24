@@ -60,7 +60,7 @@ test('wall aliases and fixtures follow the exact model and saved links preserve 
 });
 
 const presenceApi = '/api/projects/arboretum/presence';
-async function serveFixture(t,renderUrl,rooms,members) {
+async function serveFixture(t,renderUrl,rooms,members,memberIcons) {
   const root = fileURLToPath(new URL('../',import.meta.url));
   const bundled = await build({root,configFile:false,envFile:false,publicDir:false,logLevel:'silent',
     build:{write:false,lib:{entry:root+'hosted/browser.mjs',formats:['es'],fileName:()=>'house-review.js'}}});
@@ -84,20 +84,23 @@ async function serveFixture(t,renderUrl,rooms,members) {
     ['/api/outputs/approved/scene.json',['application/json',JSON.stringify({model:sceneModel,design:{schemaVersion:1,geometryRevision:'m1',instances:[]},catalog:{assets:[]}})]],
   ]);
   let mainHead = 'receipt-v4';
-  let displayName;
+  let displayName, icon = '';
   const hits = [];
   const server = createServer(async (req,res) => {
     const url = new URL(req.url, 'http://'+req.headers.host);
     if (rooms && url.pathname==='/api/rooms') return rooms.handleHttp(req,res);
     if (['/','/arboretum','/member','/public','/legacy'].includes(url.pathname)) {
       const main = url.searchParams.get('branch') === 'main';
+      const memberName = members?.get(req.headers.cookie) ?? displayName;
+      const memberIcon = typeof memberName === 'string' ? memberIcons?.get(req.headers.cookie) ?? icon : undefined;
       const response = reviewPage(new Request(url),url.pathname === '/' ? {...options,workspaceUrl:'/design.html?custom=1'} : {
         ...options, renderUrl, mainRevisionId:mainHead, ...(main ? {revisionId:mainHead, branch:'main'} : {}),
         member:url.pathname!=='/public', homes:url.pathname==='/public'?null:[{id:options.projectId,name:options.title}],
         signOutUrl:url.pathname==='/public'?undefined:'/auth/sign-out',
-        displayName:url.pathname==='/public'?undefined:members?.get(req.headers.cookie) ?? displayName,
+        displayName:url.pathname==='/public'?undefined:memberName,
+        icon:url.pathname==='/public'?undefined:memberIcon,
         presenceApi:members?.has(req.headers.cookie) ? presenceApi : undefined,
-        ...(url.pathname==='/legacy' ? {homes:undefined,signOutUrl:undefined,displayName:undefined} : {}),
+        ...(url.pathname==='/legacy' ? {homes:undefined,signOutUrl:undefined,displayName:undefined,icon:undefined} : {}),
         ...(url.pathname==='/arboretum' ? {layoutApi:'', roomsApi:''} : {}),
       });
       res.writeHead(200,Object.fromEntries(response.headers));res.end(await response.text());
@@ -125,18 +128,18 @@ async function serveFixture(t,renderUrl,rooms,members) {
       const revision = url.searchParams.get('revision');
       if (!name || revision !== (url.searchParams.get('branch')==='main' ? mainHead : options.revisionId))
         return socket.destroy();
-      sockets.handleUpgrade(req,socket,head,ws=>presence.attach(ws,{account,name,revision}));
+      sockets.handleUpgrade(req,socket,head,ws=>presence.attach(ws,{account,name,revision,icon:memberIcons?.get(account)}));
     });
   }
   await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
   t.after(()=>server.close());
-  return {server,hits,setMain:head=>{mainHead=head;},setDisplayName:name=>{displayName=name;}};
+  return {server,hits,setMain:head=>{mainHead=head;},setDisplayName:name=>{displayName=name;},setIcon:value=>{icon=value;}};
 }
 
-test('the saved Account name fills collaboration and leaves one-off names editable', {
+test('the saved Account profile supports keyboard icon selection and leaves one-off names editable', {
   skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
 }, async t => {
-  const {server,setDisplayName} = await serveFixture(t);
+  const {server,setDisplayName,setIcon} = await serveFixture(t);
   const origin = 'http://127.0.0.1:'+server.address().port;
   setDisplayName('');
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
@@ -145,12 +148,20 @@ test('the saved Account name fills collaboration and leaves one-off names editab
   t.after(()=>browser.close());
   const page = await browser.newPage({viewport:{width:960,height:720}});
   page.setDefaultTimeout(15000);
-  const saves = [], joins = [];
+  const saves = [], icons = [], joins = [];
   let starts = 0;
   await page.route(origin+'/api/account/profile',async route=>{
     const request = route.request();
     assert.equal(request.method(),'POST');
-    const displayName = request.postDataJSON().displayName.trim();
+    const data = request.postDataJSON();
+    if (Object.hasOwn(data,'icon')) {
+      assert.deepEqual(Object.keys(data),['icon']);
+      if (data.icon === 'tiger') return route.fulfill({status:503,json:{error:'Fixture icon save unavailable.'}});
+      icons.push(data.icon);
+      setIcon(data.icon);
+      return route.fulfill({json:{icon:data.icon}});
+    }
+    const displayName = data.displayName.trim();
     saves.push(displayName);
     setDisplayName(displayName);
     await route.fulfill({json:{displayName}});
@@ -164,14 +175,17 @@ test('the saved Account name fills collaboration and leaves one-off names editab
     socket.onMessage(data=>{
       const message = JSON.parse(data);
       if (message.type!=='join') return;
-      joins.push(message.name);
-      const peer = {peerId:'fixture-peer',role:'host',name:message.name};
+      const {name,icon} = message;
+      joins.push({name,icon});
+      const peer = {peerId:'fixture-peer',role:'host',name,icon};
       socket.send(JSON.stringify({type:'joined',...peer,peers:[peer]}));
     });
   });
 
   const account = page.locator('.account-menu > summary');
   const profileName = page.getByLabel('Display name',{exact:true});
+  const iconPicker = page.getByRole('group',{name:'Collaborator icon'});
+  const iconChoice = name=>iconPicker.getByRole('radio',{name,exact:true});
   const reviewName = page.getByLabel('Your name',{exact:true});
   const button = name=>page.getByRole('button',{name,exact:true});
   const collaborate = page.getByText('Collaborate',{exact:true});
@@ -193,13 +207,44 @@ test('the saved Account name fills collaboration and leaves one-off names editab
       await collaborate.click();
     }
     await page.locator('#review-tools output').filter({hasText:name}).waitFor();
-    assert.equal(joins.at(-1),name);
+    assert.deepEqual(joins.at(-1),{name,icon:'fox'});
+    await page.locator('.tk-peer[data-self] svg[data-account-icon="fox"]').waitFor();
     await button('Leave review').click();
   }
 
   await page.goto(origin+'/member');
   await collaborate.click();
   assert.equal(await reviewName.inputValue(),'');
+  await account.click();
+  assert.equal(await iconPicker.getByRole('radio').count(),13);
+  for (const name of ['Cat','Dog','Fox','Rabbit','Bear','Owl','Frog','Panda','Tiger','Elephant','Pig','Penguin']) {
+    assert.equal(await iconChoice(name).count(),1);
+    assert.equal(await iconPicker.locator(`svg[data-account-icon="${name.toLowerCase()}"]`).count(),1);
+  }
+  assert.equal(await iconChoice('Initials').isChecked(),true);
+  await profileName.fill('Unsaved draft');
+  await profileName.press('ArrowLeft');
+  assert.equal(await iconChoice('Initials').isChecked(),true);
+  assert.deepEqual(icons,[]);
+  const save = button('Save name');
+  assert.equal(await save.evaluate(element=>getComputedStyle(element).backgroundColor !== 'rgba(0, 0, 0, 0)'),true);
+  await page.keyboard.press('Tab');
+  assert.equal(await save.evaluate(element=>element===document.activeElement),true);
+  await page.keyboard.press('Tab');
+  assert.equal(await iconChoice('Initials').evaluate(element=>element===document.activeElement),true);
+  await page.keyboard.press('ArrowLeft');
+  await page.getByText('Icon saved.',{exact:true}).waitFor();
+  assert.equal(await iconChoice('Penguin').isChecked(),true);
+  await iconChoice('Fox').press('Space');
+  await page.getByText('Icon saved.',{exact:true}).waitFor();
+  assert.equal(await iconChoice('Fox').isChecked(),true);
+  await iconChoice('Tiger').press('Space');
+  await iconPicker.getByRole('alert').filter({hasText:'Fixture icon save unavailable.'}).waitFor();
+  assert.equal(await iconChoice('Fox').isChecked(),true);
+  assert.equal(await profileName.inputValue(),'Unsaved draft');
+  assert.deepEqual(saves,[]);
+  await page.keyboard.press('Escape');
+  assert.equal(await account.evaluate(element=>element===document.activeElement),true);
   await saveName('  Avery Quinn  ');
   await collaborate.click();
   assert.equal(await reviewName.inputValue(),'Avery Quinn');
@@ -212,16 +257,23 @@ test('the saved Account name fills collaboration and leaves one-off names editab
   await connect('Start review','Review alias');
 
   await page.goto(origin+'/member#room=garden-review&token=fixture-invite');
+  await page.reload();
   await button('Join review').waitFor();
   assert.equal(await reviewName.inputValue(),'Morgan Vale');
+  await account.click();
+  assert.equal(await iconChoice('Fox').isChecked(),true);
+  await page.keyboard.press('Escape');
+  await collaborate.click();
   await connect('Join review','Morgan Vale');
   assert.deepEqual(saves,['Avery Quinn','Morgan Vale']);
-  assert.deepEqual(joins,['Avery Quinn','Review alias','Morgan Vale']);
+  assert.deepEqual(icons,['penguin','fox']);
+  assert.deepEqual(joins,['Avery Quinn','Review alias','Morgan Vale'].map(name=>({name,icon:'fox'})));
   assert.equal(starts,2);
 
   await page.goto(origin+'/public#room=garden-review&token=fixture-invite');
   await button('Join review').waitFor();
   assert.equal(await profileName.count(),0);
+  assert.equal(await iconPicker.count(),0);
   assert.equal(await reviewName.inputValue(),'');
 });
 
@@ -677,9 +729,10 @@ test('members see other project viewers automatically and choose whose camera to
   skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000,
 }, async t => {
   const members = new Map([['account=avery','Avery Quinn'],['account=jules','Jules Lewis'],['account=mira','Mira Park']]);
+  const icons = new Map([['account=avery','owl']]);
   const rooms = createRoomService();
   t.after(()=>rooms.close());
-  const {server} = await serveFixture(t,undefined,rooms,members);
+  const {server} = await serveFixture(t,undefined,rooms,members,icons);
   const origin = 'http://127.0.0.1:'+server.address().port;
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
@@ -706,8 +759,10 @@ test('members see other project viewers automatically and choose whose camera to
   const guest = await open('jules','/member',390);
   const follow = button(guest,'Follow Avery Quinn');
   const stop = button(guest,'Stop following Avery Quinn');
-  await follow.waitFor();
-  await button(host,'Follow Jules Lewis').waitFor();
+  await follow.locator('svg[data-account-icon="owl"]').waitFor();
+  const guestBubble = button(host,'Follow Jules Lewis');
+  await guestBubble.waitFor();
+  assert.equal(await guestBubble.textContent(),'JL');
   assert.equal(await host.getByText('Collaborate',{exact:true}).count(),0);
   assert.equal(await guest.locator('.review-header .tk-peer').count(),2);
   assert.equal(await guest.locator('.tk-following').isVisible(),false);
@@ -755,14 +810,28 @@ test('members see other project viewers automatically and choose whose camera to
   await button(guest,'Leave review').click();
   await follow.waitFor();
   await guest.route(origin+'/api/account/profile',async route=>{
-    const {displayName} = route.request().postDataJSON();
+    const {displayName,icon} = route.request().postDataJSON();
+    if (icon !== undefined) {
+      icons.set('account=jules',icon);
+      return route.fulfill({json:{icon}});
+    }
     members.set('account=jules',displayName);
     await route.fulfill({json:{displayName}});
   });
   await guest.locator('.account-menu > summary').click();
   await guest.getByLabel('Display name',{exact:true}).fill('Jules Reed');
   await button(guest,'Save name').press('Enter');
-  await button(host,'Follow Jules Reed').waitFor();
+  const renamedBubble = button(host,'Follow Jules Reed');
+  await renamedBubble.waitFor();
+  const fox = renamedBubble.locator('svg[data-account-icon="fox"]');
+  await guest.getByRole('radio',{name:'Fox',exact:true}).press('Space');
+  await guest.getByText('Icon saved.',{exact:true}).waitFor();
+  await fox.waitFor();
+  await guest.getByRole('radio',{name:'Initials',exact:true}).press('Space');
+  await guest.getByText('Using initials.',{exact:true}).waitFor();
+  await fox.waitFor({state:'detached'});
+  await renamedBubble.waitFor();
+  assert.equal(await renamedBubble.textContent(),'JR');
   await guest.keyboard.press('Escape');
   await follow.click();
   await stop.waitFor();

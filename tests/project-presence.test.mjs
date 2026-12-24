@@ -12,9 +12,9 @@ class Socket extends EventTarget {
     this.write(JSON.stringify({type:'relay',to:to.id,from:'spoof',data:{type,request,camera}}));
   }
 }
-function open(hub,account,revision='r1',name='Member') {
+function open(hub,account,revision='r1',name='Member',icon) {
   const socket = new Socket();
-  hub.attach(socket,{account,name,revision});
+  hub.attach(socket,{account,name,revision,icon});
   socket.id = socket.messages[0]?.peerId;
   return socket;
 }
@@ -56,6 +56,30 @@ test('unnamed accounts get distinct temporary labels without disclosing account 
   assert.equal(b.read()[0].name,'Member 2');
   assert.equal(second.read()[0].name,'Member 1');
   a.close(); b.close(); second.close();
+});
+
+test('authenticated icon changes update the existing presence badge across tabs', () => {
+  const hub = createProjectPresence();
+  const a = open(hub,'A','r1',''), b = open(hub,'B','r1','','owl');
+  assert.equal(b.read()[0].icon,'owl');
+  assert.equal(a.read()[1].peer.icon,'owl');
+
+  b.write(JSON.stringify({type:'set-icon',icon:'cat'}));
+  assert.deepEqual(a.read(),[]);
+  const saved = open(hub,'B','r1','','fox');
+  assert.equal(saved.read()[0].icon,'fox');
+  assert.deepEqual(a.read(),[{type:'peer-joined',peer:{peerId:b.id,name:'Member 2',icon:'fox',disabled:false}}]);
+  assert.deepEqual(b.read(),[{type:'profile-updated',peerId:b.id,name:'Member 2',icon:'fox'}]);
+
+  const cleared = open(hub,'B','r1','','');
+  assert.equal(cleared.read()[0].icon,undefined);
+  assert.deepEqual(a.read(),[{type:'peer-joined',peer:{peerId:b.id,name:'Member 2',disabled:false}}]);
+  assert.deepEqual(saved.read(),[{type:'profile-updated',peerId:saved.id,name:'Member 2'}]);
+
+  const invalid = open(hub,'C','r1','','<svg/>');
+  assert.equal(invalid.read()[0].icon,undefined);
+  assert.equal(a.read()[0].peer.icon,undefined);
+  a.close(); b.close(); saved.close(); cleared.close(); invalid.close();
 });
 
 const pose = {position:[1,2,3],target:[0,0,0],zoom:1};
