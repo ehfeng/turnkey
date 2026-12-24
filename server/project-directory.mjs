@@ -1,5 +1,6 @@
 import {suggestSlug, validSlug} from '../shared/project-slug.mjs';
-import {isReviewerHomeId} from '../shared/reviewer.mjs';
+import {isReviewerHomeId, isReviewerSubject} from '../shared/reviewer.mjs';
+import {canManageProjectMembers, canManageProjectRole, isInvitableProjectRole, projectMemberRole} from '../shared/project-members.mjs';
 
 function fail(status, code, message, suggestion) {
   throw Object.assign(new Error(message), {status, code, suggestion});
@@ -11,7 +12,8 @@ function checkSubject(subject) {
 }
 
 function checkRole(role) {
-  if (!['owner', 'editor'].includes(role)) fail(400, 'invalid_role', 'Expected an owner or editor.');
+  if (role !== 'owner' && !isInvitableProjectRole(projectMemberRole(role)))
+    fail(400, 'invalid_role', 'Expected an owner, admin or reviewer.');
 }
 
 function homeFields(input) {
@@ -38,6 +40,14 @@ async function claimDigest(subject, requestId) {
   return btoa(String.fromCharCode(...new Uint8Array(hash)));
 }
 
+async function inviteAddress(email) {
+  const address = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (address.length > 254 || !/^[^\s@<>\x00-\x1f\x7f]+@[^\s@<>\x00-\x1f\x7f]+\.[^\s@<>\x00-\x1f\x7f]+$/.test(address))
+    fail(400, 'invalid_email', 'Enter the email address the recipient uses to sign in with Google.');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(address));
+  return {address, hash:Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('')};
+}
+
 // One SQLite directory serializes claims for the whole host. The coordinator
 // may be remote, so provisioning by stable ID must be safe to repeat.
 export function createProjectDirectory({sql, transaction, provision, purge, cleanup, now = Date.now}) {
@@ -48,6 +58,10 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     run('CREATE TABLE IF NOT EXISTS home_members (joined INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT NOT NULL, home TEXT NOT NULL, role TEXT NOT NULL, UNIQUE(subject, home))');
     run('CREATE INDEX IF NOT EXISTS home_members_role ON home_members(home, role)');
     run('CREATE TABLE IF NOT EXISTS home_invitations (email_hash TEXT NOT NULL, home TEXT NOT NULL, role TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(email_hash, home))');
+    run(`CREATE TABLE IF NOT EXISTS home_invitation_contacts (
+      email_hash TEXT NOT NULL, home TEXT NOT NULL, email TEXT NOT NULL, subject TEXT,
+      PRIMARY KEY(email_hash,home))`);
+    run('CREATE INDEX IF NOT EXISTS home_invitation_subject ON home_invitation_contacts(subject,home)');
     run('CREATE TABLE IF NOT EXISTS home_preferences (subject TEXT PRIMARY KEY, home TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_claims (subject TEXT NOT NULL, request TEXT NOT NULL, home TEXT NOT NULL, PRIMARY KEY(subject, request))');
     run('CREATE INDEX IF NOT EXISTS home_claim_owner ON home_claims(home, subject)');
@@ -114,18 +128,98 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
   function claimInvitations(subject, emailHash) {
     checkSubject(subject);
     transaction(() => {
-      const claimed = run(`UPDATE home_invitations SET claimed=1 WHERE email_hash=? AND claimed=0
-        AND home IN (SELECT id FROM homes WHERE ready=1) RETURNING home,role`, emailHash);
-      for (const {home, role} of claimed)
-        run('INSERT INTO home_members(subject,home,role) VALUES (?,?,?) ON CONFLICT(subject,home) DO NOTHING', subject, home, role);
+      const claimed = [...run(`UPDATE home_invitations SET claimed=1 WHERE email_hash=? AND claimed=0
+        AND home IN (SELECT id FROM homes WHERE ready=1) RETURNING home,role`, emailHash)];
+      for (const {home, role} of claimed) {
+        const joined = first(`INSERT INTO home_members(subject,home,role) VALUES (?,?,?)
+          ON CONFLICT(subject,home) DO NOTHING RETURNING subject`, subject, home, role);
+        if (joined) run('UPDATE home_invitation_contacts SET subject=? WHERE email_hash=? AND home=?', subject, emailHash, home);
+        else run('DELETE FROM home_invitation_contacts WHERE email_hash=? AND home=?', emailHash, home);
+      }
     });
   }
 
   function revoke(subject, id) {
     transaction(() => {
       run('DELETE FROM home_deletion_requests WHERE home=? AND subject=?', id, subject);
-      run('DELETE FROM home_members WHERE subject=? AND home=?', subject, id);
-      run('DELETE FROM home_preferences WHERE subject=? AND home=?', subject, id);
+      removeMember(subject, id);
+    });
+  }
+
+  function removeMember(subject, id) {
+    run('DELETE FROM home_members WHERE subject=? AND home=?', subject, id);
+    run('DELETE FROM home_preferences WHERE subject=? AND home=?', subject, id);
+    run('DELETE FROM home_invitation_contacts WHERE subject=? AND home=?', subject, id);
+  }
+
+  function memberManager(subject, id) {
+    if (typeof id !== 'string' || !/^[\w-]{1,128}$/.test(id))
+      fail(400, 'invalid_arguments', 'Choose a project.');
+    const actor = membership(subject, id);
+    if (!actor || isReviewerSubject(subject)) fail(404, 'unavailable', 'Project unavailable.');
+    if (!canManageProjectMembers(actor.role))
+      fail(403, 'member_management_required', 'Only an owner or admin can manage project members.');
+    return projectMemberRole(actor.role);
+  }
+
+  function projectMembers(subject, id) {
+    const role = memberManager(subject, id);
+    const members = [...run(`SELECT m.subject, m.role, (SELECT c.email FROM home_invitation_contacts c
+      WHERE c.home=m.home AND c.subject=m.subject ORDER BY c.email LIMIT 1) AS email
+      FROM home_members m WHERE m.home=? ORDER BY m.joined`, id)]
+      .map(row => ({subject:row.subject,role:projectMemberRole(row.role),...(row.email && {email:row.email})}));
+    const invitations = [...run(`SELECT c.email, i.role FROM home_invitations i
+      JOIN home_invitation_contacts c USING(email_hash,home) WHERE i.home=? AND i.claimed=0 ORDER BY c.email`, id)].map(row => ({...row}));
+    return {project:projectById(id),role,members,invitations};
+  }
+
+  async function changeProjectMember(subject, action, input, {stillAuthorized, legacyProjectId} = {}) {
+    const {projectId:id, role, subject:target, email} = input ?? {};
+    const address = ['invite','cancel'].includes(action) ? await inviteAddress(email) : null;
+    return transaction(() => {
+      if (!stillAuthorized?.()) fail(403, 'access_denied', 'Sign in with a connection that can manage project members.');
+      const actorRole = memberManager(subject, id);
+      const checkTarget = targetRole => {
+        if (!canManageProjectRole(actorRole, targetRole))
+          fail(403, 'role_forbidden', 'You do not have permission to manage that role.');
+      };
+      if (action === 'invite' || action === 'update') {
+        if (!isInvitableProjectRole(role)) fail(400, 'invalid_role', 'Choose Admin or Reviewer.');
+        checkTarget(role);
+      }
+      const project = projectById(id);
+      if (address) {
+        const prior = first(`SELECT i.role, i.claimed, c.email, c.subject FROM home_invitations i
+          LEFT JOIN home_invitation_contacts c USING(email_hash,home) WHERE i.email_hash=? AND i.home=?`, address.hash, id);
+        if (prior && !prior.claimed) checkTarget(prior.role);
+        if (action === 'cancel') {
+          if (prior && !prior.claimed) {
+            run('UPDATE home_invitations SET claimed=1 WHERE email_hash=? AND home=?', address.hash, id);
+            run('DELETE FROM home_invitation_contacts WHERE email_hash=? AND home=?', address.hash, id);
+          }
+          return {project};
+        }
+        if (prior?.subject && membership(prior.subject, id))
+          fail(409, 'already_member', 'That email address already has project access. Change the member’s role directly.');
+        run(`INSERT INTO home_invitations(email_hash,home,role,claimed) VALUES (?,?,?,0)
+          ON CONFLICT(email_hash,home) DO UPDATE SET role=excluded.role,claimed=0`, address.hash, id, role);
+        run(`INSERT INTO home_invitation_contacts(email_hash,home,email,subject) VALUES (?,?,?,NULL)
+          ON CONFLICT(email_hash,home) DO UPDATE SET email=excluded.email,subject=NULL`, address.hash, id, address.address);
+        return {project,invitation:{email:address.address,role}};
+      }
+      if (action === 'update' || action === 'remove') {
+        checkSubject(target);
+        const member = membership(target, id);
+        if (!member && action === 'remove') return {project};
+        if (!member) fail(404, 'unavailable', 'Project member unavailable.');
+        checkTarget(member.role);
+        if (id === legacyProjectId && member.role === 'editor')
+          fail(409, 'legacy_access', 'This member’s access is managed by the original project sign-in service.');
+        if (action === 'remove') removeMember(target, id);
+        else addMember(target, id, role);
+        return {project};
+      }
+      fail(400, 'invalid_arguments', 'Choose a project member action.');
     });
   }
 
@@ -284,7 +378,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     const impact = accountImpact(subject, legacyProjectId);
     if (impact.blockers.length) return impact;
     run('INSERT OR IGNORE INTO managed_homes SELECT home FROM home_claims WHERE subject=?', subject);
-    for (const table of ['home_members','home_preferences','home_deletion_requests','home_claims'])
+    for (const table of ['home_members','home_preferences','home_deletion_requests','home_claims','home_invitation_contacts'])
       run('DELETE FROM '+table+' WHERE subject=?', subject);
     return impact;
   }
@@ -387,7 +481,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
         cleanup?.(projectId);
         run('INSERT INTO deleted_homes VALUES (?)', projectId);
         for (const digest of digests) run('INSERT INTO deleted_home_claims VALUES (?)', digest);
-        for (const table of ['home_members','home_preferences','home_invitations','home_claims','home_starters',
+        for (const table of ['home_members','home_preferences','home_invitations','home_invitation_contacts','home_claims','home_starters',
           'home_originals','home_retired_slugs','home_deletion_requests','managed_homes']) run('DELETE FROM '+table+' WHERE home=?', projectId);
         run('DELETE FROM homes WHERE id=?', projectId);
       });
@@ -399,5 +493,6 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
 
   return {projectById, archivedProjectById, projectBySlug, membership, homes, defaultHome, selectHome,
     ownerHomes, updateHome, archiveHome, restoreHome, prepareHomeDeletion, reviewHomeDeletion, deleteHome,
-    registerHome, hasPendingInvitations, claimInvitations, addMember, revoke, createHome, accountImpact, forgetAccount};
+    registerHome, hasPendingInvitations, claimInvitations, addMember, revoke, createHome, accountImpact, forgetAccount,
+    projectMembers, changeProjectMember};
 }

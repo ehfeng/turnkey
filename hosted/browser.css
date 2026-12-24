@@ -528,6 +528,29 @@ body[data-onboarding] .house-header { margin-bottom: 2rem; }
 .reviewer-plan strong { color: var(--terracotta); font-size: 1.125rem; }
 body.account-deletion { padding-top: 1rem; }
 .account-blockers { overflow-wrap: anywhere; margin-bottom: 0; padding-left: 1.25rem; }
+body.project-members-page { padding-top: clamp(1rem, 5vw, 3rem); }
+.project-members-page .home-content { width: min(42rem, 100% - 2rem); margin-top: 0; }
+.project-members-page h2 { margin: 0; font-size: 1.15rem; }
+.project-members-page section { margin-top: 1.5rem; padding-top: 1.15rem; border-top: 1px solid var(--linen); }
+.project-members-page .project-member-invite {
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, auto);
+  gap: .75rem; margin-top: .75rem; align-items: start;
+}
+.project-member-invite select { width: 100%; min-height: 3rem; }
+.project-member-invite > :is(p,.home-error,button) { grid-column: 1 / -1; margin: 0; }
+.project-member-invite .home-primary { width: fit-content; }
+.project-member-list { padding: 0; margin: .5rem 0 0; list-style: none; }
+.project-member-list li { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; padding: .65rem 0; }
+.project-member-list li + li { border-top: 1px solid var(--linen); }
+.project-member-identity { display: grid; flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
+.project-member-identity span { color: var(--slate); font-size: .875rem; }
+.project-member-actions, .project-members-page .project-member-list form { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0; }
+.project-member-list :is(button,select) { min-height: 2.75rem; font-size: .875rem; }
+.project-member-list button:hover { background: var(--wash); }
+.project-invitation-link { margin-top: 1.25rem; }
+@media (max-width: 28rem) {
+  .project-members-page .project-member-invite { grid-template-columns: minmax(0, 1fr); }
+}
 [data-onboarding=consent] form { gap: .5rem; }
 [data-onboarding=consent] .home-secondary { margin-top: 0; min-height: 2.75rem; border: none; background: transparent; }
 .home-content button:disabled, #home-list button:disabled, .account-menu button:is(:disabled,[aria-disabled=true]) { opacity: .65; cursor: progress; }

@@ -290,7 +290,7 @@ test('account grants have their own issuer and cannot replace project grants, ev
 test('only fresh account write consent enables home management across token rotations', async t=>{
   const project=fixture(t);
   const path='/oauth/account';
-  const account=clientFixture(createAccountOAuth({...project.config,homes:()=>[]}),'/mcp',path);
+  const account=clientFixture(createAccountOAuth({...project.config,homes:()=>[],projectMembers:true}),'/mcp',path);
   const client=await(await account.register(chatgpt)).json();
   const write='turnkey:read turnkey:write';
   const fields=account.fields(client,chatgpt,write);
@@ -303,12 +303,15 @@ test('only fresh account write consent enables home management across token rota
   }
   // An already open consent page lacks a version. Its grant retains design
   // write access even after refresh, without acquiring new permissions.
-  for (const current of [false,true]) {
+  for (const consent of [null,'homes-v1',version]) {
     const params=new URLSearchParams(fields);
-    if (current) params.set('consent_version',version);
+    if (consent) params.set('consent_version',consent);
     const tokens=await issue(account,client,params);
-    const expected={actor:{id:'google-42'},homes:[],canWrite:true,...(current && {canManageHomes:true})};
+    const expected={actor:{id:'google-42'},homes:[],canWrite:true,...(consent && {canManageHomes:true}),
+      ...(consent===version && {canManageProjectMembers:true})};
     assert.deepEqual(await account.verify(tokens.access_token,'write'),expected);
+    const mayShare=await account.server.creationCheck('Bearer '+tokens.access_token,'google-42',true);
+    assert.equal(mayShare(),consent===version);
     const watch=await account.server.eventGrant('Bearer '+tokens.access_token);
     assert.ok(account.server.eventGrantActive(watch));
     const renewed=await(await account.post(path+'/token',new URLSearchParams({

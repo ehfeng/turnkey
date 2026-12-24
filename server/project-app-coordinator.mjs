@@ -3,6 +3,7 @@ import {mallornHouseState} from './mallorn-house.mjs';
 import {reviewerCopyLifetime} from './reviewer-copy-lifetime.mjs';
 import {createProjectCoordinator} from './project-coordinator.mjs';
 import {retainProjectInventory} from './project-inventory.mjs';
+import {canEditProject} from '../shared/project-members.mjs';
 import {validSlug} from '../shared/project-slug.mjs';
 import {nativeRenderer} from './project-native-preview.mjs';
 import {productionLayout} from './project-review-layout.mjs';
@@ -416,9 +417,16 @@ export function createProjectAppCoordinator(DurableObject, options) {
       if (!runtime) throw Error('Project unavailable.');
       return this.#track(retainProjectInventory(runtime.retained,input));
     }
-    productionLayout(subject,action,input) {
+    async productionLayout(subject,action,input) {
       const runtime=this.#runtime();
       if (!runtime) return {status:404,value:{error:'Project unavailable.'}};
+      if (this.#env.HOME_DIRECTORY) {
+        const namespace = this.#env.HOME_DIRECTORY;
+        const directory = namespace.get(namespace.idFromName(this.#env.HOME_OBJECT));
+        const member = await directory.membership(subject, this.#id());
+        if (!canEditProject(member?.role))
+          return {status:403,value:{error:'Only an owner or admin can edit this layout.'}};
+      }
       return this.#track(productionLayout(runtime,subject,action,input,{
         nativeLayout:Boolean(this.#home?.mallorn),transaction:fn=>this.#project.ctx.storage.transactionSync(fn),
       }));

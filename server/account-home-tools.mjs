@@ -1,5 +1,5 @@
 import {DesignError} from '../shared/design.mjs';
-import {homeDeletionPath,homePath} from '../shared/project-links.mjs';
+import {homeDeletionPath,homePath,projectInvitationPath} from '../shared/project-links.mjs';
 import {validateToolArguments} from './project-api.mjs';
 
 export const projectId = {type:'string', minLength:1, description:'Exact projectId of the intended home returned by the account connector.'};
@@ -52,7 +52,33 @@ const ownerTools = [
       confirmationToken:{type:'string',minLength:1,maxLength:256,description:'Unexpired token for this owner and project from prepare_delete_home.'},
     }), annotations:{...write,destructiveHint:true}},
 ];
-const reserved = new Set([listHomes,createHomeTool,...ownerTools].map(tool=>tool.name));
+const memberEmail = {type:'string',format:'email',minLength:3,maxLength:254,
+  description:'Email address the recipient will verify when signing in with Google.'};
+const memberSubject = {type:'string',minLength:1,maxLength:255,
+  description:'Exact subject of an active member from list_home_members.'};
+const memberRole = {type:'string',enum:['admin','reviewer'],
+  description:'Admins can edit the design and manage reviewers. Reviewers can open private designs and ask questions about them.'};
+const listMembers = {
+  name:'list_home_members',title:'List home members',
+  description:'List active members and pending private invitations for a home you own or administer.',
+  inputSchema:schema({projectId}), annotations:{...write,readOnlyHint:true}, requiresWriteScope:true,
+};
+const memberChanges = new Map([
+  ['invite_home_member',{action:'invite',title:'Invite home member',
+    description:'Create a private invitation for an email address. Owners may invite admins or reviewers. Admins may invite reviewers. Give the returned invitationUrl to the user to share with the recipient, who must sign in with that verified Google address.',
+    inputSchema:schema({projectId,email:memberEmail,role:memberRole}),annotations:write}],
+  ['update_home_member',{action:'update',title:'Change home member role',
+    description:'Owner only. Change an active admin or reviewer to the other role. Find the exact member subject with list_home_members.',
+    inputSchema:schema({projectId,subject:memberSubject,role:memberRole}),annotations:{...write,destructiveHint:true}}],
+  ['remove_home_member',{action:'remove',title:'Remove home member',
+    description:'Revoke a member’s private access. Owners may remove admins or reviewers. Admins may remove reviewers. Find the exact member subject with list_home_members.',
+    inputSchema:schema({projectId,subject:memberSubject}),annotations:{...write,destructiveHint:true}}],
+  ['cancel_home_invitation',{action:'cancel',title:'Cancel home invitation',
+    description:'Cancel a pending invitation before it is claimed. Owners may cancel admin or reviewer invitations. Admins may cancel reviewer invitations.',
+    inputSchema:schema({projectId,email:memberEmail}),annotations:{...write,destructiveHint:true}}],
+]);
+const memberTools = [listMembers,...Array.from(memberChanges, ([name,{action,...tool}])=>({name,...tool}))];
+const reserved = new Set([listHomes,createHomeTool,...ownerTools,...memberTools].map(tool=>tool.name));
 export const isHomeTool = tool => reserved.has(tool);
 
 function homeSummary(home, request, reviewer = false) {
@@ -62,13 +88,14 @@ function homeSummary(home, request, reviewer = false) {
 
 // Directory deployments can lag behind the account app. The same capability
 // checks apply during discovery and execution, including calls from cached clients.
-export function accountHomeTools({createHome,manageHome,authenticate,mallorn}) {
+export function accountHomeTools({createHome,manageHome,listProjectMembers,changeProjectMember,authenticate,mallorn}) {
   function available(grant) {
     const management = manageHome && grant.supportsHomeManagement === true;
     const tools = [management ? listAll : listHomes];
     if (createHome && grant.supportsHomeCreation === true)
       tools.push(mallorn && grant.supportsMallorn === true ? copyHomeTool : createHomeTool);
     if (management) tools.push(...ownerTools);
+    if (listProjectMembers && changeProjectMember && grant.supportsProjectMembers === true) tools.push(...memberTools);
     return tools;
   }
 
@@ -82,21 +109,35 @@ export function accountHomeTools({createHome,manageHome,authenticate,mallorn}) {
       return {homes:grant.homes.map(home => homeSummary(home, request, grant.reviewer === true))};
     if (toolName === 'update_home' && args.name === undefined && args.slug === undefined)
       throw new DesignError(400,'invalid_arguments','Supply a new name, slug or both.');
-    if (toolName !== 'list_homes' && grant.canWrite !== true) {
+    const change = memberChanges.get(toolName);
+    const members = toolName === listMembers.name || change;
+    if ((!tool.annotations.readOnlyHint || tool.requiresWriteScope) && grant.canWrite !== true) {
       // Let the account issuer supply its OAuth scope challenge.
       await authenticate(request, 'write');
       throw new DesignError(403,'insufficient_scope','Grant Turnkey write access to manage homes.');
     }
-    if (toolName !== 'list_homes' && grant.canManageHomes !== true)
+    if (members && grant.canManageProjectMembers !== true)
+      throw new DesignError(403,'reauthorization_required','Reconnect the Turnkey account and approve project membership access.');
+    if (!members && !tool.annotations.readOnlyHint && grant.canManageHomes !== true)
       throw new DesignError(403,'reauthorization_required','Reconnect the Turnkey account and approve home management access.');
-    const result = toolName === 'create_home'
-      ? await createHome(grant.actor.id, args)
-      : await manageHome(grant.actor.id, toolName, args);
+    const subject = grant.actor.id;
+    let result;
+    if (toolName === 'create_home') result = await createHome(subject, args);
+    else if (toolName === listMembers.name) result = await listProjectMembers(subject, args.projectId, request);
+    else if (change) result = await changeProjectMember(subject, change.action, args, request);
+    else result = await manageHome(subject, toolName, args);
     if (result.error) throw new DesignError(result.status, result.code ?? 'home_operation_failed', result.error,
       {suggestion:result.suggestion,documentationTopic:'tool/'+toolName});
     if (toolName === 'list_homes') return {homes:result.homes.map(home => ({
       ...homeSummary(home,request), status:home.status, role:home.role, managed:home.managed,
     }))};
+    if (toolName === listMembers.name) return {
+      ...homeSummary(result.project,request), role:result.role, members:result.members, invitations:result.invitations,
+    };
+    if (change?.action === 'invite') return {
+      ...homeSummary(result.project,request), invitation:result.invitation,
+      invitationUrl:new URL(projectInvitationPath(result.project.id),request.url).href,
+    };
     if (toolName === 'prepare_delete_home') {
       const {requestId,...details} = result;
       const approval = new URL(homeDeletionPath,request.url);

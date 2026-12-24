@@ -35,6 +35,7 @@ jobs:
             tests/native-saved-scene.test.mjs \
             tests/public-site-browser.test.mjs \
             tests/home-deletion-browser.test.mjs \
+            tests/project-members-browser.test.mjs \
             tests/reviewer-browser.test.mjs \
             tests/onboarding-browser.test.mjs \
             tests/standalone-floor-walkthrough-browser.test.mjs \

@@ -4,6 +4,8 @@ import {readJsonRequest} from '../server/project-api.mjs';
 import {observeMcpToolCall} from '../server/mcp-usage.mjs';
 import {routeConnector} from './worker-connector.mjs';
 import {signInPath} from '../shared/project-links.mjs';
+import {canEditProject, canManageProjectMembers} from '../shared/project-members.mjs';
+import {projectMembersPath} from './worker-project-members.mjs';
 import {legacyDirectory, modelPage, resolveHome} from './worker-homes.mjs';
 import {routeProjectPresence} from './worker-presence.mjs';
 import {routeReviewRoom} from './worker-rooms.mjs';
@@ -337,7 +339,7 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
       revisionId = status.revisionId ?? revisionId;
       const state = status.state === 'ready' || (selected && status.state === 'empty') ? 'unavailable' : status.state;
       if (state === 'unavailable') report(status.state === 'unavailable' ? 'status_unavailable' : 'output_missing');
-      return modelPage(request, context, state, status.revisionId);
+      return modelPage(request, context, state, status.revisionId, viewer.role);
     }
     if (!digestPattern.test(selected.outputId) || !validSelector(selected.revisionId)) return missing();
     const archive = !selected.native && (directory && !viewer
@@ -365,7 +367,7 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
     if (failure) {
       report(failure);
       if (!viewer) return context.missingPage();
-      return modelPage(request, context, selected.native ? 'failed' : 'unavailable', selected.revisionId);
+      return modelPage(request, context, selected.native ? 'failed' : 'unavailable', selected.revisionId, viewer.role);
     }
     stage = 'page';
     const revisionPath = encodeURIComponent(selected.revisionId);
@@ -378,22 +380,24 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
     link.searchParams.set('revision', selected.revisionId);
     const returnTo = link.pathname+link.search;
     const signInUrl = directory ? signInPath(returnTo) : '/edit?'+new URLSearchParams({returnTo,publicView:returnTo});
+    const canEdit = viewer && canEditProject(viewer.role ?? 'editor');
     return reviewPage(request, {projectId:id, title:project.name, revisionId:selected.revisionId, branch:selected.branch || sel.branch, output,
       scriptUrl:viewerFiles?.scriptUrl, styleUrl:viewerFiles?.styleUrl,
       renderUrl:canRender && viewer ? prefix+'render-view/'+revisionPath : undefined,
       reviewDataUrl:hash ? prefix+'review/'+revisionPath+'/review.json' : undefined, member:Boolean(viewer),
-      editorKey:viewer ? await digest(encoder.encode(original ? viewer.subject : JSON.stringify([id,viewer.subject]))) : '',
+      editorKey:canEdit ? await digest(encoder.encode(original ? viewer.subject : JSON.stringify([id,viewer.subject]))) : '',
       mainRevisionId:await mainRevision(coordinator, sel, selected, !viewer),
       homes:context.homes, canCreate:context.canCreate, designRequests:context.designRequests, signInUrl, signOutUrl:context.signOutUrl,
       displayName:context.displayName, icon:context.icon,
-      layoutApi:selected.native && !selected.nativeLayout ? '' : scoped+'review-layout/',
-      nativeLayout:selected.nativeLayout,
+      layoutApi:!canEdit || selected.native && !selected.nativeLayout ? '' : scoped+'review-layout/',
+      nativeLayout:canEdit && selected.nativeLayout,
+      membersUrl:directory && canManageProjectMembers(viewer?.role) ? projectMembersPath(id) : undefined,
       presenceApi:context.presenceApi,
       roomsApi:rooms ? scoped+'rooms' : ''});
   } catch (error) {
     if (!directory) throw error;
     report('exception', error);
-    return viewer ? modelPage(request, context, 'unavailable') : context.missingPage();
+    return viewer ? modelPage(request, context, 'unavailable', undefined, viewer.role) : context.missingPage();
   }
 }
 

@@ -108,7 +108,7 @@ The server binds each authorization code to its registered client, resource, red
 
 ### Manage a home as its owner
 
-The account connector checks `turnkey:write` and current directory ownership for each operation below. Editors can still edit the model. A branch permission, design publication or project-only grant cannot confer home ownership.
+The account connector checks `turnkey:write` and current directory ownership for each operation below. Admins can still edit the model. A branch permission, design publication or project-only grant cannot confer home ownership.
 
 Call `list_homes` with `{"includeArchived":true}` for role and status. This includes active homes for all members and archived or deleting homes only for their owners. Owner entries also report whether the directory manages the home. Without arguments the original active-home response is unchanged. Use `tools/list` for schemas even when all homes are archived. With an active home, `get_model_documentation` also lists `accountTools` and accepts `tool/<name>` without a revision.
 
@@ -123,6 +123,20 @@ Call `list_homes` with `{"includeArchived":true}` for role and status. This incl
 **Always ask the owner before permanent deletion.** Show the returned home name, URL, warning and `approvalUrl`. Keep the token private. The owner signs in to Turnkey, enters the exact phrase displayed there (for example, `DELETE /maple-house`) and approves or cancels. A chat reply or link visit cannot authorize deletion. Approval alone does not delete anything. After approval, call `delete_home` within ten minutes of preparation. The server rechecks the token, approval, owner, home and expiry. A new preparation by that owner or a change to the home name, URL or archive status invalidates the old confirmation.
 
 An active or archived home can be deleted. An unsupported storage backend returns `unsupported_home` during preparation. A failed purge leaves the home inaccessible with status `deleting`. Retry the confirmed operation while the token is valid or prepare it again and request fresh confirmation. If a successful response was lost, check `list_homes` with `includeArchived` before retrying. See [home management](hosted-worker.md#home-management) for storage limits.
+
+### Manage private project members
+
+Use the account connector at `/mcp`. Call `list_homes` with `includeArchived:true` to check your role on the selected project. Owners can manage admins and reviewers. Admins can edit the design and manage reviewers. Reviewers can open private revisions and ask questions about the design using read tools. Reviewer membership limits the account to read access on that project.
+
+| Tool | Arguments | Effect |
+| --- | --- | --- |
+| `list_home_members` | `projectId` | Lists active members and pending invitations for an owner or admin. |
+| `invite_home_member` | `projectId`, `email`, `role` | Creates a private invitation for an `admin` or `reviewer`. Returns the `invitationUrl` to share. |
+| `update_home_member` | `projectId`, `subject`, `role` | Changes the role of an active admin or reviewer. Owners only. |
+| `remove_home_member` | `projectId`, `subject` | Revokes the member's private access. Use the exact subject from `list_home_members`. |
+| `cancel_home_invitation` | `projectId`, `email` | Cancels a pending invitation before it is claimed. |
+
+Turnkey returns a link for you to send to the recipient. They open it and sign in with the invited Google address to claim access. Membership tools require `turnkey:write` and approval for membership management. Reconnect earlier account grants to approve this access. Use `tools/list` for the advertised tools and `get_model_documentation` with `tool/<name>` for their input schemas.
 
 ### Disconnect an MCP client
 

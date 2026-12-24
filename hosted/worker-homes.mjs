@@ -1,12 +1,14 @@
 import {serveWorkspaceAsset} from './worker-workspace.mjs';
 import {fetchAccountPage} from './worker-account-page.mjs';
 import {accountDeletionPage} from './account-deletion-page.mjs';
+import {projectMembersPath, projectMembersRoute, routeProjectMembers} from './worker-project-members.mjs';
 import {reviewerHomePage} from './reviewer-page.mjs';
 import {onboardingPage,designRequestsPage} from './browser-page.mjs';
 import {landingPage, publicResource, isLandingVisit} from './public-site.mjs';
 import {connectorPath, homePath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 import {REVIEW_NAME_MAX_LENGTH} from '../shared/collaboration-protocol.mjs';
 import {isAccountIcon} from '../shared/account-icons.mjs';
+import {canEditProject, canManageProjectMembers, projectMemberRole} from '../shared/project-members.mjs';
 import {accountSessionDigest, legacyEditorSessionDigest} from '../server/account-google.mjs';
 import {missing, privateHeaders} from './worker-storage.mjs';
 import {readJsonRequest} from '../server/project-api.mjs';
@@ -97,12 +99,13 @@ async function designRequests(request,env,directory,current) {
   if (!project) return unavailable();
   const {coordinator}=projectStorage(env,id);
   const subject=current?.subject;
-  const identity={subject,member:Boolean(subject && await directory.membership(subject,id))};
+  const membership=subject && await directory.membership(subject,id);
+  const identity={subject,member:canEditProject(membership?.role)};
   if (canRead(request)) {
     const result=await coordinator.productionDesignRequest('get_public_design',{projectId:id},identity);
     if (result.status!==200 || (!result.value.publicationId && !subject)) return unavailable();
     return designRequestsPage(request,{projectId:id,owner:result.owner,signedIn:Boolean(subject),
-      homeUrl:identity.member || project.publicBranches?.length ? homePath(project) : undefined,
+      homeUrl:membership || project.publicBranches?.length ? homePath(project) : undefined,
       signInUrl:signInPath(url.pathname+url.search)});
   }
   if (request.method!=='POST') return answer({error:'Use POST.'},405);
@@ -125,8 +128,10 @@ async function changeHome(request, env, directory, user) {
   catch (error) { return answer({error:'Invalid project request.'}, error.status || 400); }
   if (!input || typeof input !== 'object' || Array.isArray(input)) return answer({error:'Invalid project request.'}, 400);
   if (pathname === '/api/homes/retry') {
-    if (typeof input.id !== 'string' || typeof input.revisionId !== 'string' || !input.revisionId ||
-        !await directory.membership(user.subject, input.id)) return unavailable();
+    if (typeof input.id !== 'string' || typeof input.revisionId !== 'string' || !input.revisionId) return unavailable();
+    const access = await directory.membership(user.subject, input.id);
+    if (!access) return unavailable();
+    if (!canEditProject(access.role)) return answer({error:'Only an owner or admin can retry this preview.'}, 403);
     const project = await directory.projectById(input.id);
     if (!project) return unavailable();
     const {coordinator} = projectStorage(env, project.id);
@@ -149,9 +154,10 @@ async function changeHome(request, env, directory, user) {
   return answer({url:homePath(result.project)});
 }
 
-export function modelPage(request, context, state, revisionId) {
+export function modelPage(request, context, state, revisionId, role) {
   const {project, homes, canCreate, mcpPath, signOutUrl, displayName, icon} = context;
   return onboardingPage(request, {state, revisionId, homes, canCreate, signOutUrl, displayName, icon, title:project.name, projectId:project.id,
+    canEdit:canEditProject(role ?? 'editor'), membersUrl:canManageProjectMembers(role) ? projectMembersPath(project.id) : undefined,
     projectUrl:new URL(homePath(project), request.url).href, mcpUrl:new URL(mcpPath, request.url).href});
 }
 
@@ -227,6 +233,10 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       if (resource) return resource;
     }
     if (url.origin !== env.IDENTITY_ORIGIN) return missing();
+    if (pathname === projectMembersRoute) {
+      const current = await user();
+      return routeProjectMembers(request, directory, current, () => writeCredential(request, env, current));
+    }
     if (pathname === '/auth/reviewer/home') return reviewerHomePage(request, env, directory);
     if (pathname === '/auth/delete-account')
       return accountDeletionPage(request, directory, {
@@ -294,8 +304,10 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
 
   async function directoryMember() {
     const current = await user();
-    if (!current || !directory) return current;
-    return await directory.membership(current.subject, project.id) ? current : null;
+    if (!current) return null;
+    if (!directory) return {...current, role:'editor'};
+    const access = await directory.membership(current.subject, project.id);
+    return access ? {...current, role:projectMemberRole(access.role)} : null;
   }
   let membership;
   const member = () => membership ??= directoryMember();

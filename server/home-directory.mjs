@@ -5,6 +5,7 @@ import {createReviewerAuth} from './reviewer-auth.mjs';
 import {ensureReviewerHome} from './reviewer-home.mjs';
 import {isReviewerCopyId, isReviewerHomeId, isReviewerSubject} from '../shared/reviewer.mjs';
 import {isAccountIcon} from '../shared/account-icons.mjs';
+import {canEditProject,projectMemberRole} from '../shared/project-members.mjs';
 import {createAccountOAuth, createProjectOAuth, forgetAccountOAuth, forgetProjectOAuth} from './project-oauth.mjs';
 import {connectorPath, homeDeletionPath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 
@@ -226,7 +227,7 @@ export function createHomeDirectory(DurableObject) {
           const owned = new Map(owners.map(home => [home.id,home]));
           const active = this.homes(subject).map(home => owned.get(home.id) ?? {...home,status:'active'});
           const homes = [...active, ...owners.filter(home => home.status !== 'active')];
-          return {homes:homes.map(home => ({...home,role:owned.has(home.id) ? 'owner' : 'editor'}))};
+          return {homes:homes.map(home => ({...home,role:owned.has(home.id) ? 'owner' : this.membership(subject,home.id)?.role}))};
         }
         if (action === 'update_home') return {project:this.#directory.updateHome(subject, input)};
         if (action === 'archive_home') return {project:this.#directory.archiveHome(subject, input)};
@@ -257,6 +258,41 @@ export function createHomeDirectory(DurableObject) {
       }
     }
 
+    #memberCredential(subject, credential) {
+      if (typeof credential?.authorization === 'string')
+        return this.#accountOAuth().creationCheck(credential.authorization, subject, true);
+      return () => credential !== undefined && this.#browserAccess(subject, credential);
+    }
+
+    async projectMembers(subject, projectId, credential) {
+      try {
+        const authorized = await this.#memberCredential(subject, credential);
+        if (!authorized()) return {status:403,code:'access_denied',error:'Sign in to manage project members.'};
+        const roster = this.#directory.projectMembers(subject, projectId);
+        return {...roster,members:roster.members.map(member => {
+          const displayName = this.accountDisplayName(member.subject);
+          return displayName ? {...member,displayName} : member;
+        })};
+      } catch (error) {
+        if (error.status >= 400 && error.status < 500)
+          return {status:error.status,code:error.code,error:error.message};
+        return {status:503,error:'Could not load project members. Try again.'};
+      }
+    }
+
+    async changeProjectMember(subject, action, input, credential) {
+      try {
+        const stillAuthorized = await this.#memberCredential(subject, credential);
+        if (!stillAuthorized()) return {status:403,code:'access_denied',error:'Sign in to manage project members.'};
+        const legacyProjectId = this.#env.ORIGINAL_CONNECTOR === 'legacy' ? this.#env.PROJECT_ID : undefined;
+        return await this.#directory.changeProjectMember(subject, action, input, {stillAuthorized, legacyProjectId});
+      } catch (error) {
+        if (error.status >= 400 && error.status < 500)
+          return {status:error.status,code:error.code,error:error.message};
+        return {status:503,error:'Could not save project access. Try again.'};
+      }
+    }
+
     bindReview(room, projectId, selector, access) {
       if (!this.projectById(projectId)) return false;
       this.#storage.sql.exec('INSERT INTO home_reviews VALUES(?,?,?,?)', room, projectId, JSON.stringify(selector), access);
@@ -278,14 +314,17 @@ export function createHomeDirectory(DurableObject) {
       return this.#connector ??= createAccountOAuth({...this.#storage, origin:this.#env.IDENTITY_ORIGIN,
         localCallbackPort:this.#env.MCP_LOCAL_CALLBACK_PORT,
         chatgptCallback:this.#env.MCP_CHATGPT_CALLBACK,
-        getEditor:req => this.#oauthEditor(req,true), homes:subject => this.homes(subject),
+        getEditor:req => this.#oauthEditor(req,true), projectMembers:true,
+        homes:subject => this.homes(subject).map(home => ({
+          ...home,role:projectMemberRole(this.membership(subject,home.id)?.role),
+        })),
         reviewerActive:async subject => await this.#reviewer.sync() === subject && this.#reviewer.current(subject),
         signInUrl:path => this.#reviewer.enabled()
           ? '/auth/reviewer?'+new URLSearchParams({returnTo:path}) : signInPath(path)});
     }
 
     // Private RPC. An account grant is distinct from every project grant.
-    async authorizeAccount(authorization, action) {
+    async authorizeAccount(authorization, action, {projectRoles} = {}) {
       const request = new Request(new URL('/mcp', this.#env.IDENTITY_ORIGIN),
         {headers:authorization ? {Authorization:authorization} : {}});
       try {
@@ -308,7 +347,11 @@ export function createHomeDirectory(DurableObject) {
           return {...grant, reviewer:true, canWrite:false, canManageHomes:false,
             supportsHomeCreation:false, supportsHomeManagement:false, supportsMallorn:false, homes:[project]};
         }
-        return {...grant, supportsHomeCreation:true, supportsHomeManagement:true, supportsMallorn:true};
+        // Earlier app Workers apply account write scope to every returned
+        // home. Only a role-aware caller can be given read-only homes.
+        const homes = projectRoles === true ? grant.homes : grant.homes.filter(home => home.role !== 'reviewer');
+        return {...grant, homes, supportsHomeCreation:true, supportsHomeManagement:true,
+          supportsMallorn:true, supportsProjectMembers:true};
       } catch (error) {
         if (![401,403].includes(error.status)) throw error;
         return {status:error.status, code:error.code, message:error.message, headers:error.headers};
@@ -320,7 +363,8 @@ export function createHomeDirectory(DurableObject) {
         localCallbackPort:this.#env.MCP_LOCAL_CALLBACK_PORT,
         resourcePath:connectorPath(project.id), issuerPath:projectIssuerPath(project.id),
         consentName:project.name+' (/'+project.slug+')', getEditor:req => this.#oauthEditor(req),
-        isMember:subject => Boolean(this.membership(subject, project.id)), signInUrl:signInPath});
+        isMember:subject => Boolean(this.membership(subject, project.id)),
+        canWriteProject:subject => canEditProject(this.membership(subject, project.id)?.role), signInUrl:signInPath});
     }
 
     // These private calls keep the bearer token in the directory. The project

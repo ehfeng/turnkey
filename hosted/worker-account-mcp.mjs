@@ -16,7 +16,7 @@ export function serveAccountMcp(request, env, directory, render = renderView, ct
   let reviewer = false;
   const options = {
     async authenticate(req, action) {
-      const grant = await directory.authorizeAccount(req.headers.get('Authorization'), action);
+      const grant = await directory.authorizeAccount(req.headers.get('Authorization'), action, {projectRoles:true});
       if (!grant.actor) throw Object.assign(new Error(grant.message), grant);
       if (grant.reviewer || isReviewerSubject(grant.actor.id) || grant.homes?.some(home=>isReviewerHomeId(home.id))) {
         if (grant.reviewer !== true || !isReviewerSubject(grant.actor.id) || grant.canWrite !== isReviewerCopyId(grant.homes?.[0]?.id) ||
@@ -32,6 +32,10 @@ export function serveAccountMcp(request, env, directory, render = renderView, ct
       : undefined,
     mallorn:canCopyMallorn(env),
     manageHome:(subject, action, input) => directory.changeHome(subject, action, input),
+    listProjectMembers:(subject, projectId, req) => directory.projectMembers(subject, projectId,
+      {authorization:req.headers.get('Authorization')}),
+    changeProjectMember:(subject, action, input, req) => directory.changeProjectMember(subject, action, input,
+      {authorization:req.headers.get('Authorization')}),
     // The original home may have source authoring tools. All other homes run
     // the same self-service coordinator, so only one catalog is needed for them.
     toolGroup:id => id === env.PROJECT_ID ? 'original' : 'homes',
@@ -42,8 +46,9 @@ export function serveAccountMcp(request, env, directory, render = renderView, ct
       const {coordinator}=projectStorage(env,args.projectId);
       return coordinator.productionDesignRequest(name,args,identity);
     } : undefined,
-    projectService(projectId, {actor, canWrite, reviewer}) {
+    projectService(projectId, {actor, canWrite, reviewer, homes}) {
       const copy = reviewer === true && isReviewerCopyId(projectId);
+      const readOnly = homes.find(home=>home.id===projectId)?.role === 'reviewer';
       const original = projectId === env.PROJECT_ID;
       const namespace = original ? env.PROJECTS : env.HOME_PROJECTS ?? env.PROJECTS;
       const coordinator = namespace.get(namespace.idFromName(projectId));
@@ -60,8 +65,8 @@ export function serveAccountMcp(request, env, directory, render = renderView, ct
         const forwarded = new Request(env.IDENTITY_ORIGIN+path, {method:'POST', headers,
           body:JSON.stringify({jsonrpc:'2.0', id, method, params})});
         if (copy) return coordinator.reviewerCopyMcp(forwarded, {projectId,actorId:actor.id});
-        const response = await coordinator.productionMcp(forwarded, {actorId:actor.id, canWrite});
-        if (response.status !== 403 || canWrite || reviewer) return response;
+        const response = await coordinator.productionMcp(forwarded, {actorId:actor.id, canWrite:canWrite && !readOnly});
+        if (response.status !== 403 || canWrite || reviewer || readOnly) return response;
         const denied = new Response(response.body, response);
         denied.headers.set('WWW-Authenticate', 'Bearer resource_metadata="'+env.IDENTITY_ORIGIN+
           '/.well-known/oauth-protected-resource/mcp", error="insufficient_scope", scope="turnkey:read turnkey:write"');
