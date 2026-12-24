@@ -11,8 +11,9 @@ import {brandFonts, checkBrandHeader, checkTypography} from './fixtures/brand.mj
 import {homeApp, origin} from './fixtures/home-app.mjs';
 
 const demoPath = '/demo/apartment';
+const projectPath = '/projects/mallorn-house';
 
-test('the public demo and MCP guide work without accessing a project', {
+test('the demo, Mallorn House project and MCP guide work without accessing a private home', {
   skip:!process.env.PLAYWRIGHT_MODULE, timeout:120000,
 }, async t => {
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
@@ -26,6 +27,7 @@ test('the public demo and MCP guide work without accessing a project', {
   for (const chunk of bundle.output) add(chunk.fileName, Buffer.from(chunk.code));
   add('sample-apartment.json', Buffer.from(JSON.stringify(sampleApartment())));
   add('review-navigation.css', Buffer.from(reviewNavigationStyles + keyboardHintStyles));
+  add('house.css', await readFile(root+'browser.css'));
   for (const file of ['public.css','public-guide.css','living-room.jpg','living-room-b.jpg'])
     add(file, await readFile(root+file));
   for (const file of ['brand.css',...brandFonts.map(name=>'brand/'+name),'brand/lockup.svg','brand/mark.svg','brand/icon-light.svg','brand/icon-dark.svg','brand/favicon.ico','brand/apple-touch-icon.png'])
@@ -42,7 +44,7 @@ test('the public demo and MCP guide work without accessing a project', {
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.origin!==origin || route.request().method()!=='GET' || ![demoPath,'/docs/mcp','/docs/privacy','/docs/terms'].includes(url.pathname) && !assets[url.pathname]) {
+    if (url.origin!==origin || route.request().method()!=='GET' || ![demoPath,projectPath,'/docs/mcp','/docs/privacy','/docs/terms'].includes(url.pathname) && !assets[url.pathname]) {
       errors.push(url.href);
       return route.abort();
     }
@@ -62,10 +64,12 @@ test('the public demo and MCP guide work without accessing a project', {
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(243, 237, 225)');
   assert.equal(await page.locator('#google-login').evaluate(node => getComputedStyle(node).backgroundColor),'rgb(179, 68, 32)');
   const demo = page.locator('#demo');
-  const button = name => demo.getByRole('button',{name,exact:true});
+  const button = name => page.getByRole('button',{name,exact:true});
   const house = demo.getByRole('figure',{name:'Interactive Mallorn House demo',exact:true});
   assert.ok(await house.getByText('Mallorn House',{exact:true}).isVisible());
-  const canvas = house.locator('canvas');
+  const canvas = page.locator('canvas');
+  const projectLink = demo.getByRole('link',{name:'Open project for Mallorn House'});
+  const fullTools = demo.getByRole('button',{name:/^(Measure distance|Fit view)$/,includeHidden:true});
   async function checkViewer(minimumFraction) {
     await demo.locator('.scene img').waitFor({state:'hidden'});
     await canvas.waitFor({state:'visible'});
@@ -77,6 +81,9 @@ test('the public demo and MCP guide work without accessing a project', {
     assert.equal(await button('3D').getAttribute('aria-pressed'),'true');
   }
   await checkViewer(.5);
+  assert.equal(await fullTools.count(),0);
+  assert.equal(await projectLink.evaluate(link=>link.href),origin+projectPath);
+  assert.ok(await projectLink.isVisible());
   const dimensions = demo.locator('.dimensions');
   const exterior = ['11034.4 mm','11824.2 mm'];
   assert.deepEqual((await dimensions.locator('text').allTextContents()).slice(0,2),exterior);
@@ -158,8 +165,9 @@ test('the public demo and MCP guide work without accessing a project', {
   await floor.selectOption('roof');
   await button('Plan').press('Enter');
   await button('Bring back the sofa').press('Enter');
-  const plan = demo.getByRole('img',{name:'Plan of Living floor'});
+  const plan = page.getByRole('img',{name:'Plan of Living floor'});
   await plan.waitFor();
+  assert.equal(await fullTools.count(),0);
   assert.equal(await floor.inputValue(),'main','Comparing from the deck brings the sofa back into view');
   const sofa = plan.locator('[data-instance-id="sofa"]');
   const original = await sofa.getAttribute('points');
@@ -182,15 +190,6 @@ test('the public demo and MCP guide work without accessing a project', {
     },[xMm,yMm]);
     await page.mouse.click(...point);
   }
-  await button('Measure distance').click();
-  assert.equal(await plan.locator('[aria-keyshortcuts="Enter"]').count(),0,'Enter cannot interrupt a measurement');
-  await clickPlanAt(4675,-2800);
-  await clickPlanAt(4675,-1800);
-  assert.match(await demo.locator('.tk-review-reading').innerText(),/^Distance /);
-  await page.keyboard.press('Escape');
-  assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false');
-  assert.ok(await plan.locator('[aria-keyshortcuts="Enter"]').count()>0);
-  await floor.selectOption('main');
   await demo.getByLabel('Room',{exact:true}).selectOption('living');
   async function walkFromPlan() {
     await button('Walk through').click();
@@ -214,20 +213,8 @@ test('the public demo and MCP guide work without accessing a project', {
   await button('Exit walkthrough').click();
   await plan.waitFor();
   assert.equal(await canvas.getAttribute('aria-keyshortcuts'),'ArrowLeft ArrowRight ArrowUp ArrowDown');
-  await walkFromPlan();
-  await button('Measure distance').click();
-  assert.equal(await button('Exit walkthrough').isVisible(),false,'Measuring returns to the floor overview');
-  const {width,height} = await canvas.boundingBox();
-  // Measure the near arc of the living platform, outside the trunk opening.
-  await canvas.click({position:{x:width*.35,y:height*.62}});
-  await canvas.click({position:{x:width*.44,y:height*.62}});
-  assert.match(await demo.locator('.tk-review-reading').innerText(),/^Distance /);
-  await page.keyboard.press('Escape');
-  assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false');
-  await demo.getByLabel('Room',{exact:true}).selectOption('living');
   await button('3D').click();
   await demo.locator('[data-review-scope="room/living"][data-review-view="3d"]').waitFor();
-  await button('Fit view').click();
 
   await page.setViewportSize({width:390,height:844});
   await checkViewer(.88);
@@ -239,9 +226,6 @@ test('the public demo and MCP guide work without accessing a project', {
   const toolbarBounds = await demo.locator('.tk-review-tools').boundingBox();
   assert.ok(hintBounds.x >= viewportBounds.x && hintBounds.x + hintBounds.width <= viewportBounds.x + viewportBounds.width);
   assert.ok(hintBounds.y + hintBounds.height <= toolbarBounds.y, 'The orbit hint clears the mobile toolbar');
-  await button('Measure distance').press('Enter');
-  await page.keyboard.press('Escape');
-  assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false','Escape works after the toolbar redraws');
   await button('Plan').click();
   const sheet = await plan.boundingBox();
   const tools = await demo.locator('.tk-review-tools').boundingBox();
@@ -254,13 +238,70 @@ test('the public demo and MCP guide work without accessing a project', {
     const wall = await demo.getByRole('img',{name:/Inside elevation/}).boundingBox();
     assert.ok(nav.y + nav.height <= wall.y, 'Wall selector clears the drawing at '+width+'px');
     const dimensions = await demo.locator('.tk-review-reading').boundingBox();
-    const fit = await button('Fit view').boundingBox();
-    assert.ok(dimensions.y + dimensions.height <= fit.y, 'Wall measurements clear Fit view at '+width+'px');
+    const link = await projectLink.boundingBox();
+    assert.ok(dimensions.y + dimensions.height <= link.y, 'Wall measurements clear the project link at '+width+'px');
   }
   await outside.press('Escape');
   assert.ok(await demo.getByRole('button',{name:'Copy wall reference'}).isVisible());
-  await button('Fit view').press('Escape');
+  assert.equal(await fullTools.count(),0);
+  await button('Copy wall reference').press('Escape');
   await plan.waitFor();
+
+  // Follow the same link a visitor can copy. The full viewer restores the
+  // selected layout and drawing and owns the measurement and framing tools.
+  await demo.getByLabel('Room',{exact:true}).selectOption('');
+  await button('Table for eight').click();
+  await projectLink.press('Enter');
+  await page.getByRole('heading',{name:'Mallorn House',level:1}).waitFor();
+  await plan.waitFor();
+  const project = page.locator('#review-stage');
+  const url = new URL(page.url());
+  assert.equal(url.pathname,projectPath);
+  assert.deepEqual(Object.fromEntries(url.searchParams),{layout:'table-for-eight',scope:'level/main',view:'plan'});
+  assert.equal(await project.getByLabel('Floor',{exact:true}).inputValue(),'main');
+  const projectNav = await project.getByRole('navigation').boundingBox();
+  const planTitle = await project.getByRole('heading',{name:'Living floor'}).boundingBox();
+  assert.ok(projectNav.y + projectNav.height <= planTitle.y, 'Wrapped navigation clears the plan title');
+  assert.equal(await button('Table for eight').getAttribute('aria-pressed'),'true');
+  assert.equal(await feastChairs.count(),8);
+  await button('Fireside').press('Space');
+  assert.equal(await sofa.getAttribute('points'),original);
+  assert.ok(!new URL(page.url()).searchParams.has('layout'));
+  await button('Measure distance').click();
+  assert.equal(await plan.locator('[aria-keyshortcuts="Enter"]').count(),0,'Enter cannot interrupt a measurement');
+  await clickPlanAt(4675,-2800);
+  await clickPlanAt(4675,-1800);
+  assert.match(await project.locator('.tk-review-reading').innerText(),/^Distance /);
+  await page.keyboard.press('Escape');
+  assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false');
+  assert.ok(await plan.locator('[aria-keyshortcuts="Enter"]').count()>0);
+  await page.setViewportSize({width:1100,height:820});
+  await project.getByLabel('Room',{exact:true}).selectOption('living');
+  await walkFromPlan();
+  await button('Measure distance').click();
+  assert.equal(await button('Exit walkthrough').isVisible(),false,'Measuring returns to the floor overview');
+  const {width,height} = await canvas.boundingBox();
+  // Measure the near arc of the living platform, outside the trunk opening.
+  await canvas.click({position:{x:width*.35,y:height*.62}});
+  await canvas.click({position:{x:width*.44,y:height*.62}});
+  assert.match(await project.locator('.tk-review-reading').innerText(),/^Distance /);
+  await page.keyboard.press('Escape');
+  assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false');
+  await project.getByLabel('Room',{exact:true}).selectOption('living');
+  await button('Fit view').click();
+  for (const width of [320,390]) {
+    await page.setViewportSize({width,height:844});
+    for (const selector of ['header h1','#review-stage .tk-review-tools'])
+      assert.ok(await page.locator(selector).evaluate(node=>node.scrollWidth<=node.clientWidth), selector+' fits at '+width+'px');
+  }
+  await button('Measure distance').press('Enter');
+  await page.keyboard.press('Escape');
+  assert.equal(await button('Measure distance').getAttribute('aria-pressed'),'false','Escape works after the toolbar redraws');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),390);
+
+  await page.goBack();
+  await demo.locator('.scene img').waitFor({state:'hidden'});
+  await canvas.waitFor({state:'attached'});
   await canvas.evaluate(node => node.dispatchEvent(new Event('webglcontextlost')));
   await button('Table for eight').click();
   assert.equal(await demo.locator('img').evaluate(img => !img.hidden && img.src.endsWith('living-room-b.jpg')),true);
@@ -271,6 +312,8 @@ test('the public demo and MCP guide work without accessing a project', {
   assert.equal(await page.locator('#demo img').getAttribute('src'), '/app/living-room-b.jpg');
   assert.match(await page.locator('#demo img').getAttribute('alt'),/Eight chairs/);
   assert.equal(await canvas.isVisible(), false);
+  assert.ok(await projectLink.isVisible());
+  assert.equal(await projectLink.evaluate(link=>link.href),origin+projectPath+'?layout=table-for-eight');
   await checkBrandHeader(page);
 
   // A stacked drawing can be taller than the screen. The focused layout
@@ -283,6 +326,11 @@ test('the public demo and MCP guide work without accessing a project', {
     return node===document.activeElement && box.top>=0 && box.bottom<=innerHeight+1;
   }), 'The demo reveals the focused option on short screens');
   await page.setViewportSize({width:320,height:660});
+  await projectLink.click();
+  await project.getByRole('img',{name:'Plan of Living floor'}).waitFor();
+  assert.equal(await canvas.count(),0);
+  assert.ok(await button('Measure distance').isVisible(),'The project still offers measurable plans without WebGL');
+  await page.goBack();
   await page.locator('header').getByText('MCP guide').click();
   await checkBrandHeader(page);
   await checkTypography(page,{'h1':'Barlow Semi Condensed','.guide-intro':'Barlow','.guide-server code':'IBM Plex Mono'});

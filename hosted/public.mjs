@@ -21,11 +21,26 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 }
 
 async function prepareDemo(demo) {
-  const poster = demo.querySelector('img');
-  const host = demo.querySelector('.sample-viewer');
+  const projectView = demo.hasAttribute('data-public-project') ? new URLSearchParams(location.search) : null;
+  const link = demo.querySelector('.project-link');
+  const poster = demo.querySelector('.project-poster, .scene img');
+  const host = demo.querySelector('.sample-viewer, #review-stage');
   const status = demo.querySelector('[role="status"]');
   const layouts = demo.querySelectorAll('[data-layout]');
-  let room, layout = 0;
+  let room, layout = projectView?.get('layout') === 'table-for-eight' ? 1 : 0;
+
+  // Keep the homepage URL untouched. Share only the public viewer's choices,
+  // never project IDs, login parameters or an invitation from another page.
+  function shareView(params) {
+    const query = new URLSearchParams();
+    if (layout) query.set('layout', 'table-for-eight');
+    const scope = params?.get('scope');
+    if (scope && scope !== 'house') query.set('scope', scope);
+    if (params?.get('view') === 'plan') query.set('view', 'plan');
+    const suffix = query.size ? '?' + query : '';
+    if (link) link.search = suffix;
+    if (projectView) history.replaceState(null, '', location.pathname + suffix);
+  }
 
   // A cached /demo/apartment page can outlive the script it was built
   // with. Its two layout buttons have labels but no description or action.
@@ -47,40 +62,44 @@ async function prepareDemo(demo) {
 
   // Both layouts also work as stills without WebGL or on a slow connection.
   const swapLayout = demo.querySelector('[data-swap-layout], [data-move-sofa]');
-  swapLayout.addEventListener('click', () => {
+  swapLayout?.addEventListener('click', () => {
     const alternate = layouts[1-layout];
     alternate.click();
     alternate.focus({preventScroll:true});
     alternate.scrollIntoView({block:'nearest'});
   });
-  for (const button of layouts) {
-    button.addEventListener('click', () => {
-      layout = Number(button.dataset.layout);
-      for (const option of layouts)
-        option.setAttribute('aria-pressed', String(option === button));
-      if (room) room.setLayout(layout);
-      else showPoster();
-      swapLayout.textContent = button.dataset.action ?? layouts[1-layout].textContent.trim();
-      status.textContent = description();
-    });
+  function selectLayout(button) {
+    layout = Number(button.dataset.layout);
+    for (const option of layouts)
+      option.setAttribute('aria-pressed', String(option === button));
+    if (room) room.setLayout(layout);
+    else {
+      showPoster();
+      shareView(projectView && new URLSearchParams(location.search));
+    }
+    if (swapLayout) swapLayout.textContent = button.dataset.action ?? layouts[1-layout].textContent.trim();
+    if (status) status.textContent = description();
   }
+  for (const button of layouts) button.addEventListener('click', () => selectLayout(button));
+  if (layout) selectLayout(layouts[layout]);
   demo.querySelector('.switch').hidden = false;
-  if (!window.WebGL2RenderingContext) return;
+  if (!projectView && !window.WebGL2RenderingContext) return;
 
   try {
     const [{mountRoom}, response] = await Promise.all([
       import('./public-room.mjs'), fetch('/app/sample-apartment.json'),
     ]);
     if (!response.ok) return;
-    room = await mountRoom(host, await response.json(), layout);
+    // Cached pages without the project link keep the full toolbar.
+    room = await mountRoom(host, await response.json(), layout, {projectView, compactTools:!!link, onChange:shareView});
     await room.setLayout(layout);
     host.inert = false;
     poster.hidden = true;
-    host.querySelector('canvas').addEventListener('webglcontextlost', fallback, {once:true});
+    host.querySelector('canvas')?.addEventListener('webglcontextlost', fallback, {once:true});
   } catch {
     fallback();
   }
 }
 
-const demo = document.getElementById('demo');
+const demo = document.querySelector('#demo, [data-public-project]');
 if (demo) prepareDemo(demo);

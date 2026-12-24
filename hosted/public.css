@@ -102,6 +102,16 @@ figcaption small { margin-left: auto; white-space: nowrap; }
 .scene img, .sample-viewer, .sample-viewer canvas { display: block; width: 100%; height: 100%; }
 .scene img, .sample-viewer { position: absolute; inset: 0; }
 .scene img { z-index: 4; object-fit: contain; background: var(--demo-paper); }
+.scene .project-link {
+  position: absolute; z-index: 5; right: .65rem; bottom: .65rem;
+  min-height: 2.4rem; padding: .42rem .65rem;
+  background: var(--paper); border: 1px solid var(--rule);
+  font: 500 .875rem/1.4 var(--sans);
+}
+.project-link span { color: var(--terracotta); font-size: 1.15em; }
+@media (pointer: coarse) {
+  .scene .project-link { min-height: 2.75rem; }
+}
 .sample-viewer canvas { touch-action: pan-y pinch-zoom !important; }
 .dimensions {
   position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden;
@@ -123,7 +133,7 @@ figcaption .tk-show-hints {
 @container (max-width: 30rem) {
   [data-tk-keyboard][data-tk-learned] figcaption:has(.tk-show-hints) small { display: none; }
 }
-.sample-viewer .stage-floor-navigation { position: absolute; bottom: .65rem; right: .65rem; z-index: 1; }
+.sample-viewer .stage-floor-navigation { position: absolute; bottom: 3.7rem; right: .65rem; z-index: 1; }
 .sample-viewer:not([data-review-view="3d"]) > :is(canvas,.stage-floor-navigation) { visibility: hidden; }
 .sample-viewer .tk-review-sheets { padding-block: 3.65rem; }
 .sample-viewer .tk-review-sheet { min-height: 0; }
@@ -154,7 +164,7 @@ figcaption .tk-show-hints {
 @container (max-width: 34rem) {
   /* Keep the same canvas framing and reserve space for the native toolbars. */
   .scene { margin-block: 2.5rem 3rem; }
-  .sample-viewer .tk-review-tools { bottom: -2.35rem; }
+  .sample-viewer .tk-review-tools, .scene .project-link { bottom: -2.35rem; }
   .sample-viewer .tk-review-nav { top: -1.85rem; }
   .sample-viewer > .tk-review-reading { bottom: .8rem; }
   .sample-viewer .stage-floor-navigation { bottom: .85rem; }
@@ -171,14 +181,13 @@ figcaption .tk-show-hints {
   .dimensions text { font-size: .69rem; }
 }
 @container (max-width: 28rem) {
-  .sample-viewer :is(.tk-review-nav,.tk-review-tools) { font-size: 13px; gap: .25rem; }
+  .sample-viewer :is(.tk-review-nav,.tk-review-tools), .scene .project-link { font-size: 13px; gap: .25rem; }
+  .scene .project-link { padding-inline: .4rem; }
   .sample-viewer :is(.tk-review-nav,.tk-review-tools) :is(button,select) { padding-inline: .4rem; }
 }
 @container (max-width: 27rem) {
   .scene:has([data-review-view="plan"]) { min-height: 17.5rem; }
-  .sample-viewer[data-review-view="plan"] .tk-review-tools { max-width: 17rem; }
-  .sample-viewer[data-review-view="plan"] .tk-review-sheets { padding-bottom: 6.8rem; }
-  .sample-viewer[data-review-view="plan"] > .tk-review-reading { bottom: 3.7rem; }
+  .sample-viewer[data-review-view="plan"] .tk-review-sheets { padding-bottom: 3.85rem; }
 }
 
 @media (max-width: 76rem) {

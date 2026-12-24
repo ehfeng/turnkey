@@ -6,9 +6,11 @@ A clean app checkout builds the Cloudflare Worker, browser and versions workspac
 
 With `homeDirectory` configured and `redirectHome` enabled, signed-out visitors to the identity origin see the homepage at `/`. Returning members still open their selected home. The public setup guide at `/docs/mcp` explains how to connect an assistant to the authenticated account endpoint at `/mcp`. See [Connect a chat client](project-api.md#connect-a-chat-client) for the OAuth flow.
 
-The homepage uses the project viewer to show two layouts of a synthetic apartment. Share `/demo/apartment` to open it with or without a session. The Worker build validates both layouts and bundles their model and catalog in `/app/sample-apartment.json`. The example has no project ID or MCP access. If WebGL is unavailable, visitors can switch between stills captured from the same opening view.
+The homepage and `/demo/apartment` show a compact preview of Mallorn House. Share `/projects/mallorn-house` to open the full, read-only project with **Measure distance** and **Fit view**. The link can include the layout, scope and view. For example, `/projects/mallorn-house?layout=table-for-eight&scope=level/main&view=plan` opens the living floor plan with eight chairs.
 
-After deployment, check `/robots.txt`, `/sitemap.xml` and `/llms.txt` on the canonical HTTPS origin. The sitemap should list only `/` and `/docs/mcp`. Verify the public treehouse demo, guide and discovery files are identical with and without a session, and keep private home names, links and IDs out of public examples. Submit the sitemap in Google Search Console and Bing Webmaster Tools.
+The Worker build validates both layouts and bundles their synthetic model and catalog in `/app/sample-apartment.json`. Both pages use this bundle without accessing a home or requiring sign-in. Mallorn House has no account project ID or MCP access. If WebGL is unavailable, visitors can switch between stills in the homepage preview.
+
+After deployment, check `/robots.txt`, `/sitemap.xml` and `/llms.txt` on the canonical HTTPS origin. The sitemap should list `/`, `/projects/mallorn-house` and `/docs/mcp`. Verify the public demo, Mallorn House project, guide and discovery files are identical with and without a session, and keep private home names, links and IDs out of public examples. Submit the sitemap in Google Search Console and Bing Webmaster Tools.
 
 These optional settings serve verification files on the HTTPS identity origin. Set them for the production build and deploy before verifying the property. Keep the values out of source control and leave the files available for repeat checks.
 
