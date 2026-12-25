@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.50.2
+
+Saving an edit, comparing versions and merging a draft take less time. Preparing a merge no longer runs more database queries as a project's history grows. Moving furniture uploads only the changed scene to a native preview and reuses its geometry files. Following someone's camera draws each view once. Closing comparison panes frees their graphics memory, so the main 3D view stays available after many comparisons.
+
+Features, permissions, saved history and MCP tools are unchanged.
+
+The app Worker supplies the viewer and page changes. Update the project coordinators for faster saves, merges and native previews. Bindings and stored data are unchanged, so they can be updated in either order.
+
 ## 0.50.1
 
 Furniture changes saved in the browser now pass through the same project service and write authorization as MCP edits. Permissions, saved history and the editor's messages are unchanged. This change is internal to the browser editor. MCP tools are unchanged.

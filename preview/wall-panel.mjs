@@ -6,7 +6,7 @@ const mm = n => Number(n.toFixed(1));
 const span = w => Math.hypot(w.endMm[0] - w.startMm[0], w.endMm[1] - w.startMm[1]);
 
 /** A copy describes the inside face even when there is no fixture point. */
-export function formatWallReference(room, wall, point, option, revision) {
+function formatWallReference(room, wall, point, option, revision) {
   const lines = [
     `${room.levelId} / ${room.id} / ${wall.id}${wall.alias ? ' (wall ' + wall.alias + ')' : ''} · ${wall.featureId}`,
     `Inside face, room-local mm: start XY (${wall.startMm.map(mm).join(', ')}), end XY (${wall.endMm.map(mm).join(', ')}).`,

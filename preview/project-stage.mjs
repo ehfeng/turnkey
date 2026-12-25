@@ -183,7 +183,7 @@ export function createProjectStage(container, options = {}) {
   const frames = new Set();
   let displayedState, displayedRoom, displayedDesign, displayedFixtures;
   let wholeModel = false;
-  let cutaway, selectedBounds, restoreMaterials;
+  let cutaway, selectedBounds, restoreMaterials, disposeRetiredMaterials;
   let reviewReference, referenceCutaway;
   let createCutaway, floorFocus, floorFrameTime, restoreEntities, endPick;
   let walkFloorId;
@@ -680,8 +680,8 @@ export function createProjectStage(container, options = {}) {
       controls.target.fromArray(pose.target);
       if (Number.isFinite(pose.zoom) && pose.zoom > 0 && pose.zoom <= 1000) camera.zoom = pose.zoom;
       camera.updateProjectionMatrix();
-      controls.update();
-      render();
+      // A moved camera already renders through the change listener.
+      if (!controls.update()) render();
     },
     raycast(clientX,clientY) {
       return visibleReviewHit(clientX,clientY)?.point.toArray()??null;
@@ -748,7 +748,8 @@ export function createProjectStage(container, options = {}) {
         cutaway?.dispose();
         cutaway = createCutaway = undefined;
         fixtures?.detach();
-        restoreMaterials?.();
+        disposeRetiredMaterials?.();
+        disposeRetiredMaterials = restoreMaterials?.();
         restoreMaterials = undefined;
         selectedBounds = undefined;
         model.update(state.model, modelOptions);
@@ -925,11 +926,15 @@ export function createProjectStage(container, options = {}) {
       container.removeAttribute('data-review-walking');
       controls.dispose();
       cutaway?.dispose();
-      restoreMaterials?.();
+      disposeRetiredMaterials?.();
+      restoreMaterials?.()();
       environment.dispose();
       model.dispose();
       loader.dispose();
       renderer.dispose();
+      // Browsers cap live WebGL contexts and drop the oldest, which is usually
+      // the main view. Release this one now unless its canvas is still on screen.
+      if (!canvas.isConnected) renderer.forceContextLoss();
     },
   };
 }

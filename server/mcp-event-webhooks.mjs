@@ -1,4 +1,5 @@
 import {canonical} from '../shared/project.mjs';
+import {sha256Hex} from '../shared/digest.mjs';
 
 const utf8 = new TextEncoder();
 const minute = 60_000, day = 1440 * minute;
@@ -170,8 +171,7 @@ export function createEventWebhooks({sql, projectId, origins = [], send, now = D
     rows('DELETE FROM mcp_event_webhooks WHERE project=? AND expires<=?', projectId, now());
     const initial = lookupWatch();
     if (!initial) checkLimit(principal);
-    const digest = await crypto.subtle.digest('SHA-256', utf8.encode(canonical(key)));
-    const id = 'sub_' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    const id = 'sub_' + await sha256Hex(utf8.encode(canonical(key)));
     await verify(principal, destination, id, config);
     const previous = lookupWatch();
     // Do not let an outstanding refresh recreate a cancelled subscription.

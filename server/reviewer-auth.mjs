@@ -1,6 +1,8 @@
 import {browserBrand} from '../shared/browser-brand.mjs';
 import {signInPath} from '../shared/project-links.mjs';
 import {reviewerSubjectPrefix} from '../shared/reviewer.mjs';
+import {escapeHtml as escape} from '../shared/html.mjs';
+import {sha256Hex} from '../shared/digest.mjs';
 import {readOAuthBody} from './oauth-body.mjs';
 
 const signIn = '/auth/reviewer', home = signIn+'/home';
@@ -13,10 +15,8 @@ const reject = status => new Response(null,{status,headers});
 const redirect = (destination,value) => new Response(null,{status:303,headers:{
   ...headers, Location:destination, ...(value && {'Set-Cookie':value}),
 }});
-const escape = value => value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
-  .replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const hex = bytes => Array.from(bytes,b => b.toString(16).padStart(2,'0')).join('');
-const digest = async value => hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))));
+const digest = value => sha256Hex(new TextEncoder().encode(value));
 const validDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
 function matches(left,right) {

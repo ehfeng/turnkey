@@ -1,7 +1,6 @@
-import { canonical, copy, projectError, recordsOnly } from './project.mjs';
+import { canonical, copy, equal, projectError, recordsOnly, sameJson } from './project.mjs';
 import { modelRelationships, recordRelationships } from './project-model.mjs';
 const absent = Symbol('absent');
-const same = (a,b) => a === absent || b === absent ? a === b : canonical(a) === canonical(b);
 const object = v => v && v !== absent && typeof v === 'object' && !Array.isArray(v);
 const idList = v => Array.isArray(v) && v.every(x => object(x) && typeof x.id === 'string');
 const pointer = parts => '/' + parts.map(x => x.replaceAll('~','~0').replaceAll('/','~1')).join('/');
@@ -33,14 +32,16 @@ function alignedOrder(target, source, merged) {
 
 export function mergeProjectStates(base, target, source, resolutions = {}, {checkRelationships = true} = {}) {
   const conflicts = [], used = new Set();
+  // sameJson() needs valid states. Check each one here, not at every level.
+  if (!equal(target,source)) canonical(base);
   function merge(b,t,s,path) {
     // Version 1 permits omitting empty record tables. Two branches can add their
     // first records independently even when the imported ancestor omitted them.
     if (b===absent && path.length===1 && path[0]==='records' && base.model && object(t) && object(s)) b={};
     if (b===absent && path.length===2 && path[0]==='records' && base.model && idList(t) && idList(s)) b=[];
-    if (same(t,s)) return t;
-    if (same(b,t)) return s;
-    if (same(b,s)) return t;
+    if (sameJson(t,s)) return t;
+    if (sameJson(b,t)) return s;
+    if (sameJson(b,s)) return t;
     if (object(b) && object(t) && object(s)) {
       const result = {};
       for (const key of [...new Set([...Object.keys(b),...Object.keys(t),...Object.keys(s)])].sort()) {
@@ -152,12 +153,13 @@ export function mergeProjectStates(base, target, source, resolutions = {}, {chec
 
 export function diffProjectStates(before,after) {
   const changes = [];
+  if (equal(before,after)) return changes;
   function visit(a,b,path) {
-    if (same(a,b)) return;
+    if (sameJson(a,b)) return;
     if (object(a)&&object(b)) {
       for(const key of [...new Set([...Object.keys(a),...Object.keys(b)])].sort()) visit(Object.hasOwn(a,key)?a[key]:absent,Object.hasOwn(b,key)?b[key]:absent,[...path,key]);
     } else if (idList(a)&&idList(b)) {
-      if(!same(a.map(x=>x.id),b.map(x=>x.id))) changes.push({path:pointer([...path,'$order']),before:a.map(x=>x.id),after:b.map(x=>x.id),present:{before:true,after:true}});
+      if(!sameJson(a.map(x=>x.id),b.map(x=>x.id))) changes.push({path:pointer([...path,'$order']),before:a.map(x=>x.id),after:b.map(x=>x.id),present:{before:true,after:true}});
       const am=new Map(a.map(x=>[x.id,x])),bm=new Map(b.map(x=>[x.id,x]));
       for(const id of [...new Set([...am.keys(),...bm.keys()])].sort()) visit(am.has(id)?am.get(id):absent,bm.has(id)?bm.get(id):absent,[...path,'@'+id]);
     } else changes.push({path:pointer(path),before:a===absent?null:copy(a),after:b===absent?null:copy(b),present:{before:a!==absent,after:b!==absent}});

@@ -255,3 +255,27 @@ test('window edits honor their wall dependency and validate the complete multi-e
     error=>error.code==='edit_conflict' && error.details.conflicts[0].kind==='dependency');
   assert.throws(()=>store.receipt('delayed-window'),hasCode('not_found'));
 });
+
+test('replaying a batch from an older invalid base cannot undo a repair on the head',t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const store=createProjectStore({projectId:'repaired',transaction:fn=>fn(),sql:{exec:(query,...args)=>db.prepare(query).all(...args)}});
+  const state={viewer:{version:1},boards:{pins:[],memberships:[]},design:{schemaVersion:1,geometryRevision:'survey',instances:[]},
+    model:{schemaVersion:1,levels:[{id:'ground',name:'Ground',elevationMm:0}],
+      rooms:[{id:'study',name:'Study',levelId:'ground',polygonMm:[[0,0],[4000,0],[4000,3000],[0,3000]]}],
+      walls:[{id:'north',roomIds:['study'],startMm:[0,0],endMm:[4000,0],heightMm:2500,thicknessMm:100}],
+      openings:[{id:'window',wallId:'north',kind:'window',offsetMm:500,widthMm:800,heightMm:1000,sillMm:900}]}};
+  const base=store.initializeProject({actor,operationId:'init',state}).revisionId;
+  // This revision was accepted before openings had to fit their wall.
+  const component=db.prepare("SELECT id,content FROM project_components WHERE kind='model'").get();
+  const legacy=JSON.parse(component.content);
+  legacy.walls[0].heightMm=1000;
+  db.prepare('UPDATE project_components SET content=? WHERE id=?').run(JSON.stringify(legacy),component.id);
+  const resize=heightMm=>({type:'resize_wall',id:'north',heightMm});
+  const edit=(operationId,edits)=>store.applyEdits({actor,branch:'main',baseRevisionId:base,operationId,edits});
+  const {revisionId}=edit('repair',[resize(2500)]);
+  const record={id:'width',classification:'measured',normalizedMm:4000};
+  assert.throws(()=>edit('replay',[resize(2500),resize(1000),{type:'add_measurement',record}]),
+    error=>error.code==='invalid_model' && error.details.kind==='opening_bounds');
+  assert.equal(store.branchSnapshot({branch:'main'}).revisionId,revisionId);
+});

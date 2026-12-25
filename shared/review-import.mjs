@@ -1,14 +1,12 @@
 import {catalogSource} from './catalog.mjs';
+import {sha256Hex} from './digest.mjs';
 
 // The RPC accepts only the static mesh document the product importer emits.
 // Positions are in final, anchor-relative metres. No transform or external asset resolver is needed.
 export const maxReviewDocumentBytes=8*1024*1024;
 const uuid=/^[a-z]{1,16}-\d{1,8}$/;
 const utf8=new TextEncoder();
-export async function reviewDigest(value){
-  const bytes=utf8.encode(JSON.stringify(value));
-  return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(n=>n.toString(16).padStart(2,'0')).join('');
-}
+export const reviewDigest=async value=>sha256Hex(utf8.encode(JSON.stringify(value)));
 const record=value=>value && typeof value==='object' && !Array.isArray(value);
 function fields(value,allowed){
   if(!record(value)||Object.keys(value).some(k=>!allowed.includes(k)))throw Error('The imported model contains unsupported fields.');

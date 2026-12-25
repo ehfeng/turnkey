@@ -459,9 +459,9 @@ export function createCollaboration({ room, token, revision, design, protocolVer
     },
     sendDesignPreview(instance) {
       if (!design || !state.peerId) return;
-      const data = { type: 'design-preview', instance };
+      const data = { type: 'design-preview', instance }, encoded = JSON.stringify(data);
       for (const peer of state.peers) {
-        if (!sendToPeer(connections.get(peer.id)?.channel, JSON.stringify(data))) send({ type: 'relay', to: peer.id, data });
+        if (!sendToPeer(connections.get(peer.id)?.channel, encoded)) send({ type: 'relay', to: peer.id, data });
       }
     },
     declareHead(head, branch) {

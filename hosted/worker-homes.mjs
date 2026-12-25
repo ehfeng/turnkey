@@ -297,6 +297,8 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
     viewerPage = root || Boolean(slug);
     const queryId = searchParams.get('projectId');
     const id = api?.[1] ?? ((root || workspace) ? queryId : null) ?? originalId;
+    // These routes always need the account. Look it up alongside the project.
+    if (viewerPage || pathname.includes('/review-model/')) user().catch(() => {});
     project = slug ? await directory.projectBySlug(slug) : await directory.projectById(id);
     if (!project || (queryId !== null && project.id !== queryId) || searchParams.getAll('projectId').length > 1)
       return viewerPage || workspace ? missingPage() : missing();
@@ -338,6 +340,8 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
 
   if (viewerPage) {
     const current = await user();
+    // The page also needs the member's role. Look it up alongside the project list.
+    if (directory && current) member().catch(() => {});
     if (directory) context.homes = current ? await directory.homes(current.subject) : null;
     Object.assign(context, await accountOptions(current));
   }

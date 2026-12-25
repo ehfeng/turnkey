@@ -1,13 +1,11 @@
+import {sha256Hex} from '../shared/digest.mjs';
 import {maxGeometryBytes,readGeometryDocument} from './pinned-build-scene.mjs';
 
 // Both hosts use the same content address for a complete preview bundle.
 // Never interpret an inventory path as a filesystem or bucket key before this check.
 const required = ['index.html', 'viewer.css', 'viewer.js', 'scene.json'];
 const hash = /^[0-9a-f]{64}$/;
-async function digest(value) {
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))));
-  return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
-}
+const digest = value => sha256Hex(new TextEncoder().encode(JSON.stringify(value)));
 export async function verifiedInventory(outputId, files) {
   const entries = Object.entries(files ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   if (typeof outputId === 'string' && hash.test(outputId) &&

@@ -24,7 +24,7 @@ export function attachWalkthroughPresence({element,controlsElement,peerHost,stag
   doc.body.append(marker); marker.hidden = true;
   let session,room,name,peer,available=false,following=false,remote=null,applied=null;
   let peerId,remoteId,applying=false;
-  let position=null,localPose=null,localPoint=null,sentAt=-Infinity,timer,disposed=false;
+  let position=null,localPose=null,localPoint=null,pointStale=false,sentAt=-Infinity,timer,disposed=false;
 
   function render() {
     const xy = room && remote?.point && stage.project(remote.point);
@@ -52,6 +52,8 @@ export function attachWalkthroughPresence({element,controlsElement,peerHost,stag
     const delay = 50 - (performance.now()-sentAt);
     if (!reliable && delay > 0) { timer = setTimeout(send,delay); return; }
     sentAt = performance.now();
+    // Hit-test the house once per published sample, not once per pointer event.
+    if (pointStale) { localPoint = stage.raycast(...position); pointStale = false; }
     peer.publish({pose:following ? null : localPose,point:localPoint},reliable);
   }
   function frame() {
@@ -61,7 +63,7 @@ export function attachWalkthroughPresence({element,controlsElement,peerHost,stag
     if (changed) {
       // A local change (including keyboard movement or Fit view) takes over.
       localPose = validPose(next) ? next : null;
-      if (position) localPoint = stage.raycast(...position);
+      pointStale = Boolean(position);
       if (following && !applying) followCamera(null);
       else if (!following || position) send(false);
     }
@@ -104,7 +106,7 @@ export function attachWalkthroughPresence({element,controlsElement,peerHost,stag
     }
     const nextName = getName();
     const changed = room !== nextRoom || name !== nextName;
-    if (changed) { room=nextRoom; name=nextName; remote=localPoint=position=applied=null; following=false; localPose=null; clearTimeout(timer); }
+    if (changed) { room=nextRoom; name=nextName; remote=localPoint=position=applied=null; pointStale=following=false; localPose=null; clearTimeout(timer); }
     peer?.scope(room,name);
     if (changed) { frame(); render(); updateControls(); }
   }
@@ -115,10 +117,10 @@ export function attachWalkthroughPresence({element,controlsElement,peerHost,stag
       return;
     }
     position = [event.clientX,event.clientY];
-    localPoint = stage.raycast(...position);
+    pointStale = true;
     send();
   }
-  function leave() { position=localPoint=null; send(true); }
+  function leave() { position=localPoint=null; pointStale=false; send(true); }
   function gesture(event) {
     if (following && !event.target.closest('.tk-presence')) followCamera(null);
   }

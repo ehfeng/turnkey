@@ -1,6 +1,7 @@
+import {digest, digestPattern} from './worker-storage.mjs';
+
 // The caller resolves the exact project revision and verifies project membership.
 // Project sources may contain private evidence. Serve file bytes only as downloads.
-const digestPattern = /^[a-f0-9]{64}$/;
 const privateHeaders = {
   'Cache-Control': 'private, no-store',
   'Vary': 'Cookie, Authorization',
@@ -13,9 +14,7 @@ const safePart = part => typeof part === 'string' && part.length > 0 && part !==
   part !== '.git' && !/[\\/\u0000-\u001f\u007f]/.test(part);
 const validDigest = id => typeof id === 'string' && digestPattern.test(id);
 async function verify(bytes, expected) {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
-  const actual = Array.from(digest, byte => byte.toString(16).padStart(2,'0')).join('');
-  if (actual !== expected) throw new Error('Stored project material differs from its inventory.');
+  if (await digest(bytes) !== expected) throw new Error('Stored project material differs from its inventory.');
 }
 
 export async function serveProjectMaterial(request, {bucket, projectId, revisionId, getRevision, path}) {

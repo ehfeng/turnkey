@@ -4,6 +4,9 @@ import {DatabaseSync} from 'node:sqlite';
 import {nodeDesignStorage} from '../server/design-plugin.mjs';
 import {createProjectAppCoordinator} from '../server/project-app-coordinator.mjs';
 import {modelFile} from '../hosted/worker-storage.mjs';
+import {createNativePreviews} from '../server/project-native-preview.mjs';
+import {createProjectStore} from '../server/project-store.mjs';
+import {BoxGeometry,Mesh,MeshStandardMaterial} from 'three';
 import {pngBase64,setupArguments} from './fixtures/native-home.mjs';
 
 const home={id:'garden-id',slug:'garden'};
@@ -123,6 +126,44 @@ test('render progress lasts only for the live build and a retry targets one immu
   assert.ok(f.objects.has(manifest));
   assert.equal(f.app.browserSelection({}).outputId,selected.outputId);
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM project_revisions').get().n,1);
+});
+
+test('a furniture move reuses stored geometry while a retry rebuilds every file',async t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const {sql,transaction}=nodeDesignStorage(db);
+  const store=createProjectStore({projectId:'studio',sql,transaction});
+  const documents=new Map(['a','b'].map((digit,i)=>[digit.repeat(64),
+    JSON.stringify(new Mesh(new BoxGeometry(.4+i,.8,.4),new MeshStandardMaterial()).toJSON())]));
+  const read=t.mock.fn(async hash=>({body:documents.get(hash)}));
+  const put=t.mock.fn(async()=>{});
+  const previews=createNativePreviews({store,sql,bucket:{put},retained:{get:read}});
+  const {state}=setupArguments('plan');
+  const roomId=state.model.rooms[0].id;
+  Object.assign(state,{viewer:{schemaVersion:1,renderer:'turnkey-native'},boards:{schemaVersion:1}});
+  state.catalog={schemaVersion:1,assets:[...documents.keys()].map((sha256,i)=>({id:'chair-'+i,sha256,widthMm:400,depthMm:400}))};
+  state.design.instances=state.catalog.assets.map(({id},i)=>({id,assetRevision:id,roomId,xMm:900+i*1200,yMm:1200,zMm:0,yawDeg:0}));
+  const actor={id:'owner'};
+  const {revisionId}=store.initializeProject({operationId:'start',actor,state});
+  const written=()=>put.mock.calls.map(({arguments:[key]})=>key.split('/').at(-2));
+  await previews.build(revisionId);
+  assert.equal(read.mock.callCount(),2);
+  assert.deepEqual(written(),['files','files','files','manifests']);
+
+  read.mock.resetCalls(); put.mock.resetCalls();
+  const moved=store.applyEdits({operationId:'move',actor,branch:'main',baseRevisionId:revisionId,
+    edits:[{type:'move_furniture',id:'chair-0',pose:{xMm:950}}]});
+  await previews.build(moved.revisionId);
+  assert.equal(read.mock.callCount(),0);
+  assert.deepEqual(written(),['files','manifests'],'only the scene changed');
+  assert.notEqual(previews.output(moved.revisionId),previews.output(revisionId));
+
+  const saved=previews.output(moved.revisionId);
+  put.mock.resetCalls();
+  assert.equal((await previews.retry(moved.revisionId)).state,'ready');
+  assert.equal(read.mock.callCount(),2,'a retry can replace a file missing from storage');
+  assert.deepEqual(written(),['files','files','files','manifests']);
+  assert.equal(previews.output(moved.revisionId),saved);
 });
 
 test('missing historical output and orphan history never report a fresh project',async t=>{

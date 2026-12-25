@@ -1,5 +1,6 @@
 import { JpegDecoder, WebPDecoder } from 'image-in-browser';
 import { DesignError } from '../shared/design.mjs';
+import { sha256Hex } from '../shared/digest.mjs';
 import { editorIdentity } from './project-api.mjs';
 import { maxProjectImageBytes, readProjectImageBody } from './project-image-input.mjs';
 
@@ -89,7 +90,7 @@ export async function describeProjectImage(bytes) {
   else if (new TextDecoder().decode(bytes.slice(0,4))==='RIFF' && new TextDecoder().decode(bytes.slice(8,12))==='WEBP' && new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(4,true)+8===bytes.length) mimeType='image/webp';
   else throw new DesignError(400,'invalid_image','Use PNG, JPEG or WebP; floor plans require PNG.');
   if (mimeType !== 'image/png') ({width,height} = decodeDimensions(bytes,mimeType));
-  const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+  const sha256=await sha256Hex(bytes);
   return {id:'image:'+sha256,sha256,storageKey:'images/'+sha256,mimeType,width,height};
 }
 

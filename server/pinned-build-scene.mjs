@@ -1,7 +1,4 @@
-async function digest(bytes) {
-  const hash = await crypto.subtle.digest('SHA-256',bytes);
-  return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
-}
+import {sha256Hex as digest} from '../shared/digest.mjs';
 
 const sha256=/^[0-9a-f]{64}$/;
 export const maxGeometryBytes=8*1024*1024;

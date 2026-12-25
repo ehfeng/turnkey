@@ -1,11 +1,9 @@
 import {canonical} from '../shared/project.mjs';
+import {sha256Hex} from '../shared/digest.mjs';
 
 const sha=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
 const encoder=new TextEncoder();
-async function digest(text) {
-  const bytes=await crypto.subtle.digest('SHA-256',encoder.encode(text));
-  return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
-}
+const digest=text=>sha256Hex(encoder.encode(text));
 
 // A single request may find the same inventory through the scene, the JPEG
 // and the published revision. A failed verification applies to all three.

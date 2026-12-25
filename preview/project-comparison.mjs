@@ -6,7 +6,7 @@ function element(tag, text) {
   return node;
 }
 
-export function revisionSummary(revision, roomId) {
+function revisionSummary(revision, roomId) {
   const summaries = (revision.summaries ?? []).filter(row => !roomId || !row.roomId || row.roomId === roomId);
   return summaries.map(row => row.text).join(' ') || revision.intent || revision.message || 'No recorded summary.';
 }
@@ -122,9 +122,10 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
 
   function closeViews() {
     generation++;
+    // A stage releases its WebGL context once its canvas has left the page.
+    cards.replaceChildren();
     for (const view of views) view.dispose?.();
     views.clear();
-    cards.replaceChildren();
   }
   function share(pose, sender) {
     if (syncing || !validPose(pose)) return;

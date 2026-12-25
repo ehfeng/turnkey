@@ -1,7 +1,6 @@
-// Operator details belong to the deployment. Unapproved copies are for local preview only.
-const escape = text => text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
-  .replaceAll('"','&quot;').replaceAll("'",'&#39;');
+import {escapeHtml as escape} from '../shared/html.mjs';
 
+// Operator details belong to the deployment. Unapproved copies are for local preview only.
 export function policySettings(input, {draft = false} = {}) {
   if (!draft && input?.approved !== true) throw Error('Public policies require operator approval.');
   const result = {};

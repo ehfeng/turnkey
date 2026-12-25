@@ -3,9 +3,7 @@ import {browserBrand, homeBrand} from '../shared/browser-brand.mjs';
 import {accountIcons, accountIconSvg, isAccountIcon} from '../shared/account-icons.mjs';
 import {REVIEW_NAME_MAX_LENGTH} from '../shared/collaboration-protocol.mjs';
 import {privateViewKey, RENDER_VERSION} from './browser-geometry.mjs';
-
-const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
-const escape = value => String(value).replace(/[&<>"']/g, character => entities[character]);
+import {escapeHtml as escape} from '../shared/html.mjs';
 
 // All browser assets and APIs are served through the selected project's host.
 function localPath(value, base) {

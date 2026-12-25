@@ -32,7 +32,14 @@ try {
   const cached=new Map();
   const read = path => {
     const oid = files.get(sourcePath(path));
-    return oid ? cached.get(oid) ?? git(['cat-file','blob',oid]) : null;
+    if (!oid) return null;
+    let bytes = cached.get(oid);
+    if (!bytes) {
+      bytes = git(['cat-file','blob',oid]);
+      // Every part that shares a helper reads it again. Leave large files on demand.
+      if (bytes.length<=1024*1024) cached.set(oid,bytes);
+    }
+    return bytes;
   };
   // A changed captured tree needs import discovery for every bound builder.
   // Batch small entries by pinned blob ID, leaving other reads on demand.

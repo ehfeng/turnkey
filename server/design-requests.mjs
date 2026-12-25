@@ -124,9 +124,8 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     return {...row, request:JSON.parse(row.document)};
   }
 
-  function requestView(row, includeState = true) {
+  function requestView(row) {
     const {state, changeIds, ...request} = row.request;
-    if (!includeState) return request;
     const base = JSON.parse(publication(row.publication).state);
     return {...request, base, state, changes:designChanges(base, state)};
   }
@@ -315,7 +314,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
       requestRow(args.requestId, actorId, owner);
     }
     switch (name) {
-      case 'list_design_forks': return {forks:rows('SELECT * FROM design_forks WHERE project=? AND author=? ORDER BY rowid DESC', actorId)
+      case 'list_design_forks': return {forks:rows('SELECT id,version,publication FROM design_forks WHERE project=? AND author=? ORDER BY rowid DESC', actorId)
         .map(row => forkView(row, false))};
       case 'get_design_fork': return forkView(forkRow(args.forkId, actorId));
       case 'preview_design_request': {
@@ -323,8 +322,8 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
         expectVersion(version, args.expectedVersion);
         return {base, ...selectedChanges(base, state, args.changeIds, true)};
       }
-      case 'list_design_requests': return {requests:rows('SELECT * FROM design_requests WHERE project=? AND (author=? OR ?=1) ORDER BY rowid DESC', actorId, Number(owner))
-        .map(row => requestView({...row, request:JSON.parse(row.document)}, false))};
+      case 'list_design_requests': return {requests:rows(`SELECT json_remove(document,'$.state','$.changeIds') AS summary FROM design_requests
+        WHERE project=? AND (author=? OR ?=1) ORDER BY rowid DESC`, actorId, Number(owner)).map(row => JSON.parse(row.summary))};
       case 'get_design_request': return requestView(requestRow(args.requestId, actorId, owner));
       case 'prepare_design_merge': return prepareMerge(args, context);
       case 'merge_design_request': return merge(args, context);

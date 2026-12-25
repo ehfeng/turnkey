@@ -1,12 +1,9 @@
 import {publicProjection, publicGeometry} from '../hosted/worker-projection.mjs';
 import {projectError,recordsOnly} from '../shared/project.mjs';
+import {sha256Hex as digest} from '../shared/digest.mjs';
 
 export const nativeRenderer = 'turnkey-native';
 const encoder = new TextEncoder();
-async function digest(bytes) {
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
-  return Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
-}
 
 // The scene is the hosted viewer's input. Keep evidence, authoring data and
 // credentials out of the render bucket even when the home is private.
@@ -44,6 +41,9 @@ export function createNativePreviews({store,sql,bucket,retained}) {
   const {projectId}=store;
   const prefix='turnkey-source/'+encodeURIComponent(projectId)+'/';
   const active=new Map();
+  // Stored geometry never changes. Remember what this isolate has already
+  // projected and uploaded so that moving a chair doesn't repeat the house.
+  const uploaded=new Map();
   sql.exec(`CREATE TABLE IF NOT EXISTS project_native_previews(
     project TEXT NOT NULL,revision TEXT NOT NULL,output TEXT NOT NULL,PRIMARY KEY(project,revision))`);
   function output(revision) {
@@ -64,12 +64,16 @@ export function createNativePreviews({store,sql,bucket,retained}) {
     const {scene,hashes}=projectScene(state);
     const files={};
     for (const hash of [...hashes].sort()) {
-      const asset=await retained.get(hash);
-      const geometry=publicGeometry(await new Response(asset.body).json());
-      const bytes=encoder.encode(JSON.stringify(geometry));
-      const key=await digest(bytes);
-      await bucket.put(prefix+'files/'+key,bytes,{sha256:key});
-      files['blobs/'+hash]=key;
+      if (repair || !uploaded.has(hash)) {
+        const asset=await retained.get(hash);
+        const geometry=publicGeometry(await new Response(asset.body).json());
+        const bytes=encoder.encode(JSON.stringify(geometry));
+        const key=await digest(bytes);
+        await bucket.put(prefix+'files/'+key,bytes,{sha256:key});
+        if (uploaded.size>=4096) uploaded.delete(uploaded.keys().next().value);
+        uploaded.set(hash,key);
+      }
+      files['blobs/'+hash]=uploaded.get(hash);
     }
     const bytes=encoder.encode(JSON.stringify(scene));
     const sceneId=await digest(bytes);
@@ -100,7 +104,7 @@ export function createNativePreviews({store,sql,bucket,retained}) {
     }
     if (!revisionId) return {state:'unavailable'};
     let state;
-    try { state=store.getRevision(revisionId).state; }
+    try { state=store.getRevision(revisionId,{kinds:['source','viewer']}).state; }
     catch (error) { if (error.status===404) return {state:'unavailable'}; throw error; }
     if (state.source?.build?.outputId || output(revisionId)) return {state:'ready',revisionId};
     if (state.viewer?.renderer!==nativeRenderer) return {state:'unavailable',revisionId};

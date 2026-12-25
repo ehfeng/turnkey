@@ -149,6 +149,8 @@ export function createReviewFixtures({canvas, getRoot, getCamera, enabled, isHid
     const rect=canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
     ray.setFromCamera({x:(event.clientX-rect.left)*2/rect.width-1,y:1-(event.clientY-rect.top)*2/rect.height},getCamera());
+    // Most of the house isn't a fixture. Only look for occluders in front of one.
+    if (!ray.intersectObjects([...data.targets.keys()],true).length) return null;
     for (const hit of ray.intersectObject(getRoot(),true)) {
       const material=Array.isArray(hit.object.material)?hit.object.material[hit.face?.materialIndex]:hit.object.material;
       if (!hit.object.isMesh || !material?.visible || material.colorWrite===false ||
