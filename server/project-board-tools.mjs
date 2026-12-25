@@ -17,9 +17,9 @@ const writeSchema = fields => ({
 });
 const identityFields = ['assetId','imageUrl','sourceUrl','role','projectRevisionId','prompt','inputImageIds'];
 const pinIdentity = pin => canonical(Object.fromEntries(identityFields.map(key=>[key,pin[key]??null])));
-function pinsByIdentity(pins = []) {
+function pinsByIdentity(pins) {
   const known = new Map();
-  for (const pin of pins) {
+  for (const pin of pins ?? []) {
     const identity = pinIdentity(pin);
     if (!known.has(identity)) known.set(identity,pin);
   }

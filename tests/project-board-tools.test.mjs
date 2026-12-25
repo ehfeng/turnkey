@@ -45,3 +45,19 @@ test('different image URLs and render provenance stay separate; semantic retry I
     assert.throws(()=>tool('save_pins')({...invalid,items:[{title:'different bad',role:'bad'}]}),e=>e.code==='operation_reused');
   } finally {db.close();}
 });
+
+test('references save to a board whose stored lists are null',()=>{
+  const db=new DatabaseSync(':memory:');
+  try {
+    const store=createProjectStore({...nodeDesignStorage(db),projectId:'fixture',validateState:s=>validateProjectBoards(s.boards)});
+    const state={repository:{commit:'a'.repeat(40)},viewer:{package:'test'},design:{schemaVersion:1,geometryRevision:'a'.repeat(40),instances:[]},boards:{assets:null,pins:null,memberships:null,floorPlans:[]}};
+    store.importHistory({operationId:'import',actor:'owner',branches:[{name:'main',headRevisionId:'base'}],revisions:[{id:'base',parentRevisionIds:[],createdAt:'2026-01-01T00:00:00Z',actor:null,completeness:'complete',state}]});
+    assert.equal(store.getRevision('base').state.boards.pins,null);
+    const save=projectBoardTools(store).find(t=>t.name==='save_pins').execute;
+    const lamp={title:'Lamp',role:'inspiration',sourceUrl:'https://example.com/lamp'};
+    const saved=save({branch:'main',expectedHeadRevisionId:'base',operationId:'save',actor:'owner',roomId:'study',items:[lamp,lamp]});
+    assert.deepEqual(saved.results.map(r=>r.status),['created','existing']);
+    const {pins,memberships}=store.getRevision(saved.headRevisionId).state.boards;
+    assert.deepEqual([pins.length,memberships.length],[1,1]);
+  } finally {db.close();}
+});
