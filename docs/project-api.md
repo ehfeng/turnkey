@@ -33,7 +33,7 @@ Omit `cursor` to start with new activity. Save the opaque cursor for this select
 
 ## Project access
 
-The interfaces share `createProjectService` and the immutable project store. They do not provide a second write path. Mount `handleProjectRequest(request, service)` at `/api/projects/{projectId}` and `handleProjectMcpRequest(request, service)` at `/mcp`. On upgrades, route `/api/mcp` to the same handler to preserve existing connections.
+The interfaces share `createProjectService` and the immutable project store. They do not provide a second write path. The browser's furniture editor uses the service's `editLayout`, which requires write access for each action and isn't listed as a tool. Mount `handleProjectRequest(request, service)` at `/api/projects/{projectId}` and `handleProjectMcpRequest(request, service)` at `/mcp`. On upgrades, route `/api/mcp` to the same handler to preserve existing connections.
 
 ```js
 const service = createProjectService({
