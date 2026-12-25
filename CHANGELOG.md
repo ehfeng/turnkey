@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.50.2
+
+Saving an edit, comparing versions and merging a draft take less time. Preparing a merge no longer runs more database queries as a project's history grows. Moving furniture uploads only the changed scene to a native preview and reuses its geometry files. Following someone's camera draws each view once. Closing comparison panes frees their graphics memory, so the main 3D view stays available after many comparisons.
+
+Features, permissions, saved history and MCP tools are unchanged.
+
+The app Worker supplies the viewer and page changes. Update the project coordinators for faster saves, merges and native previews. Bindings and stored data are unchanged, so they can be updated in either order.
+
 ## 0.50.0
 
 Hosted projects open with a full-window 3D view. Select the project name to navigate the house, edit furniture, review versions or share a session. Open **View controls** in the lower right for 3D, Plan, measurements, walkthroughs and Fit view. Live participants remain visible. Escape closes the active menu before it changes the view.
