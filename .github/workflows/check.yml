@@ -20,43 +20,26 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: Check the viewer, hosted models, public demo and project editor in Chromium
+      - name: Run every browser test in Chromium
         shell: bash
         env:
           PLAYWRIGHT_MODULE: playwright-core
         run: |
           set -euo pipefail
-          node_modules/.bin/playwright-core install --only-shell chromium
-          node --test --test-reporter=tap --test-concurrency=1 \
-            tests/surface-finish-browser.test.mjs \
-            tests/interior-walls-browser.test.mjs \
-            tests/hosted-browser.test.mjs \
-            tests/hosted-geometry-browser.test.mjs \
-            tests/source-plan-browser.test.mjs \
-            tests/native-saved-scene.test.mjs \
-            tests/public-site-browser.test.mjs \
-            tests/home-deletion-browser.test.mjs \
-            tests/project-members-browser.test.mjs \
-            tests/reviewer-browser.test.mjs \
-            tests/onboarding-browser.test.mjs \
-            tests/standalone-floor-walkthrough-browser.test.mjs \
-            tests/review-sconce-browser.test.mjs \
-            tests/review-furniture-browser.test.mjs \
-            tests/design-requests-browser.test.mjs \
-            tests/authored-workspace-browser.test.mjs \
-            tests/project-board-browser.test.mjs \
-            tests/project-comparison-browser.test.mjs | tee "$RUNNER_TEMP/browser-tests.tap"
-          awk '
-            /^# pass / { passed = $3 }
-            /^# fail 0$/ { noFailures = 1 }
-            /^# skipped 0$/ { noSkips = 1 }
-            END {
-              if (passed < 29 || !noFailures || !noSkips) {
-                print "Expected at least 29 browser tests to pass with no failures or skips." > "/dev/stderr"
-                exit 1
-              }
-            }
-          ' "$RUNNER_TEMP/browser-tests.tap"
+          # Source builds and stills run in full Chromium with its sandbox on, as in
+          # the build container. Ubuntu blocks that sandbox for unpackaged browsers.
+          node_modules/.bin/playwright-core install chromium
+          TURNKEY_SOURCE_BROWSER=$(node -p "require('playwright-core').chromium.executablePath()")
+          export TURNKEY_SOURCE_BROWSER
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # npm test skips tests gated on these variables. Find them by the gate so
+          # that a new browser test always runs here.
+          files=$(grep -lE 'PLAYWRIGHT_MODULE|TURNKEY_SOURCE_BROWSER' tests/*.mjs)
+          node --test --test-reporter=tap --test-concurrency=1 $files | tee "$RUNNER_TEMP/browser-tests.tap"
+          if ! grep -qx '# skipped 0' "$RUNNER_TEMP/browser-tests.tap"; then
+            echo "Every browser test must run here. Check the skipped tests above." >&2
+            exit 1
+          fi
       - name: Pack the tested version
         id: package
         shell: bash
