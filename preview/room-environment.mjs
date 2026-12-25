@@ -33,11 +33,16 @@ export function applyRoomEnvironments(root, textureFor) {
     }
     for(const child of node.children) visit(child,profile);
   }
+  // Put the originals back and return the disposal step. Keeping the detached
+  // copies until their replacements are drawn lets both use the same compiled
+  // shaders. Three.js discards a shader along with the last material using it.
   function restore() {
     for(const [node,material] of restores) node.material=material;
-    for(const group of copies.values()) for(const material of group.values()) material.dispose();
+    return () => {
+      for(const group of copies.values()) for(const material of group.values()) material.dispose();
+    };
   }
-  try {visit(root,null);} catch(error) {restore();throw error;}
+  try {visit(root,null);} catch(error) {restore()();throw error;}
   return restore;
 }
 

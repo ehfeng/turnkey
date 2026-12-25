@@ -1,3 +1,5 @@
+import {levelToRoom} from './review-geometry.mjs';
+
 export function poseOnSurface(state,{point,kind,id},roomId,assetId,angle=0) {
   if (!Array.isArray(point)||point.length!==3||!point.every(Number.isFinite)) throw Error('Pick a visible surface.');
   const model=state.model,room=model.rooms.find(row=>row.id===roomId);
@@ -21,7 +23,6 @@ export function poseOnSurface(state,{point,kind,id},roomId,assetId,angle=0) {
     wallMount={wallId,side:sign>0?'left':'right'};
     zMm=point[1]*1000-model.levels.find(row=>row.id===room.levelId).elevationMm;
   } else if(!((kind==='room' && id===roomId)||(entity?.group==='rooms' && entity.id===roomId))) throw Error('Pick the floor of the destination room.');
-  const [ox,oy]=room.originMm??[0,0],a=(room.yawDeg??0)*Math.PI/180;
-  return {roomId,xMm:(x-ox)*Math.cos(a)+(y-oy)*Math.sin(a),yMm:-(x-ox)*Math.sin(a)+(y-oy)*Math.cos(a),
-    zMm,yawDeg,...(wallMount?{wallMount}:{})};
+  const [xMm,yMm]=levelToRoom(room,[x,y]);
+  return {roomId,xMm,yMm,zMm,yawDeg,...(wallMount?{wallMount}:{})};
 }

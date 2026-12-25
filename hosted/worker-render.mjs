@@ -8,7 +8,7 @@ const jpegHeaders = {...privateHeaders,'Content-Type':'image/jpeg','X-Content-Ty
 const idle = new Map();
 const ttl = 30_000;
 const budget = 4 * 1024 * 1024;
-const to64 = bytes => {
+export const to64 = bytes => {
   if (bytes.toBase64) return bytes.toBase64();
   let text = '';
   for (let i=0;i<bytes.length;i+=8192) text += String.fromCharCode(...bytes.subarray(i,i+8192));
@@ -133,6 +133,20 @@ async function capture(browser, key, storage, output, state, room, view, bundle)
   }
 }
 
+// Decode and hash the bundle once per isolate. A failed load is not retained.
+const renderers = new WeakMap();
+async function loadRenderer(assets) {
+  let renderer = renderers.get(assets);
+  if (!renderer) {
+    const asset = await assets.fetch(new Request('https://turnkey.invalid/app/render-page.js'));
+    if (!asset.ok) return null;
+    const bundle = await asset.text();
+    renderer = {bundle,version:await digest(encode.encode(bundle))};
+    renderers.set(assets,renderer);
+  }
+  return renderer;
+}
+
 // Callers authenticate membership before entering here. Never accept an output
 // ID from the client, even on an image cache hit.
 export async function renderView(env, projectId, coordinator, revisionId, options) {
@@ -149,10 +163,9 @@ export async function renderView(env, projectId, coordinator, revisionId, option
     const state=await scene.json();
     const [kind,id]=view.scope.split('/');
     if (id && !state.model[kind==='room'?'rooms':'levels'].some(item=>item.id===id)) return missing();
-    const asset=await env.APP_ASSETS.fetch(new Request('https://turnkey.invalid/app/render-page.js'));
-    if (!asset.ok) return failed(503);
-    const bundle=await asset.text();
-    const version=await digest(encode.encode(bundle));
+    const renderer=await loadRenderer(env.APP_ASSETS);
+    if (!renderer) return failed(503);
+    const {bundle,version}=renderer;
     const key=await digest(encode.encode(JSON.stringify([projectId,output,version,view.scope,view.width])));
     const path='turnkey-source/'+projectId+'/renders/v1/'+key+'/'+view.angle+'-'+view.zoom+'.jpg';
     const cached=await env.SOURCE_OUTPUTS.get(path);

@@ -10,15 +10,12 @@ import {historicalPreviewStyle,previewStylesResponse} from '../shared/preview-ty
 import {retainedRenderer} from './source-render-host.mjs';
 import {draftRoomInputs} from './draft-room.mjs';
 import {sourceOid} from './source-paths.mjs';
+import {sha256Hex} from '../shared/digest.mjs';
 
 const sha=/^[a-f0-9]{64}$/;
 const safeFile=name=>/^(index\.html|viewer\.(?:css|js)|scene\.json|blobs\/[a-f0-9]{64})$/.test(name);
 const keyPrefix=project=>'turnkey-source/'+encodeURIComponent(project)+'/';
 const encode=new TextEncoder();
-async function hexDigest(bytes) {
-  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
-  return Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
-}
 const missing=()=>new Response(null,{status:404});
 function tokenBody(value) {
   return btoa(String.fromCharCode(...new TextEncoder().encode(value))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
@@ -50,7 +47,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
   if(!compute?.fetch || !bucket?.put || !retained?.get || typeof previewSecret!=='string' || previewSecret.length<32) throw new TypeError('Configure private compute, preview storage and signing credentials.');
   const prefix=keyPrefix(projectId);
   const base='/api/projects/'+encodeURIComponent(projectId)+'/source-previews/';
-  const ownerDigest=owner=>hexDigest(encode.encode(JSON.stringify([projectId,owner])));
+  const ownerDigest=owner=>sha256Hex(encode.encode(JSON.stringify([projectId,owner])));
   async function call(path,body,method='POST') {
     const init={method};
     if(body!=null) {
@@ -93,7 +90,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const item=await bucket.get(prefix+'bindings/'+hash);
     if(!item) throw new Error('The registered source migration binding is unavailable.');
     const bytes=await item.arrayBuffer();
-    if(await hexDigest(bytes)!==hash) throw new Error('The registered source migration binding failed verification.');
+    if(await sha256Hex(bytes)!==hash) throw new Error('The registered source migration binding failed verification.');
     return JSON.parse(new TextDecoder().decode(bytes));
   };
   async function prepareInputs(job,hashes,cacheOwner,cleanBuild,commit) {

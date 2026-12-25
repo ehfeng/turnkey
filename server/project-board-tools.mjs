@@ -17,6 +17,14 @@ const writeSchema = fields => ({
 });
 const identityFields = ['assetId','imageUrl','sourceUrl','role','projectRevisionId','prompt','inputImageIds'];
 const pinIdentity = pin => canonical(Object.fromEntries(identityFields.map(key=>[key,pin[key]??null])));
+function pinsByIdentity(pins = []) {
+  const known = new Map();
+  for (const pin of pins) {
+    const identity = pinIdentity(pin);
+    if (!known.has(identity)) known.set(identity,pin);
+  }
+  return known;
+}
 const blank = () => ({schemaVersion:1,floorPlans:[],pins:[],memberships:[],assets:[]});
 const fail = message => { throw new DesignError(400,'invalid_pin',message); };
 const itemSchema = {type:'object',properties:{
@@ -77,7 +85,7 @@ function verifiedAsset(boards, assetId, resolveAsset) {
 
 // Validate the candidate before attaching bytes to a revision. An invalid item
 // must leave both the staged upload and every other item in the batch alone.
-function saveItem(boards, input, index, createdAt, resolveAsset) {
+function saveItem(boards, known, input, index, createdAt, resolveAsset) {
   const item = input.items[index];
   if (!item || typeof item !== 'object' || Array.isArray(item)) fail('Expected a reference object.');
   validateResearch(item);
@@ -85,10 +93,12 @@ function saveItem(boards, input, index, createdAt, resolveAsset) {
   const assets = boards.assets ?? [];
   const nextAssets = asset && !assets.some(a => a.id === asset.id) ? [...assets,asset] : assets;
   const pins = boards.pins ?? [], memberships = boards.memberships ?? [];
-  const identity = pinIdentity(item), existing = pins.find(p => pinIdentity(p) === identity);
+  const identity = pinIdentity(item), existing = known.get(identity);
   const newId = 'pin:'+input.operationId+':'+index;
   const candidatePin = {...item,id:newId,savedBy:input.actor,createdAt,createdInOperationId:input.operationId};
-  validateProjectBoards({...boards,assets:nextAssets,pins:[...pins,candidatePin]});
+  // A new pin is checked with its membership below. A duplicate is never saved,
+  // so report any problem with it here.
+  if (existing) validateProjectBoards({...boards,assets:nextAssets,pins:[...pins,candidatePin]});
   if (existing && (input.roomId === 'inbox' || memberships.some(m => m.roomId===input.roomId && m.pinId===existing.id))) {
     return {index,pinId:existing.id,status:'existing'};
   }
@@ -99,6 +109,7 @@ function saveItem(boards, input, index, createdAt, resolveAsset) {
     memberships:input.roomId === 'inbox' ? memberships : [...memberships,member]};
   validateProjectBoards(candidate);
   Object.assign(boards,candidate);
+  if (!existing) known.set(identity,candidatePin);
   return {index,pinId,status:'created'};
 }
 
@@ -121,7 +132,7 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,in
   const tools = [];
   const add = (name,description,inputSchema,mutates,execute) => tools.push({name,description,inputSchema,mutates,execute,
     annotations:{readOnlyHint:!mutates,destructiveHint:mutates && !additiveWrites.has(name),idempotentHint:true,openWorldHint:false}});
-  const boards = id => store.getRevision(id).state.boards ?? blank();
+  const boards = id => store.getRevision(id,{kinds:['boards']}).state.boards ?? blank();
   function save(tool,input,change) {
     const {branch,operationId,actor,baseRevisionId,expectedHeadRevisionId,...args} = input;
     if (Boolean(baseRevisionId) === Boolean(expectedHeadRevisionId)) fail('Supply exactly one baseRevisionId or expectedHeadRevisionId.');
@@ -170,8 +181,9 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,in
   });
   add('save_pins','Save 1–20 references to a room or Inbox. Supply verified upload IDs for exact images. Preserve original URLs and variant parameters. Omit unknown research fields. Results report created, existing or invalid per item. Source-backed changes require a successful build before saving.',writeSchema({roomId:str,items:{type:'array',maxItems:20,items:batchItemSchema}}),true,input=>save('save_pins',input,(b,createdAt,lookup)=>{
     if (!input.items.length || input.items.length > 20) fail('Supply 1–20 references.');
+    const known = pinsByIdentity(b.pins);
     const results = input.items.map((_,index) => {
-      try { return saveItem(b,input,index,createdAt,lookup); }
+      try { return saveItem(b,known,input,index,createdAt,lookup); }
       catch (error) {
         if (!(error instanceof DesignError) || error.status !== 400) throw error;
         return {index,status:'invalid',error:error.message};

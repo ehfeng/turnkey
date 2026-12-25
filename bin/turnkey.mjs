@@ -2,7 +2,6 @@
 import { resolve } from 'node:path';
 import { stat } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { createProjectConfig } from '../lib/project-config.mjs';
 
 async function main() {
   if (process.argv[2]==='collections') {
@@ -57,6 +56,7 @@ async function main() {
     return;
   }
   const { build, createServer, preview } = await import('vite');
+  const { createProjectConfig } = await import('../lib/project-config.mjs');
   const config = await createProjectConfig(root);
   if (command === 'build') { await build(config); return; }
   const address = {};

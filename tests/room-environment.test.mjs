@@ -15,5 +15,12 @@ test('reflection profiles affect only the opted-in room and preserve original ma
   assert.equal(wall.material[0].envMapIntensity,.5);
   assert.equal(wall.material[1].envMapIntensity,1.5);
   assert.equal(neighbor.material.envMap,null);
-  restore();assert.equal(wall.material,saved);assert.equal(matte.envMapIntensity,2);
+  const copies=wall.material;
+  let disposed=0;
+  for (const material of copies) material.addEventListener('dispose',()=>disposed++);
+  const dispose=restore();
+  assert.equal(wall.material,saved);assert.equal(matte.envMapIntensity,2);
+  assert.equal(disposed,0,'the replacements can still reuse these shaders');
+  dispose();
+  assert.equal(disposed,2);
 });

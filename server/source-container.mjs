@@ -1,4 +1,5 @@
 import {SourceOSSeed,installPackages,packageEnv,snapshotRevision,snapshotRoute,sourceSnapshotId,startContainer} from './source-container-os.mjs';
+import {sha256Hex} from '../shared/digest.mjs';
 
 export {sourceSnapshotId};
 const idle=20*60_000;
@@ -34,11 +35,7 @@ const launch = `import {createSourceComputeServer} from './server/source-compute
 createSourceComputeServer({remotes:JSON.parse(process.env.TURNKEY_REMOTES),runtimeDigest:process.env.TURNKEY_RUNTIME_SHA256,
   incrementalPolicy:JSON.parse(process.env.TURNKEY_INCREMENTAL_RETAINED ?? '[]')}).listen(8080,'0.0.0.0');`;
 
-async function hashLabel(values) {
-  const bytes=new TextEncoder().encode(JSON.stringify(values));
-  const hash=await crypto.subtle.digest('SHA-256',bytes);
-  return Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
-}
+const hashLabel=values=>sha256Hex(new TextEncoder().encode(JSON.stringify(values)));
 
 export class SourceCompute {
   #session=null;

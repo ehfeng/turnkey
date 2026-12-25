@@ -90,7 +90,8 @@ export function applyTypedBatch(types, observedState, headState, op, currentHead
     throw projectError(400, 'invalid_edit', 'Supply a batch of 1–100 typed edits.');
   }
   const context = { actor: op.actor, operationId: op.operationId, projectId, branch: op.branch };
-  let observed = copy(observedState), candidate = headState;
+  // Both are the same revision unless a peer has edited the branch.
+  let observed = copy(observedState), candidate = headState === observedState ? observed : headState;
   const affected = new Set();
   for (const edit of op.edits) {
     const handler = types.get(edit?.type);

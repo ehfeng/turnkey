@@ -1,7 +1,7 @@
 import {catalogMetadata,mcpVersion} from '../server/mcp-catalog.mjs';
 import {withMcpWorkflows} from '../server/mcp-surface.mjs';
 import {mapMcpDocumentation, mcpReply, mcpRequestProtocol} from '../server/project-mcp.mjs';
-import {renderView} from './worker-render.mjs';
+import {renderView, to64} from './worker-render.mjs';
 import {withProjectOAuthTools} from '../server/project-oauth.mjs';
 import {validateToolArguments, jsonResponse, readJsonRequest, projectError} from '../server/project-api.mjs';
 import {DesignError} from '../shared/design.mjs';
@@ -70,9 +70,7 @@ async function capture(args, render) {
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length < 4 || bytes[0]!==255 || bytes[1]!==216 || bytes.at(-2)!==255 || bytes.at(-1)!==217)
     throw new DesignError(503,'render_unavailable','The renderer returned an invalid JPEG.');
-  let binary = '';
-  for (let i=0;i<bytes.length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
-  return {projectId,revisionId,...view,height:view.width*3/4,mimeType:'image/jpeg',data:btoa(binary)};
+  return {projectId,revisionId,...view,height:view.width*3/4,mimeType:'image/jpeg',data:to64(bytes)};
 }
 
 function toolError(id, error, legacy) {

@@ -50,8 +50,7 @@ export function serveAccountMcp(request, env, directory, render = renderView, ct
       const copy = reviewer === true && isReviewerCopyId(projectId);
       const readOnly = homes.find(home=>home.id===projectId)?.role === 'reviewer';
       const original = projectId === env.PROJECT_ID;
-      const namespace = original ? env.PROJECTS : env.HOME_PROJECTS ?? env.PROJECTS;
-      const coordinator = namespace.get(namespace.idFromName(projectId));
+      const {coordinator} = projectStorage(env,projectId);
       const path = original && env.ORIGINAL_CONNECTOR === 'legacy' ? '/api/mcp' : connectorPath(projectId);
 
       async function rpc(method, params, id) {

@@ -1,4 +1,5 @@
 import pkg from '../package.json' with {type:'json'};
+import {sha256Hex} from '../shared/digest.mjs';
 
 export const mcpVersion = pkg.version;
 
@@ -10,7 +11,6 @@ export async function catalogMetadata(tools, scope = 'project', producer = 'coor
     value && typeof value === 'object' && !Array.isArray(value)
       ? Object.fromEntries(Object.keys(value).sort().map(key => [key,value[key]]))
       : value);
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
-  const fingerprint = 'sha256:'+Array.from(new Uint8Array(digest), byte=>byte.toString(16).padStart(2,'0')).join('');
+  const fingerprint = 'sha256:'+await sha256Hex(new TextEncoder().encode(canonical));
   return {'turnkey.place/catalog':{producer,version:mcpVersion,scope,toolCount:tools.length,fingerprint}};
 }

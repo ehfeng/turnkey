@@ -1,3 +1,5 @@
+import {sha256Hex} from './digest.mjs';
+
 // SHA-256 of the complete, unmodified viewer.css emitted by each historical
 // source compiler (server/authoring-output.mjs). Room drafts add a fixed tail.
 // A customer stylesheet, a future release or a copy with extra rules must
@@ -54,8 +56,7 @@ export async function previewStylesResponse(request,response,typography,expected
   const pinned=expectedDigest!==undefined;
   if (pinned ? !historical.has(expectedDigest) : Number(response.headers.get('Content-Length'))>limit) return response;
   const bytes=await readCandidate(pinned ? response.body : response.clone().body);
-  const digest=bytes && Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
-    b=>b.toString(16).padStart(2,'0')).join('');
+  const digest=bytes && await sha256Hex(bytes);
   if (pinned && digest!==expectedDigest) return new Response(null,{status:404});
   if (!historical.has(digest)) return response;
   if (!pinned) await response.body.cancel();

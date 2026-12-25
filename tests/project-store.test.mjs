@@ -162,7 +162,18 @@ test('merge planning reads a long shared history a bounded number of times', t=>
   const merge=store.prepareMerge({actor,operationId:'long-merge',sourceBranch:'east',targetBranch:'west',expectedSourceHeadRevisionId:'east-tip',expectedTargetHeadRevisionId:'west-tip'});
   assert.equal(merge.baseRevisionId,fork);
   assert.equal(merge.validation.valid,true);
-  assert.ok(revisionReads>0 && revisionReads<=2*(archiveLength+2)+3,`${revisionReads} revision reads for ${archiveLength} shared imports`);
+  assert.ok(revisionReads>0 && revisionReads<10,`${revisionReads} revision reads for ${archiveLength} shared imports`);
+
+  // An edit just behind the head stops at its base. A page loads only its rows.
+  const move=(operationId,baseRevisionId,xMm)=>store.applyEdits({actor,operationId,branch:'east',baseRevisionId,edits:[{type:'move_furniture',id:'chair',pose:{xMm}}]});
+  move('first-move','east-tip',50);
+  revisionReads=0;
+  assert.throws(()=>move('late-move','east-tip',60),e=>e.code==='edit_conflict');
+  assert.ok(revisionReads<10,`${revisionReads} revision reads for an edit one revision behind`);
+  revisionReads=0;
+  const page=store.history({head:'east-tip',limit:5});
+  assert.deepEqual(page.revisions.map(row=>row.id),['east-tip',...[199,198,197,196].map(i=>'archive-'+i)]);
+  assert.equal(revisionReads,5);
 });
 test('historical reads and caller mutation cannot rewrite retained state',()=>{
   const {store}=fixture();const read=store.getRevision('root');read.state.design.instances[0].xMm=9999;

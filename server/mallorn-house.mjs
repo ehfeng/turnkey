@@ -1,4 +1,4 @@
-import {digest} from '../hosted/worker-storage.mjs';
+import {sha256Hex as digest} from '../shared/digest.mjs';
 import {projectError} from '../shared/project.mjs';
 import {nativeRenderer} from './project-native-preview.mjs';
 

@@ -237,12 +237,17 @@ export async function backupProject(source, output) {
   } finally {await rm(temporary,{recursive:true,force:true});}
 }
 
+function checkSummary(summary, manifest) {
+  if (['files','bytes','projects','source','collections'].some(key => JSON.stringify(summary[key]) !== JSON.stringify(manifest[key])))
+    throw Error('Retained file inventory differs from its backup manifest.');
+}
+
 export async function verifyProjectBackup(directory) {
   const manifest = JSON.parse(await readFile(join(directory,'backup.json'),'utf8'));
   const database = await hashFile(join(directory,'project.sqlite'));
   if (manifest.schemaVersion !== 1 || database.sha256 !== manifest.database?.sha256 || database.size !== manifest.database?.size) throw Error('Project database differs from its backup manifest.');
   const summary = await verifyFiles(join(directory,'project.sqlite'),join(directory,'blobs'));
-  if (summary.bytes !== manifest.bytes || summary.files !== manifest.files || JSON.stringify(summary.projects)!==JSON.stringify(manifest.projects) || JSON.stringify(summary.source)!==JSON.stringify(manifest.source) || JSON.stringify(summary.collections)!==JSON.stringify(manifest.collections)) throw Error('Retained file inventory differs from its backup manifest.');
+  checkSummary(summary,manifest);
   return manifest;
 }
 
@@ -261,7 +266,7 @@ export async function restoreProject(source,output) {
     if(manifest.schemaVersion!==1 || actual.sha256!==manifest.database?.sha256 || actual.size!==manifest.database?.size) throw Error('Project database differs from its backup manifest.');
     await mkdir(join(temporary,'blobs'),{mode:0o700});
     const summary=await verifyFiles(snapshot,join(original,'blobs'),join(temporary,'blobs'));
-    if(summary.files!==manifest.files || summary.bytes!==manifest.bytes || JSON.stringify(summary.projects)!==JSON.stringify(manifest.projects) || JSON.stringify(summary.source)!==JSON.stringify(manifest.source) || JSON.stringify(summary.collections)!==JSON.stringify(manifest.collections)) throw Error('Retained file inventory differs from its backup manifest.');
+    checkSummary(summary,manifest);
     await rename(temporary,target);
     return manifest;
   } finally {await rm(temporary,{recursive:true,force:true});}

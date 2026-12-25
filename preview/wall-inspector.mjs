@@ -20,7 +20,7 @@ function invalidPoint(wall, alongMm, heightMm) {
 }
 
 /** Room-local design mm. Both keyboard entry and a camera ray use this same finite wall face. */
-export function wallPointAt(wall, alongMm, heightMm) {
+function wallPointAt(wall, alongMm, heightMm) {
   if (invalidPoint(wall, alongMm, heightMm)) return null;
   alongMm = tenthMm(alongMm);
   heightMm = tenthMm(heightMm);

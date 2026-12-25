@@ -1,4 +1,5 @@
 import {suggestSlug, validSlug} from '../shared/project-slug.mjs';
+import {sha256Hex} from '../shared/digest.mjs';
 import {isReviewerHomeId, isReviewerSubject} from '../shared/reviewer.mjs';
 import {canManageProjectMembers, canManageProjectRole, isInvitableProjectRole, projectMemberRole} from '../shared/project-members.mjs';
 
@@ -44,8 +45,7 @@ async function inviteAddress(email) {
   const address = typeof email === 'string' ? email.trim().toLowerCase() : '';
   if (address.length > 254 || !/^[^\s@<>\x00-\x1f\x7f]+@[^\s@<>\x00-\x1f\x7f]+\.[^\s@<>\x00-\x1f\x7f]+$/.test(address))
     fail(400, 'invalid_email', 'Enter the email address the recipient uses to sign in with Google.');
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(address));
-  return {address, hash:Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('')};
+  return {address, hash:await sha256Hex(new TextEncoder().encode(address))};
 }
 
 // One SQLite directory serializes claims for the whole host. The coordinator

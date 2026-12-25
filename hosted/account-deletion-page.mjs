@@ -2,14 +2,13 @@ import {accountSessionDigest} from '../server/account-google.mjs';
 import {readOAuthBody} from '../server/oauth-body.mjs';
 import {browserBrand} from '../shared/browser-brand.mjs';
 import {signInPath} from '../shared/project-links.mjs';
+import {escapeHtml as escape} from '../shared/html.mjs';
 
 const headers = {
   'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'private, no-store',
   'X-Content-Type-Options':'nosniff', 'X-Robots-Tag':'noindex', 'Referrer-Policy':'strict-origin',
   'Content-Security-Policy':"default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
-const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
-const escape = value => String(value).replace(/[&<>"']/g, character => entities[character]);
 const path = '/auth/delete-account';
 const phrase = 'DELETE MY ACCOUNT';
 const home = '<a class="home-primary" href="/">Return home</a>';

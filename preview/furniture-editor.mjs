@@ -451,7 +451,6 @@ export function furnitureEditor({ openRoom, getCamera, scene, dispose, onModelCh
       updateUi('Keep the full footprint inside the room and enter a valid anchor height.');
       return;
     }
-    const session = draft();
     if (action === 'move') {
       void editRow(actionRow, { ...actionRow, ...pose }, actionRow.item_id);
     } else {

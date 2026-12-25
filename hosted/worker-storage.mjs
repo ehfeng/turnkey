@@ -1,12 +1,10 @@
 import {publicProjection, publicGeometry} from './worker-projection.mjs';
 import {RENDER_VERSION} from './browser-geometry.mjs';
 import {packGeometryBuffers} from '../shared/geometry-buffers.mjs';
+import {sha256Hex as digest} from '../shared/digest.mjs';
 
 export const digestPattern = /^[0-9a-f]{64}$/;
-export async function digest(bytes) {
-  const value = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(value), n => n.toString(16).padStart(2, '0')).join('');
-}
+export {digest};
 
 const encoder = new TextEncoder();
 const inventories = new WeakMap();
@@ -41,7 +39,7 @@ function reviewType(file) {
   return media && mediaTypes[media[1]];
 }
 
-export async function readInventory(env, hash) {
+async function readInventory(env, hash) {
   if (!digestPattern.test(hash)) return null;
   const prefix = 'turnkey-projects/' + env.PROJECT_ID + '/review/files/';
   return cached(inventories, env.PROJECT_ASSETS, prefix+hash, async () => {

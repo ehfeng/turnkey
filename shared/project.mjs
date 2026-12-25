@@ -5,14 +5,16 @@ export const PROJECT_SCHEMA_VERSION = 1;
 export const projectError = (status, code, message, details = {}) => new DesignError(status, code, message, { schemaVersion: 1, documentationTopic: 'project-history', ...details });
 export const required = (value, field) => requiredDesignString(value, field, 1024);
 
-// Canonical JSON is also the idempotency representation. Reject values JSON would
+// Return the value JSON would restore, with sorted keys. Reject values JSON would
 // silently discard, and keys that are unsafe to merge into ordinary objects.
-export function canonical(value) {
+export function copy(value) {
   function visit(v, depth) {
     if (depth > 64) throw projectError(400, 'invalid_state', 'JSON nesting exceeds 64 levels.');
     if (v === null || typeof v === 'string' || typeof v === 'boolean') return v;
-    if (typeof v === 'number' && Number.isFinite(v)) return v;
-    if (Array.isArray(v)) return v.map(item => visit(item, depth + 1));
+    // JSON has no negative zero.
+    if (typeof v === 'number' && Number.isFinite(v)) return v === 0 ? 0 : v;
+    // Array.from visits holes, which JSON writes as null.
+    if (Array.isArray(v)) return Array.from(v, (item, i) => i in v ? visit(item, depth + 1) : null);
     if (v && typeof v === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(v))) {
       const out = {};
       for (const key of Object.keys(v).sort()) {
@@ -23,10 +25,37 @@ export function canonical(value) {
     }
     throw projectError(400, 'invalid_state', 'Expected finite JSON values.');
   }
-  return JSON.stringify(visit(value, 0));
+  return visit(value, 0);
 }
-export const copy = value => JSON.parse(canonical(value));
-export const equal = (a, b) => canonical(a) === canonical(b);
+// Canonical JSON is also the idempotency representation.
+export const canonical = value => JSON.stringify(copy(value));
+
+// Ordinary JSON data that canonical() accepts, checked without copying it.
+function isPlainJson(value, depth = 0) {
+  if (depth > 64) return false;
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value !== 'object') return Number.isFinite(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) if (!isPlainJson(value[i], depth + 1)) return false;
+    return true;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return false;
+  for (const key of Object.keys(value)) {
+    if (key === '__proto__' || key === 'prototype' || key === 'constructor' || !isPlainJson(value[key], depth + 1)) return false;
+  }
+  return true;
+}
+// Compare values already known to be plain JSON.
+export function sameJson(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((value, i) => sameJson(value, b[i]));
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
+}
+// Anything unusual takes the canonical route, which reports the first problem.
+export const equal = (a, b) => isPlainJson(a) && isPlainJson(b) ? sameJson(a, b) : canonical(a) === canonical(b);
 // Compare the complete candidate to a trusted revision, including optional
 // components and source provenance. Never infer this from the edit name.
 export function recordsOnly(state,parent) {

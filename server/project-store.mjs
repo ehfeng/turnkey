@@ -7,6 +7,20 @@ import { projectChangeGroups } from '../shared/project-change-groups.mjs';
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
 import { projectBranchSync } from './project-branch-sync.mjs';
 
+// An edit's base is usually at or just behind the head, so load one revision at
+// a time and stop when it is found. A revision counts as its own ancestor.
+export function isAncestor({getRevision},id,headId) {
+  const seen=new Set(),queue=[headId];
+  while(queue.length) {
+    const next=queue.pop();
+    if(next===id) return true;
+    if(seen.has(next)) continue;
+    seen.add(next);
+    queue.push(...getRevision(next,{includeState:false}).parentRevisionIds);
+  }
+  return false;
+}
+
 // Both node:sqlite and Durable Object SQLite supply synchronous transactions.
 // The caller authenticates every request. Actors below are trusted server values,
 // never identities taken directly from an HTTP/MCP payload.
@@ -36,18 +50,19 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   sql.exec('CREATE TABLE IF NOT EXISTS project_checkpoints (project TEXT NOT NULL,id TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(project,id))');
   const handlers = new Map(Object.entries({...modelEditTypes,...furnitureEditTypes,...editTypes}));
   const sync = projectBranchSync({sql, rows, first, projectId, head, getRevision, getPatch, transaction, retention:changeRetention});
-  function getRevision(id,{includeState=true}={}) {
+  // A caller can name the component kinds it needs, such as only the boards.
+  function getRevision(id,{includeState=true,kinds}={}) {
     required(id,'revision ID');
     const row=first('SELECT document FROM project_revisions WHERE project=? AND id=?',projectId,id);
     if(!row) throw missing('Project revision');
     const rev=JSON.parse(row.document);
-    if(includeState) rev.state=readComponents(rev);
+    if(includeState) rev.state=readComponents(rev,kinds && (kind=>kinds.includes(kind)));
     return rev;
   }
-  function readComponents(revision, skip = {}) {
+  function readComponents(revision, includes = () => true) {
     const state = {};
     for (const [kind,id] of Object.entries(revision.components)) {
-      if (id === skip[kind]) continue;
+      if (!includes(kind,id)) continue;
       const component = first('SELECT content FROM project_components WHERE project=? AND id=?',projectId,id);
       if (!component) throw projectError(500,'missing_component','A retained revision references a missing component.',{revisionId:revision.id,componentId:id});
       state[kind] = JSON.parse(component.content);
@@ -57,8 +72,8 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   function getPatch({previousRevisionId,revisionId}) {
     const revision = getRevision(revisionId,{includeState:false});
     const previous = previousRevisionId ? getRevision(previousRevisionId,{includeState:false}) : null;
-    const before = previous ? readComponents(previous,revision.components) : {};
-    const after = readComponents(revision,previous?.components);
+    const before = previous ? readComponents(previous,(kind,id) => id !== revision.components[kind]) : {};
+    const after = readComponents(revision,(kind,id) => id !== previous?.components[kind]);
     return {revision,changes:diffProjectStates(before,after)};
   }
   function storeComponents(state) {
@@ -190,10 +205,12 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     });
     return receipt;
   }
-  function publish(input,state,parents,type='project.revision_committed',extra={},allowIncompleteParent=false,eventDetails={}) {
+  // An edit made directly on the head supplies normalizedParent, the revision it
+  // already loaded and normalized the candidate against.
+  function publish(input,state,parents,{type='project.revision_committed',extra={},allowIncompleteParent=false,eventDetails={},normalizedParent}={}) {
     checkWriter(input.branch,input.actor);
-    const parent=getRevision(parents[0]); if(!allowIncompleteParent) assertComplete(parent);
-    state=normalizeProjectState(state,{validatedParent:parent.completeness==='complete' ? parent.state : undefined});
+    const parent=normalizedParent ?? getRevision(parents[0]); if(!allowIncompleteParent) assertComplete(parent);
+    if(!normalizedParent) state=normalizeProjectState(state,{validatedParent:parent.completeness==='complete' ? parent.state : undefined});
     const mergeSource=parents[1] ? getRevision(parents[1]).state : undefined;
     validate(state,parent.state,{...extra,kind:type,parentRevisionIds:parents},mergeSource);
     const id=makeId();
@@ -296,7 +313,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   function createBranch(input) {
     return operation('create_branch',input,op=>{
       checkWriter(op.name,op.actor);
-      required(op.name,'branch name'); getRevision(op.fromRevisionId);
+      required(op.name,'branch name'); getRevision(op.fromRevisionId,{includeState:false});
       if(head(op.name)) throw projectError(409,'branch_exists','This branch already exists.');
       sql.exec('INSERT INTO project_branches VALUES(?,?,?)',projectId,op.name,op.fromRevisionId);
       emit('branch.created',op.operationId,op.actor,op.name,null,op.fromRevisionId);
@@ -355,7 +372,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const current = head(required(op.branch,'branch'));
     if (!current) throw missing('Project branch');
     const base = getRevision(op.baseRevisionId);
-    if (base.id !== current && !ancestors(current).has(base.id)) {
+    if (!isAncestor({getRevision},base.id,current)) {
       throw editConflict(op,current,[{kind:'divergent_base',message:'Merge the alternative branch explicitly.'}]);
     }
     const live = base.id === current ? base : getRevision(current);
@@ -399,8 +416,11 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       const {base,live} = editBase(op);
       const observed = receiptBase(op,base,live);
       const {state,affectedObjectIds} = applyTypedBatch(handlers,observed,live.state,op,live.id,projectId);
+      // A batch replayed from an older base may only have been checked against
+      // that base. Validate it again here before it replaces the head.
+      const normalizedParent = observed === live.state ? live : undefined;
       const receipt = equal(state,live.state) ? currentResult(op,live.id) :
-        publish({...op,affectedObjectIds},state,[live.id]);
+        publish({...op,affectedObjectIds},state,[live.id],{normalizedParent});
       return {...receipt,affectedObjectIds};
     });
   }
@@ -419,7 +439,8 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       const origin = {jobId,roomId,originEventId,sourceBranch:op.branch,sourceRevisionId:source.id};
       sql.exec('INSERT INTO project_branches VALUES(?,?,?)',projectId,branch,source.id);
       emit('branch.created',op.operationId,op.actor,branch,null,source.id,origin);
-      return publish({...edit,affectedObjectIds},state,[source.id],'model.proposal_created',origin,false,{...origin,roomIds:[roomId]});
+      return publish({...edit,affectedObjectIds},state,[source.id],
+        {type:'model.proposal_created',extra:origin,eventDetails:{...origin,roomIds:[roomId]},normalizedParent:source});
     });
   }
   function planBoardUpdate(op,apply) {
@@ -469,7 +490,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       if (!changed) return {...outcome.result,...currentResult(op,live.id)};
       const publishBoard = (candidate,annotation={},metadata={}) => publish({
         ...op,message:'Update room references',affectedObjectIds:outcome.affectedObjectIds ?? [],...annotation
-      },candidate,[live.id],'project.revision_committed',metadata);
+      },candidate,[live.id],{extra:metadata});
       const receipt = verified ? verified(publishBoard) : publishBoard(state);
       return {...outcome.result,...receipt};
     },(saved,oldResult,op)=>{
@@ -481,18 +502,30 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       return replayLegacy ? replayLegacy(oldResult) : oldResult;
     });
   }
-  function ancestors(id) {
-    const seen=new Map(),queue=[id];
-    while(queue.length) {const next=queue.pop();if(seen.has(next)) continue;const rev=getRevision(next,{includeState:false});seen.set(next,rev);queue.push(...rev.parentRevisionIds);}
+  // Parent IDs by revision, newest first. One query covers a whole walk instead
+  // of loading each ancestor's document in turn.
+  function revisionParents() {
+    return new Map(rows(`SELECT id,json_extract(document,'$.parentRevisionIds') AS parents
+      FROM project_revisions WHERE project=? ORDER BY ordinal DESC`,projectId).map(row=>[row.id,JSON.parse(row.parents)]));
+  }
+  function ancestors(id,parentsOf=revisionParents()) {
+    const seen=new Set(),queue=[id];
+    while(queue.length) {
+      const next=queue.pop();
+      if(seen.has(next)) continue;
+      if(!parentsOf.has(next)) throw missing('Project revision');
+      seen.add(next);
+      queue.push(...parentsOf.get(next));
+    }
     return seen;
   }
   function commonBase(a,b) {
-    const target=ancestors(a),source=ancestors(b);
-    const common=[...target.values()].filter(revision=>source.has(revision.id));
+    const parentsOf=revisionParents(),source=ancestors(b,parentsOf);
+    const common=[...ancestors(a,parentsOf)].filter(id=>source.has(id));
     // Every parent of a common revision is also common. A common revision is
     // a merge base only if it has no child in this shared history.
-    const parents=new Set(common.flatMap(revision=>revision.parentRevisionIds));
-    const bases=common.filter(revision=>!parents.has(revision.id)).map(revision=>revision.id);
+    const parents=new Set(common.flatMap(id=>parentsOf.get(id)));
+    const bases=common.filter(id=>!parents.has(id));
     if(bases.length!==1) throw projectError(409,'ambiguous_merge_base','A merge needs one unambiguous common ancestor.',{baseRevisionIds:bases});
     return bases[0];
   }
@@ -543,7 +576,8 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const plan=getMergePlan(op.planId);
     checkHead(plan.sourceBranch,plan.sourceHeadRevisionId);checkHead(plan.targetBranch,plan.targetHeadRevisionId);
     if(plan.conflicts.length||!plan.validation.valid) throw projectError(409,'merge_blocked','Resolve conflicts and validation failures before publishing.',{planId:plan.id,conflicts:plan.conflicts,validation:plan.validation});
-    return publish({...op,branch:plan.targetBranch},plan.candidate,[plan.targetHeadRevisionId,plan.sourceHeadRevisionId],'project.merged',{mergePlanId:plan.id,resolutions:plan.resolutions});
+    return publish({...op,branch:plan.targetBranch},plan.candidate,[plan.targetHeadRevisionId,plan.sourceHeadRevisionId],
+      {type:'project.merged',extra:{mergePlanId:plan.id,resolutions:plan.resolutions}});
   });}
   function revert(input,verifiedState=null) {return operation('revert',input,op=>{
     checkHead(op.branch,op.expectedHeadRevisionId);const desired=getRevision(op.revisionId);assertComplete(desired);
@@ -554,7 +588,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       if(!restored.source || !equal(restored,verifiedState))
         throw projectError(409,'invalid_restore','A verified restore must preserve every historical design input.');
     }
-    return publish(op,restored,[op.expectedHeadRevisionId],'project.reverted',{restoredRevisionId:desired.id});
+    return publish(op,restored,[op.expectedHeadRevisionId],{type:'project.reverted',extra:{restoredRevisionId:desired.id}});
   });}
   function hydrate(input) {return operation('hydrate',input,op=>{
     checkHead(op.branch,op.expectedHeadRevisionId);
@@ -578,7 +612,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       throw projectError(400,'board_origin_mismatch','Retained board data must be identified as supplied-recorded.');
     }
     if(reconstruction.boardState==='initialized-empty' && Object.values(state.boards).some(value=>Array.isArray(value)&&value.length)) throw projectError(400,'board_origin_mismatch','An initialized-empty board cannot contain historical records.');
-    return publish(op,state,[parent.id],'project.hydrated',{reconstruction},true);
+    return publish(op,state,[parent.id],{type:'project.hydrated',extra:{reconstruction},allowIncompleteParent:true});
   });}
   function history({head:revisionId,cursor=null,limit=50}) {
     required(revisionId,'history head');
@@ -588,9 +622,9 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       try {const c=JSON.parse(cursor);if(c.head!==revisionId||!Number.isSafeInteger(c.offset)||c.offset<0) throw Error();offset=c.offset;}
       catch {throw projectError(400,'invalid_cursor','Cursor must belong to this history head.');}
     }
-    const reachable=ancestors(revisionId);
-    const ordered=rows('SELECT id FROM project_revisions WHERE project=? ORDER BY ordinal DESC',projectId).map(x=>x.id).filter(id=>reachable.has(id));
-    return {headRevisionId:revisionId,revisions:ordered.slice(offset,offset+limit).map(id=>reachable.get(id)),nextCursor:offset+limit<ordered.length?JSON.stringify({head:revisionId,offset:offset+limit}):null};
+    const parentsOf=revisionParents(),reachable=ancestors(revisionId,parentsOf);
+    const ordered=[...parentsOf.keys()].filter(id=>reachable.has(id));
+    return {headRevisionId:revisionId,revisions:ordered.slice(offset,offset+limit).map(id=>getRevision(id,{includeState:false})),nextCursor:offset+limit<ordered.length?JSON.stringify({head:revisionId,offset:offset+limit}):null};
   }
   function events({cursor=0,limit=100}={}) {
     if(!Number.isSafeInteger(cursor)||cursor<0||!Number.isSafeInteger(limit)||limit<1||limit>200) throw projectError(400,'invalid_cursor','Invalid event cursor or limit.');

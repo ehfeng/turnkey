@@ -351,6 +351,8 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
       if (prior.status !== 200) return prior;
       await prior.body?.cancel();
     }
+    // This optional lookup handles its own errors. Overlap it with the required ones.
+    const mainRevisionId = mainRevision(coordinator, sel, selected, !viewer);
     stage = 'inventory';
     const hash = await inventoryPointer(context.namespace, id, coordinator, selected.revisionId);
     if (!hash && archive) {
@@ -386,7 +388,7 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
       renderUrl:canRender && viewer ? prefix+'render-view/'+revisionPath : undefined,
       reviewDataUrl:hash ? prefix+'review/'+revisionPath+'/review.json' : undefined, member:Boolean(viewer),
       editorKey:canEdit ? await digest(encoder.encode(original ? viewer.subject : JSON.stringify([id,viewer.subject]))) : '',
-      mainRevisionId:await mainRevision(coordinator, sel, selected, !viewer),
+      mainRevisionId:await mainRevisionId,
       homes:context.homes, canCreate:context.canCreate, designRequests:context.designRequests, signInUrl, signOutUrl:context.signOutUrl,
       displayName:context.displayName, icon:context.icon,
       layoutApi:!canEdit || selected.native && !selected.nativeLayout ? '' : scoped+'review-layout/',

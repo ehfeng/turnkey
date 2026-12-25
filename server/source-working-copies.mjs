@@ -7,6 +7,7 @@ import { applyModelOperations, modelRelationships, validateProjectRecords } from
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
 import { searchSourceFiles } from './source-search.mjs';
 import { editorIdentity } from './project-api.mjs';
+import { isAncestor } from './project-store.mjs';
 import { readSourceText, sourceOid, sourcePath } from './source-paths.mjs';
 import { sourceReadBatchSize } from './source-tools.mjs';
 import { createPreviewReuse, previewVerifier } from './source-preview-reuse.mjs';
@@ -135,7 +136,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   }
   const baseInputs=(row,v)=>({...store.getRevision(row.base).state,...v.inputs});
   const describe=(row,v)=>({workingCopyId:row.id,branch:row.branch,baseRevisionId:row.base,draftVersion:row.version,sourceCommit:v.commit,changedPaths:v.changedPaths,
-    entrypoints:entrypoints(baseInputs(row,v)),selection:v.selection??null});
+    entrypoints:entrypoints({...store.getRevision(row.base,{kinds:['source','importProvenance']}).state,...v.inputs}),selection:v.selection??null});
   function workingInputs(row,v) {
     const state=baseInputs(row,v);
     return {...state,source:{repositoryId:repository.id,commit:v.commit,entrypoints:entrypoints(state)}};
@@ -162,17 +163,6 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       return result;
     });
   }
-  function onAncestry(base,head) {
-    const queue=[head],seen=new Set();
-    while(queue.length) {
-      const id=queue.pop();
-      if(id===base) return true;
-      if(seen.has(id)) continue;
-      seen.add(id);
-      queue.push(...store.getRevision(id,{includeState:false}).parentRevisionIds);
-    }
-    return false;
-  }
   // A startup hint carries no project data or Git credentials. Ordinary work
   // always takes the normal readiness path, even if the hint fails or expires.
   let warming, lastHint=-Infinity;
@@ -193,7 +183,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       const commit=sourceOf({...base.state,...inputs});
       return ()=>{
         const head=selectHead(input.branch);
-        if (!head || !onAncestry(input.fromRevisionId,head)) error(409,'divergent_base','Choose a revision on the selected branch ancestry.');
+        if (!head || !isAncestor(store,input.fromRevisionId,head)) error(409,'divergent_base','Choose a revision on the selected branch ancestry.');
         created=true;
         return newDraft(owner,input.branch,base.id,{commit,baseCommit:commit,inputs,changedPaths:[]});
       };
@@ -700,7 +690,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       const row=draft(input.workingCopyId,owner),v=version(row,input.draftVersion);
       currentHead(row.branch,input.ontoRevisionId);
       const base=store.getRevision(row.base).state,newBase=store.getRevision(input.ontoRevisionId).state;
-      if (!onAncestry(row.base,input.ontoRevisionId)) error(409,'divergent_base','Reconcile only with a descendant of the draft base.');
+      if (!isAncestor(store,row.base,input.ontoRevisionId)) error(409,'divergent_base','Reconcile only with a descendant of the draft base.');
       const merged=await repository.merge(v.baseCommit??sourceOf(base),sourceOf(newBase),v.commit);
       if(merged.conflicts?.length) error(409,'source_merge_conflict','Resolve the overlapping source edits.',{conflicts:merged.conflicts});
       const {candidate,conflicts}=mergeProjectStates(side(base),side(newBase),side(workingInputs(row,v)));
