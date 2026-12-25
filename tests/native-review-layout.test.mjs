@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {nodeDesignStorage} from '../server/design-plugin.mjs';
-import {productionLayout} from '../server/project-review-layout.mjs';
+import {createLayoutEditor,layoutReply} from '../server/project-review-layout.mjs';
 import {createProjectStore} from '../server/project-store.mjs';
 import {setupArguments} from './fixtures/native-home.mjs';
 
 const stool={id:'seat',roomId:'alcove',assetRevision:'stool',xMm:1200,yMm:1000,zMm:0,yawDeg:0};
+const run=(runtime,subject,action,input,options)=>layoutReply(()=>
+  createLayoutEditor({...runtime,...options})(action,input,{actor:{id:subject}}));
 const move=xMm=>({type:'move_furniture',id:stool.id,pose:{xMm}});
 function fixture(t,mainOwner) {
   const db=new DatabaseSync(':memory:');
@@ -19,22 +21,22 @@ function fixture(t,mainOwner) {
   state.viewer={renderer:'turnkey-native'};
   state.boards={};
   const {revisionId}=store.initializeProject({state,actor:{id:'owner'},operationId:'start'});
-  const options={nativeLayout:true,transaction:storage.transaction};
+  const options={native:true,transaction:storage.transaction};
   const input={revisionId,branch:'main',alternative:'',operationId:crypto.randomUUID(),edits:[move(1500)],imports:[]};
-  const save=(changes={},subject='owner')=>productionLayout({store},subject,'save',{...input,...changes},options);
+  const save=(changes={},subject='owner')=>run({store},subject,'save',{...input,...changes},options);
   return {store,revisionId,options,input,save};
 }
 
-test('browser layout editing requires an enabled native home and a project editor', async t=>{
+test('browser layout editing requires an enabled native home and a permitted branch', async t=>{
   const {store,revisionId,options,input,save}=fixture(t,'owner');
-  const catalog=await productionLayout({store},'owner','catalog',{revisionId},options);
+  const catalog=await run({store},'owner','catalog',{revisionId},options);
   assert.equal(catalog.status,200);
   assert.equal(catalog.value.catalog.assets[0].notes,undefined);
   assert.equal(catalog.value.catalog.assets[0].name,'Stool');
   assert.deepEqual(catalog.value.design.instances,[stool]);
-  assert.equal((await productionLayout({store},'owner','save',input)).status,503);
-  assert.equal((await productionLayout({store},'owner','review',input,options)).status,404);
-  for(const subject of ['', 'turnkey:reviewer:one', 'other'])assert.equal((await save({},subject)).status,403);
+  assert.equal((await run({store},'owner','save',input)).status,503);
+  assert.equal((await run({store},'owner','review',input,options)).status,404);
+  assert.equal((await save({},'other')).status,403);
   for(const changes of [{imports:[{}]}, {actor:{id:'owner'}}, {edits:[{type:'remove_wall',id:'alcove-wall-0'}]},
     {edits:[{...move(1800),extra:true}]}, {edits:[]}, {operationId:'invalid'}])
     assert.equal((await save(changes)).status,400);
@@ -42,8 +44,8 @@ test('browser layout editing requires an enabled native home and a project edito
   for(const state of [{viewer:{}}, {viewer:{renderer:'turnkey-native'},source:{build:{outputId:'build'}}}]) {
     const runtime={store:{getRevision:()=>({state}),allowsBranchWrite:()=>true},sourceAuthoring:{}};
     for(const action of ['catalog','save'])
-      assert.equal((await productionLayout(runtime,'owner',action,input,options)).status,409);
-    if(state.source)assert.equal((await productionLayout(runtime,'owner','catalog',input)).status,200);
+      assert.equal((await run(runtime,'owner',action,input,options)).status,409);
+    if(state.source)assert.equal((await run(runtime,'owner','catalog',input)).status,200);
   }
 });
 

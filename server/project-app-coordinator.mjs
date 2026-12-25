@@ -6,7 +6,7 @@ import {retainProjectInventory} from './project-inventory.mjs';
 import {canEditProject} from '../shared/project-members.mjs';
 import {validSlug} from '../shared/project-slug.mjs';
 import {nativeRenderer} from './project-native-preview.mjs';
-import {productionLayout} from './project-review-layout.mjs';
+import {isLayoutSubject,layoutReply} from './project-review-layout.mjs';
 import {designOwner, designRequestTool} from './design-request-tools.mjs';
 import {projectError,validateToolArguments} from './project-api.mjs';
 
@@ -59,7 +59,7 @@ export function createProjectAppCoordinator(DurableObject, options) {
     if (grant) {
       if (context.projectId !== grant.projectId) return null;
       if (context.action === 'write' && !grant.canWrite)
-        throw Object.assign(Error('Grant Turnkey write access to edit this home.'), {status:403, code:'insufficient_scope'});
+        throw Object.assign(Error(grant.denied ?? 'Grant Turnkey write access to edit this home.'), {status:403, code:'insufficient_scope'});
       return {actor:grant.actor};
     }
     return options.authorize(request,context);
@@ -417,19 +417,22 @@ export function createProjectAppCoordinator(DurableObject, options) {
       if (!runtime) throw Error('Project unavailable.');
       return this.#track(retainProjectInventory(runtime.retained,input));
     }
+    // The app verifies the subject. Resolve its current role here, then let the
+    // project service enforce the grant exactly as it does for MCP writes.
     async productionLayout(subject,action,input) {
-      const runtime=this.#runtime();
+      const runtime=this.#runtime(), projectId=this.#id();
       if (!runtime) return {status:404,value:{error:'Project unavailable.'}};
+      let denied;
       if (this.#env.HOME_DIRECTORY) {
         const namespace = this.#env.HOME_DIRECTORY;
         const directory = namespace.get(namespace.idFromName(this.#env.HOME_OBJECT));
-        const member = await directory.membership(subject, this.#id());
-        if (!canEditProject(member?.role))
-          return {status:403,value:{error:'Only an owner or admin can edit this layout.'}};
+        const member = await directory.membership(subject, projectId);
+        if (!canEditProject(member?.role)) denied='Only an owner or admin can edit this layout.';
       }
-      return this.#track(productionLayout(runtime,subject,action,input,{
-        nativeLayout:Boolean(this.#home?.mallorn),transaction:fn=>this.#project.ctx.storage.transactionSync(fn),
-      }));
+      if (!isLayoutSubject(subject)) denied??='Sign in with a project editor account.';
+      const request=new Request('https://project.invalid/api/projects/'+encodeURIComponent(projectId)+'/');
+      grants.set(request,{projectId,actor:{id:subject},canWrite:!denied,denied});
+      return this.#track(layoutReply(()=>runtime.service.editLayout(request,action,input)));
     }
     // Private binding for the account connector and browser. A fork grants
     // access to its own public copy only, never a normal project API grant.
