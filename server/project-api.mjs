@@ -140,7 +140,7 @@ export function editorIdentity(actor) {
   return typeof subject === 'string' ? JSON.stringify([actor?.issuer ?? actor?.iss ?? null,subject]) : null;
 }
 
-export function createProjectService({ store, authorize, roomContext, renderRoom, geometryAssets, boardTools = {}, workflows, sourceAuthoring, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
+export function createProjectService({ store, authorize, roomContext, renderRoom, geometryAssets, boardTools = {}, workflows, sourceAuthoring, layoutEditor, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
   const editTypes = store.supportedEditTypes ?? [];
   const nativeModel = editTypes.includes('add_window');
@@ -314,6 +314,14 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       }
     }
   }
+  // The website's furniture editor shares authorization and the store with the
+  // tools. It isn't a tool itself, so MCP and HTTP callers can't select it.
+  // Every action needs write access, including the catalog of placeable items.
+  async function editLayout(request, action, input) {
+    const context = await authenticate(request, 'write', 'edit_layout');
+    if (!layoutEditor) fail(404, 'unsupported_tool', 'This project does not support layout editing.');
+    return layoutEditor(action, input, context);
+  }
   async function boardSnapshot(request, input) {
     // Authorize before revealing a branch, revision, or even a cache hit.
     await authenticate(request, 'read', 'get_board_snapshot');
@@ -339,7 +347,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     }
     return jsonResponse({projectId:store.projectId,branch,revisionId,...(input.roomId ? {roomId:input.roomId} : {}),boards},200,headers);
   }
-  return { projectId: store.projectId, authenticate, execute, boardSnapshot, workflows, listTools: publicTools, schema: projectSchema };
+  return { projectId: store.projectId, authenticate, execute, editLayout, boardSnapshot, workflows, listTools: publicTools, schema: projectSchema };
 }
 
 export { createProjectWorkflows } from './project-workflows.mjs';

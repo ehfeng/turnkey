@@ -9,6 +9,7 @@ import {designOwner, projectDesignTools} from './design-request-tools.mjs';
 import { createProjectAssetService, createProjectUploadRegistry, storeProjectImage } from './project-assets.mjs';
 import {withProjectOAuthTools} from './project-oauth.mjs';
 import {createNativePreviews, nativeRenderer, validateNativePreview} from './project-native-preview.mjs';
+import {createLayoutEditor} from './project-review-layout.mjs';
 import {recordsOnly} from '../shared/project.mjs';
 import {homePath} from '../shared/project-links.mjs';
 import { handleProjectMcpRequest } from './project-mcp.mjs';
@@ -148,6 +149,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       const events=designRequests && env.HOME_DIRECTORY && designEventDelivery({projectId,env,sql,log:designRequests.eventLog,
         schedule:deadline=>this.schedule(deadline),send:sendEventWebhook ?? (request=>fetch(request))});
       const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools,
+        layoutEditor:createLayoutEditor({store,sourceAuthoring,retained,native:Boolean(home?.mallorn),transaction}),
         geometryAssets:{retained,sourceRepository:sourceConfig?.repository,readBuildFile(outputId,path,sha256) {
           const key = path === 'manifest.json' ? 'manifests/'+outputId : 'files/'+sha256;
           return env.SOURCE_OUTPUTS?.get('turnkey-source/'+encodeURIComponent(projectId)+'/'+key);

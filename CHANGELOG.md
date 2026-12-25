@@ -8,6 +8,12 @@ Features, permissions, saved history and MCP tools are unchanged.
 
 The app Worker supplies the viewer and page changes. Update the project coordinators for faster saves, merges and native previews. Bindings and stored data are unchanged, so they can be updated in either order.
 
+## 0.50.1
+
+Furniture changes saved in the browser now pass through the same project service and write authorization as MCP edits. Permissions, saved history and the editor's messages are unchanged. This change is internal to the browser editor. MCP tools are unchanged.
+
+Update the project coordinators to apply it. The private binding between the app and its coordinators is unchanged, so they can be updated in either order.
+
 ## 0.50.0
 
 Hosted projects open with a full-window 3D view. Select the project name to navigate the house, edit furniture, review versions or share a session. Open **View controls** in the lower right for 3D, Plan, measurements, walkthroughs and Fit view. Live participants remain visible. Escape closes the active menu before it changes the view.

@@ -148,29 +148,38 @@ async function saveLayout({store,sourceAuthoring:source},input,ctx) {
   return {revisionId:result.revisionId,branch:draft.branch};
 }
 
-export async function productionLayout(runtime,subject,action,input,{nativeLayout=false,transaction}={}) {
-  try{
-    if(!label(subject)||isReviewerSubject(subject))fail(403,'Sign in with a project editor account.');
+// Only the project service calls this, after it authorizes the request. The
+// context carries that actor, so no layout input can choose who is editing.
+export function createLayoutEditor({store,sourceAuthoring,retained,native=false,transaction}) {
+  const runtime={store,sourceAuthoring,retained};
+  return async function editLayout(action,input,ctx) {
     if(!object(input))fail(400,'Invalid layout request.');
-    const ctx={actor:{id:subject}};
-    if(!nativeLayout && !runtime.sourceAuthoring)fail(503,'Source authoring is unavailable.');
-    let value;
+    if(!native && !sourceAuthoring)fail(503,'Source authoring is unavailable.');
     if(action==='catalog'){
       if(!label(input.revisionId))fail(400,'Choose a revision.');
-      const {state}=runtime.store.getRevision(input.revisionId);
-      if(nativeLayout)requireNativeLayout(state);
+      const {state}=store.getRevision(input.revisionId);
+      if(native)requireNativeLayout(state);
       else if(!state.source?.build?.outputId)fail(409,'Open a source-backed revision to edit furniture.');
       const assets=(state.catalog?.assets??[]).map(asset=>{
         const item=select(asset,['id','name','label','widthMm','depthMm','heightMm','offsetMm','format','sha256','placementEnvelope']);
         return item;
       });
-      value={design:state.design,catalog:{schemaVersion:1,assets}};
-    }else if(nativeLayout) {
+      return {design:state.design,catalog:{schemaVersion:1,assets}};
+    }
+    if(native) {
       if(action!=='save')fail(404,'Unknown layout action.');
-      value=saveNativeLayout(runtime.store,input,ctx,transaction);
-    }else if(action==='review')value=await prepareLayout(runtime,input,ctx);
-    else if(action==='save')value=await saveLayout(runtime,input,ctx);
-    else fail(404,'Unknown layout action.');
-    return {status:200,value};
-  }catch(error){return {status:error.status??400,value:{error:error.message}};}
+      return saveNativeLayout(store,input,ctx,transaction);
+    }
+    if(action==='review')return prepareLayout(runtime,input,ctx);
+    if(action==='save')return saveLayout(runtime,input,ctx);
+    fail(404,'Unknown layout action.');
+  };
+}
+
+export const isLayoutSubject = subject => label(subject) && !isReviewerSubject(subject);
+
+// The app shows these messages beside the draft that is still in the browser.
+export async function layoutReply(edit) {
+  try { return {status:200,value:await edit()}; }
+  catch(error) { return {status:error.status??400,value:{error:error.message}}; }
 }
