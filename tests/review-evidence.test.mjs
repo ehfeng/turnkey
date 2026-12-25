@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createServer} from 'node:http';
+import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {BoxGeometry, Group, Mesh, MeshBasicMaterial} from 'three';
 import {build} from 'vite';
@@ -35,7 +36,7 @@ test('review evidence belongs to the selected floor, room and wall',()=>{
 async function reviewEvidencePreview(t, pageOptions) {
   const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
   const bundled=await build({configFile:false,logLevel:'silent',build:{write:false,lib:{
-    entry:new URL('../preview/review-evidence.mjs',import.meta.url).pathname,name:'ReviewEvidence',formats:['iife']}}});
+    entry:fileURLToPath(new URL('../preview/review-evidence.mjs',import.meta.url)),name:'ReviewEvidence',formats:['iife']}}});
   const script=bundled[0].output.find(x=>x.type==='chunk').code;
   const file='a'.repeat(64)+'.json.gz',pic='b'.repeat(64)+'.png',study='c'.repeat(64)+'.png';
   const group=new Group();group.add(new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial()));

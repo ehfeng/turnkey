@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
 import {prepareReviewImport} from '../preview/review-import.mjs';
 import {reviewAssetFields,reviewDigest,validateReviewImport} from '../shared/review-import.mjs';
 
@@ -44,7 +45,7 @@ test('an embedded GLB becomes measured static triangles with external resources 
 test('measured catalog form delivers an approved asset from a local GLB', {skip:!process.env.PLAYWRIGHT_MODULE},async t=>{
   const [{chromium},{build},{createServer}]=await Promise.all([import(process.env.PLAYWRIGHT_MODULE),import('vite'),import('node:http')]);
   const bundle=await build({logLevel:'silent',configFile:false,build:{write:false,lib:{
-    entry:new URL('../preview/review-import.mjs',import.meta.url).pathname,name:'Importer',formats:['iife']}}});
+    entry:fileURLToPath(new URL('../preview/review-import.mjs',import.meta.url)),name:'Importer',formats:['iife']}}});
   const script=bundle[0].output.find(file=>file.type==='chunk').code;
   const server=createServer((req,res)=>{
     if(req.url==='/import.js'){res.setHeader('Content-Type','text/javascript');res.end(script);return;}
