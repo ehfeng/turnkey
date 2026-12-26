@@ -96,11 +96,65 @@ Reconnect older account connections to approve home management. Existing authori
 
 When the user requests a separate project and the account catalog lists `create_home`, call it with write access, even if the account has no homes. For example, send `{"name":"Maple House","slug":"maple-house","requestId":"home-7c9f0d"}`. Choose a unique URL segment of up to 63 lowercase letters and digits with single hyphens between words. A reserved or taken slug returns an alternative in `error.details.suggestion`. Generate a fresh request ID of up to 128 letters, digits, underscores or hyphens for each new request. Retry an interrupted call with the same ID and fields.
 
-The result has the same fields as a single `list_homes` entry. The caller owns the new private home. Existing projects and the website’s selected home stay unchanged. Refresh `tools/list`. For an empty home, read `get_model_documentation` with the new `projectId` and topic `setup`. Use `initialize_project` for the first model revision once the plan and measurements are ready.
+The caller owns the new private home. Existing projects and the website’s selected home stay unchanged. The result includes the same fields as a single `list_homes` entry. Omit `template` for an empty home.
+
+### Save an agent-authored model
+
+On a creation-enabled account with no homes, the first catalog already includes the tools to author, save, render and edit a native model. Use that catalog throughout setup.
+
+1. Use the `projectId` from `create_home` to call `list_branches` with `includeAccess:true`. Check for an empty project and permission to edit. For an existing model, read its current revision before editing.
+2. Read `get_model_documentation` with topic `setup`. The agent interprets the plan, confirms the scale and authors the geometry. Use `modelExample` for the shape of the request without an image. Replace all sample values. Supply explicit level elevations, room polygons, wall centerlines, heights, thicknesses, openings and the design. Preserve stable IDs, original measurements and any uncertainties. The service supplies no room dimensions.
+3. If attaching a plan image, use `upload_project_image` with a PNG. In the `example` request, set `floorPlan.assetId` to its verified ID and map room IDs to normalized image polygons. Without an image omit `floorPlan`. The floor geometry lives in `state.model` in both cases.
+4. Check the design with `evaluate_project_edits` using `projectId`, the authored `state`, optional `floorPlan` and any spatial queries. Omit branch, revision and operation IDs. Resolve blocking issues before saving.
+5. Call `initialize_project` with the project ID, `branch`, a fresh `operationId` and the authored `state`. Reuse the ID for identical retries. Share the returned `viewerUrl`. For a chat preview, call `render_room` with the saved `revisionId`, a room ID and `cameraPreset:"isometric"`.
+6. Collaborators can read the same saved design using `get_project_revision` and submit `apply_project_edits` against their observed `baseRevisionId`. Preserve pending edits if a conflict needs review.
+
+### Check geometry and save clearance rules
+
+On a native model, read `get_model_documentation` with `topic: "spatial"` for examples. Both tools take read access. The HTTP equivalents are POST `/tools/query_geometry` and `/tools/evaluate_project_edits` under the project API. Source-backed revisions still require a working copy and full review.
+
+Use `find_model_objects` and `get_room_context` at one exact revision. Send `query_geometry` its `projectId`, `revisionId` and 1–32 queries. Results follow input order. All distances are millimeters.
+
+| Query | What it measures |
+| --- | --- |
+| `{"type":"clearance","instanceIds":["seat","island"]}` | Shortest horizontal distance between projected measured solids on the same level. Height is ignored. Touching or overlapping projections give zero. |
+| `{"type":"wall_runs","wallId":"south","bottomMm":0,"topMm":700}` | Continuous wall intervals from the wall start, excluding openings within that height band. A cabinet below a window sill may fit. Check furniture and the cabinet depth separately. |
+| `{"type":"relationships","wallId":"south"}` | IDs of adjoining rooms, openings, recorded attachments and wall-mounted furniture. Adjacency alone does not bind a room edge. |
+
+To test a native change, send `evaluate_project_edits` a batch like this example. Replace the IDs and use the actual clearance requested by the user.
+
+```json
+{
+  "projectId": "studio",
+  "branch": "main",
+  "baseRevisionId": "observed-head",
+  "edits": [
+    {"type": "move_furniture", "id": "seat", "pose": {"xMm": 1400}},
+    {"type": "set_constraint", "constraint": {
+      "id": "aisle", "type": "minimum_clearance", "instanceIds": ["seat", "island"],
+      "minimumMm": 900, "priority": "required", "source": "Owner request"
+    }}
+  ],
+  "queries": [{"type": "clearance", "instanceIds": ["seat", "island"]}]
+}
+```
+
+The evaluator returns the proposed measurements, affected IDs, changed room areas in mm², rule results, blocking issues and warnings. No revision, event, operation receipt or preview is created. Invalid commands still return tool errors. A stale head returns `branch_conflict`. Read the new head and evaluate again.
+
+- `blocked` means a validation issue prevents saving.
+- `incomplete` indicates unknown results, unmeasured obstacles or partial coverage. Check each result and its reason.
+- `warning` flags advisory findings such as a blocked doorway threshold, a wall crossing an opening, a moved wall without boundary attachments or a preferred clearance violation.
+- `pass` means the modeled checks succeeded. These checks exclude door sweeps, circulation paths and arbitrary meshes. Check `truncated` before interpreting large reports. Returned lists are limited to 100 entries.
+
+To save, send the same edits through `apply_project_edits` with a new `operationId` and omit `queries`. Saving still requires permission. Required rules block violations and unknown measurements on the final combined state, including concurrent edits and merges. Preferred rules report results without enforcing the target. Change a rule by reusing its ID or remove it with `{"type":"remove_constraint","id":"aisle"}`. Remove or replace a referenced rule in the same batch when deleting furniture. Use `get_room_context` to inspect the saved rule and its current measurement.
+
+### Start with a demo copy
 
 If the user requests a copy of Mallorn House and `create_home` advertises `template`, supply `"template":"mallorn-house"` alongside the usual name, slug and request ID. The optional `layout` accepts `fireside` (default) or `table-for-eight`. A copy already has a main revision. Read `list_branches` for the new project and use its head revision with `get_model_documentation` and `apply_project_edits`. Only the private copy has a project ID.
 
-Membership is resolved for every request. Removing a member from one home leaves the others usable. Accounts without homes can still call `list_homes`. Refresh tool discovery after adding your first home or gaining access to a different set of tools. Existing project-only connections remain limited to one home. To upgrade an old `/mcp` connection, reconnect and accept the account consent screen.
+### Account and project access
+
+Membership is resolved for every request. Removing a member from one home leaves the others usable. Accounts without homes can still call `list_homes`. Refresh tool discovery if you need additional project tools after membership changes. Existing project-only connections remain limited to one home. To upgrade an old `/mcp` connection, reconnect and accept the account consent screen.
 
 On a single-project host with the default settings, `createProjectOAuth` advertises `/mcp`. Both `/mcp` and `/api/mcp` use the existing project's registrations and grants. Serve the discovery paths returned by `matches` so each URL advertises its own protected resource. An explicit `resourcePath` limits the issuer to that URL.
 
@@ -271,7 +325,7 @@ To compare saved views, call the native `render_room` for each revision with the
 
 ## Supplying images
 
-When `upload_project_image` is listed, send a chat attachment in `file` or inline PNG, JPEG or WebP bytes in `imageBase64`. Inline inputs accept up to 2,000,000 base64 characters. Use the returned `id` as the pin or floor-plan `assetId`. Floor plans require PNG. Chat download origins can be configured with `imageFileOrigins` on the coordinator. The default is `https://files.oaiusercontent.com`. Binary HTTP uploads can also stage images.
+When `upload_project_image` is listed, send a chat attachment in `file` or inline PNG, JPEG or WebP bytes in `imageBase64`. Inline inputs accept up to 2,000,000 base64 characters. Use the returned `id` as the pin or floor-plan `assetId`. Attached floor-plan images require PNG. Chat download origins can be configured with `imageFileOrigins` on the coordinator. The default is `https://files.oaiusercontent.com`. Binary HTTP uploads can also stage images.
 
 ## Finding source in private drafts
 
@@ -297,7 +351,7 @@ Session and synchronization endpoints serve the viewer over HTTP. Read operation
 | HTTP operation | MCP tool | Contract |
 | --- | --- | --- |
 | GET `/session` | HTTP only | Returns projectId, a stable opaque editorId when supplied by the identity provider, and canEdit. Clients bind pending writes to this identity with an X-Turnkey-Editor request header containing encodeURIComponent(editorId). A changed login returns 409 editor_changed before the request body is read. |
-| POST `/setup` | `initialize_project` | Initialize a blank project with an uploaded PNG, mapped rooms and its complete initial state. |
+| POST `/setup` | `initialize_project` | Save the supplied initial model and design. Optionally include a verified PNG and mapped rooms. |
 | POST `/checkpoints` | `create_design_checkpoint` | Supply name, revisionId and operationId. The result names the exact version you saw. |
 | GET `/checkpoints` or `/checkpoints/{id}` | `list_design_checkpoints` or `get_design_checkpoint` | Use the checkpoint's immutable revisionId for reads, branching, comparison or restoration. |
 | POST `/edits` | `apply_project_edits` | Supply branch, baseRevisionId, operationId, edits, optional dependsOnOperationIds and message. A successful batch returns one revision and its affected IDs. |

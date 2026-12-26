@@ -3,10 +3,15 @@ import {editVariants, mcpTools} from './mcp-surface.mjs';
 import {mapMcpDocumentation} from './project-mcp.mjs';
 import {DesignError} from '../shared/design.mjs';
 import {accountHomeTools,isHomeTool,projectId} from './account-home-tools.mjs';
-import {validateToolArguments} from './project-api.mjs';
+import {roomPreviewTool, validateToolArguments} from './project-api.mjs';
+import {setupTools} from './project-board-tools.mjs';
 import {withProjectOAuthTools} from './project-oauth.mjs';
 import {designRequestTools, designRequestTool, designToolResult} from './design-request-tools.mjs';
-import {getProjectDocumentation,projectTools} from './project-docs.mjs';
+import {measureGeometryTool} from './measure-geometry.mjs';
+import {findModelObjectsTool} from './model-object-tools.mjs';
+import {modelEditTypes} from '../shared/project-model.mjs';
+import {furnitureEditTypes} from './project-edits.mjs';
+import {getProjectDocumentation,projectTools,projectToolsForEditTypes,roomContextTool} from './project-docs.mjs';
 
 function accountTool(tool) {
   const design = designRequestTool(tool.name);
@@ -70,6 +75,17 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     const unavailable = catalogs.filter(catalog => catalog.status === 'rejected').length;
     if (unavailable) console.warn({event:'project_catalog_unavailable', groups:unavailable});
     const tools = new Map(homes.available(grant).map(tool => [tool.name, tool]));
+    // A new account has no project coordinator to query yet. Advertise the
+    // native tools it will need in this chat. Execution still checks the
+    // selected project's current membership and permissions on every call.
+    if (!grant.homes.length && grant.supportsAgentSetup === true && tools.has('create_home')) {
+      const names = ['get_model_documentation','list_branches','get_project_revision','apply_project_edits',
+        'query_geometry','evaluate_project_edits','create_branch','compare_revisions',
+        'prepare_merge','get_merge_plan','resolve_merge_conflicts','commit_merge'];
+      const native = projectToolsForEditTypes(Object.keys({...modelEditTypes,...furnitureEditTypes})).filter(tool => names.includes(tool.name));
+      for (const {mutates,execute,...tool} of [...native,...setupTools,roomPreviewTool(),roomContextTool,findModelObjectsTool(),measureGeometryTool()])
+        tools.set(tool.name,accountTool(tool));
+    }
     if (publicDesign) {
       const docs=projectTools.find(tool=>tool.name==='get_model_documentation');
       tools.set(docs.name,accountTool(docs));
@@ -79,8 +95,13 @@ export function createAccountMcpService({authenticate:authorize, projectService,
       const existing = tools.get(tool.name);
       // If two backends disagree, advertise the write-capable variant.
       const preferNew = !existing || (existing.annotations?.readOnlyHint && !tool.annotations?.readOnlyHint);
-      if (existing && tool.name === 'apply_project_edits') {
+      if (existing && ['apply_project_edits','evaluate_project_edits'].includes(tool.name)) {
         tools.set(tool.name, {...(preferNew ? tool : existing), inputSchema:combinedBatchInput(existing,tool)});
+      } else if (existing && tool.name==='initialize_project' && existing.inputSchema.required.includes('floorPlan')
+          && !tool.inputSchema.required.includes('floorPlan')) {
+        // New coordinators accept geometry alone. Legacy homes still validate
+        // their own required uploads regardless of account discovery order.
+        tools.set(tool.name,tool);
       } else if (preferNew) tools.set(tool.name, tool);
     }
     return withProjectOAuthTools({listTools:() => [...tools.values()]}).listTools();
@@ -162,9 +183,9 @@ export function createAccountMcpService({authenticate:authorize, projectService,
       'Do not request payment details or shipping addresses for Turnkey. It cannot book contractors or control physical devices. '+
       (publicDesign?'For a shared design URL, take its projectId and read get_model_documentation with topic design_requests, even without membership. ':'')+
       'For your own designs, start with list_homes. Match the requested home by name or URL and ask if the choice is ambiguous. '+
-      (createHome ? 'For an explicitly requested new project use create_home when listed, then refresh tools with the returned projectId. ' : '')+
+      (createHome ? 'For a requested new project use create_home when listed. Author the floor plan and 3D model from the user’s evidence and measurements. Confirm missing dimensions or label assumptions. Save the model with initialize_project, share viewerUrl and use render_room for a preview. ' : '')+
       (manageHome ? 'For owner operations use list_homes with includeArchived when available. For permanent deletion call prepare_delete_home and give the owner the approvalUrl. Wait for them to approve in Turnkey before calling delete_home. ' : '')+
       (changeProjectMember ? 'For an explicitly requested private invitation use invite_home_member. Pass the exact projectId, recipient email and role. Share the returned invitationUrl with the user for them to send. Reviewers can inspect the private design. Admins can edit the design and manage reviewers. ' : '')+
-      'Pass the selected projectId to get_model_documentation and every project tool. Its workflow index uses tools available for that home. Use list_branches with includeAccess to check permissions. For an empty project read the setup topic. Otherwise pass revisionId to get_model_documentation to check editPath. Check the expected heads before committing or merging.',
+      'Pass the selected projectId to get_model_documentation and every project tool. Its workflow index uses tools available for that home. Use list_branches with includeAccess to check permissions. For an empty project read the setup topic. Use evaluate_project_edits when listed to check a proposed initial state or edit batch before saving. For native geometry queries and clearance rules see topic spatial. For saved designs pass revisionId to get_model_documentation to check editPath. Check the expected heads before committing or merging.',
   };
 }

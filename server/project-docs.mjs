@@ -1,3 +1,4 @@
+import {initializeTool} from './project-board-tools.mjs';
 import {mcpVersion} from './mcp-catalog.mjs';
 import { summaryFields } from './source-tools.mjs';
 import schema from '../schemas/project-v1.json' with { type: 'json' };
@@ -33,8 +34,29 @@ export const storeToolMethods = {
   list_design_checkpoints: 'listCheckpoints',
   get_design_checkpoint: 'getCheckpoint',
   apply_project_edits: 'applyEdits',
+  evaluate_project_edits: 'evaluateEdits',
+  query_geometry: 'getRevision',
   get_branch_snapshot: 'branchSnapshot',
   get_branch_changes: 'branchChanges',
+};
+const spatialQuery = (type, fields, description) => ({
+  type:'object', description, properties:{type:{const:type}, ...fields},
+  required:['type',...Object.keys(fields)], additionalProperties:false,
+});
+const queries = {type:'array',minItems:1,maxItems:32,items:{type:'object',required:['type'],oneOf:[
+  spatialQuery('clearance',{instanceIds:{type:'array',minItems:2,maxItems:2,uniqueItems:true,items:id('Furniture instance ID')}},
+    'Shortest horizontal gap between two measured footprints on one level, regardless of elevation.'),
+  spatialQuery('wall_runs',{wallId:id('Wall ID'),bottomMm:{type:'number',minimum:0},topMm:{type:'number',minimum:0}},
+    'Continuous wall spans from its start, excluding openings that overlap the requested height band. Furniture is not deducted.'),
+  spatialQuery('relationships',{wallId:id('Wall ID')},'Recorded adjoining rooms, openings, attachments and mounted items.'),
+]}};
+const {state,floorPlan} = initializeTool.inputSchema.properties;
+const evaluationInput = {
+  ...input({state,floorPlan,branch,baseRevisionId:revisionId,edits:batchRequest.properties.edits,queries},[]),
+  oneOf:[
+    {required:['state'],not:{anyOf:['edits','branch','baseRevisionId'].map(key=>({required:[key]}))}},
+    {required:['branch','baseRevisionId','edits'],not:{anyOf:[{required:['state']},{required:['floorPlan']}]}},
+  ],
 };
 const tools = [
   ['get_project_session', 'Read the authenticated editor identity and effective write access for this project. Used to isolate pending drafts across sessions.', input({}), false],
@@ -49,7 +71,9 @@ const tools = [
   ['create_design_checkpoint', 'Name an acknowledged immutable design revision. Returns a checkpoint and records a retry receipt.', input({revisionId, name:id('Human-readable design name.'), operationId}), true],
   ['list_design_checkpoints', 'List the saved names, checkpoint IDs and exact project revision IDs.', input({}), false],
   ['get_design_checkpoint', 'Resolve a stable checkpoint link to the exact design revision to open, branch or restore.', input({checkpointId}), false],
-  ['apply_project_edits', 'Save 1–100 edits atomically on a native branch. Check edits for supported room, wall, door, window, furniture, catalog and project record operations. Put type and its fields in each edit. Supply baseRevisionId and a unique operationId once per batch. Retry the same payload with the same ID. Source builds require edit_working_model.', batchRequest, true],
+  ['query_geometry','Query a saved native revision for furniture clearances, available wall runs at a height or wall relationships. Use stable IDs from find_model_objects. Returns millimeters, constraints and diagnostics including missing geometry.',input({revisionId,queries}),false],
+  ['evaluate_project_edits','Check a native design without saving. For an empty home pass the proposed initialize_project state and optional floorPlan. Otherwise send branch, current baseRevisionId and edits as in apply_project_edits. Optional queries measure the candidate. Inspect blocking issues, warnings, unknowns and constraints before saving.',evaluationInput,false],
+  ['apply_project_edits', 'Save 1–100 edits atomically on a native branch. Check edits for supported room, wall, door, window, furniture, catalog, clearance constraint and project record operations. Put type and its fields in each edit. Supply baseRevisionId and a unique operationId once per batch. Retry the same payload with the same ID. Source builds require edit_working_model.', batchRequest, true],
   ['get_branch_snapshot', 'Read the branch head, complete revision and its opaque sync cursor at one committed point.', input({branch}), false],
   ['get_branch_changes', 'Catch up from a cursor issued for this project and branch. Fetch each exact resulting revision, and take a new snapshot on cursor_expired.', input({branch,cursor:standalone(schema.$defs.BranchSnapshot.properties.cursor),limit:pagination.limit,includePatch:{type:'boolean',description:'Include field changes and immutable revision metadata for each change.'}},['branch','cursor']), false],
   ['compare_revisions', 'Compare two project states using stable entity IDs. Returns a semantic diff; does not write.', input({ from: revisionId, to: revisionId }), false],
@@ -63,7 +87,7 @@ const tools = [
   ['get_operation_receipt', 'Recover the recorded result of an operation after a lost response. Absence does not grant permission to overwrite a moved branch.', input({ operationId }), false],
 ];
 
-export const roomContextTool = { name: 'get_room_context', description: 'Read revision-pinned room geometry, placements, evidence and decisions. Inspect sourceObjects and sourceObjectStatus where available to distinguish built objects from movable instances.', inputSchema: input({ revisionId, roomId: id('Stable room ID.') }), mutates: false, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } };
+export const roomContextTool = { name: 'get_room_context', description: 'Read revision-pinned room geometry, placements, clearance constraints, evidence and decisions. Inspect sourceObjects and sourceObjectStatus where available to distinguish built objects from movable instances.', inputSchema: input({ revisionId, roomId: id('Stable room ID.') }), mutates: false, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } };
 
 const editTools = [
   ['AddWall','Add a wall with room IDs, level-local endpoints and dimensions in millimeters. Include evidenced boundary attachments when available. Optional classification overrides dollhouse cutaway inference.'],
@@ -87,16 +111,16 @@ const editTools = [
 // Only these original edits have standalone compatibility handlers.
 export const legacyEditNames = new Set(editTools.map(([definition]) => schema.$defs[definition].properties.type.const));
 const batchEdits = [...editTools, ['AddRoom'], ['AddCatalogAsset'], ['UpdateCatalogAsset']];
-const operationSchemas = new Map(batchEdits.map(([definition, description]) => {
+const nativeEdits = [...batchEdits, ['SetConstraint','Set a required or preferred minimum horizontal gap between two measured furniture footprints.'], ['RemoveConstraint','Explicitly remove a saved clearance rule by ID.']];
+const operationSchemas = new Map(nativeEdits.map(([definition, description]) => {
   const operation = standalone(schema.$defs[definition]);
   if (description) operation.description = description;
   return [operation.properties.type.const, operation];
 }));
 
-// Working copies support all built-in model operations. A native store can
-// expose a subset or register additional handlers with project-specific fields.
+// Working copies share the original operations. Clearance rules are native only.
 export const workingEditSchema = {
-  type:'object', required:['type'], oneOf:[...operationSchemas.values()],
+  type:'object', required:['type'], oneOf:batchEdits.map(([key])=>operationSchemas.get(schema.$defs[key].properties.type.const)),
 };
 
 // Preparing or resolving a plan adds a new immutable record. Only committing
@@ -105,7 +129,7 @@ const additiveWrites = new Set(['create_branch','create_design_checkpoint','prep
 
 export function projectToolsForEditTypes(editTypes) {
   return tools.map(([name, description, inputSchema, mutates]) => {
-    if (name === 'apply_project_edits' && editTypes?.length) {
+    if (['apply_project_edits','evaluate_project_edits'].includes(name) && editTypes?.length) {
       const {properties} = inputSchema;
       const oneOf = Array.from(new Set(editTypes), type => operationSchemas.get(type) ?? {
         type:'object', required:['type'], properties:{type:{const:type}},
@@ -170,11 +194,18 @@ export function workflowTools(workflows) {
 const topics = {
   jobs: 'When a model runner is configured, request_room_model_update accepts a branch, its expected head, room ID, instruction and retry ID. Read get_project_job for progress. A completed job links the proposal revision and its pinned preview. A stale result leaves the current branch alone. Use the ordinary merge workflow to apply a proposal.',
   webhooks: 'A configured subscription delivers a filtered committed event over HTTPS with an HMAC signature, timestamp and event ID. Receivers deduplicate event IDs. Provider completions use their own signature verifier and completion IDs. Only an explicit room.model_update_requested event can start a runner job. Read get_event_deliveries for retry status.',
-  setup: 'For an empty home, use a verified PNG and the measured geometry. Confirm units, scale and whether dimensions are clear spans or wall centerlines. The example uses centerlines. Replace its measurements, IDs and floorPlan.assetId. Map the same room IDs in the plan (normalized, y down) and model (millimeters, y up). Retry identical requests with the same operationId. Check the saved scene at viewerUrl once ready. On existing homes set_floor_plan edits the board map. Use the add_room edit type to create a 3D room and add its walls separately.',
+  setup: 'Author the floor plan and 3D model in state.model and supply state.design. Use stable IDs, millimeters and level-local coordinates (y up). Confirm scale and distinguish clear spans from wall centerlines. For inside measurements put the wall centerlines half a wall thickness outside the footprint. Supply wall heights and thicknesses. Confirm missing measurements or document assumptions. Replace all example values with the actual design. '+
+    'Use modelExample without an image. A reference PNG is optional. To map one, use example with the verified floorPlan.assetId and matching room IDs in normalized image coordinates (y down). '+
+    'Save once with initialize_project. Retry identical requests with the same operationId. Share viewerUrl and use render_room with the returned revisionId and a roomId for a preview. For subsequent edits use the observed revision as baseRevisionId. On existing homes set_floor_plan edits the board map. Use add_room and add_wall to extend the model.',
   model: 'The house model stores levels, stable room boundaries, shared walls, wall openings, finishes and other retained geometry. Room polygon vertices and wall endpoints use level-local millimeters. Furniture poses use their room frame. Read the geometry and its current revision before editing.',
   rooms: 'When listed, use find_model_objects to discover room, level, wall, opening, furniture, catalog and mesh IDs at an exact revision. To include generated meshes, pass includeBuiltMeshes. Use get_room_context with a stable room ID and an exact revision. Inspect furniture for movable design instances. sourceObjects are built into the scene. Never use those IDs in a move_furniture edit. Check sourceObjectStatus (available, partial or unavailable) before assuming the list is complete. footprintMm and zRangeMm are level-local bounding extents, not poses. For editMode source, open a working copy, read the indicated sourcePath, use edit_working_files, then run strict review before committing. Preview the draft when you need a room, camera angle or still. Treat read-only rows as references. Use render_room where listed to inspect a revision-pinned view. If the tool offers cameraPreset, choose floor-plan, isometric or isometric-reverse and reuse a frameRevisionId to compare the same room across revisions at a fixed position and scale.',
   walls: 'Walls have stable IDs shared by the rooms they enclose. Start and end coordinates, height and thickness use millimeters. Review affected openings before resizing a wall. For dollhouse cutaway, set classification with add_wall or resize_wall. Use interior to hold the wall opaque, exterior to fade it when it obstructs an interior sightline, or auto to infer from the plan. Use outdoor on a room to exclude it from interior adjacency and sightlines.',
   wall_openings: 'Select a wall from get_room_context. For add_window or add_door supply a new id, wallId, offsetMm along the wall from its start, widthMm, sillMm and heightMm. Keep the opening within that wall. For two sliding closet panels set doorType to inline-sliding. faceSide is left or right (default) looking from wall start to end. For edit_opening use the existing opening id. Set doorType to null and omit faceSide to restore a plain door.',
+  spatial: [
+    'For native projects use query_geometry at an exact revisionId. Send up to 32 queries in order. A clearance uses two furniture instanceIds on one level and projects their measured solids onto the floor, even when their heights differ. A wall_runs query returns offsets along the wall from its start for a bottomMm to topMm band. It excludes openings, not furniture. A relationships query lists recorded wall dependencies.',
+    'Use evaluate_project_edits before saving. In an empty home pass the state from the setup example, optionally with floorPlan. Otherwise pass branch, current baseRevisionId and 1–100 edits. Optional queries run on the proposed state. No operationId is needed. Blocking issues prevent saving. Warnings include threshold obstructions and preferred rules. An unknown measurement is not evidence of clearance. These checks exclude door swings, navigation routes and arbitrary meshes.',
+    'Use set_constraint with constraint {id,type:"minimum_clearance",instanceIds:[a,b],minimumMm,priority:"required" or "preferred",source}. Use a factual source for the target. Required rules block violations and unknown distances at save and merge. Remove a rule with remove_constraint and its id before deleting a referenced item. Use apply_project_edits with a fresh operationId to save the batch. Re-evaluate on branch_conflict. For source-backed projects use review_working_copy.',
+  ].join(' '),
   measurements: 'Use measure_geometry when listed to calculate dimensions and surface areas for IDs from find_model_objects at the same revision. A null totalArea means some surfaces could not be measured. Check each basis and issue. For a mesh, use nodeQuery to find a part, then select its nodeId and local axis faces. assetSha256 identifies the measured bytes. When the display key differs, logicalAssetId gives that key. Use the add_measurement edit type to record the original value and units, the endpoints measured, acquisition date, source evidence and uncertainty. For a correction, use a new record ID and set supersedesId on the edit. Keep conflicting readings and their resolution. A record-only review can reuse the accepted geometry when builders do not depend on the change.',
   decisions: 'A decision is a versioned project record scoped to the objects and room it concerns. Preserve who chose it, its evidence and any superseded choices when reviewing a merge.',
   source_authoring: [
@@ -207,14 +238,14 @@ const topics = {
   merges: 'prepare_merge pins source and target heads and finds a common ancestor. Inspect conflicts and validation. Resolve conflicts into a new immutable plan and commit that plan. A stale source or target invalidates publication. Merge commits retain both parents; unrelated owner decisions are never implicitly approved.',
   evidence: 'Retain original source files, measurement units/endpoints, source locations and uncertainty. Unknown values stay null; measured, reported, inferred and assumed values are distinct. Preserve conflicting readings and the rationale for choosing one.',
   permits: 'Existing, demolition and proposed states are distinct from alternatives. Frozen releases retain exact source and artifact references. Validation is not permit approval. Unknown required geometry remains a blocker.',
-  images: 'Use upload_project_image when listed to stage a verified PNG, JPEG or WebP attachment or imageBase64. Pass its id as assetId to attach_pin_image or a save_pins item. Floor plans require PNG. Image roles are current photo, model render, inspiration or generated concept. Renders identify their input revision; generated concepts retain selected inputs and prompt. Generating images does not mutate spatial geometry.',
+  images: 'Use upload_project_image when listed to stage a verified PNG, JPEG or WebP attachment or imageBase64. Pass its id as assetId to attach_pin_image or a save_pins item. Attached floor-plan images require PNG. Image roles are current photo, model render, inspiration or generated concept. Renders identify their input revision; generated concepts retain selected inputs and prompt. Generating images does not mutate spatial geometry.',
   validation: 'The project adapter validates domain rules and compatibility of changed geometry, frames and furniture. Unsupported geometric edits fail explicitly. Errors include code, field/path details when available and a documentation topic. Never retry a rejected geometry change by bypassing validation.',
   board_snapshots: 'GET /api/projects/{projectId}/board-snapshot accepts exactly one explicit branch or revisionId. A branch is resolved once; the response is {projectId,branch,revisionId,boards}. Exact revision reads return branch:null. Send the returned ETag in If-None-Match to receive an authenticated 304 with no body when unchanged. ETags identify project, selector, immutable revision and representation version. Responses are private and require revalidation; historical reads remain pinned. Missing historical board state is null, not invented empty history.',
   transport: 'HTTP and MCP use the same authorization, operation validation and store calls. MCP is stateless Streamable HTTP using JSON responses. Mutations require an authenticated server-resolved actor and project membership; the client cannot assert actor identity.',
 };
 
 const editGuide = 'Check editPath by passing revisionId to get_model_documentation. If editPath is typed, send one or more operations in apply_project_edits.edits. Each operation needs a type and its own fields. Keep branch, baseRevisionId and operationId on the outer request. If it is working_copy, call open_working_copy at that revision and pass type and operation fields in edit_working_model.edits. Use preview_working_copy for a room preview, camera angle or still. Run review_working_copy for the full validated preview and the report ID required by commit_working_copy. An unavailable result means this host cannot edit the model at that revision.';
-const topicTools = {jobs:'get_project_job',webhooks:'get_event_deliveries',source_authoring:'open_working_copy'};
+const topicTools = {spatial:'query_geometry',jobs:'get_project_job',webhooks:'get_event_deliveries',source_authoring:'open_working_copy'};
 
 export function getProjectDocumentation({ projectId, topic, capabilities = {}, tools = projectTools }) {
   const base = `/api/projects/${encodeURIComponent(projectId)}`;
@@ -238,8 +269,20 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
     const upload = installed.has('upload_project_image') ? 'Upload the PNG with upload_project_image using file or imageBase64.'
       : installed.has('upload_floor_plan') ? 'Upload the PNG with upload_floor_plan using pngBase64.'
       : 'Ask the host for a verified PNG asset ID.';
-    return {schemaVersion:1,topic,text:upload+' Call initialize_project only once per home. '+topics.setup,
-      example:setupExample(projectId)};
+    return {schemaVersion:1,topic,text:topics.setup+(installed.has('evaluate_project_edits')?' Before saving, pass state to evaluate_project_edits with optional queries. See topic spatial.':'')+' If attaching a reference plan, follow this step. '+upload,
+      modelExample:setupExample(projectId,false),example:setupExample(projectId,true)};
+  }
+  if (topic === 'spatial' && installed.has('query_geometry')) {
+    const example=setupExample(projectId,false).arguments;
+    const queries=[{type:'wall_runs',wallId:'wall-0',bottomMm:0,topMm:900}];
+    return {schemaVersion:1,topic,text:topics.spatial,
+      ...(installed.has('evaluate_project_edits') && installed.has('initialize_project') && {
+        initialExample:{tool:'evaluate_project_edits',arguments:{projectId,state:example.state,queries}}
+      }),
+      queryExample:{tool:'query_geometry',arguments:{projectId,revisionId:'saved-revision',queries}},
+      constraintExample:{type:'set_constraint',constraint:{id:'aisle',type:'minimum_clearance',
+        instanceIds:['sofa','island'],priority:'required',minimumMm:900,source:'Owner request'}},
+    };
   }
   if (topic === 'examples') {
     return {schemaVersion:1,topic,examples:workflowExamples(projectId).filter(example => !example.tool || installed.has(example.tool))};
@@ -265,15 +308,17 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
   }) };
 }
 
-function setupExample(projectId) {
+function setupExample(projectId, withImage) {
   const polygonMm = [[0,0],[4000,0],[4000,3000],[0,3000]];
   const room = {id:'study',name:'Study',levelId:'ground',polygonMm};
-  const walls = polygonMm.map((startMm,i) => ({
-    id:'wall-'+i,roomIds:[room.id],startMm,endMm:polygonMm[(i+1)%polygonMm.length],heightMm:2600,thicknessMm:120,
+  const centerlines = [[-60,-60],[4060,-60],[4060,3060],[-60,3060]];
+  const walls = centerlines.map((startMm,i) => ({
+    id:'wall-'+i,roomIds:[room.id],startMm,endMm:centerlines[(i+1)%centerlines.length],heightMm:2600,thicknessMm:120,
   }));
   return {tool:'initialize_project',arguments:{
     projectId,branch:'main',operationId:'first-survey',
-    floorPlan:{id:'plan',assetId:'uploaded-png-id',rooms:[{id:room.id,name:room.name,polygon:[[0,0],[1,0],[1,1],[0,1]]}]},
+    ...(withImage && {floorPlan:{id:'plan',assetId:'uploaded-png-id',
+      rooms:[{id:room.id,name:room.name,polygon:[[0,0],[1,0],[1,1],[0,1]]}]}}),
     state:{
       model:{schemaVersion:1,levels:[{id:room.levelId,name:'Ground',elevationMm:0}],rooms:[room],walls,openings:[]},
       design:{schemaVersion:1,geometryRevision:'survey-1',instances:[]},

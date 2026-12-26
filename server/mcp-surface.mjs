@@ -35,26 +35,26 @@ export function mcpTools(tools, editTypes) {
 const workflows = [
   {
     id:'find_home', title:'Find or create a home',
-    guide:'Match the requested home by name or URL. Ask if the choice is ambiguous. Use its projectId for each project call. To set up a newly created home, refresh tools and read the setup topic.',
+    guide:'Match the requested home by name or URL. Ask if the choice is ambiguous. Use create_home only for a new project. For an empty home read the setup topic, author the 3D model and save the first revision. Use projectId for project calls.',
     tools:['list_homes','create_home'],
   },
   {
     id:'setup', title:'Set up an empty home',
-    guide:'Read the setup topic for the measured model and room mapping. Use a verified PNG asset ID when initializing the first revision.',
-    tools:['upload_project_image','upload_floor_plan','initialize_project'],
+    guide:'Author the floor polygons and 3D geometry. Read the setup topic for the state format. Supply a verified PNG and mapped regions only when attaching an image. Check state with evaluate_project_edits when available, then save, share viewerUrl and render the room.',
+    tools:['upload_project_image','upload_floor_plan','evaluate_project_edits','initialize_project'],
     requires:['initialize_project'],
   },
   {
     id:'inspect_design', title:'Inspect a saved design',
     guide:'Resolve the exact branch head. Use object IDs from that revision to read a room or measure geometry. For an image, choose a room schematic or a saved 3D view where available.',
-    tools:['list_branches','get_project_revision','find_model_objects','get_room_context','measure_geometry','render_room',
+    tools:['list_branches','get_project_revision','find_model_objects','get_room_context','measure_geometry','query_geometry','render_room',
       'render_view','get_model_documentation'],
     requires:['list_branches','get_project_revision'],
   },
   {
     id:'edit_model', title:'Edit a native model', editPath:'typed',
-    guide:'Use this path when documentation for the exact revision reports editPath typed. Pass the selected branch and observed base revision. Put room, opening, furniture or record operations in one batch.',
-    tools:['apply_project_edits'],
+    guide:'Use this path when documentation for the exact revision reports editPath typed. Pass the selected branch and observed base revision. Check the batch with evaluate_project_edits when available. Save geometry and clearance constraints together.',
+    tools:['evaluate_project_edits','apply_project_edits'],
   },
   {
     id:'edit_source', title:'Edit a source-backed model', editPath:'working_copy',

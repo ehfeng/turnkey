@@ -1,5 +1,5 @@
 import { DesignError, normalizeDesignSnapshot, requiredDesignString } from './design.mjs';
-import { validateProjectModel, validateProjectRecords } from './project-model.mjs';
+import { modelRelationships, validateProjectModel, validateProjectRecords } from './project-model.mjs';
 export { DesignError as ProjectError };
 export const PROJECT_SCHEMA_VERSION = 1;
 export const projectError = (status, code, message, details = {}) => new DesignError(status, code, message, { schemaVersion: 1, documentationTopic: 'project-history', ...details });
@@ -63,7 +63,7 @@ export function recordsOnly(state,parent) {
   const {records,...inputs}=state, {records:prior,...base}=parent;
   return !equal(records??null,prior??null) && equal(inputs,base);
 }
-export function normalizeProjectState(value, { completeness = 'complete', validatedParent } = {}) {
+function normalizeComponents(value, completeness) {
   const state = copy(value);
   if (!state || Array.isArray(state) || typeof state !== 'object') throw projectError(400, 'invalid_state', 'Expected a project state object.');
   if (!state.model || state.repository != null) {
@@ -89,6 +89,19 @@ export function normalizeProjectState(value, { completeness = 'complete', valida
     } else if (v && typeof v === 'object') for (const [key, child] of Object.entries(v)) ids(child, path + '/' + key);
   }
   ids(state, '');
+  return state;
+}
+
+// Keep the evaluator separate from publication. It collects all relationship
+// issues while malformed inputs still fail the usual structural checks.
+export function evaluateProjectState(value) {
+  const state = normalizeComponents(value, 'complete');
+  const issues = modelRelationships(state.model, state.records, state.design, state.catalog);
+  return {state, issues};
+}
+
+export function normalizeProjectState(value, { completeness = 'complete', validatedParent } = {}) {
+  const state = normalizeComponents(value, completeness);
   if (recordsOnly(state,validatedParent)) validateProjectRecords(state.model,state.records);
   else if (state.model) validateProjectModel(state.model,state.records,state.design??undefined,state.catalog);
   return state;

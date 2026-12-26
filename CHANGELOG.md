@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.52.0
+
+The first account tool list now covers model setup, evaluation, object lookup, measurement, editing and preview. Agents can check and save a 3D room from measurements alone. An attached PNG is optional.
+
+On native models, `query_geometry` measures furniture gaps and wall spans and lists wall relationships. `evaluate_project_edits` checks initial geometry or an edit batch without saving. [Clearance rules](docs/project-api.md#check-geometry-and-save-clearance-rules) can warn or block changes, including concurrent saves and merges. Doorway checks cover the threshold only. Source projects retain their working-copy review workflow.
+
+[Upgrade the project coordinator, directory and app Worker](docs/hosted-worker.md#first-project-on-the-account-connector) in that order. Update the published connector catalog separately. A client caching a pre-upgrade catalog may need to reconnect once.
+
 ## 0.51.1
 
 Every current project owner with write access can now save to protected `main` and merge alternatives in directory-backed projects. Admins, editors and reviewers cannot update protected `main`. The designated account still manages public design requests. Standalone projects retain their designated owner check.

@@ -8,7 +8,7 @@ export const supportedMcpVersions = [modernVersion, ...initializeVersions];
 const serverInfo = { name: 'turnkey-projects', version: mcpVersion };
 // Discovery and catalogs depend on the caller's current grants.
 const privateCatalog = { ttlMs: 0, cacheScope: 'private' };
-const defaultInstructions = 'Use list_branches with includeAccess to find the target branch and check permissions. Read get_model_documentation with its revisionId to check editPath. For typed revisions use apply_project_edits. For source revisions use open_working_copy and review the pinned preview before publishing. For an empty project read the setup topic.';
+const defaultInstructions = 'Use list_branches with includeAccess to find the target branch and check permissions. Read get_model_documentation with its revisionId to check editPath. For native geometry and clearance rules see topic spatial. When listed, use evaluate_project_edits before apply_project_edits. For source revisions use open_working_copy and review the pinned preview before publishing. For an empty project read the setup topic.';
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasNamedArguments = params => typeof params.name === 'string' && (params.arguments === undefined || isObject(params.arguments));
 const rpcError = (id, code, message, data) => ({ jsonrpc: '2.0', id, error: { code, message, ...(data === undefined ? {} : { data }) } });

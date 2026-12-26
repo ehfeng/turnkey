@@ -1,8 +1,8 @@
-import { canonical, copy, equal, hasProjectSource, normalizeProjectState, projectError, required } from '../shared/project.mjs';
+import { canonical, copy, equal, evaluateProjectState, hasProjectSource, normalizeProjectState, projectError, required } from '../shared/project.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
 
 import { modelEditTypes } from '../shared/project-model.mjs';
-import { applyTypedBatch, editConflict, furnitureEditTypes } from './project-edits.mjs';
+import { applyTypedBatch, editConflict, evaluateTypedBatch, furnitureEditTypes } from './project-edits.mjs';
 import { projectChangeGroups } from '../shared/project-change-groups.mjs';
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
 import { projectBranchSync } from './project-branch-sync.mjs';
@@ -94,6 +94,9 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     if(current!==expected) throw projectError(409,'branch_conflict','The branch moved or is unavailable.',{branch,currentHeadRevisionId:current??null,expectedHeadRevisionId:expected});
   }
   function validate(state,parent,context={},mergeSource) {
+    if (state.model?.constraints?.length && hasProjectSource(state)) {
+      throw projectError(409,'source_constraints_unsupported','Clearance constraints require a native model.',{documentationTopic:'spatial'});
+    }
     const permits = Array.isArray(state.records?.permits) ? state.records.permits : [];
     const releases = new Map(permits.filter(permit=>permit?.frozenRelease).map(permit=>[permit.id,permit.frozenRelease]));
     // Only revert() sources the complete candidate from an immutable revision.
@@ -102,6 +105,9 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const nextWalls = new Map((state.model?.walls??[]).map(wall=>[wall.id,wall]));
     const inherited = new Set();
     for (const previous of parentsToPreserve) {
+      if (previous?.model?.constraints?.length && state.model?.constraints===undefined) {
+        throw projectError(409,'constraint_update_required','Keep model.constraints or supply an explicit replacement list. Use an empty list to remove all constraints.',{documentationTopic:'spatial'});
+      }
       for (const wall of previous?.model?.walls??[]) {
         const next=nextWalls.get(wall.id);
         if (wall.boundaryAttachments?.length && next && !Object.hasOwn(next,'boundaryAttachments')) {
@@ -334,13 +340,16 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     checkHead(op.branch,op.expectedHeadRevisionId);
     return publish(op,op.state,[op.expectedHeadRevisionId]);
   });}
+  function assertEmpty() {
+    if (first('SELECT id FROM project_revisions WHERE project=? LIMIT 1',projectId)) {
+      throw projectError(409,'project_initialized','This project already has history.');
+    }
+  }
   function initializeProject(input,prepareState) {
     return operation('initialize_project',input,op=>{
       const branch = required(op.branch ?? 'main','branch');
       checkWriter(branch,op.actor);
-      if (first('SELECT id FROM project_revisions WHERE project=? LIMIT 1',projectId)) {
-        throw projectError(409,'project_initialized','This project already has history.');
-      }
+      assertEmpty();
       const draft = copy(op.state);
       if (prepareState?.(draft,op)?.then) throw projectError(500,'async_initializer','Initialization must complete synchronously.');
       const state = normalizeProjectState(draft);
@@ -414,6 +423,38 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   }
   function currentResult(op,revisionId) {
     return {projectId,branch:op.branch,headRevisionId:revisionId,revisionId};
+  }
+  function requireNative(state) {
+    if (hasProjectSource(state)) throw projectError(409,'source_build_required','Evaluate source-backed changes in a working copy.');
+    if (!state?.model) throw projectError(409,'editable_model_required','A native house model is required for evaluation.');
+  }
+  // Use the same publication checks on a structurally valid candidate without
+  // entering operation() or publish(). A read never needs a writer's grant.
+  function validateEvaluation(result, parent) {
+    const {state,issues} = result;
+    if (issues.length || (parent && equal(state,parent.state))) return result;
+    try {
+      if (parent) validate(state,parent.state,{kind:'project.revision_committed',parentRevisionIds:[parent.id]});
+      else validate(state,null,{kind:'project.initialized',parentRevisionIds:[]});
+    } catch (error) {
+      if (![400,404,409,422].includes(error.status) || !error.code) throw error;
+      issues.push({kind:error.code,message:error.message,...(error.details && {details:error.details})});
+    }
+    return result;
+  }
+  function evaluateInitialState(state) {
+    assertEmpty();
+    requireNative(state);
+    return validateEvaluation({...evaluateProjectState(state),affectedObjectIds:[]});
+  }
+  function evaluateEdits({branch,baseRevisionId,edits,actor}) {
+    checkHead(branch,baseRevisionId);
+    const base = getRevision(baseRevisionId);
+    assertComplete(base);
+    requireNative(base.state);
+    const result = evaluateTypedBatch(handlers,base.state,{branch,baseRevisionId,edits:copy(edits??null),actor},projectId);
+    requireNative(result.state);
+    return {...validateEvaluation(result,base),baseState:base.state};
   }
   function applyEdits(input) {
     return operation('apply_edits',input,op=>{
@@ -690,6 +731,6 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const row=first('SELECT result FROM project_operations WHERE project=? AND id=?',projectId,required(operationId,'operation ID'));
     if(!row) throw missing('Operation receipt'); return JSON.parse(row.result);
   }
-  return {projectId,commonBase,allowsBranchWrite,validateCommitCandidate,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,applyEdits,createProposal,updateBoards,
+  return {projectId,commonBase,allowsBranchWrite,validateCommitCandidate,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,evaluateInitialState,evaluateEdits,applyEdits,createProposal,updateBoards,
     branchChanges:sync.branchChanges,branchSnapshot:sync.branchSnapshot,getRevision,listBranches,defaultBranch,createBranch,deleteBranch,revisionNeighbors,branchTree,commit,history,compare,prepareMerge,getMergePlan,resolveMerge,commitMerge,revert,events,importHistory,receipt,hydrate};
 }

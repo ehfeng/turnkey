@@ -179,3 +179,17 @@ test('the selected service receives the account actor and enforces write access'
   assert.deepEqual(await content(call('owner','create_branch',args)),{projectId:north.id,name:'garden'});
   assert.deepEqual(edits,[{...args,actor:{id:'owner'}}]);
 });
+
+test('mixed coordinator versions keep geometry-only setup discoverable in either home order',async()=>{
+  const account=createAccountMcpService({
+    projectService:id=>({listTools:()=>[{
+      name:'initialize_project',annotations:{readOnlyHint:false},
+      inputSchema:{type:'object',properties:{state:{type:'object'},floorPlan:{type:'object'}},
+        required:id===north.id?['state','floorPlan']:['state']},
+    }]}),
+  });
+  for (const homes of [[north,south],[south,north]]) {
+    const tools=await account.listTools(new Request(origin+'/mcp'),{homes});
+    assert.deepEqual(tools.find(tool=>tool.name==='initialize_project').inputSchema.required,['projectId','state']);
+  }
+});
