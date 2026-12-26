@@ -60,6 +60,14 @@ To see the back of an object, pass `"view": {"roomId": "studio", "orbitDeg": 180
 
 On a host with separate still rendering, a camera change can reuse the compiled scene for the same draft version, runtime and room scope. Each angle gets its own JPEG. A failed capture leaves a successful scene available for retry. Check `profile.reusedBuildFrom` for reuse and `profile.render` for capture timings when available. A clean build still recompiles the full scene. Hosts without a renderer continue to build and capture together.
 
+After opening a whole-house preview, you can ask for a room image from that scene. Use the same working copy, draft version and `backgroundValidation` setting. For example, after a fast house preview, pass the following view to `preview_working_copy`.
+
+```json
+{"view":{"roomId":"studio","includeStill":true,"reuseHouseScene":true,"backgroundValidation":true}}
+```
+
+When the host can verify and render the house preview, the room camera uses its full detail, output ID, navigation and diagnostics. This skips the room build but can cost more to render than a reduced-detail room. If the house scene is unavailable, the host follows the usual room preview path. Check `draftRoomId` for a partial result. This option requires a room and a still. Omit `cleanBuild`.
+
 Signed previews in a standalone tab use a stable geometry URL and a private browser cache. Each request presents the current signed grant and the server checks the output inventory before returning unchanged geometry with HTTP 304. Older viewers and opaque sandbox frames continue to use relative blob URLs. On hosted still renders, `profile.render.reusedFiles` and `transferredFiles` count unique file digests across recent scenes for the same editor, repository and runtime.
 
 On a host with [room drafts](../templates/hosted-source/README.md#room-drafts) enabled, a normal `view.roomId` request returns `draftRoomId` and a labeled, partial preview. The compiler selects assigned meshes and furniture, shared surfaces, openings and relevant level builders. It measures placements before producing any reduced-detail geometry. Other rooms and their source errors can be absent. `profile.geometry.detail` reports source and preview bytes for the files reduced. `profile.geometry.viewFingerprints` identifies the selected geometry files for each view, independent of the camera and scene metadata.
@@ -74,7 +82,7 @@ After compilation, `profile.geometry` reports cache reads and writes, original a
 
 Compare `output` (all generated and retained geometry), `house` (the whole-house view) and `rooms[roomId]` (the first 128 rooms in model order). Each reports unique `blobs` and uncompressed `bytes` after room selection, catalog lookup and presentation substitution for the requested view. All views also load the shared `output.sceneBytes` of JSON. These sizes exclude viewer code, browser caching and transport compression.
 
-Only successful, strictly validated builds populate the strict cache. Draft geometry can also be reused in later drafts of the same scope. The compiler verifies the original bytes on every build. Full validation checks current placement envelopes and collisions even on hits. A missing or corrupt cache file triggers a rebuild. To compare outputs, request `view.cleanBuild: true` on a preview or `cleanBuild: true` on a review of the same draft version. This runs the same policy with an empty part cache. Check the output ID and scene fingerprint. A mismatch blocks publication of that version.
+Only successful, strictly validated builds populate the strict cache. Draft geometry can also be reused in later drafts of the same scope. The compiler verifies the original bytes on every build. For unchanged geometry, drafts can reuse a successful document check from a strict build by the same editor on the same repository and runtime. Full validation checks current placement envelopes and collisions even on hits. A missing or corrupt cache file triggers a rebuild. To compare outputs, request `view.cleanBuild: true` on a preview or `cleanBuild: true` on a review of the same draft version. This runs the same policy with an empty part cache. Check the output ID and scene fingerprint. A mismatch blocks publication of that version.
 
 When a builder creates or moves a Three.js object, return the live object so Turnkey updates transforms before serialization. If you call `toJSON()` inside `editRetainedPart`, call `root.updateMatrixWorld(true)` after the last pose change first. A serialized document contains the saved local matrices. Turnkey cannot recover a transform that was never written to them.
 

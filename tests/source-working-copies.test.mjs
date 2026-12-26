@@ -70,7 +70,7 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest,sourceOptions={}) {
     assert.deepEqual(await call('commit_working_copy',input),receipt);
     return receipt;
   }
-  return {call,http,base,store,repository,accept,sql,transaction};
+  return {call,http,base,store,repository,accept,sql,transaction,dir,git};
 }
 
 test('only a newly committed open hints private compute, without delaying or breaking MCP work',async t=>{
@@ -1237,4 +1237,192 @@ test('finishing a background room check cannot certify a newer edit',async t=>{
   const current=await call('get_working_copy',{workingCopyId});
   assert.equal(current.draftVersion,1);
   assert.equal(current.validation,undefined);
+});
+
+test('a retained house camera renders the requested room and angle without another compile',
+  {skip:!process.env.TURNKEY_SOURCE_BROWSER},async t=>{
+    const {startLocalSourcePreview}=await import('../server/authoring-local.mjs');
+    const {decodeJpg}=await import('image-in-browser');
+    const {store,sql,transaction,base,dir,git}=await fixture(t);
+    // Optional six-megabyte benchmark. Alternate which path goes first so
+    // neither path always pays for the first Chromium launch.
+    const ornaments=process.env.TURNKEY_BENCHMARK_STILLS ? 48 : 0;
+    for(const [name,x,front,back] of [['observatory',2,'red','blue'],['annex',7,'lime','yellow']]) {
+      const path=join(dir,'rooms',name,'model');
+      await mkdir(path,{recursive:true});
+      await writeFile(join(path,'build.mjs'),`export function buildRoom({THREE}) {
+        const panel=new THREE.Mesh(new THREE.BoxGeometry(2,2,.1),
+          ['white','white','white','white','${front}','${back}'].map(color=>new THREE.MeshBasicMaterial({color})));
+        panel.position.set(${x},1,-2);
+        for(let i=0;i<${ornaments};i++) {
+          const ornament=new THREE.Mesh(new THREE.SphereGeometry(.04,24,16),new THREE.MeshBasicMaterial({color:'white'}));
+          ornament.position.set((i%2 ? .72 : -.72),-.9+Math.floor(i/2)*.078,.1);
+          panel.add(ornament);
+        }
+        return panel;
+      }`);
+    }
+    git(['add','rooms']);
+    git(['-c','user.name=fixture','-c','user.email=fixture@example.test','commit','-m','Panels']);
+    const repositoryPath=join(dir,'.git');
+    const host=await startLocalSourcePreview({directory:dir,repositoryPath,projectId:'moss',roomDrafts:true});
+    t.after(()=>host.close());
+    const builds=[];
+    const source=createSourceWorkingCopies({...host,store,sql,transaction,shareUnrenderedPreviews:true,roomDrafts:true,
+      repository:{id:'panels',initialCommit:git(['rev-parse','HEAD'])},
+      build(input){builds.push(input.view.roomId);return host.build(input);}});
+    const ctx={actor:'owner'};
+    const {workingCopyId,draftVersion}=await source.open({branch:'main',fromRevisionId:base,operationId:'panels'},ctx);
+    const preview=view=>source.preview({workingCopyId,draftVersion,view},ctx);
+    const house=await preview({});
+    assert.equal(house.status,'ready',JSON.stringify(house.diagnostics));
+    t.diagnostic('House output '+JSON.stringify(house.profile.geometry.output));
+    for(const [roomId,orbitDeg,channel] of [['observatory',180,'b'],['annex',0,'g']]) {
+      const camera={roomId,orbitDeg,includeStill:true};
+      const start=performance.now();
+      const first=await preview({...camera,reuseHouseScene:orbitDeg!==0});
+      const middle=performance.now();
+      const second=await preview({...camera,reuseHouseScene:orbitDeg===0});
+      const end=performance.now();
+      const [retained,partial]=orbitDeg ? [first,second] : [second,first];
+      const [reusedMs,normalMs]=orbitDeg ? [middle-start,end-middle] : [end-middle,middle-start];
+      t.diagnostic(roomId+' retained house '+Math.round(reusedMs)+' ms, room build + still '+Math.round(normalMs)+' ms');
+      assert.equal(retained.status,'ready',JSON.stringify(retained.diagnostics));
+      assert.equal(retained.outputId,house.outputId);
+      assert.equal(partial.draftRoomId,roomId);
+      assert.notEqual(partial.outputId,house.outputId);
+      for(const result of [retained,partial]) {
+        const pixel=decodeJpg({data:Buffer.from(result.still.data,'base64')}).getPixel(320,240);
+        assert.ok(pixel[channel]>220 && pixel.r<30,roomId+' rendered '+[pixel.r,pixel.g,pixel.b]);
+      }
+    }
+    assert.deepEqual(builds,[undefined,'observatory','annex']);
+  });
+
+test('house still reuse is opt-in, versioned and separate from partial room details and strict builds',async t=>{
+  const events=[];
+  t.mock.method(console,'info',entry=>{if(entry.event==='source_preview' && entry.includeStill) events.push(entry);});
+  const builds=[],renders=[],tasks=[],runtimeDigest='f'.repeat(64),sceneFingerprint='a'.repeat(64);
+  const {base,call}=await fixture(t,(_,draftPreview,view,{deferValidation})=>{
+    builds.push({draftPreview,view,deferValidation});
+    if(!draftPreview) return {strictValidated:true,runtimeDigest,sceneFingerprint};
+    return {draftPreview:true,runtimeDigest,sceneFingerprint,...(view.roomId?{draftRoomId:view.roomId}:{}),
+      diagnostics:[{message:view.roomId?'Reduced detail':'House only'}],
+      ...(view.roomId?{outputId:'b'.repeat(64)}:{})};
+  },runtimeDigest,{logSourcePerformance:true,shareUnrenderedPreviews:true,roomDrafts:true,draftDetail:{panel:{maxTextureSize:128}},
+    waitUntil:task=>tasks.push(task),verifyRetainedPreview:async()=>true,
+    async renderStill(request) {
+      renders.push(request);
+      return {...cameraJpeg,strictValidated:true,outputId:'untrusted',draftRoomId:'unknown'};
+    }});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const preview=(view,user,version=draftVersion)=>call('preview_working_copy',{workingCopyId,draftVersion:version,view},user);
+  const fast={backgroundValidation:true};
+  const camera={...fast,roomId:'observatory',includeStill:true,orbitDeg:-45,reuseHouseScene:true};
+  const docs=await call('get_model_documentation',{topic:'source_authoring'});
+  assert.match(docs.text,/view\.reuseHouseScene/);
+  const {inputSchema}=await call('get_model_documentation',{topic:'tool/preview_working_copy'});
+  assert.equal(inputSchema.properties.view.properties.reuseHouseScene.type,'boolean');
+  await assert.rejects(preview({...camera,reuseHouseScene:'yes'}),/invalid_arguments/);
+  await assert.rejects(preview({...camera,includeStill:false}),/invalid_view/);
+  const house=await preview(fast);
+  await Promise.all(tasks);
+  assert.equal(builds.length,2);
+  const [image,duplicate]=await Promise.all([preview(camera),preview(camera)]);
+  assert.deepEqual(duplicate,image);
+  assert.equal(events.length,2);
+  assert.deepEqual(events.map(e=>[e.roomDraft,e.scene,e.still]).sort(),[[false,'cache','render'],[false,'join','join']]);
+  assert.equal(image.outputId,house.outputId);
+  assert.equal(image.viewerUrl,house.viewerUrl+'?scope=room%2Fobservatory&orbitDeg=-45');
+  assert.equal(image.draftRoomId,undefined);
+  assert.equal(image.strictValidated,undefined);
+  assert.equal(image.draftPreview,true);
+  assert.equal(image.validation.status,'passed');
+  assert.deepEqual(image.diagnostics,house.diagnostics);
+  assert.equal(image.profile.reusedBuildFrom,'preview');
+  assert.deepEqual(renders,[{roomId:camera.roomId,orbitDeg:-45,cacheOwner:JSON.stringify([null,'owner']),outputId:house.outputId}]);
+  await preview({...camera,orbitDeg:45});
+  await preview({...camera,roomId:'annex'});
+  await assert.rejects(preview(camera,'other'),/working_copy_not_found/);
+  await assert.rejects(preview({...camera,roomId:'missing'}),/invalid_view/);
+  await assert.rejects(preview({...camera,orbitDeg:365}),/invalid_view|invalid_arguments/);
+  assert.equal(renders.length,3);
+  assert.equal(builds.length,2);
+  const partial=await preview({...camera,reuseHouseScene:false});
+  assert.equal(partial.draftRoomId,camera.roomId);
+  assert.notEqual(partial.outputId,house.outputId);
+  assert.deepEqual(partial.diagnostics,[{message:'Reduced detail'}]);
+  assert.equal(events.at(-1).roomDraft,true);
+  assert.deepEqual(await preview(camera),image);
+  assert.deepEqual([events.at(-1).roomDraft,events.at(-1).scene,events.at(-1).still],[false,'cache','cache']);
+  assert.equal((await preview({...camera,backgroundValidation:false})).draftRoomId,camera.roomId);
+  const next=await call('edit_working_files',{workingCopyId,expectedDraftVersion:0,operationId:'edit',
+    edits:[{op:'replace',path:'design/vessel.mjs',oldText:'12',newText:'13'}]});
+  assert.equal((await preview({...camera,backgroundValidation:false},'owner',next.draftVersion)).draftRoomId,camera.roomId);
+  assert.equal(builds.length,5);
+  assert.equal(tasks.length,1);
+});
+
+test('house camera retries transient errors, falls back for missing files and rejects unsuitable requests',async t=>{
+  const {base,call,store,sql,transaction,repository}=await fixture(t);
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const houseId='a'.repeat(64),roomId='annex';
+  let verify=true,mode='error',renders=0,builds=0;
+  const host=(runtimeDigest='c'.repeat(64))=>createSourceWorkingCopies({
+    store,sql,transaction,repository,runtimeDigest,shareUnrenderedPreviews:true,roomDrafts:true,
+    async verifyRetainedPreview(){if(verify==='throws') throw Error('Offline');return verify;},
+    async build({view}){
+      builds++;
+      return {status:'ready',draftPreview:true,runtimeDigest,...(view.roomId?{draftRoomId:view.roomId}:{}),sceneFingerprint:'e'.repeat(64),
+        outputId:view.roomId?'b'.repeat(64):houseId,viewerUrl:'/example'};
+    },
+    async renderStill({outputId}){
+      if(outputId===houseId) {
+        renders++;
+        if(mode==='error') throw Error('Capture error');
+        if(mode==='missing') return null;
+      }
+      return cameraJpeg;
+    }});
+  const service=host();
+  const preview=(view,source=service)=>source.preview({workingCopyId,draftVersion,view},{actor:'owner'});
+  const camera={roomId,includeStill:true,reuseHouseScene:true};
+  for(const view of [{...camera,includeStill:false},{...camera,roomId:undefined},{...camera,cleanBuild:true},
+    {...camera,reuseHouseScene:'true'}]) await assert.rejects(preview(view),/requires a room still/);
+  await preview({});
+  assert.equal((await preview(camera)).status,'failed');
+  mode='ok';
+  assert.equal((await preview(camera)).outputId,houseId);
+  assert.equal(builds,1);
+  mode='missing';
+  assert.equal((await preview({...camera,orbitDeg:5})).draftRoomId,roomId);
+  mode='ok';
+  assert.equal((await preview({...camera,orbitDeg:5})).outputId,houseId);
+  assert.equal(renders,4);
+  for(verify of [false,'throws']) assert.equal((await preview(camera)).draftRoomId,roomId);
+  verify=true;
+  assert.equal((await preview(camera,host('d'.repeat(64)))).draftRoomId,roomId);
+  assert.equal(renders,4);
+  assert.equal(builds,3);
+});
+
+test('a clean rebuild mismatch during house capture falls back to a partial draft',async t=>{
+  const started=Promise.withResolvers(),resume=Promise.withResolvers();
+  const runtimeDigest='c'.repeat(64);
+  const host=await fixture(t,(_,draftPreview,view,{cleanBuild})=>({
+    runtimeDigest,sceneFingerprint:'e'.repeat(64),outputId:(cleanBuild?'b':view.roomId?'c':'a').repeat(64),
+    ...(view.roomId?{draftPreview:true,draftRoomId:view.roomId}:{strictValidated:true})
+  }),runtimeDigest,{shareUnrenderedPreviews:true,roomDrafts:true,verifyRetainedPreview:async()=>true,
+    renderStill:async({outputId})=>{
+      if(outputId==='a'.repeat(64)) {started.resolve();await resume.promise;}
+      return cameraJpeg;
+    }});
+  const copy=await host.call('open_working_copy',{branch:'main',fromRevisionId:host.base,operationId:'new'});
+  const preview=view=>host.call('preview_working_copy',{workingCopyId:copy.workingCopyId,draftVersion:copy.draftVersion,view});
+  await preview({});
+  const still=preview({roomId:'annex',includeStill:true,reuseHouseScene:true});
+  await started.promise;
+  try {await assert.rejects(preview({cleanBuild:true}),/source_rebuild_mismatch/);}
+  finally {resume.resolve();}
+  assert.equal((await still).draftRoomId,'annex');
 });

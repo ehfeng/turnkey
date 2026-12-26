@@ -47,6 +47,8 @@ For captured projects, the compute Worker accepts `SOURCE_INCREMENTAL_RETAINED` 
 
 To audit a graph, call `inspectRetainedUnit` in the trusted release's `server/source-part-plan.mjs` with the entry job, exact imported files, aliases and auxiliary inputs. Review the complete graph before adding its `sourceDigest`. A nonempty policy also enables builders that explicitly export `const turnkeyIncremental = 'retained-document-v1'` and pass graph inspection.
 
+Start with independent parts that have the largest `inputBytes` in `profile.builderTimings`. Even a small material change can require copying a large mesh through QuickJS. A retained builder may use `{...material, uuid: THREE.MathUtils.generateUUID()}` to clone a resource. Use the ID only to link resources inside the document. The isolated runtime seeds the sequence per part and the compiler normalizes document-owned IDs. Compare a warm preview with a clean build before expanding the policy.
+
 Eligible QuickJS builders must depend only on their part arguments and pinned modules. They get an isolated context and no project state. All other builders run together on every compile. The cache is private to the compute process, repository, runtime and editor. The first build after a restart repopulates it. Only successful builds that pass full validation can add entries to the strict cache. Private draft results can seed later drafts in the same preview scope. See [the MCP workflow](../../docs/hosted-authoring.md) for verification.
 
 ## Compiler startup

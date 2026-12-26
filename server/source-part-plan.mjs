@@ -28,8 +28,26 @@ function localTarget(target,bindings) {
   check(target?.type==='Identifier' && !bindings.has(target.name));
 }
 
+// A retained builder can allocate a resource ID in the isolated Three.js
+// runtime. Each part has a seeded sequence and stableDocument rewrites
+// document-owned UUIDs and references. Do not allow general random calls.
+function resourceId(node) {
+  if(node.type!=='Property' || node.kind!=='init' || node.computed ||
+     node.key.type!=='Identifier' || node.key.name!=='uuid') return false;
+  const call=node.value,method=call.callee;
+  if(call.type!=='CallExpression'||call.arguments.length || method.type!=='MemberExpression' ||
+     method.computed || method.property.name!=='generateUUID') return false;
+  const utils=method.object;
+  return utils.type==='MemberExpression' && !utils.computed && utils.property.name==='MathUtils' &&
+    utils.object.type==='Identifier' && utils.object.name==='THREE';
+}
+
 function visit(node,bindings,checks,initializing=true) {
   if(!node || typeof node!=='object') return;
+  if(!initializing && checks.retained && resourceId(node)) {
+    checks.math=false;
+    return;
+  }
   check((!node.async || node===checks.asyncEntry) && !node.generator && !['ImportExpression','MetaProperty','ThisExpression','AwaitExpression',
     'WithStatement','TaggedTemplateExpression'].includes(node.type));
   if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(node.type)) initializing=false;
@@ -124,7 +142,8 @@ function inspectUnit({job,inputs=[],imports={},read},version) {
   try {
     const entry=sourcePath(job.path);
     check(!Object.hasOwn(imports,'project/'+entry));
-    const modules=new Map(),moduleSizes=[],queue=[entry],checks={math:version===retainedVersion};
+    const retained=version===retainedVersion;
+    const modules=new Map(),moduleSizes=[],queue=[entry],checks={math:retained,retained};
     let declared=false,total=0;
     function bytesFor(path) {
       const bytes=read(path);

@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import {createHouseModelScene} from '../lib/house-model.mjs';
 import {compileSourceScene,digest} from '../server/authoring-scene.mjs';
+import {createPartCache,openPartCache} from '../server/source-part-cache.mjs';
 
 const roomId='joinery',levelId='annex';
 const fast={draftPreview:true,deferValidation:true};
@@ -77,6 +78,49 @@ test('deferred drafts reject bad references, corrupt geometry and external resou
   await assert.rejects(compile({...fast,readAsset:()=>external}),/own image resources/);
   state.model.rooms[0].levelId='missing';
   await assert.rejects(compile(fast),/levelId must identify/);
+});
+
+test('strict document checks avoid decoding unchanged draft geometry while still verifying bytes and placements',async t=>{
+  const {state,asset,bytes,compile}=fixture();
+  const cache=createPartCache();
+  t.after(()=>cache.close());
+  async function build(options) {
+    const snapshot=cache.snapshot('annex',undefined,options.draftRoomId,options.draftPreview);
+    const partCache=openPartCache(structuredClone(snapshot));
+    let geometry;
+    const result=await compile({...options,partCache,onProfile:event=>{
+      if(event.type==='geometry') geometry=event.summary;
+    }});
+    await cache.promote('annex',snapshot,partCache.updates(),result.strictValidated);
+    return {result,geometry};
+  }
+  const strict=await build({});
+  assert.equal(strict.result.strictValidated,true);
+  state.source={commit:'b'.repeat(40)};
+  state.design.instances[0].xMm+=300;
+  for(const draftRoomId of [undefined,roomId]) {
+    const options={...fast,draftRoomId};
+    const {result,geometry}=await build(options);
+    assert.equal(result.strictValidated,false);
+    assert.deepEqual(result,await compile(options));
+    assert.equal(geometry.verifiedAssets,1);
+    assert.equal(geometry.analysisHits,1);
+    assert.equal(geometry.assemblyParseBytes,0);
+  }
+  const damaged=Buffer.from(bytes);
+  damaged[0]^=1;
+  await assert.rejects(build({...fast,readAsset:()=>damaged}),/damaged retained geometry/);
+  asset.placementEnvelope.maxMm[2]=800;
+  for(const options of [{draftPreview:true},{draftPreview:true,draftRoomId:roomId},{}])
+    await assert.rejects(build(options),/differs from its placement envelope/);
+
+  const changed=Buffer.concat([bytes,Buffer.from(' ')]);
+  asset.sha256=digest(changed);
+  for(let i=0;i<2;i++) {
+    const {geometry}=await build({...fast,readAsset:()=>changed});
+    assert.equal(geometry.analysisHits,0);
+    assert.equal(geometry.assemblyParseBytes,changed.length);
+  }
 });
 
 test('a prepared draft hit must recheck a retained fixture whose support was deferred',async()=>{

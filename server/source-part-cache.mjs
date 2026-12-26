@@ -81,13 +81,13 @@ export function openPartCache({directory,entries,analysis=new Map(),draftRoomId,
         return value;
       } catch {return;}
     },
-    putAnalysis(key,value) {
+    putAnalysis(key,value,kind) {
       if(!validKey(key) || value===undefined || analysisWrites.has(key) || analysisWrites.size>=maxAnalyses) return;
       try {
         const data=typeof value==='boolean'?value:serialize(value);
         const size=analysisSize(data);
         if(size>maxAnalysisItem || analysisBytes+size>maxAnalysisBytes) return;
-        analysisWrites.set(key,data);
+        analysisWrites.set(key,{data,documentCheck:kind==='validated' && value===true});
         analysisBytes+=size;
       } catch {} // Uncacheable data is still usable in this build.
     },
@@ -119,8 +119,11 @@ export function createPartCache() {
       if(draftScope) for(const entry of entries.values()) if(entry.scope===draftScope) selected.set(entry.key,entry);
       for(const entry of entries.values()) if(entry.scope===scope) selected.set(entry.key,entry);
       const analysis=new Map();
-      // Recompute measurements and validation from the current draft.
-      if(!draftScope) for(const item of analyses.values()) if(item.scope===scope) analysis.set(item.key,item);
+      // Only a strict check of the exact document bytes can help a draft.
+      // Keep measurements, projections and other analyses in strict builds.
+      for(const item of analyses.values()) {
+        if(item.scope===scope && (!draftScope || item.documentCheck)) analysis.set(item.key,item);
+      }
       return {scope,directory,entries:selected,analysis,draftRoomId,draftScope};
     },
     promote(scope,snapshot,updates,strictValidated=false) {
@@ -160,9 +163,10 @@ export function createPartCache() {
             analyses.set(id,item);
           }
         }
-        for(const [key,data] of updates.analysisWrites??[]) {
+        for(const [key,{data,documentCheck}] of updates.analysisWrites??[]) {
           const size=analysisSize(data);
           if(!validKey(key)||!size||size>maxAnalysisItem) continue;
+          if(documentCheck && (strictValidated!==true || data!==true)) continue;
           const id=JSON.stringify([scope,key]),prior=analyses.get(id);
           // A later writer may already have populated this key.
           if(prior && prior!==snapshot.analysis.get(key)) continue;
@@ -175,7 +179,7 @@ export function createPartCache() {
             analysisBytes-=analysisSize(analyses.get(oldest).data);
             analyses.delete(oldest);
           }
-          analyses.set(id,{scope,key,data});
+          analyses.set(id,{scope,key,data,documentCheck});
           analysisBytes+=size;
         }
       });

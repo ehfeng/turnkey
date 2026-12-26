@@ -446,6 +446,11 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   }
   async function preview(input,ctx,draftPreview=true,background=false) {
     const fast=draftPreview && input.view?.backgroundValidation===true;
+    if(input.view?.reuseHouseScene!==undefined &&
+       (typeof input.view.reuseHouseScene!=='boolean' || (input.view.reuseHouseScene &&
+        (!draftPreview || !input.view.roomId || input.view.includeStill!==true || input.view.cleanBuild)))) {
+      error(400,'invalid_view','House scene reuse requires a room still without a clean build.');
+    }
     if(fast && input.view.cleanBuild) error(400,'invalid_view','Choose background validation or a clean build.');
     const started=performance.now();
     // Measure this request's path. Stored profiles describe the original
@@ -469,7 +474,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   }
   async function buildPreview(input,ctx,draftPreview,deferValidation,metrics) {
     const cacheOwner=ownerOf(ctx),row=draft(input.workingCopyId,cacheOwner),v=version(row,input.draftVersion);
-    const {cleanBuild=false,backgroundValidation,...requestedView}=input.view??{};
+    const {cleanBuild=false,backgroundValidation,reuseHouseScene,...requestedView}=input.view??{};
     const buildView=shareUnrenderedPreviews && !requestedView.includeStill ? {} : requestedView;
     const {roomId,orbitDeg}=requestedView;
     if(orbitDeg!==undefined && (!roomId || !Number.isFinite(orbitDeg) || Math.abs(orbitDeg)>360)) {
@@ -484,7 +489,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     // it, and only within that room. Clean checks always use the full scene.
     const draftRoomId=roomDrafts && draftPreview && !cleanBuild ? roomId : undefined;
     metrics.roomDraft=!!draftRoomId;
-    const previewKey=options=>buildViewKey(draftPreview,deferValidation?{...options,backgroundValidation:true}:options,cleanBuild,draftRoomId);
+    const previewKey=(options,room=draftRoomId)=>buildViewKey(draftPreview,deferValidation?{...options,backgroundValidation:true}:options,cleanBuild,room);
     const view=previewKey(buildView);
     const keyFor=value=>canonical([row.id,input.draftVersion,value]);
     const reply=result=>buildView.roomId ? result : scopedPreview(result,requestedView);
@@ -576,6 +581,35 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
           state:()=>state??=workingState(row,v)})
       : (_,run)=>run();
     if(!separateStill) return reply(await cachedOrRun(view,()=>reuse(view,()=>compile(view,buildView))));
+    async function renderAndSave(scene,key,reused) {
+      const result=await renderPreview(scene,requestedView,cacheOwner,reused,metrics);
+      if(result?.status==='ready')
+        sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,key,canonical(result));
+      return result;
+    }
+    // A full-detail camera keeps the house output, warnings and navigation.
+    // Never index its JPEG as a partial (possibly reduced-detail) room draft.
+    if(reuseHouseScene && draftRoomId && verify) {
+      const house=cachedBuild(row,input.draftVersion,previewKey({},null));
+      if(house?.status==='ready' && house.draftPreview===true && !house.strictValidated &&
+         house.draftRoomId===undefined && !house.still && house.runtimeDigest===runtimeDigest &&
+         house.draftVersion===input.draftVersion && house.sceneFingerprint &&
+         validationStatus(row.id,input.draftVersion)?.code!=='source_rebuild_mismatch' &&
+         await verify(house).catch(()=>false)===true) {
+        const camera=canonical({houseScene:house.outputId,view});
+        metrics.scene='cache';
+        metrics.roomDraft=false;
+        const rendered=await cachedOrRun(camera,()=>renderAndSave(house,camera,true));
+        // A concurrent clean check can invalidate the house while we await
+        // verification or capture. Keep that image out of the response.
+        if(rendered!==null && validationStatus(row.id,input.draftVersion)?.code!=='source_rebuild_mismatch') {
+          if(metrics.still==='none') metrics.still=metrics.scene;
+          return rendered;
+        }
+        metrics.roomDraft=true;
+        metrics.scene=metrics.still='none';
+      }
+    }
     return cachedOrRun(view,async()=>{
       const sceneView=previewKey({});
       let compiled=false;
@@ -585,13 +619,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       });
       if(scene.status!=='ready') return scene;
 
-      return reuse(view,async()=>{
-        const result=await renderPreview(scene,requestedView,cacheOwner,!compiled,metrics);
-        if(result===null) return compile(view,buildView);
-        if(result.status==='ready')
-          sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,view,canonical(result));
-        return result;
-      },scene);
+      return reuse(view,async()=>await renderAndSave(scene,view,!compiled) ?? compile(view,buildView),scene);
     });
   }
   async function reviewed(input,ctx,background=false) {

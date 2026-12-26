@@ -17,7 +17,7 @@ async function fixture(t) {
   function begin(scope=owner,draftRoomId,draftPreview) {
     const snapshot=cache.snapshot(scope,directory,draftRoomId,draftPreview);
     const worker=openPartCache(structuredClone(snapshot));
-    return {worker,snapshot,commit:()=>cache.promote(scope,snapshot,worker.updates())};
+    return {worker,snapshot,commit:strictValidated=>cache.promote(scope,snapshot,worker.updates(),strictValidated)};
   }
   return begin;
 }
@@ -39,7 +39,7 @@ test('room snapshots can see strict results, never the reverse or another room o
     assert.equal((await begin(owner,room).worker.getPrepared(key(1))).bytes.toString(),'strict');
 });
 
-test('whole-house drafts expose only scoped prepared bytes, never analysis or raw documents',async t=>{
+test('whole-house drafts expose scoped prepared bytes without raw documents or arbitrary analyses',async t=>{
   const begin=await fixture(t);
   const house=begin(owner,undefined,true);
   await house.worker.put(key(1),doc);
@@ -61,6 +61,31 @@ test('whole-house drafts expose only scoped prepared bytes, never analysis or ra
   const next=begin(owner,undefined,true);
   assert.equal(next.worker.getAnalysis(key(4)),undefined);
   assert.deepEqual(await next.worker.getPrepared(key(5)),{unchanged:true});
+});
+
+test('drafts can read only successful document checks from a strict build in the same scope',async t=>{
+  const begin=await fixture(t);
+  const strict=begin();
+  strict.worker.putAnalysis(key(1),true,'validated');
+  strict.worker.putAnalysis(key(2),true,'emptyProjection');
+  strict.worker.putAnalysis(key(3),false,'validated');
+  await strict.commit(true);
+  for(const room of [undefined,'loft']) {
+    const draft=begin(owner,room,true);
+    assert.deepEqual([...draft.snapshot.analysis.keys()],[key(1)]);
+    assert.equal(draft.worker.getAnalysis(key(1)),true);
+    draft.worker.putAnalysis(key(4),true,'validated');
+    await draft.commit(false);
+    assert.equal(begin().worker.getAnalysis(key(4)),undefined);
+    assert.equal(begin(owner,room,true).worker.getAnalysis(key(4)),undefined);
+  }
+  for(const scope of [['other','runtime','editor'],['workshop','next','editor'],['workshop','runtime','neighbor']]) {
+    assert.equal(begin(JSON.stringify(scope),undefined,true).worker.getAnalysis(key(1)),undefined);
+  }
+  const unverified=begin();
+  unverified.worker.putAnalysis(key(5),true,'validated');
+  await unverified.commit(false);
+  assert.equal(begin(owner,undefined,true).worker.getAnalysis(key(5)),undefined);
 });
 
 test('raw part geometry is private, independent and invisible until promoted',async t=>{

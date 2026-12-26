@@ -95,3 +95,60 @@ The following transfer measurements isolate the cost of maintaining a verified c
 Cache hits still check object metadata and verify bytes in a private job directory. Filling the cache cost about 6 ms on this machine. The in-memory store removes the network cost of body reads and uploads, so these local timings cannot estimate the latency saved on a hosted build.
 
 The native runtime archive grew from 0.56 MB to 22.13 MB. The new setup skipped npm in every timed run. Both extracted runtimes built a viewer bundle and loaded QuickJS. The Linux x64 release archive was 23.43 MB. Its native libraries and contents were checked on macOS. Deployment timing still depends on archive transfer, the target filesystem and the npm cache available at startup.
+
+## Deferred preview reuse
+
+Run `node tests/benchmarks/preview-reuse.mjs` to compare four configurations of the same compiler. It starts each builder policy with a separate empty part cache and reports the first strict build under `initialization`. Each of four successive edits changes one small shared builder's material. The benchmark runs all four configurations on every edit, rotating their order.
+
+- `extra: 0` allows 50 independent builders with about 1.85 MB of captured inputs. `extra: 3` also allows three independent builders with inputs of 21.63, 12.50 and 10.68 MB. These builders are already warm for every timed edit. The 51 remaining jobs process about 4.6 MB in the shared runtime.
+- `receipts: true` allows the draft to reuse the strict build's successful document checks for identical, verified bytes. `false` removes those checks from the draft snapshot. Both settings keep the same prepared geometry available.
+
+The fixture contains 441 synthetic meshes totaling about 68.7 MB. The largest builder rebinds a material with a fresh UUID. Each run checks all blob hashes and compares the compiled scene and fingerprints with the other configurations for that revision. The benchmark also checks that only the intended mesh changed. A parity failure stops the run.
+
+The timings include QuickJS, scene assembly, draft document checks and the disk-backed part cache. Inputs are in memory. They exclude checkout, worker startup, network transfers, rendering and the separate background review. `warm` includes individual elapsed times and per-field medians. Measure on an idle machine and compare within a run.
+
+A local run on macOS ARM64 with Node 26.4.0 produced the following medians across the four edits. The initial strict builds took 4,006 ms for the 50-builder policy and 3,841 ms for the 53-builder policy.
+
+| Prepared hits | Reused document checks | Guest output serialization (ms) | Draft compile (ms) |
+| ---: | ---: | ---: | ---: |
+| 50 | 0 | 1,366 | 3,302.5 |
+| 50 | 440 | 1,368.5 | 3,161 |
+| 53 | 0 | 125 | 517 |
+| 53 | 440 | 124.5 | 379.5 |
+
+A second run after the other tests finished gave medians of 3,258.5, 3,111.5, 517 and 376.5 ms in the same order. Reusing document checks saved about 145 ms in both configurations. It made a larger proportional difference once the expensive builders were cached. Under concurrent load, variation in individual runs was much greater than that saving.
+
+These results assume all three large inputs are independent and unchanged after the initial build. An edit to a large builder or one of its dependencies would require rebuilding it. A project that depends on shared module state must keep those builders in the shared runtime.
+
+### Compare compiler workers
+
+Give the benchmark a checkout of `49a3bde` with dependencies installed to compare that release's 50-builder policy with the current 53-builder policy and reused document checks.
+
+```sh
+git worktree add --detach ../turnkey-0511 49a3bde
+npm ci --prefix ../turnkey-0511
+node tests/benchmarks/preview-reuse.mjs ../turnkey-0511
+```
+
+This mode writes the same fixture to a temporary Git repository and asset directory. Each measurement starts a fresh compiler worker with the default memory and time limits. It includes reading the pinned source and captured files, compiling, generating and hashing the preview, writing all 445 output files and updating the cache. The benchmark compares output IDs as well as scenes and hashes. A deliberate change to the viewer bundle will also change its output ID. Fixture creation and Git commits happen outside the timed region.
+
+Two local trials on the same machine produced these medians across four alternating pairs of edits. The second trial ran alongside other tests. Worker CPU excludes Git subprocesses and the parent process.
+
+| Trial | Elapsed before (ms) | Elapsed after (ms) | Worker CPU before (ms) | Worker CPU after (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Initial worker comparison | 3,768.5 | 747.5 | 3,556.5 | 589.5 |
+| Concurrent load | 4,800 | 1,290 | 4,127.5 | 729 |
+
+These numbers describe warm edits only. The first strict builds took 4.70 and 4.72 seconds in the initial trial and 4.83 and 6.19 seconds under concurrent load. In both trials the median final worker heap fell from 257 to 37 MiB. `peakProcessRssMiB` samples the whole process every 10 ms, including the parent and any memory retained from earlier runs. Neither measurement gives a peak heap size for the worker. Hosted transfers, browser rendering and subsequent validation can change the end-to-end speedup.
+
+## Room still from a house preview
+
+With Chrome installed, set `TURNKEY_SOURCE_BROWSER` to its executable and run the following command three times.
+
+```sh
+TURNKEY_BENCHMARK_STILLS=1 node --test --test-name-pattern='retained house camera' tests/source-working-copies.test.mjs
+```
+
+Each run starts with a compiled two-room house and measures two cameras. The order of the normal room preview and the `reuseHouseScene` request alternates. Both paths capture a JPEG in Chrome. The test checks the center pixel for each room and angle and counts compilations. This synthetic house has 6.3 MB of geometry and no reduced-detail textures. An initial run across six pairs gave medians of 2,846 ms for a room build and capture and 2,558 ms for capture from the house. Reuse saved all six room compilations. Browser startup and rendering still dominate.
+
+Doubling the ornament count to 96 per room exposed a QuickJS teardown assertion during the initial house build on both 49a3bde and the experimental code. That larger fixture produced no camera timings.

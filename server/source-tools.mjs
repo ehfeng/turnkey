@@ -30,6 +30,7 @@ export function sourceWorkingTools(service, workingEditSchema) {
       roomId:{...id,description:'Show this room. On configured hosts, compile only the room and its shared geometry.'},
       orbitDeg:{type:'number',minimum:-360,maximum:360,description:'With roomId, orbit the preview and optional still relative to the default camera. Use 180 for the opposite side.'},
       includeStill:{type:'boolean',description:'Return a rendered image of the house or selected room. Camera changes can reuse the compiled scene.'},
+      reuseHouseScene:{type:'boolean',description:'With roomId and includeStill:true, prefer a room image from the full house preview of this draft version and validation mode. Fall back to a normal room preview if unavailable. Incompatible with cleanBuild.'},
       backgroundValidation:{type:'boolean',description:'Return a draft as soon as it renders and run full validation in the background. Check validation.status with get_working_copy and call review_working_copy for the report. Incompatible with cleanBuild.'},
       cleanBuild:{type:'boolean',description:'Rebuild the full scene at original detail without using a previous build.'}
     },additionalProperties:false}},Object.keys(version)],
