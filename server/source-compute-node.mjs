@@ -83,7 +83,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
         const input=await json(req),job=jobs.get(input.jobId);
         if(typeof input.repositoryId!=='string' || !Object.hasOwn(remotes,input.repositoryId) ||
             !hash.test(runtimeDigest) || input.runtimeDigest!==runtimeDigest ||
-            (input.jobId!==undefined && (!job || job.expires<Date.now() || job.building || job.assetScope ||
+            (input.jobId!==undefined && (!job || job.expires<Date.now() || job.building || job.assetScope || job.missing?.size ||
               job.renderOutputId!==input.outputId || job.cacheOwner!==input.cacheOwner ||
               job.repositoryId!==input.repositoryId))) return send(409,{error:'Invalid render binding.'});
         const result=await scenes.render(input,job);
@@ -93,11 +93,13 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
       if(!match) return send(404,{error:'Unknown compute operation.'});
       const [,id,action]=match;
       if(!action&&req.method==='POST') {
-        const {repositoryId,cacheOwner,retainedAssets,assetBatch,renderOutputId,checkoutCommit,runtimeDigest:expected}=await json(req);
+        const {repositoryId,cacheOwner,retainedAssets,assetBatch,renderOutputId,renderFiles,checkoutCommit,runtimeDigest:expected}=await json(req);
         if(typeof repositoryId!=='string' || !Object.hasOwn(remotes,repositoryId)) return send(403,{error:'Unknown source repository.'});
         if(checkoutCommit!==undefined && (!sourceOid(checkoutCommit) || renderOutputId!==undefined ||
             typeof cacheOwner!=='string' || !hash.test(cacheOwner) || !hash.test(runtimeDigest) || runtimeDigest!==expected))
           return send(400,{error:'Invalid checkout job.'});
+        if(renderFiles!==undefined && (!renderOutputId || !hash.test(runtimeDigest) || expected!==runtimeDigest))
+          return send(400,{error:'Invalid render inventory binding.'});
         if(renderOutputId!==undefined && (typeof renderOutputId!=='string' || !hash.test(renderOutputId) ||
             typeof cacheOwner!=='string' || !hash.test(cacheOwner) || retainedAssets!==undefined))
           return send(400,{error:'Invalid render job.'});
@@ -110,6 +112,12 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
         try {
           const blobs=join(directory,'blobs');
           await mkdir(blobs,{mode:0o700});
+          if(renderFiles!==undefined) {
+            const {entries,missing}=await scenes.restore(job,renderFiles,blobs);
+            job.renderEntries=entries;
+            job.missing=missing;
+            job.uploading=new Set();
+          }
           if(retainedAssets && hash.test(runtimeDigest)) {
             job.assetScope=JSON.stringify([repositoryId,runtimeDigest,cacheOwner]);
             job.missing=await assets.restore(job.assetScope,retainedAssets,blobs);
@@ -121,6 +129,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           jobs.set(id,job);
           if(renderOutputId) job.still=prepareSourceStill();
           return send(201,{id,...(job.missing?{missingAssets:[...job.missing]}:{}),
+            ...(renderFiles?{renderOutputId,runtimeDigest}:{}),
             ...(job.assetBatch?{assetBatch:1}:{}),
             ...(checkoutCommit?{checkoutCommit,runtimeDigest}:{})});
         } finally {
@@ -168,9 +177,11 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
             verified.push({key,path,size});
           }
           // Never seed the cache with a partially verified packet.
-          if(job.assetScope) for(const {key,path,size} of verified) {
-            if(jobs.get(id)!==job) return send(409,{error:'Source job cancelled.'});
-            await assets.remember(job.assetScope,key,path,size);
+          if(job.missing) for(const {key,path,size} of verified) {
+            if(job.assetScope) {
+              if(jobs.get(id)!==job) return send(409,{error:'Source job cancelled.'});
+              await assets.remember(job.assetScope,key,path,size);
+            }
             job.missing.delete(key);
             job.uploading.delete(key);
           }
@@ -191,11 +202,13 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           const repositoryPath=join(directory,'source.git'),blobRoot=join(directory,'blobs');
           if(!job.checkout) await checkoutSource(directory,input,url=>remoteAllowed(repositoryId,url));
           // A clean build executes the same plan but neither reads nor populates the cache.
-          const scope=incrementalPolicy.length && cleanBuild!==true && typeof cacheOwner==='string' &&
+          const cacheEnabled=incrementalPolicy.length || !state?.importProvenance?.sourceBindings;
+          const scope=cacheEnabled && cleanBuild!==true && typeof cacheOwner==='string' &&
             hash.test(cacheOwner) && hash.test(runtimeDigest) ? JSON.stringify([repositoryId,runtimeDigest,cacheOwner]) : null;
           const roomDraft=draftPreview===true && !cleanBuild && draftRoomId && draftRoomId===view.roomId;
           const partCache=scope ? parts.snapshot(scope,directory,roomDraft?draftRoomId:undefined,draftPreview===true) : undefined;
           const compiled=await compileSourceInWorker({repositoryPath,sourceCommit:commit,state,blobRoot,draftPreview,
+            deferValidation:draftPreview===true && !cleanBuild && input.deferValidation===true,
             ...(roomDraft?{draftRoomId,draftDetail}:{}),
             incrementalPolicy,runtimeDigest,partCache});
           const {files,...output}=await sourcePreviewOutput(compiled);
@@ -204,7 +217,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
             const file=join(directory,'output',path);
             await mkdir(dirname(file),{recursive:true});await writeFile(file,bytes,{mode:0o600});
           }
-          if(!cleanBuild && draftPreview) scenes.remember({repositoryId,cacheOwner,outputId:output.outputId},files);
+          if(!cleanBuild && draftPreview) scenes.remember({repositoryId,cacheOwner,outputId:output.outputId},files,output.manifest.files);
           job.ready=true;
           const still=await capture?.capture(files,view.roomId,view.orbitDeg);
           // Publish prepared geometry only after both output and optional

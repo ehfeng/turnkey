@@ -30,10 +30,14 @@ For a local filesystem checkout, point the CLI at the project's MCP endpoint. A 
 export TURNKEY_MCP_URL=http://127.0.0.1:4173/mcp
 turnkey worktree open --directory ./lighting --project-id my-house --branch main --path rooms/study
 # Edit the files under ./lighting using an ordinary editor.
-turnkey worktree preview --directory ./lighting
+turnkey worktree preview --fast --directory ./lighting
 turnkey worktree review --directory ./lighting
 turnkey worktree commit --directory ./lighting --annotation ./lighting-change.json
 ```
+
+Use `--fast` to inspect a draft while full validation runs. The equivalent MCP option is `view.backgroundValidation: true` on `preview_working_copy`. Omit the flag to get placement checks with the preview. Review waits for the full result and supplies the report required to commit.
+
+The room and asset starters opt into [incremental compilation](templates/hosted-source/README.md#incremental-builds). Independent QuickJS builders can reuse unchanged geometry across edits. The preview server rechecks access to each mesh before the browser reuses its bytes.
 
 For an edit affecting only the study, the annotation file could contain `{"intent":"Give the reading chair its own light","summaries":[{"roomId":"study","text":"Moved the wall light beside the chair."}]}`. The review lists the required room IDs and indicates when a shared summary with `"roomId":null` is needed. The optional `--path` selects one file or directory. Other files and binary assets stay pinned remotely. Further edits in the checkout start from its last accepted revision. [Hosted authoring design and migration](docs/hosted-authoring.md)
 

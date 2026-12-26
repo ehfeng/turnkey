@@ -1,6 +1,9 @@
 import { applyPlacement } from 'turnkey/frame';
 import { compareFurnitureSchedule } from 'turnkey/furniture';
 
+// Remove this opt-in if the builder depends on project state or shared side effects.
+export const turnkeyIncremental = 'geometry-v1';
+
 // Set to the directory ID under house/levels/ to include this room in its floor. Leave '' until the level exists.
 export const levelId = '';
 

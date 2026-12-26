@@ -84,13 +84,15 @@ test('private source preview binds a retained inventory to an authorized actor, 
     previewOrigin,previewSecret:secret,roomDrafts:true,draftDetail});
   const roomRequest={...input,draftPreview:true,view:{roomId:'loft'},state:{
     model:{rooms:[{id:'loft'},{id:'shop'}],meshes:['loft','shop'].map(roomId=>({id:roomId,roomId,assetRevision:digest(roomId)}))}}};
-  const scoped=await configured.build(roomRequest);
+  const scoped=await configured.build({...roomRequest,deferValidation:true});
+  assert.equal(requests.at(-1).deferValidation,true);
   assert.equal(scoped.renderWarnings,undefined);
   assert.equal(configured.roomDrafts,true);
   assert.equal(scoped.draftRoomId,'loft');
   assert.deepEqual(reads.splice(0),[digest('loft')]);
   assert.deepEqual(requests.at(-1).draftDetail,draftDetail);
-  await configured.build({...roomRequest,cleanBuild:true});
+  await configured.build({...roomRequest,cleanBuild:true,deferValidation:true});
+  assert.equal(requests.at(-1).deferValidation,undefined);
   assert.deepEqual(reads.splice(0),[digest('loft'),digest('shop')]);
   assert.equal(requests.at(-1).draftRoomId,undefined);
   assert.equal(requests.at(-1).draftDetail,undefined);
@@ -148,4 +150,47 @@ test('a trusted retained policy reaches compute and a changed policy replaces th
     await assert.rejects(start(invalid),/Invalid retained builder policy/);
     assert.throws(()=>createSourceComputeServer({remotes:{},runtimeDigest,incrementalPolicy:invalid}),/Invalid retained builder policy/);
   }
+});
+
+test('private draft geometry revalidates across signed outputs only with a current grant and listed asset',async()=>{
+  const previewOrigin='https://preview.invalid',previewSecret='s'.repeat(48);
+  const prefix='turnkey-source/atelier/',storage=new Map();
+  const mesh=digest('mesh');
+  let blobReads=0;
+  const bucket={put(){},async get(key){
+    if(key.includes('/files/')) blobReads++;
+    return storage.has(key)?new Response(storage.get(key)):null;
+  }};
+  const host=createCloudflareSourceHost({projectId:'atelier',previewOrigin,previewSecret,bucket,
+    compute:{fetch:assert.fail},retained:{get:assert.fail},artifacts:{get:assert.fail},
+    name:'atelier',id:'fixture',initialCommit:'e'.repeat(40)});
+  const serve=(url,headers)=>serveCloudflareSourcePreview(new Request(url,{headers}),{bucket,previewSecret,allowedOrigin:previewOrigin});
+  async function sign(scene,owner='artist',include=true) {
+    const data={...(include?{['blobs/'+mesh]:'mesh'}:{}),'index.html':'html','scene.json':scene,'viewer.css':'css','viewer.js':'js'};
+    const files={};
+    for(const [name,bytes] of Object.entries(data)) {
+      files[name]=digest(bytes);
+      storage.set(prefix+'files/'+files[name],bytes);
+    }
+    const output=digest(JSON.stringify(files));
+    storage.set(prefix+'manifests/'+output,JSON.stringify({files}));
+    const redirect=await host.previewRoute(new Request('https://app.invalid/api/projects/atelier/source-previews/'+output+'/index.html'),
+      {canView:()=>true},{actor:{id:owner}});
+    const link=new URL(redirect.headers.get('location'));
+    const scope=(await serve(new URL('./scene.json',link))).headers.get('X-Turnkey-Geometry');
+    return {url:previewOrigin+'/geometry/'+scope+'/'+mesh,grant:link.pathname};
+  }
+  const first=await sign('v1'),second=await sign('v2'),other=await sign('v2','guest'),removed=await sign('v3','artist',false);
+  assert.equal(first.url,second.url);
+  assert.notEqual(first.url,other.url);
+  const response=await serve(first.url,{'X-Turnkey-Preview':first.grant});
+  assert.equal(await response.text(),'mesh');
+  assert.match(response.headers.get('Cache-Control'),/private, no-cache/);
+  const cached=grant=>serve(first.url,{'If-None-Match':response.headers.get('ETag'),'X-Turnkey-Preview':grant});
+  blobReads=0;
+  assert.equal((await cached(second.grant)).status,304);
+  for(const invalid of [other.grant,removed.grant,second.grant.replace(/\/[a-f0-9]{64}\//,'/'+'0'.repeat(64)+'/'),'']) {
+    assert.equal((await cached(invalid)).status,404);
+  }
+  assert.equal(blobReads,0);
 });

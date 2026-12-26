@@ -21,9 +21,13 @@ The packer uses a fresh production install from the lockfile, with lifecycle scr
 
 Startup verifies the archive digest before extraction. Older archives, incompatible platforms and unavailable native bindings use the locked install path. Git and optional Chromium still come from the operating system when absent. Compare archive download time with installation savings on the target host before promoting the runtime.
 
-Roll out the private compute service with its matching coordinator. The coordinator may request an image by an authorized output ID. A warm compute process can render from memory (up to four scenes and 128 MiB total). A cold one verifies the retained files and renders without accessing Git. An older compute service can fall back to a combined build. Rendering does not produce validation evidence.
+Roll out the private compute service with its matching coordinator. The coordinator may request an image by an authorized output ID. A warm compute process can render from memory (up to four scenes and 128 MiB total). Across outputs for the same editor and repository, the coordinator sends only the unique file digests missing from these scenes and compute verifies the restored bytes. A cold process receives the complete bundle and renders without accessing Git. An older compute service can fall back to a combined build. Rendering does not produce validation evidence.
 
 The input cache stores up to 512 verified files and 256 MiB per compute process. Entries are scoped to the runtime, repository and project editor. The host checks current project membership of every file even on a hit. Missing or corrupt entries are transferred again. Older hosts send all inputs. Attachments and clean builds bypass input reuse.
+
+For standalone signed previews, update the isolated preview Worker to support geometry revalidation. The viewer sends the current signed path in `X-Turnkey-Preview` on a same-origin geometry request. Treat it as a credential and exclude it from logs. The server verifies the grant, expiry, cache scope and output inventory before answering a conditional request. Older preview Workers keep serving the original relative URLs.
+
+For background validation, use the [fast preview option](../../docs/hosted-authoring.md) with the project coordinator. Custom hosts should pass their request lifetime hook as `waitUntil` and long-running local servers can await `drainValidations()` on shutdown. If a host stops mid-check, explicit review resumes validation of the pinned version.
 
 ## Room drafts
 
@@ -35,11 +39,13 @@ Room drafts can read verified cached parts. They never populate the strict cache
 
 ## Incremental builds
 
-The compute Worker accepts `SOURCE_INCREMENTAL_RETAINED` as a JSON array of up to 128 lowercase SHA-256 digests for audited retained source graphs. When the variable is absent or the list is empty, builds use the shared runtime. Pin the runtime archive on both Workers. Use a new archive digest when changing policy to invalidate saved previews.
+For a QuickJS room or asset that can run independently, add `export const turnkeyIncremental = 'geometry-v1';` to the module exporting `buildRoom` or `buildAsset`. The room and asset templates include this declaration. Destructure only the inputs you need, such as `{ THREE, roomId, option, furniture }`. Remove the declaration if the builder needs project state, side effects from other builders or shared module state. No Worker setting is required for these builders. Changes to the entry, its imported modules or resolved import paths, the runtime, the job identity, the requested option or the parsed furniture schedule invalidate that builder's cache entry.
+
+For captured projects, the compute Worker accepts `SOURCE_INCREMENTAL_RETAINED` as a JSON array of up to 128 lowercase SHA-256 digests for audited retained source graphs. When the variable is absent or the list is empty, retained builders use the shared runtime. Pin the runtime archive on both Workers. Use a new archive digest when changing policy to invalidate saved previews.
 
 To audit a graph, call `inspectRetainedUnit` in the trusted release's `server/source-part-plan.mjs` with the entry job, exact imported files, aliases and auxiliary inputs. Review the complete graph before adding its `sourceDigest`. A nonempty policy also enables builders that explicitly export `const turnkeyIncremental = 'retained-document-v1'` and pass graph inspection.
 
-Eligible QuickJS builders must depend only on their part arguments and pinned modules. They get an isolated context and no project state. All other builders run together on every compile. The cache is private to the compute process, repository, runtime and editor. The first build after a restart repopulates it. Only successful builds that pass validation can add entries. See [the MCP workflow](../../docs/hosted-authoring.md) for verification.
+Eligible QuickJS builders must depend only on their part arguments and pinned modules. They get an isolated context and no project state. All other builders run together on every compile. The cache is private to the compute process, repository, runtime and editor. The first build after a restart repopulates it. Only successful builds that pass full validation can add entries to the strict cache. Private draft results can seed later drafts in the same preview scope. See [the MCP workflow](../../docs/hosted-authoring.md) for verification.
 
 ## Compiler startup
 

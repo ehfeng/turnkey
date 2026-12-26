@@ -1,4 +1,4 @@
-// Preview-only eligibility for isolated retained builders. A declaration is a
+// Eligibility for isolated source builders. A declaration is a
 // contract, not a proof of purity. The runtime must still isolate each unit,
 // restrict reads to its graph and expose only the keyed builder arguments.
 import {createHash} from 'node:crypto';
@@ -7,7 +7,8 @@ import {parseAst} from 'vite';
 import {toolkit} from './authoring-retained.mjs';
 import {sourcePath,readSourceText} from './source-paths.mjs';
 
-const version='retained-document-v1';
+const retainedVersion='retained-document-v1';
+const geometryVersion='geometry-v1';
 const digest=/^[a-f0-9]{64}$/;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const hashData=data=>hash(JSON.stringify(data));
@@ -27,9 +28,9 @@ function localTarget(target,bindings) {
   check(target?.type==='Identifier' && !bindings.has(target.name));
 }
 
-function visit(node,bindings,math,initializing=true) {
+function visit(node,bindings,checks,initializing=true) {
   if(!node || typeof node!=='object') return;
-  check(!node.async && !node.generator && !['ImportExpression','MetaProperty','ThisExpression','AwaitExpression',
+  check((!node.async || node===checks.asyncEntry) && !node.generator && !['ImportExpression','MetaProperty','ThisExpression','AwaitExpression',
     'WithStatement','TaggedTemplateExpression'].includes(node.type));
   if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(node.type)) initializing=false;
   if(initializing) check(!['CallExpression','NewExpression','AssignmentExpression','UpdateExpression'].includes(node.type));
@@ -37,7 +38,7 @@ function visit(node,bindings,math,initializing=true) {
   // An inexpensive rejection for geometry builders. The runtime also
   // guards indirect namespace access through aliases and helper functions.
   if(node.type==='MemberExpression' && node.object?.name==='THREE' &&
-      (node.computed || !['Matrix4','Vector3','DoubleSide'].includes(node.property.name))) math.enabled=false;
+      (node.computed || !['Matrix4','Vector3','DoubleSide'].includes(node.property.name))) checks.math=false;
   if(node.type==='AssignmentExpression') localTarget(node.left,bindings);
   if(node.type==='UpdateExpression' || node.operator==='delete') localTarget(node.argument,bindings);
   if(node.type==='CallExpression' && node.callee.type==='MemberExpression') {
@@ -56,12 +57,12 @@ function visit(node,bindings,math,initializing=true) {
     }
   }
   for(const value of Object.values(node)) {
-    if(Array.isArray(value)) value.forEach(child=>visit(child,bindings,math,initializing));
-    else if(value?.type) visit(value,bindings,math,initializing);
+    if(Array.isArray(value)) value.forEach(child=>visit(child,bindings,checks,initializing));
+    else if(value?.type) visit(value,bindings,checks,initializing);
   }
 }
 
-function inspectModule(text,entry,math) {
+function inspectModule(text,entry,checks,method,version) {
   const tree=parseAst(text);
   const bindings=new Set(['THREE','Math','Object','Array','Number','String','JSON','Symbol']);
   const imports=[];
@@ -77,10 +78,15 @@ function inspectModule(text,entry,math) {
     }
     if(node.type==='FunctionDeclaration') {
       if(node.id) bindings.add(node.id.name);
-      if(entry && exported && node.id?.name==='editRetainedPart') {
+      if(entry && exported && node.id?.name===method) {
+        // Starter assets have an async signature. The walk still rejects
+        // await, dynamic imports and other asynchronous dependencies.
+        if(method==='buildAsset') checks.asyncEntry=node;
         const [arg]=node.params;
         check(node.params.length===1 && arg.type==='ObjectPattern' && arg.properties.every(p=>
-          p.type==='Property' && !p.computed && p.value.type==='Identifier' && parameters.has(p.key.name)));
+          p.type==='Property' && !p.computed && parameters.has(p.key.name) &&
+          (p.value.type==='Identifier' || (method==='buildRoom' && p.value.type==='AssignmentPattern' &&
+            p.value.left.type==='Identifier' && p.value.right.type==='Literal'))));
         builder=true;
       }
       continue;
@@ -96,7 +102,7 @@ function inspectModule(text,entry,math) {
     }
   }
   check(!entry || builder);
-  visit(tree,bindings,math);
+  visit(tree,bindings,checks);
   return {imports,declared};
 }
 
@@ -114,13 +120,11 @@ function resolveModule(path,name,imports) {
   return sourcePath(resolved.slice(8));
 }
 
-// Inspection never grants permission. Operators can audit this closure and
-// bind only its digest to one project's trusted runtime configuration.
-export function inspectRetainedUnit({job,inputs=[],imports={},read}) {
+function inspectUnit({job,inputs=[],imports={},read},version) {
   try {
     const entry=sourcePath(job.path);
-    check(job.method==='editRetainedPart' && !Object.hasOwn(imports,'project/'+entry));
-    const modules=new Map(),moduleSizes=[],queue=[entry],math={enabled:true};
+    check(!Object.hasOwn(imports,'project/'+entry));
+    const modules=new Map(),moduleSizes=[],queue=[entry],checks={math:version===retainedVersion};
     let declared=false,total=0;
     function bytesFor(path) {
       const bytes=read(path);
@@ -140,13 +144,15 @@ export function inspectRetainedUnit({job,inputs=[],imports={},read}) {
         check(path!==entry);
         JSON.parse(text);
       } else {
-        const info=inspectModule(text,path===entry,math);
+        // Skip parsing ordinary builders that have no opt-in.
+        if(path===entry && version===geometryVersion && !text.includes('turnkeyIncremental')) return null;
+        const info=inspectModule(text,path===entry,checks,job.method,version);
         if(path===entry) declared=info.declared;
         for(const name of info.imports) {
           const target=resolveModule(path,name,imports);
           edges.push([name,target]);
           if(target) queue.push(target);
-          else math.enabled=false; // Built-in imports always get the complete namespace.
+          else checks.math=false; // Built-in imports always get the complete namespace.
         }
       }
       modules.set(path,[hash(bytes),edges]);
@@ -155,8 +161,28 @@ export function inspectRetainedUnit({job,inputs=[],imports={},read}) {
     const extras=[...new Set(inputs.map(path=>sourcePath(path)))].sort().map(path=>
       [path,modules.get(path)?.[0]??hash(bytesFor(path))]);
     const sourceDigest=hashData([version,entry,allowedPaths.map(path=>[path,...modules.get(path)]),extras]);
-    return {sourceDigest,allowedPaths,moduleSizes,declared,math:math.enabled};
+    return {sourceDigest,allowedPaths,moduleSizes,declared,math:checks.math};
   } catch {return null;}
+}
+
+// Operators can audit this closure and bind only its digest to one
+// project's trusted retained builder configuration.
+export function inspectRetainedUnit(options) {
+  return options.job?.method==='editRetainedPart' ? inspectUnit(options,retainedVersion) : null;
+}
+
+// Ordinary builders have no captured input. The exact serialized job is
+// what QuickJS sees, including the manifest option and parsed furniture.
+// The model, placements and records remain outside the isolated runtime.
+export function planGeometryUnit(options) {
+  const {job,runtimeDigest}=options;
+  if(job?.retained || !['buildRoom','buildAsset'].includes(job?.method) ||
+      typeof runtimeDigest!=='string' || !digest.test(runtimeDigest)) return null;
+  const graph=inspectUnit(options,geometryVersion);
+  if(!graph?.declared) return null;
+  const {allowedPaths,moduleSizes,sourceDigest}=graph;
+  const key=hashData([geometryVersion,runtimeDigest,sourceDigest,job]);
+  return {key,allowedPaths,moduleSizes,sourceDigest};
 }
 
 export function planRetainedUnit(options) {
@@ -172,6 +198,6 @@ export function planRetainedUnit(options) {
   // Preserve JSON key order because builders can observe enumeration order.
   // Destructuring document would materialize a deferred input even on a hit.
   const identity=Object.fromEntries(Object.keys(retained).filter(key=>key!=='document').map(key=>[key,retained[key]]));
-  const key=hashData([version,runtimeDigest,sourceDigest,assetDigest,{...job,retained:identity},modelDependencies,assetDependencies]);
+  const key=hashData([retainedVersion,runtimeDigest,sourceDigest,assetDigest,{...job,retained:identity},modelDependencies,assetDependencies]);
   return {key,allowedPaths,moduleSizes,sourceDigest,math:graph.math};
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.51.0
+
+Open a private draft while Turnkey validates the complete design. Use `turnkey worktree preview --fast` or pass `view.backgroundValidation: true` to `preview_working_copy`. Check `validation.status` with `get_working_copy` and use `review_working_copy` for the full result and required report ID. Existing preview calls keep their placement checks.
+
+The room and asset starters now reuse unchanged geometry across revisions. Existing independent QuickJS builders can [opt in](templates/hosted-source/README.md#incremental-builds). Signed previews revalidate cached meshes, and hosted still renders transfer only missing files from recent scenes.
+
+For hosted use, update the isolated preview Worker, private compute runtime and project coordinator. Pin the same runtime digest on compute and the coordinator. The coordinator supplies the source tools and edits. Refresh the account MCP catalog after upgrading. Existing project files and saved outputs remain usable.
+
 ## 0.50.2
 
 Saving an edit, comparing versions and merging a draft take less time. Preparing a merge no longer runs more database queries as a project's history grows. Moving furniture uploads only the changed scene to a native preview and reuses its geometry files. Following someone's camera draws each view once. Closing comparison panes frees their graphics memory, so the main 3D view stays available after many comparisons.

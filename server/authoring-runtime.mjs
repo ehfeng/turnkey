@@ -54,19 +54,20 @@ export function finish(evaluation) {
 export default report;`;
 
 function isolationError() {
-  return Object.assign(Error('The retained builder requires a full source build.'),{kind:'source_incremental_boundary'});
+  return Object.assign(Error('The isolated builder requires a full source build.'),{kind:'source_incremental_boundary'});
 }
 
-// Appended to the private first module only for a single planned retained job.
+// Appended to the private first module only for a single planned job.
 // Record denials on the host, even if project code catches the guest exception.
 function isolatedDiagnostics(job) {
-  const identity=JSON.stringify([job.retained.kind,job.retained.id,job.retained.scopeRoomId,job.roomId]);
+  const identity=JSON.stringify(job.retained ? [job.retained.kind,job.retained.id,job.retained.scopeRoomId,job.roomId] :
+    [job.method,job.roomId,job.assetId]);
   const seed=createHash('sha256').update(identity).digest().readUInt32BE();
   return diagnosticsSource+`
 const define = Object.defineProperty;
 function deny() {
   report(-2,0);
-  throw Error('Unavailable in an isolated retained builder.');
+  throw Error('Unavailable in an isolated builder.');
 }
 for(const name of ['Date','performance','crypto','WeakRef','FinalizationRegistry','setTimeout','setInterval',
     'requestAnimationFrame','fetch','XMLHttpRequest','WebSocket']) {
@@ -80,9 +81,10 @@ Math.random = () => {
   return seed / 4294967296;
 };
 export function isolatedModule(module) {
-  const builder = module.editRetainedPart;
+  const method = ${JSON.stringify(job.method)};
+  const builder = module[method];
   if(typeof builder !== 'function') return module;
-  return {editRetainedPart(options) {
+  return {options:module.options,DEFAULT_OPTION:module.DEFAULT_OPTION,[method](options) {
     define(options,'state',{get:deny});
     return builder(options);
   }};
@@ -110,7 +112,8 @@ export async function runSourceBuilders(options) {
 async function execute({jobs, read, state, imports={}, runtime:kind="quickjs",
   deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile,isolation}) {
   if(isolation!==undefined && (kind!=='quickjs' || state!==undefined || jobs.length!==1 ||
-      !jobs[0].retained || jobs[0].method!=='editRetainedPart' ||
+      !(jobs[0].retained ? jobs[0].method==='editRetainedPart' :
+        (jobs[0].method==='buildRoom' && jobs[0].roomId || jobs[0].method==='buildAsset' && jobs[0].assetId)) ||
       !(isolation?.allowedPaths instanceof Set) || !isolation.allowedPaths.has(jobs[0].path))) throw isolationError();
   if (kind === 'browser') {
     const {runBrowserBuilders} = await import('./authoring-browser.mjs');

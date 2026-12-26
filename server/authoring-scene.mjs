@@ -10,7 +10,7 @@ import { retainedPartJobs } from './authoring-retained.mjs';
 import { roomProjection } from './room-projection.mjs';
 import {validateRoomEnvironment} from '../shared/room-environment.mjs';
 import { validatePendingPlacements } from './retained-placements.mjs';
-import { planRetainedUnit } from './source-part-plan.mjs';
+import { planGeometryUnit, planRetainedUnit } from './source-part-plan.mjs';
 import { draftRoomPlan } from './draft-room.mjs';
 import { reviewSurfaces } from './surface-review.mjs';
 
@@ -113,9 +113,11 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
     onProfile({type:'incremental',eligible:0,reused:0,rebuilt:jobs.length,reason});
     return {documents:jobs.length?await runSourceBuilders({...options,jobs}):[],cacheWrites:new Map(),prepared:new Map()};
   };
-  if(!incrementalPolicy?.length || manifest.runtime && manifest.runtime!=='quickjs') return full('unconfigured');
+  if((jobs[0]?.retained ? !incrementalPolicy?.length : !runtimeDigest) ||
+      manifest.runtime && manifest.runtime!=='quickjs') return full('unconfigured');
   if(jobs.some(job=>inputs.get(job)?.uncertain)) return full('unresolved_dependency');
   const plans=jobs.map(job=>{
+    if(!job.retained) return planGeometryUnit({job,read,imports:manifest.imports,runtimeDigest});
     const part=inputs.get(job);
     return part && planRetainedUnit({job,...part,read,imports:manifest.imports,runtimeDigest,policy:incrementalPolicy});
   });
@@ -168,7 +170,8 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
   try {
     for(const [index,job] of jobs.entries()) {
       const plan=plans[index];
-      const identity={partId:job.retained.id,...(job.retained.scopeRoomId?{scopeRoomId:job.retained.scopeRoomId}:{})};
+      const identity=job.retained ? {partId:job.retained.id,...(job.retained.scopeRoomId?{scopeRoomId:job.retained.scopeRoomId}:{})} :
+        job.roomId ? {roomId:job.roomId} : {assetId:job.assetId};
       if(!plan) {
         parts.push({...identity,status:'rebuilt',reason:'ineligible'});
         continue;
@@ -228,13 +231,16 @@ export async function sourceEntries({state,read,changedPathsSince,graphs}) {
   return {manifest,jobs:sourceJobs({captured,rooms:state.model.rooms,manifest,preview:state,read})};
 }
 
-export async function compileSourceScene({state,read,readAsset,changedPathsSince,draftPreview=false,draftRoomId,draftDetail={},onStage=()=>{},onProfile=()=>{},deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
+export async function compileSourceScene({state,read,readAsset,changedPathsSince,draftPreview=false,deferValidation=false,draftRoomId,draftDetail={},onStage=()=>{},onProfile=()=>{},deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
   incrementalPolicy,runtimeDigest,partCache}) {
   onStage('Validate model and find source builders');
   if (!state.model) throw Error('A native room and level model is required for a source-backed preview.');
   const preview = structuredClone({model:state.model,design:state.design,catalog:state.catalog ?? {assets:[]},records:state.records ?? {}});
   const {model,design}=preview;
   model.placementValidationVersion = 1;
+  // Only a private render can defer measurements. Check the typed inputs,
+  // asset hashes and self-contained geometry before exposing any preview.
+  const deferred=draftPreview===true && deferValidation===true;
   // A preview can render placement errors. Keep every issue from the initial
   // model through the whole-house and room checks so only a scene that passed
   // all the same checks as a strict build can be reused for review.
@@ -298,7 +304,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   onProfile({type:'selection',selectedJobs:jobs.length});
   if (jobs.length) onStage('Run source builders');
   const {documents,cacheWrites,prepared}=await buildDocuments(jobs,{inputs,read,state,manifest,geometry,
-    incrementalPolicy:captured?incrementalPolicy:undefined,runtimeDigest,partCache,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,onProfile});
+    incrementalPolicy,runtimeDigest,partCache,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,onProfile});
   onStage('Assemble geometry');
   geometry.preparedHits=prepared.size;
   const blobs = new Map();
@@ -328,14 +334,14 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     // builder inputs. Draft-only bytes still undergo the scene checks below.
     const hit=prepared.get(i);
     if(hit) {
-      if(partCache.draftPreview && job.retained?.pendingPlacements?.length) {
+      if(!deferred && partCache.draftPreview && job.retained?.pendingPlacements?.length) {
         const doc=hit.unchanged ? job.retained.document : parse(hit.bytes,'assembly');
         timed('pendingMs',()=>validatePendingPlacements(job.retained,doc));
       }
       return hit;
     }
     const doc = documents[i];
-    if(job.retained?.pendingPlacements?.length) timed('pendingMs',()=>validatePendingPlacements(job.retained,doc));
+    if(!deferred && job.retained?.pendingPlacements?.length) timed('pendingMs',()=>validatePendingPlacements(job.retained,doc));
     validateDocument(doc);
     const original=job.retained?.document;
     return timed('normalizeMs',()=>{
@@ -465,10 +471,12 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
       (preview.presentationAssets??={})[hash]=authored;
     }
     if (!instances.has(entry)) {
-      const pending=state.importProvenance?.sourceBindings?.pendingPlacements?.filter(row=>row.meshId===entry.id);
-      const physical=measure(authored,entry,presentation,pending);
-      wholePlacements.set(entry.id,physical);
-      placements.push(...physical);
+      if(!deferred) {
+        const pending=state.importProvenance?.sourceBindings?.pendingPlacements?.filter(row=>row.meshId===entry.id);
+        const physical=measure(authored,entry,presentation,pending);
+        wholePlacements.set(entry.id,physical);
+        placements.push(...physical);
+      }
       if (!entry.roomId || entry.replaces?.group==='rooms') {
         for(const room of rooms.filter(room=>room.levelId===entry.levelId && (!entry.roomId || room.id===entry.roomId || roomScopes[room.id]?.floors?.[entry.id]))) {
           const scope=roomScopes[room.id];
@@ -489,7 +497,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
             const expected=rebuilt??surface.sha256;
             if(!sha(expected)) throw Error('Invalid room surface digest for '+entry.id);
             const scopedDocument=await geometryDocument(expected,'Missing scoped surface geometry for '+room.id+' / '+entry.id);
-            if(rebuilt) {
+            if(rebuilt && !deferred) {
               if(!scopedPlacements.has(room.id)) scopedPlacements.set(room.id,new Map());
               scopedPlacements.get(room.id).set(entry.id,measure(expected,{...entry,roomId:room.id},scopedDocument));
             }
@@ -511,7 +519,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
         }
       }
     }
-    if (instances.has(entry) && !measured.has(entry.assetRevision)) {
+    if (!deferred && instances.has(entry) && !measured.has(entry.assetRevision)) {
       if(!asset?.placementEnvelope) throw Error('Missing placement envelope for '+entry.assetRevision);
       const subdivided=Boolean(asset.placementEnvelope.solids);
       const measurements=analyze(['placement-envelope-v1',authored,subdivided],()=>{
@@ -522,16 +530,23 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     }
     if (entry.roomId) roomAssets.get(entry.roomId)?.push([entry.id,authored]);
   }
-  onStage('Validate placements');
-  // Use measured solids for all contact checks without rewriting the authored
-  // catalog in retained scene bytes, fingerprints or preview metadata.
-  const validationPreview = {...preview,catalog:{...preview.catalog,assets:preview.catalog.assets.map(asset =>
-    measured.has(asset.id) ? {...asset,placementEnvelope:measured.get(asset.id)} : asset)}};
-  if (placements.length) validateProceduralPlacements(validationPreview,placements,diagnostics);
-  else validateProjectModel(model,preview.records,design,validationPreview.catalog,diagnostics);
-  for(const replacements of scopedPlacements.values()) {
-    const physical=[...wholePlacements].flatMap(([id,rows])=>replacements.get(id)??rows);
-    if(physical.length) validateProceduralPlacements(validationPreview,physical,diagnostics);
+  if(deferred) {
+    // Check references after filtering a room, or just the generated meshes
+    // when the full set of instances has already been checked above.
+    if(draftRoom) validateProjectModel(model,preview.records,design,preview.catalog,diagnostics);
+    else if(!captured) validateProjectModel(model,preview.records,{instances:[]},preview.catalog);
+  } else {
+    onStage('Validate placements');
+    // Use measured solids for all contact checks without rewriting the authored
+    // catalog in retained scene bytes, fingerprints or preview metadata.
+    const validationPreview = {...preview,catalog:{...preview.catalog,assets:preview.catalog.assets.map(asset =>
+      measured.has(asset.id) ? {...asset,placementEnvelope:measured.get(asset.id)} : asset)}};
+    if (placements.length) validateProceduralPlacements(validationPreview,placements,diagnostics);
+    else validateProjectModel(model,preview.records,design,validationPreview.catalog,diagnostics);
+    for(const replacements of scopedPlacements.values()) {
+      const physical=[...wholePlacements].flatMap(([id,rows])=>replacements.get(id)??rows);
+      if(physical.length) validateProceduralPlacements(validationPreview,physical,diagnostics);
+    }
   }
   if (diagnostics?.length) preview.draftPlacementDiagnostics=[...new Map(diagnostics.map(row=>[JSON.stringify(row),row])).values()];
   function presentationHash(ref) {
@@ -539,7 +554,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     return preview.presentationAssets?.[hash]??hash;
   }
   let renderWarnings;
-  if (!draftRoom) {
+  if (!draftRoom && !deferred) {
     onStage('Check for overlapping surfaces');
     const inputs=['surfaces-v2',model,design.instances,preview.catalog.assets.map(({id,sha256})=>[id,sha256]),preview.presentationAssets];
     renderWarnings=analyze(inputs,()=>timed('surfaceCheckMs',()=>{
@@ -614,7 +629,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   const views=rooms.slice(0,128).map(room=>[room.id,viewHashes(room.id)]);
   geometry.rooms=Object.fromEntries(views.map(([id,hashes])=>[id,sizes(hashes)]));
   geometry.viewFingerprints=Object.fromEntries(views.map(([id,hashes])=>[id,digest(encode([...hashes].sort()))]));
-  const strictValidated=!draftRoom && !diagnostics?.length;
+  const strictValidated=!deferred && !draftRoom && !diagnostics?.length;
   const start=performance.now();
   // Only completed drafts with an explicit private scope may stage isolated
   // geometry despite warnings. Never retain draft diagnostics or analyses.
@@ -629,5 +644,5 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   for(const key of Object.keys(geometry)) if(key.endsWith('Ms')) geometry[key]=Math.round(geometry[key]*10)/10;
   onProfile({type:'geometry',summary:geometry});
   return {state:preview,blobs,roomFingerprints,sharedFingerprint,...(renderWarnings?.length?{renderWarnings}:{}),
-    ...(draftRoom?{draftRoomId}:{}),strictValidated};
+    ...(draftRoom?{draftRoomId}:{}),...(deferred?{deferValidation:true}:{}),strictValidated};
 }

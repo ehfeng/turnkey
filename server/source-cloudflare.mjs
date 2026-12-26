@@ -148,6 +148,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
         finally {await repo.revokeToken(credential.id);}
       }
       const buildInput={state:input.state,draftPreview:input.draftPreview===true,view:input.view??{},
+        ...(input.deferValidation===true && input.draftPreview===true && !source.cleanBuild?{deferValidation:true}:{}),
         ...(input.prepareStill?{prepareStill:true}:{}),...(draftRoomId?{draftRoomId,draftDetail}:{})};
       let result;
       if(parallel) {
@@ -170,8 +171,10 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       if(result.draftRoomId!==draftRoomId || (draftRoomId && (!result.draftPreview || result.strictValidated)))
         throw Error('The build did not match the requested draft scope.');
       const entries=await verifiedInventory(result.outputId,result.manifest?.files);
-      const sizes=await objectSizes(bucket,prefix+'files/',entries.map(([,hash])=>hash));
-      await transferBatch(entries,async ([name,hash])=>{
+      // Multiple logical paths may identify the same immutable output.
+      const outputs=new Map(entries.map(([name,hash])=>[hash,name]));
+      const sizes=await objectSizes(bucket,prefix+'files/',outputs.keys());
+      await transferBatch(outputs,async ([hash,name])=>{
         const key=prefix+'files/'+hash;
         if(sizes ? sizes.get(hash)>0 : await bucket.head(key)) return;
         const file=await call('jobs/'+job+'/output/'+name,null,'GET');
@@ -197,8 +200,12 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const url=new URL(request.url);
     const match=/^([0-9a-f]{64})\/index\.html$/.exec(url.pathname.slice(base.length));
     if(!['GET','HEAD'].includes(request.method)||!match||url.origin===origin.origin||!authoring.canView(match[1],identity)) return missing();
-    const token=tokenBody(JSON.stringify([projectId,match[1],Math.floor(Date.now()/1000)+900]));
-    const signature=new Uint8Array(await crypto.subtle.sign('HMAC',await signingKey(previewSecret),encode.encode(token)));
+    const key=await signingKey(previewSecret);
+    // A stable private cache namespace, never a grant. Each revalidation
+    // still presents the current signed output and checks its inventory.
+    const scope=new Uint8Array(await crypto.subtle.sign('HMAC',key,encode.encode(JSON.stringify(['geometry',projectId,identity.actor??identity]))));
+    const token=tokenBody(JSON.stringify([projectId,match[1],Math.floor(Date.now()/1000)+900,Array.from(scope,b=>b.toString(16).padStart(2,'0')).join('')]));
+    const signature=new Uint8Array(await crypto.subtle.sign('HMAC',key,encode.encode(token)));
     const mac=Array.from(signature,b=>b.toString(16).padStart(2,'0')).join('');
     return new Response(null,{status:302,headers:{Location:origin.origin+'/'+token+'/'+mac+'/index.html'+url.search,'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}});
   }
@@ -244,26 +251,37 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
 export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin,previewTypography}) {
   const url=new URL(request.url);
   if(!['GET','HEAD'].includes(request.method)||url.origin!==allowedOrigin) return missing();
-  const match=/^\/([A-Za-z0-9_-]{1,3000})\/([a-f0-9]{64})\/(.+)$/.exec(url.pathname);
-  if(!match || !safeFile(match[3])) return missing();
-  const [,token,mac,name]=match;
+  const asset=/^\/geometry\/([a-f0-9]{64})\/([a-f0-9]{64})$/.exec(url.pathname);
+  const grant=asset ? request.headers.get('X-Turnkey-Preview') : url.pathname;
+  const match=/^\/([A-Za-z0-9_-]{1,3000})\/([a-f0-9]{64})\/(.+)$/.exec(grant);
+  if(!match || !safeFile(match[3]) || (asset && match[3]!=='index.html')) return missing();
+  const [,token,mac]=match;
+  const name=asset ? 'blobs/'+asset[2] : match[3];
   const signature=Uint8Array.from(mac.match(/../g),h=>parseInt(h,16));
   if(!await crypto.subtle.verify('HMAC',await signingKey(previewSecret),signature,encode.encode(token))) return missing();
-  let projectId,outputId,expires;
+  let projectId,outputId,expires,geometryScope;
   try {
     const bytes=Uint8Array.from(atob(token.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
-    [projectId,outputId,expires]=JSON.parse(new TextDecoder().decode(bytes));
+    [projectId,outputId,expires,geometryScope]=JSON.parse(new TextDecoder().decode(bytes));
   } catch{return missing();}
   if(typeof projectId!=='string'||!sha.test(outputId)||!Number.isSafeInteger(expires)||expires<Math.floor(Date.now()/1000)) return missing();
+  if(asset && geometryScope!==asset[1]) return missing();
   const root=keyPrefix(projectId),document=await bucket.get(root+'manifests/'+outputId);
   if(!document) return missing();
   const {files}=await document.json();
   const id=files?.[name];
   if(!sha.test(id)) return missing();
   const adapt=request.method==='GET' && name==='viewer.css' && previewTypography && historicalPreviewStyle(id);
-  if(adapt) {
+  if(adapt || asset) {
     try {await verifiedInventory(outputId,files);}
     catch {return missing();}
+  }
+  if(asset) {
+    const headers={'Cache-Control':'private, no-cache, must-revalidate',ETag:'"'+id+'"'};
+    if(request.headers.get('If-None-Match')===headers.ETag) return new Response(null,{status:304,headers});
+    const item=await bucket.get(root+'files/'+id);
+    return item ? new Response(request.method==='HEAD'?null:item.body,{headers:{...headers,
+      'Content-Type':'application/json','X-Content-Type-Options':'nosniff'}}) : missing();
   }
   const item=await bucket.get(root+'files/'+id);
   if(!item) return missing();
@@ -271,6 +289,7 @@ export async function serveCloudflareSourcePreview(request,{bucket,previewSecret
   const response=new Response(request.method==='HEAD'?null:item.body,{headers:{'Content-Type':types[name]??'application/json','Cache-Control':'no-store',
     'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Access-Control-Allow-Origin':'*',
     'Content-Security-Policy':"default-src 'none'; script-src "+allowedOrigin+"; style-src "+allowedOrigin+"; connect-src "+allowedOrigin+"; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'" }});
+  if(name==='scene.json' && sha.test(geometryScope)) response.headers.set('X-Turnkey-Geometry',geometryScope);
   return adapt ? previewStylesResponse(request,response,previewTypography,id) : response;
 }
 

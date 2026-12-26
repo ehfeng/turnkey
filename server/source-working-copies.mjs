@@ -6,7 +6,7 @@ import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.m
 import { applyModelOperations, modelRelationships, validateProjectRecords } from '../shared/project-model.mjs';
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
 import { searchSourceFiles } from './source-search.mjs';
-import { editorIdentity } from './project-api.mjs';
+import { editorIdentity, projectError as publicError } from './project-api.mjs';
 import { isAncestor } from './project-store.mjs';
 import { readSourceText, sourceOid, sourcePath } from './source-paths.mjs';
 import { sourceReadBatchSize } from './source-tools.mjs';
@@ -242,7 +242,8 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   }
   function get(input,ctx) {
     const row=draft(input.workingCopyId,ownerOf(ctx));
-    return describe(row,version(row,row.version));
+    const validation=validationStatus(row.id,row.version);
+    return {...describe(row,version(row,row.version)),...(validation?{validation}:{})};
   }
   async function list(input,ctx) {
     const row=draft(input.workingCopyId,ownerOf(ctx)), v=version(row,input.draftVersion);
@@ -399,9 +400,57 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
         diagnostics:[{message:'Could not render the preview image.'}]};
     }
   }
+  // Background checks share the strict compile and report with review. Keep
+  // only running jobs and a bounded set of failure notices in memory. A lost
+  // job after restart is retried on the next preview or explicit review.
+  const validating=new Map(),failures=new Map();
+  let validationTail=Promise.resolve();
+  const validationKey=(id,n)=>JSON.stringify([id,n]);
+  function validationStatus(id,n) {
+    const key=validationKey(id,n);
+    const row=first(`SELECT json_extract(document,'$.rebuildMismatch') AS mismatch,
+      json_array_length(document,'$.diagnostics') AS issues FROM source_reports
+      WHERE project=? AND draft=? AND version=?
+      AND json_extract(document,'$.runtimeDigest') IS ?
+      AND json_extract(document,'$.session') IS ?`,id,n,runtimeDigest??null,buildRuntime.session??null);
+    if(row?.mismatch) return {status:'failed',code:'source_rebuild_mismatch'};
+    if(row?.issues) return {status:'failed',code:'placement_validation_failed'};
+    if(row) return {status:'passed'};
+    return validating.has(key) ? {status:'pending'} : failures.get(key);
+  }
+  function validateLater({workingCopyId,draftVersion},{actor}) {
+    const prior=validationStatus(workingCopyId,draftVersion);
+    if(prior) return prior;
+    const key=validationKey(workingCopyId,draftVersion);
+    // Run one speculative build at a time per project. An explicit review
+    // can still start immediately or join a running strict compile.
+    const task=validationTail.then(()=>new Promise(resolve=>setTimeout(resolve,0)))
+      .then(async()=>{
+        // An explicit review may have completed while this version waited.
+        if(validationStatus(workingCopyId,draftVersion)?.status==='pending')
+          await reviewed({workingCopyId,draftVersion},{actor});
+      })
+      .catch(err=>{
+        const {code,message,details}=publicError(err).error;
+        const issue=details?.diagnostics?.[0];
+        failures.set(key,{status:'failed',code,message:String(issue?.message??issue??message).slice(0,1500)});
+        if(failures.size>128) failures.delete(failures.keys().next().value);
+      }).finally(()=>validating.delete(key));
+    validationTail=task;
+    validating.set(key,task);
+    try {waitUntil?.(task);} catch {} // Review can always resume an interrupted check.
+    return {status:'pending'};
+  }
   async function preview(input,ctx,draftPreview=true) {
+    const fast=draftPreview && input.view?.backgroundValidation===true;
+    if(fast && input.view.cleanBuild) error(400,'invalid_view','Choose background validation or a clean build.');
+    const result=await buildPreview(input,ctx,draftPreview,fast);
+    if(!fast || result.status!=='ready') return result;
+    return {...result,draftPreview:true,validation:validateLater(input,ctx)};
+  }
+  async function buildPreview(input,ctx,draftPreview,deferValidation) {
     const cacheOwner=ownerOf(ctx),row=draft(input.workingCopyId,cacheOwner),v=version(row,input.draftVersion);
-    const {cleanBuild=false,...requestedView}=input.view??{};
+    const {cleanBuild=false,backgroundValidation,...requestedView}=input.view??{};
     const buildView=shareUnrenderedPreviews && !requestedView.includeStill ? {} : requestedView;
     const {roomId,orbitDeg}=requestedView;
     if(orbitDeg!==undefined && (!roomId || !Number.isFinite(orbitDeg) || Math.abs(orbitDeg)>360)) {
@@ -415,7 +464,8 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     // A room draft has a different inventory. Only camera changes can share
     // it, and only within that room. Clean checks always use the full scene.
     const draftRoomId=roomDrafts && draftPreview && !cleanBuild ? roomId : undefined;
-    const view=buildViewKey(draftPreview,buildView,cleanBuild,draftRoomId);
+    const previewKey=options=>buildViewKey(draftPreview,deferValidation?{...options,backgroundValidation:true}:options,cleanBuild,draftRoomId);
+    const view=previewKey(buildView);
     const keyFor=value=>canonical([row.id,input.draftVersion,value]);
     const reply=result=>buildView.roomId ? result : scopedPreview(result,requestedView);
     if(view===strictView && shareUnrenderedPreviews) {
@@ -460,6 +510,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       const published=share && !options.includeStill && input.draftVersion===0 ? await publishedPreview(row,state,verify) : null;
       if(!published) warmCompute();
       const {strictValidated,...raw}=published ?? await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,
+        ...(deferValidation?{deferValidation:true}:{}),
         ...(separateStill && !options.includeStill?{prepareStill:true}:{}),
         draftVersion:input.draftVersion,view:draftRoomId?{...options,roomId:draftRoomId}:options,cacheOwner,cleanBuild});
       if(!['ready','failed','pending'].includes(raw?.status)) throw new Error('The source builder returned an invalid build result.');
@@ -472,7 +523,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       if(raw.status==='ready' && (draftPreview || (!raw.draftPreview && !raw.diagnostics?.length))) {
         // Only the compiler can attest to passing every strict check. A
         // diagnostic-free response from an older provider is insufficient.
-        const attested=strictValidated===true && !raw.draftPreview && !raw.diagnostics?.length && raw.runtimeDigest===runtimeDigest;
+        const attested=!deferValidation && strictValidated===true && !raw.draftPreview && !raw.diagnostics?.length && raw.runtimeDigest===runtimeDigest;
         const compare=shareUnrenderedPreviews && (!draftPreview || attested);
         if(compare && first(`SELECT 1 FROM source_builds WHERE project=? AND draft=? AND version=?
             AND view IN (?,?) AND json_extract(result,'$.outputId') IS NOT ? LIMIT 1`,
@@ -497,7 +548,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       : (_,run)=>run();
     if(!separateStill) return reply(await cachedOrRun(view,()=>reuse(view,()=>compile(view,buildView))));
     return cachedOrRun(view,async()=>{
-      const sceneView=buildViewKey(true,{},false,draftRoomId);
+      const sceneView=previewKey({});
       let compiled=false;
       const scene=await cachedOrRun(sceneView,()=>{
         compiled=true;
@@ -573,6 +624,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   }
   async function review(input,ctx) {
     const {report,reportId,state,profile}=await reviewed(input,ctx);
+    failures.delete(validationKey(input.workingCopyId,input.draftVersion));
     return {...report,reportId,draftVersion:input.draftVersion,viewerUrl:state.source.build.viewerUrl,...(profile?{profile}:{})};
   }
   let approved=null;
@@ -750,5 +802,5 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(first("SELECT 1 FROM source_builds b JOIN source_drafts d ON b.project=d.project AND b.draft=d.id WHERE b.project=? AND d.owner=? AND json_extract(b.result,'$.outputId')=? LIMIT 1",owner,outputId)) return true;
     return Boolean(first("SELECT 1 FROM source_merge_builds b JOIN project_merge_plans p ON b.project=p.project AND b.plan=p.id WHERE b.project=? AND json_extract(b.candidate,'$.source.build.outputId')=? AND json_extract(p.document,'$.actor')=? LIMIT 1",outputId,typeof ctx.actor==='string'?ctx.actor:canonical(ctx.actor)));
   }
-  return {projectId,guard,open,get,list,read,readBatch,...(typeof repository.readLimited==='function'?{search}:{}),edit,readInput,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,preparePinSave,canView};
+  return {projectId,guard,open,get,list,read,readBatch,drainValidations:()=>Promise.all(validating.values()),...(typeof repository.readLimited==='function'?{search}:{}),edit,readInput,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,preparePinSave,canView};
 }

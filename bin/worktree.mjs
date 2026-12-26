@@ -5,13 +5,13 @@ import {dirname,join,resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {sourcePath,readSourceText} from '../server/source-paths.mjs';
 
-const usage = 'turnkey worktree <open|review|preview|commit> --directory PATH [--endpoint MCP_URL --project-id ID --branch NAME --path FILE_OR_DIRECTORY] [--annotation FILE]';
+const usage = 'turnkey worktree <open|review|preview|commit> --directory PATH [--endpoint MCP_URL --project-id ID --branch NAME --path FILE_OR_DIRECTORY] [--annotation FILE] [--fast]';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 export async function worktree(argv) {
-  const {values,positionals} = parseArgs({args:argv,allowPositionals:true,options:Object.fromEntries(
-    ['directory','endpoint','project-id','branch','path','annotation'].map(key=>[key,{type:'string'}]))});
+  const {values,positionals} = parseArgs({args:argv,allowPositionals:true,options:{fast:{type:'boolean'},...Object.fromEntries(
+    ['directory','endpoint','project-id','branch','path','annotation'].map(key=>[key,{type:'string'}]))}});
   const [command]=positionals;
-  if (positionals.length!==1 || !['open','review','preview','commit'].includes(command) || !values.directory) throw Error(usage);
+  if (positionals.length!==1 || !['open','review','preview','commit'].includes(command) || !values.directory || (values.fast && command!=='preview')) throw Error(usage);
   const root = resolve(values.directory);
   const metadata = join(root,'.git','turnkey.json');
   const git = (...args) => execFileSync('git',['-c','core.hooksPath=/dev/null',...args],{cwd:root,encoding:'utf8',stdio:'pipe'});
@@ -151,7 +151,7 @@ export async function worktree(argv) {
       if(edits.length===20 || Buffer.byteLength(JSON.stringify(edits))>256*1024) await sendBatch();
     }
     await sendBatch();
-    if(command==='preview') return await call('preview_working_copy',version());
+    if(command==='preview') return await call('preview_working_copy',values.fast ? {...version(),view:{backgroundValidation:true}} : version());
     const review=await call('review_working_copy',version());
     if(command==='review') return review;
     if(!values.annotation) throw Error('Supply --annotation with a JSON file containing intent and summaries.');

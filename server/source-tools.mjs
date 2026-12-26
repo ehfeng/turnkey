@@ -13,7 +13,7 @@ export const summaryFields={
 export function sourceWorkingTools(service, workingEditSchema) {
   const definitions=[
     ['open_working_copy','open',true,'Open a private working copy of an exact revision on this branch.',{branch:id,fromRevisionId:id,operationId:id}],
-    ['get_working_copy','get',false,'Resume your private working copy and inspect its base and version.',{workingCopyId:id}],
+    ['get_working_copy','get',false,'Resume your private working copy and inspect its base, version and current validation status.',{workingCopyId:id}],
     ['list_working_files','list',false,'List one directory in a pinned authoring snapshot.',{...version,directory:{type:'string'},cursor:id},Object.keys(version)],
     ...(service.search ? [['search_working_files','search',false,'Search case-sensitive literal text in regular UTF-8 files up to 1 MiB and 24 directory levels deep in a pinned private draft. Returns one excerpt per matching line and page-local skip counts. Follow nextCursor, even on an empty page.',{...version,
       query:{type:'string',minLength:1,maxLength:256},directory:{type:'string',maxLength:2048},limit:{type:'integer',minimum:1,maximum:100},cursor:{type:'string',minLength:1,maxLength:20000}},[...Object.keys(version),'query']]] : []),
@@ -30,6 +30,7 @@ export function sourceWorkingTools(service, workingEditSchema) {
       roomId:{...id,description:'Show this room. On configured hosts, compile only the room and its shared geometry.'},
       orbitDeg:{type:'number',minimum:-360,maximum:360,description:'With roomId, orbit the preview and optional still relative to the default camera. Use 180 for the opposite side.'},
       includeStill:{type:'boolean',description:'Return a rendered image of the house or selected room. Camera changes can reuse the compiled scene.'},
+      backgroundValidation:{type:'boolean',description:'Return a draft as soon as it renders and run full validation in the background. Check validation.status with get_working_copy and call review_working_copy for the report. Incompatible with cleanBuild.'},
       cleanBuild:{type:'boolean',description:'Rebuild the full scene at original detail without using a previous build.'}
     },additionalProperties:false}},Object.keys(version)],
     ['review_working_copy','review',true,'Review the complete design at full detail before publication. A validated full preview can be reused. Record-only reviews return reusedGeometry when the accepted scene is verified and independent of the changed values. A room draft requires a full build and can have a different output ID. Returns affected rooms, shared changes, any advisory renderWarnings, a viewer URL and a separate report ID.',{...version,

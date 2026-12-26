@@ -28,7 +28,8 @@ function roomCamera(host, stage, roomId, params) {
 async function openPreview() {
 try {
   const params = new URLSearchParams(location.search);
-  const state = await (await fetch('./scene.json')).json();
+  const scene=await fetch('./scene.json');
+  const state=await scene.json();
   const issues = state.draftPlacementDiagnostics ?? [];
   const host = document.querySelector('main'), revisionId = params.get('revision');
   const still = params.get('still') === '1' && !revisionId && !params.has('compareCamera');
@@ -40,7 +41,15 @@ try {
     url.searchParams.set('scope', 'level/'+levelId);
     for (const key of ['view','room','floor']) url.searchParams.delete(key);
   } : undefined;
+  // Keep the short-lived grant out of the geometry cache key. Sandboxed
+  // frames and older hosts retain the original relative blob route.
+  const scope=scene.headers.get('X-Turnkey-Geometry');
+  const cachedGeometry=signed && window.origin===location.origin && /^[a-f0-9]{64}$/.test(scope);
   const stage = createProjectStage(host,{still,assetBase:'./blobs/',authored:true,
+    ...(cachedGeometry ? {
+      assetUrl:hash=>'/geometry/'+scope+'/'+hash,
+      fetchAsset:url=>fetch(url,{mode:'same-origin',redirect:'error',headers:{'X-Turnkey-Preview':location.pathname}})
+    } : {}),
     draftPreview:issues.length > 0,floorNavigation:params.get('floorNavigation') !== 'off',walkthroughAddress});
   const [kind, id] = (params.get('scope')??'house').split('/');
   const roomId = kind === 'room' || kind === 'wall' ? id : null;

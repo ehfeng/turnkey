@@ -129,6 +129,8 @@ async function checkPackage(archive) {
     'server/source-container-os.mjs', 'server/source-checkout.mjs', 'server/authoring-still.mjs',
     'server/source-preview-reuse.mjs', 'server/source-record-inputs.mjs', 'server/source-three-math.mjs', 'server/project-object-sizes.mjs',
     'server/source-transfer.mjs', 'server/source-asset-packet.mjs',
+    'server/source-part-plan.mjs', 'server/source-part-cache.mjs', 'server/source-render.mjs', 'server/source-render-host.mjs',
+    'server/source-tools.mjs', 'server/authoring-local.mjs', 'server/authoring-child.mjs', 'preview/source-preview.mjs',
     'server/still-lighting.mjs', 'server/still-lighting-browser.mjs', 'preview/still-lighting.mjs',
     'templates/hosted-source/project.wrangler.jsonc', 'templates/hosted-source/compute.wrangler.jsonc',
     'templates/hosted-source/README.md', 'templates/hosted-source/home-backend.mjs',
@@ -172,7 +174,7 @@ async function checkPackage(archive) {
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
     const smokeTests=['chatgpt-review.test.mjs','account-connector.test.mjs','mcp-tool-usage.test.mjs','hosted-connector.test.mjs','account-home-management.test.mjs','home-purge.test.mjs',
       'account-deletion.test.mjs','account-deletion-page.test.mjs','mallorn-fork.test.mjs','native-review-layout.test.mjs',
-      'project-members.test.mjs','project-members-mcp.test.mjs',
+      'project-members.test.mjs','project-members-mcp.test.mjs','worktree-cli.test.mjs','incremental-builders.test.mjs',
       'reviewer-home.test.mjs','reviewer-auth.test.mjs','reviewer-mcp.test.mjs','reviewer-copy.test.mjs',
       'archived-home-revocation.test.mjs','design-request-mcp.test.mjs','source-os-workflow.test.mjs','source-container-snapshots.test.mjs'];
     for (const path of [...smokeTests,'fixtures/maple-house.mjs','fixtures/native-home.mjs','fixtures/home-app.mjs']) {
