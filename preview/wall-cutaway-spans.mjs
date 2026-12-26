@@ -2,14 +2,20 @@ import { Plane, Vector3 } from 'three';
 import { planToScene } from '../lib/frame.mjs';
 
 export function cutawayWallFrame({ startMm, endMm }, owner) {
-  const [origin, end] = [startMm, endMm].map(([x, y]) =>
-    new Vector3(...planToScene(x, y, 0)).applyMatrix4(owner.matrixWorld));
-  const along = end.sub(origin);
+  const [origin, end] = [startMm, endMm].map(([x, y]) => new Vector3(...planToScene(x, y, 0)));
+  // Plan +Y maps to scene -Z, so the positive plan normal (-dy, dx)
+  // becomes (dz, 0, -dx). Transform the plane with the level, too.
+  const normal = new Vector3(end.z - origin.z, 0, origin.x - end.x).normalize();
+  const plane = new Plane().setFromNormalAndCoplanarPoint(normal, origin).applyMatrix4(owner.matrixWorld);
+  origin.applyMatrix4(owner.matrixWorld);
+  const along = end.applyMatrix4(owner.matrixWorld).sub(origin);
   along.y = 0;
   const lengthSq = along.lengthSq(), axis = along.clone().normalize();
-  const plane = new Plane().setFromNormalAndCoplanarPoint(new Vector3(-axis.z, 0, axis.x), origin);
   return {
     plane,
+    outwardPlane({ exteriorSide }) {
+      if (exteriorSide) return exteriorSide === 1 ? plane : plane.clone().negate();
+    },
     contains(point, span) {
       const t = ((point.x - origin.x) * along.x + (point.z - origin.z) * along.z) / lengthSq;
       return (span.start === 0 || t >= span.start) && (span.end === 1 || t <= span.end);

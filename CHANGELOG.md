@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.51.2
+
+In dollhouse view, zooming or orbiting past a recessed room keeps its far wall and attached fixtures visible. Walls with a known exterior side fade only when viewed from outside. This viewer-only fix leaves project files and MCP tools unchanged.
+
 ## 0.51.1
 
 Every current project owner with write access can now save to protected `main` and merge alternatives in directory-backed projects. Admins, editors and reviewers cannot update protected `main`. The designated account still manages public design requests. Standalone projects retain their designated owner check.
