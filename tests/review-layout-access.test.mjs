@@ -37,7 +37,7 @@ async function nativeHome(t, roles = {owner:'owner'}) {
   return {...app,coordinator,roles,revisionId,layout,edit,history};
 }
 
-async function sourceHome(t, roles) {
+async function sourceHome(t, roles, mainOwner) {
   const directory = await mkdtemp(join(tmpdir(),'turnkey-layout-test-'));
   t.after(() => rm(directory,{recursive:true,force:true}));
   const git = args => execFileSync('git',args,{cwd:directory,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -60,6 +60,7 @@ async function sourceHome(t, roles) {
   const {revisionId} = store.initializeProject({state,actor:{id:'owner'},operationId:'start'});
   const idFromName = name => ({name, equals:other => other.name === name});
   const env = {SOURCE_PROJECT_ID:'moss',PROJECT_ASSETS:{},PROJECTS:{idFromName},
+    ...(mainOwner && {DESIGN_REQUEST_OWNERS:{moss:mainOwner}}),
     ...(roles && {HOME_DIRECTORY:{idFromName, get:() => ({membership:async subject => roles[subject] ? {role:roles[subject]} : null})}})};
   let alarm = null;
   const ctx = {id:idFromName('moss'),waitUntil() {},storage:{sql,transactionSync:transaction,
@@ -159,6 +160,20 @@ test('a source-backed layout saves exactly what its editor reviewed, on main or 
     assert.equal(revision.state.design.instances[0].xMm,xMm);
   }
   assert.equal((await layout('ada','review',edit())).status,409);
+});
+
+test('a source layout checks current ownership again when saving an already reviewed change', async t => {
+  const roles = {primary:'owner',ada:'owner'};
+  const {store,layout,edit,revisionId} = await sourceHome(t,roles,'primary');
+  const review = await layout('ada','review',edit());
+  assert.equal(review.status,200);
+  roles.ada = 'editor';
+  assert.equal((await layout('ada','save',review.value.commit)).status,403);
+  assert.equal(store.branchSnapshot({branch:'main'}).revisionId,revisionId);
+  roles.ada = 'owner';
+  const saved = await layout('ada','save',review.value.commit);
+  assert.equal(saved.status,200,JSON.stringify(saved.value));
+  assert.deepEqual(store.getRevision(saved.value.revisionId).actor,{id:'ada'});
 });
 
 test('a source coordinator without a directory trusts the app but refuses invalid and reviewer identities', async t => {

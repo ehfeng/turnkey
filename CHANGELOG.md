@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.51.1
+
+Every current project owner with write access can now save to protected `main` and merge alternatives in directory-backed projects. Admins, editors and reviewers cannot update protected `main`. The designated account still manages public design requests. Standalone projects retain their designated owner check.
+
+Upgrade the project coordinator for both viewer and MCP writes. Check `list_branches` with `includeAccess: true` to see the current grant. No schema or storage changes are required.
+
 ## 0.51.0
 
 Open a private draft while Turnkey validates the complete design. Use `turnkey worktree preview --fast` or pass `view.backgroundValidation: true` to `preview_working_copy`. Check `validation.status` with `get_working_copy` and use `review_working_copy` for the full result and required report ID. Existing preview calls keep their placement checks.

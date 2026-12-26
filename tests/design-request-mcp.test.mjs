@@ -10,11 +10,14 @@ const home={id:projectId,slug:'loft-pilot',name:'Loft'};
 const edit={type:'resize_wall',id:'library-wall-0',heightMm:3150};
 
 async function fixture(t,sendEventWebhook) {
-  const {env,directory,request,login,settle}=homeApp(t,undefined,{sendEventWebhook});
+  const {env,directory,directoryStorage,request,login,settle}=homeApp(t,undefined,{sendEventWebhook});
   if (sendEventWebhook) env.MCP_EVENT_WEBHOOK_ORIGINS=['https://receiver.example'];
   env.DESIGN_REQUEST_PROJECTS=[projectId];
   env.DESIGN_REQUEST_OWNERS=JSON.stringify({[projectId]:'primary'});
-  directory.registerHome({...home,members:[{subject:'primary',role:'owner'},{subject:'collaborator',role:'editor'}]});
+  directory.registerHome({...home,members:[
+    {subject:'primary',role:'owner'},{subject:'co-owner',role:'owner'},
+    {subject:'collaborator',role:'editor'},{subject:'reader',role:'reviewer'},
+  ]});
   env.PROJECTS.get(env.PROJECTS.idFromName(projectId)).provisionProject(home);
   async function connect(subject,path='/mcp',scope) {
     const cookie=await login(subject,page);
@@ -35,7 +38,7 @@ async function fixture(t,sendEventWebhook) {
   const {revisionId}=await owner.call('initialize_project',setup);
   await settle();
   const published=await owner.call('publish_design',{expectedHeadRevisionId:revisionId,operationId:'publish'});
-  return {owner,connect,published,revisionId,request,settle,directory,env};
+  return {owner,connect,published,revisionId,request,settle,directory,directoryStorage,env};
 }
 
 test('MCP distinguishes public snapshots and contributor messages from private fork edits', async t=>{
@@ -107,6 +110,54 @@ test('account MCP signs in an outsider, selects a subset, requests revisions and
   const revision=await owner.call('get_project_revision',{revisionId:merged.mergedRevisionId});
   assert.deepEqual(revision.state.model.walls.map(w=>w.heightMm),[3150,2600,2600,2600]);
   assert.equal(revision.state.boards.floorPlans.length,1);
+  await settle();
+});
+
+for (const path of ['/mcp',scoped]) test('protected main uses current project ownership on '+path,async t=>{
+  const {connect,revisionId,settle,directoryStorage}=await fixture(t);
+  const second=await connect('co-owner',path);
+  const primary=await connect('primary',path);
+  const editor=await connect('collaborator',path);
+  const reviewer=await connect('reader',path);
+  const readOnly=await connect('co-owner',path,'turnkey:read');
+  const access=async(client,expected)=>{
+    const {branches,canEditDefault}=await client.call('list_branches',{includeAccess:true});
+    assert.equal(canEditDefault,expected);
+    assert.equal(branches.find(row=>row.name==='main').canEdit,expected);
+  };
+  for (const client of [primary,second]) await access(client,true);
+  for (const client of [editor,reviewer,readOnly]) await access(client,false);
+  // Main access does not grant control over the public design snapshot.
+  assert.equal((await second.send('publish_design',{expectedHeadRevisionId:revisionId,operationId:'republish'})).status,403);
+  const write={branch:'main',baseRevisionId:revisionId,edits:[edit],operationId:'edit-main'};
+  for (const spoof of [{actor:{id:'co-owner'}},{role:'owner'},{canWriteMain:true}]) {
+    const denied=await (await editor.send('apply_project_edits',{...write,...spoof})).json();
+    assert.equal(denied.result.structuredContent.error.code,'invalid_arguments');
+  }
+  for (const client of [reviewer,readOnly]) assert.equal((await client.send('apply_project_edits',write)).status,403);
+  const edited=await second.call('apply_project_edits',write);
+  const restored=await second.call('revert_revision',{branch:'main',revisionId,
+    expectedHeadRevisionId:edited.revisionId,operationId:'restore-main'});
+  await editor.call('create_branch',{name:'study',fromRevisionId:restored.revisionId,operationId:'branch'});
+  const option=await editor.call('apply_project_edits',{...write,branch:'study',
+    baseRevisionId:restored.revisionId,operationId:'alternative-edit'});
+  const plan=await second.call('prepare_merge',{sourceBranch:'study',targetBranch:'main',
+    expectedSourceHeadRevisionId:option.revisionId,expectedTargetHeadRevisionId:restored.revisionId,operationId:'plan'});
+  const merge={planId:plan.id,operationId:'merge'};
+  for (const client of [editor,reviewer,readOnly]) assert.equal((await client.send('commit_merge',merge)).status,403);
+  const merged=await second.call('commit_merge',merge);
+  const saved=await primary.call('get_project_revision',{revisionId:merged.revisionId});
+  assert.deepEqual(saved.actor,{id:'co-owner'});
+  assert.equal(saved.state.model.walls[0].heightMm,edit.heightMm);
+  // Simulate an operator changing ownership without replacing either OAuth grant.
+  for (const [subject,client] of [['primary',primary],['co-owner',second]]) {
+    directoryStorage.sql.exec("UPDATE home_members SET role='admin' WHERE subject=? AND home=?",subject,projectId);
+    await access(client,false);
+    const denied=await client.send('revert_revision',{branch:'main',revisionId,
+      expectedHeadRevisionId:merged.revisionId,operationId:'restore-'+subject});
+    assert.equal(denied.status,403);
+    assert.equal((await denied.json()).error.data.code,'protected_branch');
+  }
   await settle();
 });
 

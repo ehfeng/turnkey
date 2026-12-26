@@ -42,6 +42,25 @@ function failure(error) {
   return jsonResponse({error:body},status,projectErrorHeaders(error));
 }
 
+// Private hosts can use this same gate for writes that bypass the HTTP service.
+// Keep authority local to this project and request. Never serialize a role into
+// the actor stored in history, idempotency receipts or working copies.
+export function createMainAccess(env,projectId,mainOwner) {
+  if (!mainOwner || !env.HOME_DIRECTORY) return;
+  const owners=new WeakSet();
+  return {
+    async authorize(actor) {
+      if (!actor?.id) return actor;
+      const directory=env.HOME_DIRECTORY.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
+      const writer=Object.freeze({...actor});
+      const member=await directory.membership(writer.id,projectId);
+      if (member?.role==='owner') owners.add(writer);
+      return writer;
+    },
+    allows:actor=>owners.has(actor),
+  };
+}
+
 export function createProjectCoordinator({authorize,validateState,createWorkflows,createSourceAuthoring,imageFileOrigins,sendEventWebhook,
   namespace=env=>env.PROJECTS,bucket=env=>env.PROJECT_ASSETS,viewerAssets=env=>env.ASSETS,workflowIntervalMs=60_000}={}) {
   if (typeof authorize !== 'function') throw new TypeError('Supply a project membership authorizer.');
@@ -78,6 +97,8 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
         if (!home && grant?.actor!=null && context.tool==='initialize_project' && !store.listBranches().length) {
           initialViewer.buildId=await viewer.ensureCurrent();
         }
+        if (mainAccess && grant?.actor && context.action==='write')
+          return {...grant,actor:await mainAccess.authorize(grant.actor)};
         return grant;
       };
       function uploadKey(key) {
@@ -101,7 +122,8 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       }});
       const resolveAsset=id=>uploads.resolveAsset(id) ?? retained.resolveAsset(id);
       const mainOwner=designOwner(env,projectId);
-      const store=createProjectStore({sql,transaction,projectId,mainOwner,
+      const mainAccess=createMainAccess(env,projectId,mainOwner);
+      const store=createProjectStore({sql,transaction,projectId,mainOwner,canWriteMain:mainAccess?.allows,
         validateState(state,parent,context) {
           guardSourcePublication(sourceAuthoring,state,parent,context);
           if (home && (state.viewer?.renderer===nativeRenderer || parent?.viewer?.renderer===nativeRenderer)) {
@@ -175,7 +197,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       // project selection, never the user credential presented to a socket.
       sql.exec('CREATE TABLE IF NOT EXISTS project_coordinator_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), project TEXT NOT NULL)');
       sql.exec('INSERT OR IGNORE INTO project_coordinator_identity VALUES(1,?)',projectId);
-      this.runtime={store,service,previews,assets,retained,uploads,hub,workflows,viewer,sourceAuthoring,designRequests,events,sourcePreview:sourceConfig?.previewRoute};
+      this.runtime={store,mainAccess,service,previews,assets,retained,uploads,hub,workflows,viewer,sourceAuthoring,designRequests,events,sourcePreview:sourceConfig?.previewRoute};
       return this.runtime;
     }
 
