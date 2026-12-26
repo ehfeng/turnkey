@@ -401,14 +401,14 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   function analyze(inputs,compute) {
     if(!partCache?.getAnalysis) return compute();
     const key=digest(encode(inputs));
-    const cached=computed.get(key)??partCache.getAnalysis(key);
+    const cached=computed.get(key)?.value??partCache.getAnalysis(key);
     if(cached!==undefined) {
       geometry.analysisHits++;
       return cached;
     }
     geometry.analysisMisses++;
     const value=compute();
-    if(value!==undefined) computed.set(key,value);
+    if(value!==undefined) computed.set(key,{value,kind:inputs[0]});
     return value;
   }
   function stillRepresentsWall({meshId,sha256}) {
@@ -638,7 +638,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
       if(partCache.putPrepared) await partCache.putPrepared(key,prepared.get(i));
       else await partCache.put(key,documents[i]);
     }
-    if(strictValidated) for(const [key,value] of computed) partCache.putAnalysis(key,value);
+    if(strictValidated) for(const [key,{value,kind}] of computed) partCache.putAnalysis(key,value,kind);
   }
   geometry.cacheWriteMs=performance.now()-start;
   for(const key of Object.keys(geometry)) if(key.endsWith('Ms')) geometry[key]=Math.round(geometry[key]*10)/10;

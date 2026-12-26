@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.52.0
+
+After a whole-house preview, `preview_working_copy` can render a room image from that same scene. Set `view.reuseHouseScene` and `view.includeStill` to true, supply `view.roomId` and keep the same background validation setting. Hosts without a compatible scene fall back to the usual room preview. Existing calls keep their current behavior.
+
+Drafts can reuse verified document checks from successful strict builds. Independent retained builders that clone materials using a Three.js resource UUID can opt into incremental compilation. Review and enable each eligible project builder separately.
+
+Upgrade the compute runtime and the project coordinator, pin the same runtime digest on both and refresh the MCP catalog. Existing project files and saved scenes remain usable.
+
 ## 0.51.2
 
 In dollhouse view, zooming or orbiting past a recessed room keeps its far wall and attached fixtures visible. Walls with a known exterior side fade only when viewed from outside. This viewer-only fix leaves project files and MCP tools unchanged.

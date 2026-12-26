@@ -145,6 +145,36 @@ test('failed whole-house drafts do not publish isolated results',async t=>{
   assert.equal((await build(options)).geometry.preparedHits,0);
 });
 
+test('a retained finish with a generated ID preserves material references on shared, isolated and warm builds',async t=>{
+  const {build,compile,files}=await preparedFixture(t);
+  files.set(local,`import {finish} from './finish.mjs';
+    export const turnkeyIncremental='retained-document-v1';
+    export function editRetainedPart({THREE,document}) {
+      const paint=finish(THREE,document.materials[0]);
+      document.materials.push(paint);
+      document.object.material=paint.uuid;
+      return document;
+    }`);
+  const helper='parts/finish.mjs';
+  files.set(helper,`export function finish(THREE,paint) {
+    return {...paint,uuid:THREE.MathUtils.generateUUID(),color:1234};
+  }`);
+  const reference=await compile({incrementalPolicy:undefined,partCache:undefined});
+  const cold=await build();
+  assert.equal(cold.profile.eligible,3);
+  assert.deepEqual(cold.result,reference.result);
+  files.set(level,builder('walnut'));
+  const warm=await build();
+  assert.equal(warm.profile.reused,1);
+  assert.deepEqual(warm.executed,['cabinets','cabinets']);
+  const hash=warm.result.state.model.meshes[0].assetRevision;
+  const doc=JSON.parse(warm.result.blobs.get(hash));
+  assert.equal(doc.materials.find(m=>m.uuid===doc.object.material).color,1234);
+  assert.deepEqual(warm.result,(await compile({incrementalPolicy:undefined,partCache:undefined})).result);
+  files.set(helper,files.get(helper).replace('1234','4321'));
+  assert.deepEqual((await build()).executed,['bench']);
+});
+
 test('promoted geometry skips decoding and normalization while preserving original and rebuilt assets',async t=>{
   const {build,compile,state,files,assets}=await preparedFixture(t);
   files.set(level,`export const turnkeyIncremental='retained-document-v1';
