@@ -16,7 +16,7 @@ import {createGitSourceRepository} from '../server/source-git-node.mjs';
 import {setupArguments} from './fixtures/native-home.mjs';
 import {homeApp} from './fixtures/home-app.mjs';
 
-const editorsOnly = {status:403,value:{error:'Only an owner or admin can edit this layout.'}};
+const editorsOnly = {status:403,value:{error:'Only an owner, admin or contributor can edit this layout.'}};
 const signIn = {status:403,value:{error:'Sign in with a project editor account.'}};
 const uuid = () => crypto.randomUUID();
 
@@ -77,16 +77,16 @@ async function sourceHome(t, roles, mainOwner) {
   return {store,revisionId,layout,edit};
 }
 
-test('only current owners and admins reach a native layout, whatever the app already checked', async t => {
+test('only current project editors reach a native layout, whatever the app already checked', async t => {
   const {layout,edit,history,roles,revisionId,coordinator,settle} = await nativeHome(t,
-    {owner:'owner',colleague:'admin',veteran:'editor',guest:'reviewer'});
+    {owner:'owner',colleague:'admin',veteran:'editor',guest:'reviewer',builder:'contributor'});
   const before = await history();
   for (const subject of ['guest','stranger','turnkey:reviewer:one','']) {
     for (const [action,input] of [['catalog',{revisionId}],['save',edit()],['save',{}],['unknown',{}]])
       assert.deepEqual(await layout(subject,action,input),editorsOnly,subject+' '+action);
   }
   assert.deepEqual(await history(),before);
-  for (const subject of ['owner','colleague','veteran'])
+  for (const subject of ['owner','colleague','veteran','builder'])
     assert.equal((await layout(subject,'catalog',{revisionId})).status,200);
   const saved = await layout('colleague','save',edit());
   assert.equal(saved.status,200);
@@ -175,8 +175,10 @@ test('a source layout checks current ownership again when saving an already revi
   const {store,layout,edit,revisionId} = await sourceHome(t,roles,'primary');
   const review = await layout('ada','review',edit());
   assert.equal(review.status,200);
-  roles.ada = 'editor';
-  assert.equal((await layout('ada','save',review.value.commit)).status,403);
+  for (const role of ['editor','contributor']) {
+    roles.ada = role;
+    assert.equal((await layout('ada','save',review.value.commit)).status,403);
+  }
   assert.equal(store.branchSnapshot({branch:'main'}).revisionId,revisionId);
   roles.ada = 'owner';
   const saved = await layout('ada','save',review.value.commit);

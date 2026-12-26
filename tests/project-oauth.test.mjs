@@ -296,28 +296,35 @@ test('only fresh account write consent enables home management across token rota
   const fields=account.fields(client,chatgpt,write);
   const html=await(await account.call(path+'/authorize?'+fields,{headers:{Cookie:'session=owner'}})).text();
   const version=html.match(/name="consent_version" value="([^"]+)"/)?.[1];
-  assert.ok(version);
+  assert.equal(version,'homes-v3');
+  assert.match(html,/review and decide access requests/);
   async function issue(f,client,params) {
     const callback=new URL((await f.consent(params)).headers.get('Location'));
     return (await f.exchange(client,chatgpt,callback.searchParams.get('code'))).json();
   }
   // An already open consent page lacks a version. Its grant retains design
   // write access even after refresh, without acquiring new permissions.
-  for (const consent of [null,'homes-v1',version]) {
+  for (const consent of [null,'homes-v1','homes-v2',version]) {
     const params=new URLSearchParams(fields);
     if (consent) params.set('consent_version',consent);
     const tokens=await issue(account,client,params);
+    const members = consent === 'homes-v2' || consent === version;
     const expected={actor:{id:'google-42'},homes:[],canWrite:true,...(consent && {canManageHomes:true}),
-      ...(consent===version && {canManageProjectMembers:true})};
+      ...(members && {canManageProjectMembers:true}),...(consent===version && {canManageSharing:true})};
     assert.deepEqual(await account.verify(tokens.access_token,'write'),expected);
-    const mayShare=await account.server.creationCheck('Bearer '+tokens.access_token,'google-42',true);
-    assert.equal(mayShare(),consent===version);
+    async function checkRights(token) {
+      const check = permission=>account.server.creationCheck('Bearer '+token,'google-42',permission);
+      assert.equal((await check(true))(),members);
+      assert.equal((await check('sharing'))(),consent===version);
+    }
+    await checkRights(tokens.access_token);
     const watch=await account.server.eventGrant('Bearer '+tokens.access_token);
     assert.ok(account.server.eventGrantActive(watch));
     const renewed=await(await account.post(path+'/token',new URLSearchParams({
       client_id:client.client_id, grant_type:'refresh_token',refresh_token:tokens.refresh_token,consent_version:version,
     }))).json();
     assert.deepEqual(await account.verify(renewed.access_token),expected);
+    await checkRights(renewed.access_token);
     assert.deepEqual(await account.server.eventGrant('Bearer '+renewed.access_token),watch);
     await account.post(path+'/revoke',new URLSearchParams({client_id:client.client_id,token:renewed.refresh_token}));
     assert.equal(account.server.eventGrantActive(watch),false);

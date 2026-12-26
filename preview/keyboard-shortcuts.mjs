@@ -3,6 +3,7 @@
 const shortcut = (scope, keys, label) => ({ scope, keys, label });
 export const shortcuts = {
   'menu.close': shortcut('menu', 'Escape', 'Close menu'),
+  'share.close': shortcut('share dialog', 'Escape', 'Close sharing'),
   'navigation.up': shortcut('review', 'Escape', 'Go up one level'),
   'measurement.cancel': shortcut('measuring', 'Escape', 'Cancel measurement'),
   'walk.cancel': shortcut('walk picker', 'Escape', 'Cancel walk selection'),

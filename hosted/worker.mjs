@@ -395,7 +395,7 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
       layoutApi:!canEdit || selected.native && !selected.nativeLayout ? '' : scoped+'review-layout/',
       nativeLayout:canEdit && selected.nativeLayout,
       membersUrl:directory && canManageProjectMembers(viewer?.role) ? projectMembersPath(id) : undefined,
-      performanceVersion:directory ? mcpVersion : undefined,
+      performanceVersion:directory ? mcpVersion : undefined, sharing:viewer?.supportsSharing,
       presenceApi:context.presenceApi,
       roomsApi:rooms ? scoped+'rooms' : ''});
   } catch (error) {

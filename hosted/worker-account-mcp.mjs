@@ -36,6 +36,8 @@ export function serveAccountMcp(request, env, directory, render = renderView, ct
       {authorization:req.headers.get('Authorization')}),
     changeProjectMember:(subject, action, input, req) => directory.changeProjectMember(subject, action, input,
       {authorization:req.headers.get('Authorization')}),
+    sharing:(subject, action, input, req) => directory.sharing(subject, action, input,
+      {authorization:req.headers.get('Authorization')}),
     // The original home may have source authoring tools. All other homes run
     // the same self-service coordinator, so only one catalog is needed for them.
     toolGroup:id => id === env.PROJECT_ID ? 'original' : 'homes',

@@ -12,7 +12,7 @@ const headers = {
   'Referrer-Policy':'strict-origin', 'X-Content-Type-Options':'nosniff', 'X-Robots-Tag':'noindex',
   'Content-Security-Policy':"default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
-const roleLabels = {owner:'Owner', admin:'Admin', reviewer:'Reviewer'};
+const roleLabels = {owner:'Owner', admin:'Admin', contributor:'Contributor', reviewer:'Reviewer'};
 const roleLabel = role => roleLabels[role === 'editor' ? 'admin' : role];
 
 function page(request, title, content, status = 200) {
@@ -43,8 +43,8 @@ ${editableRoles.length > 1 ? `<form method="post" action="${path}">
 <button name="action" value="remove" aria-label="Remove ${escape(label)}">Remove</button></form></div>` : ''}</li>`;
 }
 
-function invitationRow({email, role}, actorRole, path) {
-  return `<li><div class="project-member-identity"><strong><bdi>${escape(email)}</bdi></strong><span>${roleLabel(role)}</span></div>
+function invitationRow({email, role, viaEmail}, actorRole, path) {
+  return `<li><div class="project-member-identity"><strong><bdi>${escape(email)}</bdi></strong><span>${roleLabel(role)}${viaEmail ? ' · Email invitation' : ''}</span></div>
 ${canManageProjectRole(actorRole, role) ? `<form method="post" action="${path}">
 <input type="hidden" name="email" value="${escape(email)}">
 <button name="action" value="cancel" aria-label="Cancel invitation for ${escape(email)}">Cancel invitation</button></form>` : ''}</li>`;
@@ -58,21 +58,21 @@ function invitationLink(request, project) {
 function managementPage(request, roster, feedback, inviteInput) {
   const {project, role, members, invitations} = roster;
   const path = escape(projectMembersPath(project.id));
-  const roles = ['reviewer','admin'].filter(target => canManageProjectRole(role,target));
+  const roles = ['reviewer','contributor','admin'].filter(target => canManageProjectRole(role,target));
   return page(request,'Project members',`
 <p><bdi>${escape(project.name)}</bdi></p>
 <section aria-labelledby="invite-heading"><h2 id="invite-heading">Invite a member</h2>
 <form class="project-member-invite" method="post" action="${path}">
 <label>Email address<input name="email" type="email" autocomplete="off" maxlength="254" required value="${escape(inviteInput?.email ?? '')}"></label>
 <label>Role<select name="role" aria-describedby="invite-role-help" required>${roleOptions(roles, inviteInput?.role)}</select></label>
-<p id="invite-role-help">Reviewers can open the private project and ask an assistant about the design.${roles.includes('admin') ? ' Admins can also edit the design and manage reviewers.' : ''}</p>
+<p id="invite-role-help">Reviewers can open the private project and ask an assistant about the design.${roles.includes('admin') ? ' Contributors can edit the design. Admins can also manage reviewers.' : ''}</p>
 ${feedback ? `<div class="home-error" role="alert">${escape(feedback.error)}</div>` : ''}
 <button class="home-primary" name="action" value="invite">Create invitation</button></form></section>
 <section aria-labelledby="members-heading"><h2 id="members-heading">Current members</h2>
 <ul class="project-member-list">${members.map(member => memberRow(member, role, roles, path)).join('')}</ul></section>
 <section aria-labelledby="pending-heading"><h2 id="pending-heading">Pending invitations</h2>
 ${invitations.length ? `<ul class="project-member-list">${invitations.map(invite => invitationRow(invite, role, path)).join('')}</ul>
-<p>Share this link with invited members so they can sign in.</p>${invitationLink(request, project)}` : '<p>No pending invitations.</p>'}</section>
+${invitations.some(invite => !invite.viaEmail) ? '<p>Send this link to people you invited manually.</p>'+invitationLink(request, project) : ''}` : '<p>No pending invitations.</p>'}</section>
 <a class="home-secondary" href="${escape(homePath(project))}">Back to project</a>`, feedback?.status);
 }
 

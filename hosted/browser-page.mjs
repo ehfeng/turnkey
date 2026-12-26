@@ -87,7 +87,7 @@ export function reviewPage(request, {
   projectId, title = projectId, revisionId, branch = 'main', output, reviewDataUrl, renderUrl,
   member = false, editorKey = '', workspaceUrl, mainRevisionId, signInUrl = '/edit', layoutApi = '/api/review-layout/', nativeLayout,
   presenceApi, roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate, designRequests, signOutUrl,
-  displayName, icon, membersUrl, performanceVersion,
+  displayName, icon, membersUrl, performanceVersion, sharing,
 }) {
   if (!projectId || !revisionId || !output) throw Error('A project, selected revision, and model output are required.');
   const base = new URL(request.url);
@@ -142,7 +142,8 @@ export function reviewPage(request, {
   </div>
 </div>
 <div id="main-update" aria-live="polite" aria-atomic="true">${mainPrompt}</div>
-<div id="review-people"></div></header>
+<div id="review-people"></div>
+${member && sharing && homes && signOutUrl==='/auth/sign-out' ? '<button id="share-view" type="button" aria-haspopup="dialog" hidden>Share</button>' : ''}</header>
 <main id="review-stage" data-drawing-board aria-label="House design"></main>
 <div id="review-warnings"></div><p id="review-status" role="status">Opening design…</p>`;
   // A link preload cannot send the private viewer's cache partition header.
@@ -209,7 +210,7 @@ export function onboardingPage(request, options) {
       break;
     case 'empty':
       heading = canEdit ? 'Start your first model' : 'No model yet';
-      controls = canEdit ? setup(options, base) : '<p>A project owner or admin can set up the first model.</p>';
+      controls = canEdit ? setup(options, base) : '<p>A project owner, admin or contributor can set up the first model.</p>';
       break;
     case 'building':
       heading = 'Building your first preview…';
@@ -218,7 +219,7 @@ export function onboardingPage(request, options) {
     case 'failed':
       heading = 'The preview failed to build';
       controls = canEdit ? '<p>Your model is saved. Try building this revision again.</p><button class="home-primary" id="retry-preview">Retry preview</button>'
-        : '<p>A project owner or admin can retry the preview.</p>';
+        : '<p>A project owner, admin or contributor can retry the preview.</p>';
       break;
     case 'unavailable':
       heading = 'Preview status unavailable';
