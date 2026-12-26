@@ -59,8 +59,7 @@ export function createHomeDirectory(DurableObject) {
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS directory_upgrades (feature TEXT PRIMARY KEY)');
     }
 
-    #coordinator(id) {
-      const namespace = this.#env.PROJECTS;
+    #coordinator(id, namespace = this.#env.PROJECTS) {
       return namespace.get(namespace.idFromName(id));
     }
 
@@ -309,7 +308,10 @@ export function createHomeDirectory(DurableObject) {
         if (!authorized()) return {status:403,code:'access_denied',error:'Sign in to continue.'};
         const result = await this.#directory.shares.sharing(subject,action,input ?? {},{
           authorized,session:typeof credential === 'string' ? credential : undefined,
-          selection:(id,revision) => this.#coordinator(id).browserSelection({revision,branch:'main'},false),
+          selection:(id,revision) => {
+            const original = id === this.#env.PROJECT_ID ? this.#env.ORIGINAL_PROJECTS : undefined;
+            return this.#coordinator(id,original).browserSelection({revision,branch:'main'},false);
+          },
         });
         if (result.members) result.members = result.members.map(member => ({
           ...member, displayName:this.accountDisplayName(member.subject),

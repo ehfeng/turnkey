@@ -215,6 +215,8 @@ For original projects with an independent editor issuer, set `ORIGINAL_CONNECTOR
 
 Pin the native project coordinators, home directory and account app to 0.55.0 or later and upgrade in that order. Keep the existing SQLite namespace. The directory creates its sharing tables on startup. The account app serves the Share dialog, `/s/<id>` and the account MCP catalog. Keep these paths and `/api/sharing` out of caches. Redact link IDs and query strings from logs. Original project and build services retain their own permissions.
 
+When the original project has its own coordinator namespace, pass that namespace as `ORIGINAL_PROJECTS` and its exact ID as `PROJECT_ID` to `HomeDirectory`. Keep `PROJECTS` pointed at the native home coordinators. Only saved-view revision checks for that ID use the separate namespace. Without `ORIGINAL_PROJECTS`, the directory uses `PROJECTS` for every home. Keep the existing connector settings.
+
 For notifications, configure [Cloudflare Email Service](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/) on the **private home directory Worker**. Check [recipient restrictions and domain setup](https://developers.cloudflare.com/email-service/platform/limits/) for the sending account. Merge these entries into its Wrangler configuration, replacing the example address with an authorized sender.
 
 ```jsonc

@@ -39,6 +39,34 @@ async function fixture(t) {
   return {directory,env,messages,credentials,signIn,share,shareId,open,directoryStorage,addresses,coordinator};
 }
 
+test('only the original project checks saved revisions in a separate source namespace',async t=>{
+  const {directory,env,share,shareId}=await fixture(t);
+  const original='orchard-source';
+  env.PROJECT_ID=original;
+  env.ORIGINAL_CONNECTOR='legacy';
+  directory.registerHome({id:original,name:'Orchard',slug:original,members:[{subject:'owner',role:'owner'}]});
+  const calls=[];
+  env.ORIGINAL_PROJECTS={
+    idFromName:name=>({name}),
+    get:({name})=>({browserSelection(selector,publicOnly) {
+      calls.push({name,selector,publicOnly});
+      return selector.revision==='source-revision' ? {revisionId:selector.revision} : null;
+    }}),
+  };
+  const source={projectId:original,view:{...view,revisionId:'source-revision'}};
+  assert.equal((await share('visitor','create',source)).status,404);
+  assert.deepEqual(await share('owner','create',{view}),{shareId});
+  assert.equal((await share('owner','create',{view:source.view})).status,404);
+  assert.deepEqual(calls,[]);
+  assert.ok((await share('owner','create',source)).shareId);
+  assert.deepEqual(calls,[{name:original,selector:{revision:'source-revision',branch:'main'},publicOnly:false}]);
+  // A miss in the original namespace must never fall through to the native one.
+  env.PROJECTS.get(env.PROJECTS.idFromName(original)).browserSelection=()=>({revisionId:view.revisionId});
+  assert.equal((await share('owner','create',{projectId:original,view})).status,404);
+  delete env.ORIGINAL_PROJECTS;
+  assert.ok((await share('owner','create',{projectId:original,view})).shareId);
+});
+
 test('saved views are pinned and private, with a separately revocable public still', async t => {
   const {directory,credentials,share,shareId,open,coordinator} = await fixture(t);
   assert.deepEqual(await share('reviewer','create',{view}),{shareId});
