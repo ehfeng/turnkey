@@ -22,6 +22,24 @@ Turnkey waits for you to switch and keeps your selected floor, room or wall when
 
 Use Tab to reach either menu and Enter or Space to open it. Escape closes the innermost menu first. A measurement or walkthrough stays active while you browse the menus.
 
+## Plan a renovation
+
+Tell your connected assistant what happened. For example, “The kitchen tile is done. The crew worked four days on 300 square feet. Update our plan and explain what this changes for move-in.” The assistant matches the report to a task and can show a preview or save it to the shared plan. In supported chats, select a timeline row to see the constraint or the measurements behind its estimate. Try “What if the supplier moves the vanity delivery to Friday?” to explore a change without saving.
+
+Ask the assistant to set up [comparable work](docs/project-api.md#site-reports) with quantities, units, trade and crew. Report active days separately from time spent waiting. The forecast uses only confirmed measurements. **Compare dates** in the plan opens the last recorded report for other members. Later edits can move the live finish again.
+
+Ask “Show me the finish ranges. What could push us past June 20?” Set a project target to see the share of modeled outcomes that meet it. A line spans the 10th to 90th percentile, a solid dot marks the median, and a check marks a confirmed finish. A hollow dot means only a scheduled date is available. Look for the dashed target and gray previous estimate. Select a row to see the distribution and its inputs. These [modeled scenarios](docs/project-api.md#finish-ranges) depend on the assumptions and measurements available.
+
+Open **Renovation plan** from the project menu, the first model setup page or the local project workspace. Everyone on the project sees the same plan across design versions. Owners and admins can change it. Reviewers can inspect it.
+
+1. Add permit review, material delivery and contractor work as separate tasks. Enter the earliest start, an estimate in calendar days, and the responsible person or company. For materials, use the order date and supplier lead time. **Needed by** adds a delivery target and calculates when to order.
+2. On the installation task, check the permit and delivery under **Must finish first**. They can run in parallel. Installation starts the day after both finish or on its earliest start date, whichever comes later. In **Schedule**, outlined bars mark the tasks that set the forecast finish.
+3. Filter by **Ready now**, **Blocking others**, **At risk** or contractor. Select a task to preview how a change moves the finish date. Checking it off records today's UTC date. Use **Completed on** for an earlier date. **Refresh** picks up changes from collaborators and [connected assistants](docs/project-api.md#renovation-planning).
+
+Use **Set target** to compare the entire project against a date. Enter **Days earlier** and **Days later** on a task if the crew or supplier gives a range. Leave both blank to use comparable crew measurements when available. **Finish ranges** opens by default for plans with modeled uncertainty. Use **Schedule** to check off tasks.
+
+**Calendar** downloads an iCalendar snapshot. On hosted homes with an account directory, editors can also create one subscription link for the project. Copy it into your calendar app's subscribe-by-URL option. Anyone with the link can see event titles, types, dates, completion status and task and project IDs. Keep sensitive information in the owner and notes fields. The calendar app controls refresh timing. Edits flow one way from Turnkey. **Revoke link** stops future reads for all subscribers.
+
 ## Edit a source-backed design
 
 Open a working copy on a named design branch. A connected assistant can read and edit individual Three.js files, build an exact preview, review the rooms that changed, and commit the result with an intent and a TL;DR for each affected room. In the browser, **Versions** lets you compare three pinned options, accept one into a branch, browse its parents, or delete an alternative.

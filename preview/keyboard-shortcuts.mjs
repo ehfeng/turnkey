@@ -18,6 +18,8 @@ export const shortcuts = {
   'camera.orbit': shortcut('camera', 'Shift+Arrows', 'Orbit'),
   'dollhouse.orbit': shortcut('dollhouse', 'ArrowLeft ArrowRight ArrowUp ArrowDown', 'Orbit'),
   'fullscreen.exit': shortcut('browser fullscreen', 'Escape', 'Exit full screen'),
+  'renovation.close': shortcut('renovation plan', 'Escape', 'Close plan'),
+  'renovation.detail-close': shortcut('renovation detail', 'Escape', 'Close details'),
   'history.close': shortcut('design history', 'Escape', 'Close history'),
   'gallery.browse': shortcut('gallery', 'ArrowLeft ArrowRight', 'Browse photos'),
   'gallery.close': shortcut('gallery', 'Escape', 'Close'),

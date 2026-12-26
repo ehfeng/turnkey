@@ -128,6 +128,14 @@ function prepareToolbar() {
 
 async function start() {
   const menu = prepareProjectMenu();
+  document.getElementById('open-renovation')?.addEventListener('click', async () => {
+    const trigger = document.getElementById('project-menu-toggle');
+    trigger.click();
+    try {
+      const {openRenovation} = await import('../preview/renovation.mjs');
+      openRenovation(settings.projectId, {subscriptions:settings.directory === 'signed-in'});
+    } catch (error) { reviewWarning('Renovation plan unavailable.', error); }
+  });
   prepareSwitcher();
   const accountName = prepareAccountMenu();
   if (settings.directory === 'signed-in') restoreInvitation();

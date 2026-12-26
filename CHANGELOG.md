@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.57.0
+
+Plan renovation work, permits and deliveries in the shared project. Ask a connected assistant to preview or record a site report and explain what changes for move-in. Select a task in chat or **Renovation plan** to inspect the measurements, dependencies and distribution behind the forecast. The read-only `show_finish_ranges` tool shows the current plan without logging a report.
+
+Editors can set a target, record supplier windows or enter timing offsets. With two or more comparable measurements, the forecast can learn a labor range. [Model assumptions](docs/project-api.md#finish-ranges) apply to both views. Calendar downloads and revocable subscription links are viewer-only. Turnkey does not submit permit applications, book crews or place orders.
+
+Deploy the [project coordinators and account app](docs/hosted-worker.md#renovation-planner) and refresh MCP discovery.
+
 ## 0.56.0
 
 Hosted editors can start the compiler while resuming an unvalidated draft or preparing changes. The private runtime workflow can also warm a pinned release before the first preview. Small retained inputs can share verified packets across compiler restarts.

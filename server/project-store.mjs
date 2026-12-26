@@ -5,6 +5,7 @@ import { modelEditTypes } from '../shared/project-model.mjs';
 import { applyTypedBatch, editConflict, evaluateTypedBatch, furnitureEditTypes } from './project-edits.mjs';
 import { projectChangeGroups } from '../shared/project-change-groups.mjs';
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
+import { createProjectRenovation } from './project-renovation.mjs';
 import { projectBranchSync } from './project-branch-sync.mjs';
 
 // An edit's base is usually at or just behind the head, so load one revision at
@@ -731,6 +732,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const row=first('SELECT result FROM project_operations WHERE project=? AND id=?',projectId,required(operationId,'operation ID'));
     if(!row) throw missing('Operation receipt'); return JSON.parse(row.result);
   }
-  return {projectId,commonBase,allowsBranchWrite,validateCommitCandidate,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,evaluateInitialState,evaluateEdits,applyEdits,createProposal,updateBoards,
+  const renovation = createProjectRenovation({sql,projectId,operation,emit,now});
+  return {projectId,...renovation,commonBase,allowsBranchWrite,validateCommitCandidate,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,evaluateInitialState,evaluateEdits,applyEdits,createProposal,updateBoards,
     branchChanges:sync.branchChanges,branchSnapshot:sync.branchSnapshot,getRevision,listBranches,defaultBranch,createBranch,deleteBranch,revisionNeighbors,branchTree,commit,history,compare,prepareMerge,getMergePlan,resolveMerge,commitMerge,revert,events,importHistory,receipt,hydrate};
 }

@@ -1,5 +1,74 @@
 # Project HTTP and MCP interfaces
 
+## Renovation planning
+
+Use `get_model_documentation` with topic `renovation`. Call `get_renovation` with `projectId` to get `version`, `canEdit` and `schedule`. Read the schedule before changing anything. A user with write access can call `save_renovation` with a batch like this on an empty project.
+
+```json
+{
+  "projectId": "courtyard",
+  "expectedVersion": 0,
+  "operationId": "schedule-001",
+  "edits": [
+    {"id":"approval","kind":"permit","title":"Permit review","start":"2030-06-01","days":10},
+    {"id":"tile","kind":"material","title":"Tile delivery","start":"2030-06-01","days":14,"due":"2030-06-12"},
+    {"id":"floor","kind":"work","title":"Lay tile","owner":"Tile crew","start":"2030-06-13","days":3,"dependsOn":["approval","tile"]}
+  ]
+}
+```
+
+With these estimates the tile arrives June 14, two days late. The latest on-time order date is May 30. The crew starts June 15 and finishes June 17. Both prerequisites appear in `blockedBy` until checked off. The tile delivery and installation are `critical`. The forecast assumes unfinished tasks may already be in progress. An overdue task stays open through at least today (UTC). Weekends count. Assigning the same crew to two tasks does not automatically sequence them.
+
+Send `{"id":"tile","done":true}` in the next batch after confirming delivery. Optionally supply `completedOn`. Set `done` to false to reopen. Omitted fields retain their values. Clear a target with `due:null`. Remove a task with `{"id":"tile","remove":true}` and clear references to its ID in the same batch. The final graph must have distinct IDs, valid dates, no missing references and no cycles. Keep each plan and edit batch within 300 tasks and 512 KiB of JSON. Use a fresh operation ID per write. Retry identical requests with the original ID. On a stale version, reread the schedule and reconcile changes.
+
+The private browser endpoint `GET /api/projects/{projectId}/renovation` also returns raw `tasks`. POST replaces all tasks with `{expectedVersion,operationId,tasks}` and accepts an optional `targetFinish`. Changes leave design revisions and permit records alone. Turnkey never files applications, books crews or places orders. Calendar subscription management and file download are viewer-only.
+
+### Finish ranges
+
+Call `show_finish_ranges` with just `projectId` for a read-only chart and text summary. Select a task or the project finish to inspect its distribution. The chart includes comparable labor measurements and omits private notes. It overlays the previous estimate only for a report matching the current plan version and UTC day. Saved reports retain their own comparison.
+
+For the example above, an editor could set a June 20 target and model a supplier estimate of one day early to four days late with `save_renovation`.
+
+```json
+{
+  "projectId": "courtyard",
+  "expectedVersion": 1,
+  "operationId": "schedule-002",
+  "targetFinish": "2030-06-20",
+  "edits": [{"id":"tile","uncertainty":{"earlyDays":1,"lateDays":4}}]
+}
+```
+
+This gives June 16, 17 and 21 as possible project finishes. The modeled chance of finishing by June 20 is 80%. Set either field independently. Omit it to retain its value or use null to clear it. A supplier report can also include `update.uncertainty` alongside `expectedDelivery`, even if only the window changed.
+
+- **Entered ranges** use both offsets in whole days from 0 to 3650, with at least one positive. They apply around the estimated duration (minimum one day) or supplier ETA. Early, central and late scenarios carry 20%, 60% and 20% respectively. The weights are assumptions and have no empirical calibration.
+- **Labor** without explicit offsets uses each measured pace with equal weight once at least two comparable earlier jobs are available. Jobs sharing the same crew, trade and unit use a common pace percentile per scenario. The calendar still uses the pooled rate. Its scheduled finish can differ from the modeled median.
+- **Dependencies** run through the same prerequisites and permit openings for each scenario. The latest finish across all tasks determines the project finish. Completed dates stay fixed. A task with no source of uncertainty keeps its single date. The model enumerates up to 500 combinations of ranks, then uses 500 reproducible stratified samples and marks results `approximate`.
+- **Results** include optional `finishRange` on the schedule and individual tasks. `p10`, `p50` and `p90` are date percentiles. `distribution` groups outcomes into up to six bins with `date`, optional inclusive `endDate` and `probability`. `onTime` is the fraction meeting `targetFinish` or task `due`, calculated before grouping. `conditional` assumes openings can be secured. A missing opening or conflicting delivery can make dates provisional lower bounds and suppress odds. Check `impact.beforeRange` and `impact.afterRange` even when `deltaDays` is zero.
+
+### Site reports
+
+1. Read `get_renovation` and identify the unfinished task. Clarify an ambiguous task, date or crew. Use the home's current plan version, independent of design branches. A member can preview a report with `preview_site_update` by supplying the following arguments without `operationId`. A project editor can save it with `record_site_update`.
+
+```json
+{
+  "projectId":"courtyard",
+  "expectedVersion":3,
+  "operationId":"site-004",
+  "update":{"taskId":"floor","completedOn":"2030-06-17","activeDays":4,"note":"Installer confirmed four days on site"}
+}
+```
+
+2. Supply only confirmed facts. Before this example, use `save_renovation` to set `labor` on floor and later comparable tasks, for example `{"crewId":"atlas","trade":"floor-tile","unit":"ft²","quantity":300}`. Confirm that the task quantity matches the completed scope. A delivery, permit or unmeasured job needs only its ID and completion date. For a changed shipping estimate use `{"taskId":"tile","expectedDelivery":"2030-06-18"}` while the material is outstanding. The ETA replaces the forecast based on lead time. It leaves the original quote, target and open status intact.
+3. Explain `impact.beforeFinish`, `afterFinish` and `deltaDays`. The baseline is the last saved plan on its save date. `clockDays` measures how the finish would have shifted by today with no report. Inspect `changes` for the old and new dates, duration, reasons and limiting dependencies. Task shifts overlap. Never sum them. A saved report returns the new version, `actorId` and `recordedAt`. The next read includes `latestUpdate` at the recorded version. Use the live schedule for current dates. Share only site notes intended for all members.
+4. Retry a lost response with the same arguments. If another agent changed the plan, read it again before deciding whether the report still applies. Correct a mistaken observation through `save_renovation`. Reopening clears active days. Pass null to clear an ETA, booking, list of openings or labor metadata. Clear active days with labor.
+
+For unfinished measured work, Turnkey pools earlier completed quantities and active days matching crew ID, trade and unit exactly. The observed completion must precede the scheduled start. Waiting days never count as labor. With 200 ft² over four days and 300 ft² over four more, the pooled rate is 62.5 ft²/day. The next 350 ft² needs six days after rounding up. `days` keeps the original estimate. `estimatedDays` supplies the forecast. The evidence shows up to four recent examples and the totals for all observations. This is a point estimate using calendar days. It assumes comparable work and a continuous schedule.
+
+On permit tasks `openings` lists possible start dates in ascending order. Include the current appointment if available. The earliest feasible slot drives the forecast. `bookedOn` records the actual appointment separately. Flag `needsConfirmation` whenever a proposed slot differs or lacks a booking. With no opening left, `needsOpening` marks the earliest possible date as a lower bound. A supplier ETA before an order prerequisite flags `deliveryConflict`. Confirm these dates before relying on them.
+
+The account and project MCP endpoints advertise the [inline comparison](https://developers.openai.com/plugins/build/chatgpt-ui) on both site tools. The versioned resource contains no project data and cannot edit the plan. Hosts pass the tool result to the view. Text clients receive a concise explanation with up to ten task rows and the complete comparison in `structuredContent`.
+
 ## Design requests
 
 Use the account connector at `/mcp` with the project ID from a [shared design link](hosted-worker.md#enable-design-requests). Sign in to create a fork. Read `get_model_documentation` with topic `design_requests`. Each write needs write scope. Generate a fresh `operationId` for each action that accepts it and reuse it for retries.

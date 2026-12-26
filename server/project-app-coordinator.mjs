@@ -1,3 +1,4 @@
+import {projectCalendar} from './renovation-calendar.mjs';
 import {isReviewerCopyId,isReviewerHomeId,isReviewerSubject} from '../shared/reviewer.mjs';
 import {mallornHouseState} from './mallorn-house.mjs';
 import {reviewerCopyLifetime} from './reviewer-copy-lifetime.mjs';
@@ -403,6 +404,12 @@ export function createProjectAppCoordinator(DurableObject, options) {
       grants.set(request, {projectId, actor:{id:actorId}, canWrite});
       return this.fetch(request);
     }
+    productionCalendar(action,credential) {
+      const runtime=this.#runtime(), namespace=this.#env.HOME_DIRECTORY;
+      if (!runtime || !namespace) return {status:404};
+      const directory=namespace.get(namespace.idFromName(this.#env.HOME_OBJECT));
+      return this.#track(projectCalendar({sql:this.#sql,store:runtime.store,directory},action,credential));
+    }
     productionBrowserRead(value) {
       const target=this.#path(value);
       return target && allowedRead(target.path)?this.#read(target.url,'project-browser-reader'):missing();
@@ -416,6 +423,21 @@ export function createProjectAppCoordinator(DurableObject, options) {
       const runtime=this.#runtime();
       if (!runtime) throw Error('Project unavailable.');
       return this.#track(retainProjectInventory(runtime.retained,input));
+    }
+    // Only this exact browser path can receive a schedule grant. Recheck the
+    // current role here as the app and coordinator deploy independently.
+    async productionRenovation(request,subject) {
+      const projectId=this.#id(), url=new URL(request.url);
+      if (!projectId || !isLayoutSubject(subject) || !['GET','POST'].includes(request.method) ||
+          request.headers.has('Upgrade') || url.pathname!=='/api/projects/'+encodeURIComponent(projectId)+'/renovation' ||
+          request.method==='POST' && request.headers.get('Origin')!==url.origin) return missing();
+      const namespace=this.#env.HOME_DIRECTORY;
+      const member=namespace
+        ? await namespace.get(namespace.idFromName(this.#env.HOME_OBJECT)).membership(subject,projectId)
+        : {role:'editor'};
+      if (!member) return missing();
+      grants.set(request,{projectId,actor:{id:subject},canWrite:canEditProject(member.role)});
+      return this.fetch(request);
     }
     // The app verifies the subject. Resolve its current role here, then let the
     // project service enforce the grant exactly as it does for MCP writes.

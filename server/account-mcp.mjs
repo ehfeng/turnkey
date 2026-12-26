@@ -178,7 +178,7 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     });
   }
 
-  return {authenticate, listTools, execute, catalogScope:'account',
+  return {authenticate, listTools, execute, catalogScope:'account', renovationApp:true,
     instructions:'Turnkey plans digital home designs. It cannot place orders, process payments or arrange delivery. '+
       'Do not request payment details or shipping addresses for Turnkey. It cannot book contractors or control physical devices. '+
       (publicDesign?'For a shared design URL, take its projectId and read get_model_documentation with topic design_requests, even without membership. ':'')+
