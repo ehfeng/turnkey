@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.58.0
+
+Branch reviews and public design requests are now [proposals](docs/project-api.md#private-proposals-and-decisions). Acceptance records a project decision alongside the merge. Declining records a decision and leaves the model unchanged. Both require a short summary. Include a rationale whenever you know the reason. It is optional. Ordinary edits, including direct saves to main, work as before.
+
+Agents can discover the review tools on a new creation-enabled account, discuss a proposal, revise it and read the project's decision history. Use `accept_proposal` in place of `commit_merge`. The old merge names also require a summary. Existing fork links and event names still work. Prepare older branch plans again before deciding. Past revisions stay intact and receive no inferred decisions.
+
+Upgrade project coordinators before the account connector and viewer. Refresh clients that cached an older tool catalog. Project decision history is separate from room records saved by `record_decision`.
+
 ## 0.57.0
 
 Plan renovation work, permits and deliveries in the shared project. Ask a connected assistant to preview or record a site report and explain what changes for move-in. Select a task in chat or **Renovation plan** to inspect the measurements, dependencies and distribution behind the forecast. The read-only `show_finish_ranges` tool shows the current plan without logging a report.

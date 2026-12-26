@@ -136,7 +136,7 @@ test('merging independently valid moves exposes a shared constraint conflict and
   assert.throws(()=>store.commitMerge({actor,operationId:'invalid',planId:plan.id}),error=>error.code==='merge_blocked');
   const resolved=store.resolveMerge({actor,operationId:'resolve',planId:plan.id,resolutions:{[conflict.id]:{choice:'target'}}});
   assert.equal(resolved.validation.valid,true);
-  const merged=store.commitMerge({actor,operationId:'accepted',planId:resolved.id});
+  const merged=store.commitMerge({actor,operationId:'accepted',planId:resolved.id,summary:'Keep the clearance'});
   assert.equal(constraintResults(store.getRevision(merged.revisionId).state)[0].measurement.distanceMm,850);
 });
 

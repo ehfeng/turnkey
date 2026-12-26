@@ -189,7 +189,8 @@ test('an original source coordinator receives only the verified account actor an
 const firstProjectTools = ['get_model_documentation','upload_project_image','initialize_project','render_room',
   'list_branches','get_project_revision','apply_project_edits','query_geometry','evaluate_project_edits',
   'get_room_context','find_model_objects','measure_geometry','create_branch','compare_revisions',
-  'prepare_merge','get_merge_plan','resolve_merge_conflicts','commit_merge'];
+  'prepare_merge','get_merge_plan','resolve_merge_conflicts','list_proposals','get_proposal','comment_proposal',
+  'accept_proposal','decline_proposal','list_decisions','get_decision'];
 
 test('the first account catalog supports an agent-authored room, preview and shared edits without a refresh', async t => {
   const {request,login,settle,directory,restart} = homeApp(t, sub => ({sub,email:sub+'@example.com',email_verified:true}));
@@ -201,7 +202,7 @@ test('the first account catalog supports an agent-authored room, preview and sha
   for (const name of firstProjectTools) {
     assert.ok(tools.get(name)?.inputSchema.required.includes('projectId'),name);
     assert.equal(tools.get(name).annotations.readOnlyHint,!['upload_project_image','initialize_project','apply_project_edits',
-      'create_branch','prepare_merge','resolve_merge_conflicts','commit_merge'].includes(name));
+      'create_branch','prepare_merge','resolve_merge_conflicts','comment_proposal','accept_proposal','decline_proposal'].includes(name));
   }
   assert.equal(tools.get('create_home').inputSchema.properties.room,undefined);
   const initialize = tools.get('initialize_project').inputSchema;
@@ -407,8 +408,80 @@ test('one tools/list covers unsaved geometry, clearance checks and a guarded sha
     expectedSourceHeadRevisionId:right.revisionId,expectedTargetHeadRevisionId:left.revisionId,operationId:'review'});
   assert.equal(plan.conflicts[0].kind,'constraint_violation');
   assert.equal(plan.conflicts[0].issues[0].measurement.distanceMm,400);
-  assert.equal((await invoke('commit_merge',{planId:plan.id,operationId:'invalid'})).error.code,'merge_blocked');
+  assert.equal((await invoke('accept_proposal',{planId:plan.id,operationId:'invalid',summary:'Test blocked plan'})).error.code,'merge_blocked');
   const other=await connectRpc(request,await login('stranger'));
   assert.equal((await call(other,'evaluate_project_edits',{projectId,...edit})).error.code,'project_not_found');
   await settle();
+});
+
+test('one empty-account discovery covers a private proposal, decline and later decision, with optional rationale',async t=>{
+  const {request,login,settle,restart}=homeApp(t);
+  const owner=await connectRpc(request,await login('taylor'));
+  const tools=new Map((await catalog(owner)).map(tool=>[tool.name,tool]));
+  assert.equal(tools.has('commit_merge'),false);
+  for (const name of ['accept_proposal','decline_proposal']) {
+    const {properties,required}=tools.get(name).inputSchema;
+    assert.ok(required.includes('summary'));
+    assert.ok(!required.includes('rationale'));
+    assert.match(properties.rationale.description,/encouraged/i);
+  }
+  const {projectId}=await call(owner,'create_home',{name:'Violet',slug:'violet',requestId:'new'});
+  const use=(name,args={})=>{
+    assert.ok(tools.has(name),name);
+    return call(owner,name,{projectId,...args});
+  };
+  const {state}=setupArguments(null,{levelId:'attic',roomId:'library'});
+  const {revisionId:base}=await use('initialize_project',{state,branch:'main',operationId:'first'});
+  const addWindow=(branch,id,offsetMm)=>use('apply_project_edits',{branch,baseRevisionId:base,operationId:id,
+    edits:[{type:'add_window',id,wallId:'library-wall-0',offsetMm,widthMm:800,heightMm:1200,sillMm:900}]});
+  await use('create_branch',{fromRevisionId:base,name:'light',operationId:'fork'});
+  const left=await addWindow('light','west',300);
+  const right=await addWindow('main','east',2500);
+  assert.deepEqual(await use('list_decisions'),{decisions:[]});
+  const heads={sourceBranch:'light',targetBranch:'main',expectedSourceHeadRevisionId:left.revisionId,
+    expectedTargetHeadRevisionId:right.revisionId};
+  const first=await use('prepare_merge',{...heads,title:'Two windows',operationId:'offer'});
+  const op={planId:first.id,summary:'Keep one window',operationId:'decline'};
+  const message='Leave space for a bookcase.';
+  await use('comment_proposal',{planId:first.id,operationId:'discuss',message});
+  const revised=await use('prepare_merge',{...heads,previousPlanId:first.id,description:'Reconsider the shelves',operationId:'update'});
+  assert.equal(revised.proposalId,first.id);
+  assert.equal((await use('get_proposal',{planId:revised.id})).comments[0].planId,first.id);
+  assert.equal((await use('accept_proposal',op)).error.code,'proposal_closed');
+  assert.equal((await use('decline_proposal',op)).error.code,'proposal_closed');
+  assert.equal((await use('prepare_merge',{...heads,previousPlanId:first.id,operationId:'late'})).error.code,'proposal_closed');
+  op.planId=revised.id;
+  for (const name of ['decline_proposal','accept_proposal']) {
+    assert.equal((await use(name,{...op,summary:'  '})).error.code,'invalid_arguments');
+  }
+  assert.equal((await call(owner,'commit_merge',{projectId,planId:op.planId,operationId:'old'})).error.code,'invalid_arguments');
+  const before=(await use('list_branches')).branches;
+  const no=await use('decline_proposal',op);
+  assert.equal(no.outcome,'declined');
+  assert.ok(!('rationale' in no));
+  assert.deepEqual(await use('decline_proposal',op),no);
+  assert.deepEqual((await use('list_branches')).branches,before);
+  assert.equal((await use('accept_proposal',{...op,operationId:'late-accept'})).error.code,'proposal_closed');
+  const retry=await use('prepare_merge',{...heads,operationId:'reopen'});
+  const yes={planId:retry.id,summary:'Add the second window',rationale:'  The shelves moved.  ',
+    supersedesDecisionId:no.id,operationId:'accept'};
+  const result=await use('accept_proposal',yes);
+  assert.ok(result.decisionId);
+  assert.deepEqual(await use('accept_proposal',yes),result);
+  const revision=await use('get_project_revision',{revisionId:result.revisionId});
+  assert.equal(revision.decisionId,result.decisionId);
+  assert.deepEqual(revision.parentRevisionIds,[right.revisionId,left.revisionId]);
+  await settle();
+  restart(projectId);
+  const {decisions}=await use('list_decisions');
+  assert.deepEqual(decisions.map(d=>d.outcome),['accepted','declined']);
+  assert.equal(decisions[0].rationale,'The shelves moved.');
+  assert.equal(decisions[0].mergedRevisionId,result.revisionId);
+  assert.equal(decisions[0].actor.id,'taylor');
+  assert.equal(decisions[1].supersededById,result.decisionId);
+  assert.deepEqual(await use('get_decision',{decisionId:no.id}),decisions[1]);
+  assert.deepEqual((await use('list_proposals')).proposals.map(p=>p.status),['accepted','declined','superseded']);
+  const outside=await connectRpc(request,await login('outside'));
+  for (const name of ['list_proposals','list_decisions'])
+    assert.equal((await call(outside,name,{projectId})).error.code,'project_not_found');
 });

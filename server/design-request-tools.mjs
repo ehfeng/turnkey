@@ -15,6 +15,8 @@ const selection = {
     description:'Choose changes[].id from the fork, including any required related objects.'},
 };
 const requestVersion = {requestId:id,expectedRequestVersion:version};
+const summary = {...message,description:'Required when accepting or declining a proposal. Visible only to project members.'};
+const rationale = {...message,minLength:0,description:'Optional private rationale. Strongly encouraged so later reviewers understand the choice.'};
 const detail = {
   includeState:{type:'boolean',description:'Include complete public plan data in the response.'},
   roomId:{...id,maxLength:1024,description:'Include the geometry and furniture of one public room.'},
@@ -26,14 +28,35 @@ const detail = {
 const openWorld = new Set(['get_public_design','publish_design','unpublish_design','fork_design',
   'submit_design_request','review_design_request']);
 
-function tool(name, description, fields, mutates=false, optional={}) {
+// Receipts, quotas and event routing use their original action keys. Both
+// spellings resolve to the same operation, including retries after upgrade.
+const proposalNames = new Map([
+  ['preview_design_request','preview_fork_proposal'],
+  ['submit_design_request','submit_fork_proposal'],
+  ['list_design_requests','list_fork_proposals'],
+  ['get_design_request','get_fork_proposal'],
+  ['review_design_request','review_fork_proposal'],
+  ['prepare_design_merge','prepare_fork_merge'],
+  ['merge_design_request','accept_fork_proposal'],
+]);
+const actions = new Map([...proposalNames].map(([action,name])=>[name,action]));
+export const designRequestAction = name => actions.get(name) ?? name;
+export const forkProposalToolName = name => proposalNames.get(name) ?? name;
+export const isLegacyDesignTool = name => proposalNames.has(name);
+
+function tool(action, description, fields, mutates=false, optional={}) {
+  const name = forkProposalToolName(action);
   const projectId={...id,description:'Project ID from the shared Turnkey design URL.'};
   return {
     name, title:name.split('_').map(word=>word[0].toUpperCase()+word.slice(1)).join(' '), description, mutates,
     inputSchema:{type:'object',properties:{projectId,...fields,...optional},
-      required:['projectId',...Object.keys(fields)],additionalProperties:false},
-    annotations:{readOnlyHint:!mutates,destructiveHint:mutates && !['fork_design','prepare_design_merge'].includes(name),
-      idempotentHint:name!=='prepare_design_merge',openWorldHint:openWorld.has(name)},
+      required:['projectId',...Object.keys(fields)],additionalProperties:false,
+      ...(action==='review_design_request' && {oneOf:[
+        {properties:{action:{enum:['comment','request_changes']}},required:['message']},
+        {properties:{action:{enum:['decline','close']}},required:['summary']},
+      ]})},
+    annotations:{readOnlyHint:!mutates,destructiveHint:mutates && !['fork_design','prepare_design_merge'].includes(action),
+      idempotentHint:action!=='prepare_design_merge',openWorldHint:openWorld.has(action)},
   };
 }
 
@@ -49,16 +72,17 @@ export const designRequestTools = [
   tool('submit_design_request','Submit only the selected changes and intent. To revise a request supply its ID and current version.',{
     ...selection,title:{...id,maxLength:120},description:message,operationId},true,requestVersion),
   tool('list_design_requests','List proposals submitted by you or, for the owner, all proposals on this home.',{}),
-  tool('get_design_request','Read an exact submitted design, discussion and per-object comparison. Open the returned URL for visual review.',{requestId:id},false,detail),
-  tool('review_design_request','Discuss this submission. The owner can request changes or close it.',{
-    ...requestVersion,action:{type:'string',enum:['comment','request_changes','close']},message:{...message,minLength:0},operationId},true),
+  tool('get_design_request','Read a fork proposal, submission history, discussion and per-object comparison. Open the returned URL for visual review.',{requestId:id},false,detail),
+  tool('review_design_request','Discuss a fork proposal. Comments and requests for changes require a contributor-visible message. Only the owner may request changes or permanently decline. Decline (also called close) requires a private summary. A private rationale is strongly encouraged.',{
+    ...requestVersion,action:{type:'string',enum:['comment','request_changes','decline','close']},operationId},true,{
+    message:{...message,minLength:0,description:'Feedback shared with the contributor. Optional when declining.'},summary,rationale}),
   tool('prepare_design_merge','Owner only. Validate this submission against current main and review the resulting comparison before merging.',requestVersion,true),
-  tool('merge_design_request','Owner only. Accept the exact reviewed proposal into main if both versions still match.',{
-    ...requestVersion,expectedHeadRevisionId:id,reviewId:id,operationId},true),
+  tool('merge_design_request','Owner only. Accept the exact reviewed fork proposal into main if both versions still match. Record a private decision summary. A private rationale is strongly encouraged.',{
+    ...requestVersion,expectedHeadRevisionId:id,reviewId:id,summary,operationId},true,{rationale}),
 ];
 
 export function designRequestTool(name) {
-  return designRequestTools.find(tool=>tool.name===name);
+  return designRequestTools.find(tool=>tool.name===forkProposalToolName(name));
 }
 
 // Only the coordinator sees the owner binding. The app and MCP client never
@@ -114,7 +138,7 @@ export function projectDesignTools(service, ownerId) {
   return designRequestTools.map(tool=>({...tool,async execute(input,context) {
     const {actor,...args}=input;
     const identity=context.actor;
-    if (!identity?.id) throw projectError(401,'actor_required','Sign in to use design requests.');
+    if (!identity?.id) throw projectError(401,'actor_required','Sign in to use proposals.');
     const result=await service.execute(tool.name,args,{actor:identity,owner:identity.id===ownerId});
     return designToolResult(result,{...args,projectId:context.projectId},context.request.url);
   }}));

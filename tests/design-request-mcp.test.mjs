@@ -45,6 +45,14 @@ test('MCP distinguishes public snapshots and contributor messages from private f
   const {owner,connect}=await fixture(t);
   for (const client of [owner,await connect('collaborator',scoped)]) {
     const {tools}=(await (await client.rpc('tools/list')).json()).result;
+    assert.ok(!tools.some(tool=>tool.name==='merge_design_request'));
+    const accept=tools.find(tool=>tool.name==='accept_fork_proposal').inputSchema;
+    assert.ok(accept.required.includes('summary') && !accept.required.includes('rationale'));
+    assert.equal(accept.properties.summary.format,'source-text');
+    assert.equal(accept.properties.rationale.minLength,0);
+    const review=tools.find(tool=>tool.name==='review_fork_proposal').inputSchema;
+    assert.ok(review.properties.action.enum.includes('decline'));
+    assert.ok(!review.required.includes('message'));
     for (const [name,readOnlyHint,destructiveHint,openWorldHint] of [
       ['get_public_design',true,false,true],
       ['publish_design',false,true,true],
@@ -52,11 +60,11 @@ test('MCP distinguishes public snapshots and contributor messages from private f
       ['fork_design',false,false,true],
       ['get_design_fork',true,false,false],
       ['edit_design_fork',false,true,false],
-      ['preview_design_request',true,false,false],
-      ['submit_design_request',false,true,true],
-      ['review_design_request',false,true,true],
-      ['prepare_design_merge',false,false,false],
-      ['merge_design_request',false,true,false],
+      ['preview_fork_proposal',true,false,false],
+      ['submit_fork_proposal',false,true,true],
+      ['review_fork_proposal',false,true,true],
+      ['prepare_fork_merge',false,false,false],
+      ['accept_fork_proposal',false,true,false],
     ]) {
       const {annotations}=tools.find(tool=>tool.name===name);
       assert.equal(annotations.readOnlyHint,readOnlyHint,name);
@@ -85,7 +93,8 @@ test('account MCP signs in an outsider, selects a subset, requests revisions and
   const publicOnly=(await (await visitor.rpc('tools/list')).json()).result.tools;
   assert.ok(!publicOnly.some(tool=>tool.name==='get_project_revision'));
   env.ALLOW_CREATION=true;
-  assert.equal((await visitor.call('get_model_documentation',{topic:'design_requests'})).topic,'design_requests');
+  for (const topic of ['fork_proposals','design_requests'])
+    assert.equal((await visitor.call('get_model_documentation',{topic})).topic,topic);
   assert.equal((await visitor.call('get_public_design')).headRevisionId,undefined);
   assert.equal(published.url,origin+page);
   const reader=await connect('visitor','/mcp','turnkey:read');
@@ -97,29 +106,43 @@ test('account MCP signs in an outsider, selects a subset, requests revisions and
   assert.equal(draft.changes.length,2);
   assert.ok((await visitor.call('get_design_fork',{forkId,roomId:'library'})).state.walls.length);
   const selection={forkId,expectedVersion:draft.version,changeIds:['walls:library-wall-0']};
-  const preview=await visitor.call('preview_design_request',selection);
+  const preview=await visitor.call('preview_fork_proposal',selection);
   assert.equal(preview.changes.length,1);
   const submit={...selection,title:'Taller shelves',description:'Make room for books.'};
-  const first=await visitor.call('submit_design_request',{...submit,operationId:'submit'});
+  const first=await visitor.call('submit_fork_proposal',{...submit,operationId:'submit'});
   const {requestId}=first;
-  assert.equal((await owner.call('list_design_requests')).requests[0].requestId,requestId);
+  assert.equal((await owner.call('list_fork_proposals')).requests[0].requestId,requestId);
   const review={requestId,expectedRequestVersion:first.version};
-  const denied=await visitor.send('prepare_design_merge',review);
+  const denied=await visitor.send('prepare_fork_merge',review);
   assert.equal(denied.status,403);
-  await owner.call('review_design_request',{...review,action:'request_changes',message:'Explain the height.',operationId:'discuss'});
-  const next=await visitor.call('submit_design_request',{...submit,...review,description:'Leave space for the top shelf.',operationId:'resubmit'});
+  await owner.call('review_fork_proposal',{...review,action:'request_changes',message:'Explain the height.',operationId:'discuss'});
+  const next=await visitor.call('submit_fork_proposal',{...submit,...review,description:'Leave space for the top shelf.',operationId:'resubmit'});
   assert.equal(next.comments.length,1);
-  const proposal=await owner.call('get_design_request',{requestId});
+  const proposal=await owner.call('get_fork_proposal',{requestId});
   assert.deepEqual(proposal.changes,preview.changes);
   const target={requestId,expectedRequestVersion:next.version};
-  const plan=await owner.call('prepare_design_merge',target);
+  const plan=await owner.call('prepare_fork_merge',target);
   assert.equal(plan.headRevisionId,revisionId);
-  const accept={...target,reviewId:plan.reviewId,expectedHeadRevisionId:plan.headRevisionId,operationId:'merge'};
+  const accept={...target,reviewId:plan.reviewId,expectedHeadRevisionId:plan.headRevisionId,summary:'Raise the wall.',rationale:'Private reason.',operationId:'merge'};
   const editor=await connect('collaborator',scoped);
-  assert.equal((await editor.send('merge_design_request',accept)).status,403);
-  const merged=await owner.call('merge_design_request',accept);
+  assert.equal((await editor.send('accept_fork_proposal',accept)).status,403);
+  const merged=await owner.call('accept_fork_proposal',accept);
   assert.equal(merged.status,'merged');
   assert.deepEqual(await owner.call('merge_design_request',accept),merged);
+  const shared=await visitor.call('get_fork_proposal',{requestId});
+  assert.equal(shared.decision.outcome,'accepted');
+  assert.equal(shared.submissions.length,2);
+  assert.equal(shared.comments[0].version,1);
+  assert.doesNotMatch(JSON.stringify(shared),/Private reason|Raise the wall/);
+  assert.equal(shared.mergedRevisionId,undefined);
+  assert.equal((await visitor.call('list_fork_proposals')).requests[0].mergedRevisionId,undefined);
+  const {decisions}=await editor.call('list_decisions');
+  assert.equal(decisions.length,1);
+  assert.equal(decisions[0].rationale,'Private reason.');
+  assert.doesNotMatch(JSON.stringify(decisions),/Explain the height|top shelf|visitor/);
+  assert.deepEqual((await editor.call('list_fork_proposals')).requests,[]);
+  const outside=await (await visitor.send('get_decision',{decisionId:decisions[0].id})).json();
+  assert.equal(outside.result.structuredContent.error.code,'project_not_found');
   const revision=await owner.call('get_project_revision',{revisionId:merged.mergedRevisionId});
   assert.deepEqual(revision.state.model.walls.map(w=>w.heightMm),[3150,2600,2600,2600]);
   assert.equal(revision.state.boards.floorPlans.length,1);
@@ -156,9 +179,9 @@ for (const path of ['/mcp',scoped]) test('protected main uses current project ow
     baseRevisionId:restored.revisionId,operationId:'alternative-edit'});
   const plan=await second.call('prepare_merge',{sourceBranch:'study',targetBranch:'main',
     expectedSourceHeadRevisionId:option.revisionId,expectedTargetHeadRevisionId:restored.revisionId,operationId:'plan'});
-  const merge={planId:plan.id,operationId:'merge'};
-  for (const client of [editor,reviewer,readOnly]) assert.equal((await client.send('commit_merge',merge)).status,403);
-  const merged=await second.call('commit_merge',merge);
+  const merge={planId:plan.id,operationId:'merge',summary:'Use the taller wall.'};
+  for (const client of [editor,reviewer,readOnly]) assert.equal((await client.send('accept_proposal',merge)).status,403);
+  const merged=await second.call('accept_proposal',merge);
   const saved=await primary.call('get_project_revision',{revisionId:merged.revisionId});
   assert.deepEqual(saved.actor,{id:'co-owner'});
   assert.equal(saved.state.model.walls[0].heightMm,edit.heightMm);
@@ -187,7 +210,7 @@ test('protected main rejects direct edits, merge and restore from editors on bot
   const option=await editor.call('apply_project_edits',{...args,branch:'option',operationId:'option-edit'});
   const plan=await editor.call('prepare_merge',{sourceBranch:'option',targetBranch:'main',
     expectedSourceHeadRevisionId:option.revisionId,expectedTargetHeadRevisionId:revisionId,operationId:'plan'});
-  assert.equal((await project.send('commit_merge',{planId:plan.id,operationId:'promote'})).status,403);
+  assert.equal((await project.send('accept_proposal',{planId:plan.id,operationId:'promote',summary:'Promote the taller wall.'})).status,403);
   const {branches,canEditDefault}=await editor.call('list_branches',{includeAccess:true});
   assert.equal(canEditDefault,false);
   assert.equal(branches.find(row=>row.name==='main').headRevisionId,revisionId);
@@ -242,10 +265,10 @@ test('account documentation and calls respect both app and selected home design 
     const doc=response.result.structuredContent;
     assert.deepEqual(JSON.parse(response.result.content[0].text),doc);
     assert.ok(!doc.tools.some(tool=>tool.name==='fork_design'));
-    assert.ok(!doc.topics.includes('design_requests'));
+    assert.ok(!doc.topics.some(t=>['fork_proposals','design_requests'].includes(t)));
     assert.ok(!doc.capabilities.designRequests);
     await denied(owner,'get_model_documentation',{projectId:id,topic:'tool/fork_design'});
-    await denied(owner,'get_model_documentation',{projectId:id,topic:'design_requests'});
+    for (const topic of ['fork_proposals','design_requests']) await denied(owner,'get_model_documentation',{projectId:id,topic});
   };
   await checkHidden(other);
   env.DESIGN_REQUEST_PROJECTS=[other];
@@ -331,7 +354,7 @@ test('account and scoped streams receive authorized browser and MCP activity and
   const mergeFeed=await stream(t,author,{name:merged,arguments:{projectId,requestId}});
   await mergeFeed('active');
   const plan=await owner.call('prepare_design_merge',review);
-  await owner.call('merge_design_request',{...review,expectedHeadRevisionId:plan.headRevisionId,reviewId:plan.reviewId,operationId:'merge'});
+  await owner.call('merge_design_request',{...review,expectedHeadRevisionId:plan.headRevisionId,reviewId:plan.reviewId,summary:'Accept the reviewed dimensions.',operationId:'merge'});
   assert.equal((await mergeFeed('event')).data.status,'merged');
   directory.revoke('primary',projectId);
   assert.equal((await streamA('terminated')).error.code,-32024);
@@ -391,4 +414,28 @@ test('account webhooks and push share occurrences, enforce filters and stop on O
   assert.equal((await receive('terminated')).error.code,-32024);
   assert.equal((await reader.rpc('events/list',{})).status,401);
   assert.equal((await owner.call('list_design_requests')).requests.length,2);
+});
+
+test('a fork decline requires a private summary, with optional public feedback and private rationale',async t=>{
+  const {owner,connect,published,revisionId}=await fixture(t);
+  const author=await connect('outsider');
+  const scopedOwner=await connect('primary',scoped);
+  const {requestId}=await author.call('submit_fork_proposal',await submission(author,published,'declined'));
+  const input={requestId,expectedRequestVersion:1,action:'decline',operationId:'decline'};
+  const invalid=await (await owner.send('review_fork_proposal',input)).json();
+  assert.equal(invalid.result.isError,true);
+  const decision={...input,summary:' Keep the wall. ',rationale:''};
+  assert.equal((await author.send('review_fork_proposal',decision)).status,403);
+  const closed=await scopedOwner.call('review_design_request',decision);
+  assert.deepEqual(await owner.call('review_fork_proposal',decision),closed);
+  assert.equal(closed.decision.outcome,'declined');
+  assert.deepEqual(closed.comments,[]);
+  const view=await author.call('get_fork_proposal',{requestId});
+  assert.doesNotMatch(JSON.stringify(view),/Keep the wall|primary/);
+  assert.ok(!JSON.stringify(view).includes(revisionId));
+  const {decisions}=await owner.call('list_decisions');
+  assert.equal(decisions.length,1);
+  assert.equal(decisions[0].summary,'Keep the wall.');
+  assert.equal(decisions[0].rationale,undefined);
+  assert.equal(decisions[0].mergedRevisionId,undefined);
 });

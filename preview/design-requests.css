@@ -218,7 +218,7 @@ body:has(.dr-workspace) { margin: 0; }
 .dr-omitted .dr-change-number { background: var(--wash); color: var(--slate); }
 .dr-omitted .dr-inspect { color: var(--slate); }
 .dr-selection-next { display: grid; gap: .6rem; margin-top: .75rem; }
-.dr-close-confirm { display: grid; gap: .5rem; padding: .75rem; background: var(--parchment); border-radius: 2px; }
+.dr-close-confirm { margin-top: .85rem; display: grid; gap: .5rem; padding: .75rem; background: var(--parchment); border-radius: 2px; }
 .dr-choose { scroll-margin-top: 3.35rem; }
 .dr-owner-message { padding: .7rem 1rem; margin-bottom: 1rem; background: #fff8e8; border-inline-start: 3px solid #b78028; }
 .dr-owner-message p { white-space: pre-wrap; margin-top: .15rem; }
@@ -343,3 +343,12 @@ body:has(.dr-workspace) { margin: 0; }
   .dr-editor-heading button, .dr-edit-guide button { min-height: 2.75rem; }
   .dr-editor .dr-field :is(input,textarea,select) { font-size: 1rem; }
 }
+
+.proposal-decision { display: grid; gap: .65rem; margin-block: .75rem; }
+.proposal-decision p { color: var(--slate); font-size: .86rem; }
+.proposal-decision label { display: grid; gap: .3rem; font-size: .85rem; font-weight: 500; }
+.proposal-decision textarea { width: 100%; min-width: 0; font-size: 1rem; font-weight: 400; }
+.dr-version { margin-left: .65rem; color: var(--slate); font: .75rem/1.4 var(--mono); }
+.dr-submissions { margin-block: .85rem; }
+.dr-submissions summary { cursor: pointer; color: var(--terracotta); }
+.dr-submissions h3 { margin-top: .75rem; }

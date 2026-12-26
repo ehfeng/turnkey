@@ -41,7 +41,7 @@ test('resolving an edit/delete conflict preserves a frozen permit from either me
   }
   const prepared=plan(store,removed,frozen);
   const kept=store.resolveMerge({actor,operationId:'keep',planId:prepared.id,resolutions:{[prepared.conflicts[0].id]:{choice:'target'}}});
-  const published=store.commitMerge({actor,operationId:'publish-preserved',planId:kept.id});
+  const published=store.commitMerge({actor,operationId:'publish-preserved',planId:kept.id,summary:'Keep the frozen permit'});
   assert.deepEqual(store.getRevision(published.revisionId).state.records.permits[0].frozenRelease,frozenRelease);
 });
 
@@ -66,12 +66,56 @@ test('stale CAS and validator failures roll back every publication row',()=>{
   assert.equal(store.events().events.length,2);
   assert.equal(db.prepare('SELECT count(*) AS n FROM project_operations').get().n,2);
 });
+test('a merge and its owner decision publish atomically, including retries',t=>{
+  const {store,db}=fixture({mainOwner:'owner'});
+  t.after(()=>db.close());
+  branch(store,'option');
+  const changed=edit(store,'option','root','move',s=>s.design.instances[0].xMm=300);
+  const proposal=plan(store,changed,'root');
+  const input={actor,planId:proposal.id,operationId:'accept',summary:'Move the chair'};
+  const before=store.listBranches();
+  const counts=()=>['project_revisions','project_operations'].map(table=>db.prepare('SELECT count(*) AS n FROM '+table).get().n);
+  const original=counts();
+  assert.throws(()=>store.declineProposal({...input,actor:{id:'editor'}}),e=>e.code==='protected_branch');
+  assert.throws(()=>store.commitMerge({actor,planId:proposal.id,operationId:'accept'}),e=>e.code==='invalid_proposal');
+  assert.throws(()=>store.commitMerge({...input,summary:'  '}),e=>e.code==='invalid_proposal');
+  db.exec("CREATE TRIGGER fail_decision BEFORE INSERT ON project_decisions BEGIN SELECT RAISE(ABORT,'failed decision insert'); END");
+  assert.throws(()=>store.commitMerge(input),/failed decision insert/);
+  assert.deepEqual(store.listBranches(),before);
+  assert.deepEqual(counts(),original);
+  assert.deepEqual(store.listDecisions(),[]);
+  assert.equal(store.getProposal(proposal.id).status,'open');
+  db.exec('DROP TRIGGER fail_decision');
+  const result=store.commitMerge(input);
+  assert.deepEqual(store.commitMerge(input),result);
+  assert.equal(store.listDecisions().length,1);
+  const decision=store.getDecision(result.decisionId);
+  assert.equal(decision.mergedRevisionId,result.revisionId);
+  assert.equal(store.getRevision(result.revisionId).decisionId,decision.id);
+  assert.equal(decision.rationale,undefined);
+  assert.equal(store.getProposal(proposal.id).status,'accepted');
+});
+
+test('a legacy plan stays readable without inventing a proposal or decision',t=>{
+  const {store,db}=fixture();
+  t.after(()=>db.close());
+  branch(store,'option');
+  const original=plan(store,'root','root');
+  db.exec('DELETE FROM project_proposals');
+  assert.equal(store.getMergePlan(original.id).id,original.id);
+  const input={actor,planId:original.id,summary:'Review old plan',operationId:'legacy'};
+  for(const decide of [store.commitMerge,store.declineProposal])
+    assert.throws(()=>decide(input),e=>e.code==='proposal_review_required');
+  assert.deepEqual(store.listDecisions(),[]);
+  assert.deepEqual(store.listProposals(),[]);
+});
+
 test('three-way merge retains independent stable-ID changes and both parents',()=>{
   const {store}=fixture();branch(store,'option');
   const a=edit(store,'main','root','target',s=>s.boards.pins.push({id:'lamp',title:'Lamp'}));
   const b=edit(store,'option','root','source',s=>s.design.instances[0].yawDeg=90);
   const merge=plan(store,b,a);assert.equal(merge.conflicts.length,0);assert.equal(merge.validation.valid,true);
-  const input={planId:merge.id,operationId:'merge',actor};const result=store.commitMerge(input);
+  const input={planId:merge.id,operationId:'merge',actor,summary:'Adopt the option'};const result=store.commitMerge(input);
   assert.deepEqual(store.commitMerge(input),result);
   const revision=store.getRevision(result.revisionId);assert.deepEqual(revision.parentRevisionIds,[a,b]);
   assert.equal(revision.state.boards.pins[0].id,'lamp');assert.equal(revision.state.design.instances[0].yawDeg,90);
@@ -86,7 +130,7 @@ test('edit/delete conflict resolutions create immutable plans',()=>{
   assert.throws(()=>store.commitMerge({planId:merge.id,operationId:'blocked',actor}),e=>e.code==='merge_blocked');
   const resolved=store.resolveMerge({planId:merge.id,resolutions:{[merge.conflicts[0].id]:{choice:'source'}},operationId:'resolve',actor});
   assert.equal(store.getMergePlan(merge.id).conflicts.length,1);assert.equal(resolved.previousPlanId,merge.id);assert.equal(resolved.conflicts.length,0);
-  assert.deepEqual(store.getRevision(store.commitMerge({planId:resolved.id,operationId:'merge',actor}).revisionId).state.design.instances,[]);
+  assert.deepEqual(store.getRevision(store.commitMerge({planId:resolved.id,operationId:'merge',actor,summary:'Keep the deletion'}).revisionId).state.design.instances,[]);
 });
 test('both merge heads are guarded and stale plans stay readable',()=>{
   for(const changedBranch of ['main','option']){
@@ -94,6 +138,8 @@ test('both merge heads are guarded and stale plans stay readable',()=>{
     edit(store,changedBranch,'root','later',s=>s.boards.pins.push({id:'later'}));
     assert.throws(()=>store.commitMerge({planId:merge.id,operationId:'merge',actor}),e=>e.code==='branch_conflict');
     assert.equal(store.getMergePlan(merge.id).id,merge.id);
+    assert.equal(store.getProposal(merge.id).status,'stale');
+    assert.deepEqual(store.listDecisions(),[]);
   }
 });
 test('same-field and add/add conflicts never use silent last-writer wins',()=>{
@@ -274,7 +320,7 @@ test('independent hydrations merge recorded edits and resolve differing reconstr
   const plan = prepare(leftEdit, rightEdit, 'divergent');
   assert.deepEqual(plan.conflicts.map(c => [c.id, c.kind, c.present.base]), [['/design','add/add',false]]);
   const resolved = store.resolveMerge({actor, operationId:'resolve', planId:plan.id, resolutions:{'/design':{choice:'source'}}});
-  const merged = store.getRevision(store.commitMerge({actor, operationId:'publish', planId:resolved.id}).revisionId);
+  const merged = store.getRevision(store.commitMerge({actor, operationId:'publish', planId:resolved.id, summary:'Choose the source design'}).revisionId);
   assert.deepEqual(merged.parentRevisionIds, [leftEdit,rightEdit]);
   assert.deepEqual(merged.state.viewer, {...state.viewer, a:1, b:2});
   assert.equal(merged.state.design.instances[0].xMm, 40);
@@ -295,7 +341,7 @@ test('option graph, protected branch deletion and retained fork and merge naviga
   assert.deepEqual(store.revisionNeighbors({revisionId:'root'}).children.map(r=>r.id).sort(), [...tips].sort());
   const merge = store.prepareMerge({sourceBranch:'amber',targetBranch:'main',expectedSourceHeadRevisionId:tips[0],
     expectedTargetHeadRevisionId:'root',actor,operationId:'prepare'});
-  const {revisionId} = store.commitMerge({planId:merge.id,actor,operationId:'accept'});
+  const {revisionId} = store.commitMerge({planId:merge.id,actor,operationId:'accept',summary:'Accept the reviewed plan'});
   const graph = store.branchTree();
   assert.deepEqual(graph.nodes.find(n=>n.id===revisionId).ancestors,['root',tips[0]]);
   assert.equal(graph.branches.some(entry=>entry.name==='copper'),false);

@@ -1,8 +1,9 @@
+import {decisionFields,readDecision} from './proposal-decision.mjs';
 import {drawRequestPlan,wallsOnLevel} from './design-request-plan.mjs';
 import {createShowHintsButton,keyHint,shortcutHelp,shortcutKeys} from './keyboard-hints.mjs';
 import {floorAnchorZ,footprintDimensions,levelToRoom} from './review-geometry.mjs';
 
-const statuses = {open:'Open',changes_requested:'Changes requested',closed:'Closed',merged:'Merged'};
+const statuses = {open:'Open',changes_requested:'Changes requested',closed:'Declined',merged:'Accepted'};
 const kinds = {added:'Added',removed:'Removed',modified:'Changed'};
 const count = (n,word) => n+' '+word+(n===1?'':'s');
 const makeId = () => crypto.randomUUID();
@@ -73,8 +74,8 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
   let selected=new Set(), activeChange, mode='overlay', fit='changes', levelId, pending=false, confirmPublish=false;
   let forkTitle='', description='', comment='', editing=null, pickTarget=null, pickedPoint=null;
   let redraw=()=>{}, cleanResize=()=>{}, refocus=null, filter='all', returnView;
-  let destination, confirmClose=false, confirmWithdraw=false;
-  let spatial=false, camera={};
+  let destination, confirmDecline=false, confirmWithdraw=false;
+  let spatial=false, camera={}, decision={};
   const retries=new Map();
   const forkSummaries=new Map();
   const selection=new URLSearchParams(location.search);
@@ -155,8 +156,8 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
       if (request && !fork && ['stale_design_review','stale_design_head','stale_design_version',
           'design_request_closed','design_request_not_open'].includes(error.code)) {
         resetView(request);
-        feedback('The request or home changed. Refresh to review the latest version.',true);
-        output.append(' ',button('Refresh request',()=>openRequest(request.requestId)));
+        feedback('The proposal or home changed. Refresh to review the latest version.',true);
+        output.append(' ',button('Refresh proposal',()=>openRequest(request.requestId)));
       } else if (request && !fork && error.code==='design_request_conflicts') {
         feedback('The proposal conflicts with your current home. Ask the author to revise it before merging.',true);
         output.append(' ',button('Go to discussion',()=>reveal('.dr-discussion')));
@@ -172,7 +173,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
   async function refreshLists() {
     if (!signedIn) return;
     const [nextRequests,nextForks]=await Promise.all([
-      call('list_design_requests',{}),
+      call('list_fork_proposals',{}),
       call('list_design_forks',{}),
     ]);
     requests=nextRequests.requests;
@@ -193,7 +194,8 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
     spatial=false;
     camera={};
     returnView=undefined;
-    confirmClose=false;
+    confirmDecline=false;
+    decision={};
     confirmPublish=false;
     confirmWithdraw=false;
     destination='.dr-page-title h1';
@@ -240,7 +242,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
     return run(async()=>{
       const [value,previous]=await Promise.all([
         call('get_design_fork',{forkId:id}),
-        resubmission && call('get_design_request',{requestId:resubmission.requestId}),
+        resubmission && call('get_fork_proposal',{requestId:resubmission.requestId}),
       ]);
       if (previous && !canRevise(previous)) return showRequest(previous);
       showFork(value,previous);
@@ -253,7 +255,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
 
   function openRequest(id) {
     if (!discardEdit()) return;
-    return run(async()=>showRequest(await call('get_design_request',{requestId:id})));
+    return run(async()=>showRequest(await call('get_fork_proposal',{requestId:id})));
   }
 
   function forkDesign() {
@@ -312,13 +314,13 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
 
   function openPreview() {
     if (editing?.dirty) {
-      feedback('Save or discard your edit before previewing the request.',true);
+      feedback('Save or discard your edit before previewing the proposal.',true);
       reveal('.dr-editor');
       return;
     }
     return run(async()=>{
       const changeIds=fork.changes.filter(row=>selected.has(row.id)).map(row=>row.id);
-      const result=await call('preview_design_request',{forkId:fork.forkId,expectedVersion:fork.version,changeIds});
+      const result=await call('preview_fork_proposal',{forkId:fork.forkId,expectedVersion:fork.version,changeIds});
       preview={...result,changeIds};
       returnView={levelId,filter,editing,activeChange,mode,fit};
       filter='all';
@@ -348,49 +350,50 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
     if (!preview || pending) return;
     return run(async()=>{
       const {changeIds}=preview;
-      const result=await action('submit_design_request',{
+      const result=await action('submit_fork_proposal',{
         forkId:fork.forkId,expectedVersion:fork.version,changeIds,title:forkTitle.trim(),description:description.trim(),
         ...(request?{requestId:request.requestId,expectedRequestVersion:request.version}:{}),
       });
       showRequest(result);
       await refreshLists();
-    },'Design request submitted.');
+    },'Proposal submitted.');
   }
 
-  function review(actionName) {
+  function review(actionName,notes={}) {
     return run(async()=>{
-      request=await action('review_design_request',{
-        requestId:request.requestId,expectedRequestVersion:request.version,action:actionName,message:comment.trim(),
+      request=await action('review_fork_proposal',{
+        requestId:request.requestId,expectedRequestVersion:request.version,action:actionName,message:comment.trim(),...notes,
       });
       comment='';
-      confirmClose=false;
+      confirmDecline=false;
       merge=undefined;
       await refreshLists();
-    },actionName==='comment'?'Comment posted.':actionName==='close'?'Request closed.':'Changes requested.');
+    },actionName==='comment'?'Comment posted.':actionName==='decline'?'Proposal declined. The home is unchanged.':'Changes requested.');
   }
 
   function prepare() {
     return run(async()=>{
-      merge=await call('prepare_design_merge',{requestId:request.requestId,expectedRequestVersion:request.version});
+      merge=await call('prepare_fork_merge',{requestId:request.requestId,expectedRequestVersion:request.version});
       activeChange=undefined;
       levelId=merge.changes.find(change=>change.levelId)?.levelId;
       mode='overlay';
       fit='changes';
       filter='all';
-      confirmClose=false;
+      confirmDecline=false;
+      decision={};
       destination='.dr-plan';
     });
   }
 
-  function accept() {
+  function accept(notes) {
     return run(async()=>{
-      request=await action('merge_design_request',{
-        requestId:request.requestId,expectedRequestVersion:request.version,expectedHeadRevisionId:merge.headRevisionId,reviewId:merge.reviewId,
+      request=await action('accept_fork_proposal',{
+        requestId:request.requestId,expectedRequestVersion:request.version,expectedHeadRevisionId:merge.headRevisionId,reviewId:merge.reviewId,...notes,
       });
       merge=undefined;
       destination='.dr-page-title h1';
       [publication]=await Promise.all([call('get_public_design',{}),refreshLists()]);
-    },'Merged into main. The public snapshot is unchanged.');
+    },'Proposal accepted and merged into main. The public snapshot is unchanged.');
   }
 
   function homeLink() {
@@ -407,12 +410,15 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
     }
     const viewer=homeLink();
     if (viewer) links.push(viewer);
-    if (fork || request) links.push(button('Design requests',showHome,{className:'dr-crumb'}));
+    if (fork || request) links.push(button('Proposals',showHome,{className:'dr-crumb'}));
     if (signedIn && !links.length) controls=[element('a','Home',{href:'/'}),...controls];
-    const crumb=links.length?element('nav',null,{'aria-label':'Design request navigation',class:'dr-crumbs'},links):null;
+    const crumb=links.length?element('nav',null,{'aria-label':'Proposal navigation',class:'dr-crumbs'},links):null;
     const block=element('div',null,{class:'dr-page-title'},[heading(title,1)]);
     if (detail) block.append(element('p',detail));
-    if (request&&!fork) block.append(statusBadge(request.status));
+    if (request&&!fork) {
+      block.append(statusBadge(request.status));
+      if (request.version) block.append(element('span','Version '+request.version,{class:'dr-version'}));
+    }
     return element('div',null,{class:'dr-head'},[...(crumb?[crumb]:[]),element('div',null,{class:'dr-title-row'},[
       block,element('div',null,{class:'dr-actions'},controls),
     ])]);
@@ -438,7 +444,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
   function publishPanel() {
     if (confirmWithdraw) return element('section',null,{class:'dr-card dr-publish'},[
       heading('Withdraw this snapshot?'),
-      element('p','People will lose access to the shared link. Existing private forks and requests will still be available.'),
+      element('p','People will lose access to the shared link. Existing private forks and proposals will still be available.'),
       element('div',null,{class:'dr-actions'},[
         button('Withdraw snapshot',unpublish,{className:'dr-danger'}),
         button('Cancel',()=>{confirmWithdraw=false;render();}),
@@ -469,16 +475,16 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
       ? 'Fork this plan to make a private copy. Choose which changes to send to the homeowner. Only the owner can merge them.'
       : 'There’s no published design for this home.';
     const children=[
-      header('Design requests',descriptionText,publicationControls()),
+      header('Proposals',descriptionText,publicationControls()),
       ...(confirmPublish&&owner?[publishPanel()]:[]),
     ];
     const panels=element('div',null,{class:'dr-overview-panels'});
     if (publication?.state) panels.append(plan({base:publication.state,state:publication.state,changes:[]},{label:'Published design',baseline:true}));
-    if (signedIn) panels.append(listing(owner?'Requests':'Your requests',requests,item=>{
+    if (signedIn) panels.append(listing(owner?'Proposals for review':'Your proposals',requests,item=>{
       const row=button(item.title,()=>openRequest(item.requestId),{key:'request-'+item.requestId,className:'dr-list-row'});
       row.append(statusBadge(item.status));
       return row;
-    },owner?'Design requests will appear here for your review.':'Your submitted designs and feedback will appear here.'));
+    },owner?'Proposals will appear here for your review.':'Your submitted designs and feedback will appear here.'));
     if (signedIn) panels.append(listing('Your private forks',forks,item=>{
       const related=requests.filter(entry=>entry.forkId===item.forkId);
       const known=forkSummaries.get(item.forkId);
@@ -486,10 +492,10 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
       const title=draft+(known?.summary?' · '+known.summary:'');
       const row=button(title,()=>openFork(item.forkId),{key:'fork-'+item.forkId,className:'dr-list-row'});
       const hint=known?.total?count(known.total,'change'):(known?.version??item.version)===1?'Start editing':'Resume editing';
-      row.append(element('span',related.length?'New request':hint,{class:'dr-subtle'}));
+      row.append(element('span',related.length?'New proposal':hint,{class:'dr-subtle'}));
       const revisions=related.filter(canRevise).map(entry=>{
         const revise=button(entry.title,()=>openFork(item.forkId,entry),{key:'revise-'+entry.requestId,className:'dr-list-row'});
-        revise.append(element('span','Revise request',{class:'dr-subtle'}));
+        revise.append(element('span','Revise proposal',{class:'dr-subtle'}));
         return revise;
       });
       return element('div',null,{},[...revisions,row]);
@@ -705,11 +711,11 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
 
   function changeList(data, selectable) {
     const section=element('section',null,{class:'dr-card dr-change-list'},[
-      heading(selectable?'Choose changes':merge?'Changes to main':preview?'Included in this request':'Proposed changes'),
+      heading(selectable?'Choose changes':merge?'Changes to main':preview?'Included in this proposal':'Proposed changes'),
       element('p',changeSummary(data),{class:'dr-subtle'}),
     ]);
     if (!data.changes.length) {
-      section.append(element('p',selectable?'Edit an object on the plan to start a design request.':'No layout changes in this comparison.',{class:'dr-empty'}));
+      section.append(element('p',selectable?'Edit an object on the plan to start a proposal.':'No layout changes in this comparison.',{class:'dr-empty'}));
       return section;
     }
     if (selectable) {
@@ -1111,7 +1117,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
   }
 
   function submitPanel() {
-    const label=request?'Resubmit request':'Submit request';
+    const label=request?'Resubmit proposal':'Submit proposal';
     const title=inputText('request-title',forkTitle,value=>{forkTitle=value;},{required:true});
     title.placeholder='What would you like to change?';
     const body=multiline('request-description',description,value=>{description=value;},true);
@@ -1134,9 +1140,9 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
     const controls=[];
     if (preview) controls.push(button('Continue editing',continueEditing));
     else if (total) controls.push(button('Choose changes ('+selected.size+' of '+total+')',()=>reveal('.dr-change-list'),{className:'dr-choose'}));
-    if (request) controls.push(button('View request',()=>openRequest(request.requestId)));
+    if (request) controls.push(button('View proposal',()=>openRequest(request.requestId)));
     const existing=requests.filter(entry=>entry.forkId===fork.forkId);
-    const title=preview?'Review your request':request?'Revise your request':existing.length?'New request from your fork':'Your design fork';
+    const title=preview?'Review your proposal':request?'Revise your proposal':existing.length?'New proposal from your fork':'Your design fork';
     const detail=preview
       ? 'The homeowner will see '+preview.changes.length+' of '+total+' changes.'+
         (total>preview.changes.length?' The rest stay private in your fork.':'')
@@ -1161,8 +1167,8 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
     return [
       header(title,request?'Revising “'+request.title+'”. '+detail:detail,controls),
       ...(!request && existing.some(canRevise)?[element('aside',null,{class:'dr-owner-message'},[
-        heading('This will create a separate request',3),
-        ...existing.filter(canRevise).map(entry=>button('View existing request · '+entry.title,()=>openRequest(entry.requestId))),
+        heading('This will create a separate proposal',3),
+        ...existing.filter(canRevise).map(entry=>button('View existing proposal · '+entry.title,()=>openRequest(entry.requestId))),
       ])]:[]),
       ...(!preview && lastFeedback?[element('aside',null,{class:'dr-owner-message'},[
         heading('Feedback from the homeowner',3),element('p',lastFeedback.message),
@@ -1176,15 +1182,44 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
     if (request.comments?.length) {
       const notes=request.comments.map(item=>element('li',null,{},[
         element('strong',item.author),
+        ...(item.version?[element('span','Version '+item.version,{class:'dr-version'})]:[]),
         element('p',item.message),
       ]));
       section.append(element('ul',null,{},notes));
     } else section.append(element('p','No comments yet.',{class:'dr-subtle'}));
+    const earlier=request.submissions?.filter(item=>item.version<request.version);
+    if (earlier?.length) {
+      section.append(element('details',null,{class:'dr-submissions'},[
+        element('summary','Earlier versions ('+earlier.length+')'),
+        ...earlier.reverse().map(item=>element('div',null,{},[
+          heading('Version '+item.version+' · '+item.title,3),
+          element('p',item.description),
+          element('p',count(item.changes.length,'change'),{class:'dr-subtle'}),
+        ])),
+      ]));
+    }
     const contributor=forks.some(item=>item.forkId===request.forkId);
     const open=['open','changes_requested'].includes(request.status);
     if (open && (owner||contributor)) {
       const form=element('form');
       const input=multiline('review-message',comment,value=>{comment=value;});
+      if (confirmDecline&&owner) {
+        const fields=decisionFields(decision);
+        section.append(element('div',null,{class:'dr-close-confirm'},[
+          heading('Decline this proposal?',3),
+          element('p','The home stays unchanged. Only your comment will appear in the discussion.'),
+          field('Comment to contributor (optional)',input),
+          fields,
+          element('div',null,{class:'dr-actions'},[
+            button('Confirm decline',()=>{
+              const notes=readDecision(fields);
+              if (notes) void review('decline',notes);
+            },{className:'dr-danger'}),
+            button('Cancel',()=>{confirmDecline=false;refocus='Decline proposal';render();}),
+          ]),
+        ]));
+        return section;
+      }
       const post=element('button','Comment',{type:'submit','data-focus':'comment'});
       const controls=[post];
       if (owner) {
@@ -1196,20 +1231,14 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
           }
           void review('request_changes');
         }));
-        if (!confirmClose) controls.push(button('Close request',()=>{
-          confirmClose=true;
-          destination='.dr-close-confirm';
+        controls.push(button('Decline proposal',()=>{
+          confirmDecline=true;
+          decision={};
+          destination='.proposal-decision [name="summary"]';
           render();
         },{className:'dr-danger'}));
       }
       form.append(field('Comment',input),element('div',null,{class:'dr-actions'},controls));
-      if (confirmClose&&owner) form.append(element('div',null,{class:'dr-close-confirm'},[
-        element('p','Close without merging? This ends the discussion and keeps the home unchanged. Any comment above will be posted.'),
-        element('div',null,{class:'dr-actions'},[
-          button('Close without merging',()=>review('close'),{className:'dr-danger'}),
-          button('Cancel',()=>{confirmClose=false;render();}),
-        ]),
-      ]));
       form.addEventListener('submit',event=>{
         event.preventDefault();
         if (comment.trim()) void review('comment');
@@ -1221,18 +1250,22 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
   }
 
   function ownerReview() {
-    const panel=element('section',null,{class:'dr-card dr-review'},[heading('Merge into main')]);
+    const panel=element('section',null,{class:'dr-card dr-review'},[heading('Accept this proposal?')]);
     if (merge) {
-      panel.append(element('p','Approving applies '+count(merge.changes.length,'change')+' to your current home. The public snapshot stays the same until you publish again.'));
+      panel.append(element('p','Accepting applies '+count(merge.changes.length,'change')+' to your current home. The public snapshot stays the same until you publish again.'));
       if (merge.previewUrl) {
         const url=new URL(merge.previewUrl,location.origin);
         if ((url.origin===location.origin || url.protocol==='https:') && !url.username && !url.password) {
           panel.append(element('a','Open exact 3D preview',{href:url.href,target:'_blank',rel:'noopener'}));
         }
       }
-      panel.append(element('div',null,{class:'dr-actions'},[
-        button('Approve and merge',accept,{key:'confirm-merge',className:'dr-primary',disabled:!merge.changes.length}),
-        button('Back to request',()=>{merge=undefined;resetView(request);feedback();render();}),
+      const fields=decisionFields(decision);
+      panel.append(fields,element('div',null,{class:'dr-actions'},[
+        button('Accept and merge',()=>{
+          const notes=readDecision(fields);
+          if (notes) void accept(notes);
+        },{key:'confirm-merge',className:'dr-primary',disabled:!merge.changes.length}),
+        button('Back to proposal',()=>{merge=undefined;resetView(request);feedback();render();}),
       ]));
     }
     return panel;
@@ -1281,7 +1314,7 @@ export function mountDesignRequests({host,call,projectId,signedIn,owner,signInUr
     await refreshLists();
     const forkId=selection.get('forkId');
     const requestId=selection.get('requestId');
-    const initial=requestId?await call('get_design_request',{requestId}):undefined;
+    const initial=requestId?await call('get_fork_proposal',{requestId}):undefined;
     if (forkId && signedIn) showFork(await call('get_design_fork',{forkId}),initial);
     else if (initial) showRequest(initial);
   });
