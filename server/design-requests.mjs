@@ -1,3 +1,4 @@
+import {decisionScope} from './decision-scope.mjs';
 import {applyDesignSelection, designChanges, editDesign, publicDesign, selectDesign} from '../shared/design-changes.mjs';
 import {mergeProjectStates} from '../shared/project-merge.mjs';
 import {canonical, equal, hasProjectSource, projectError} from '../shared/project.mjs';
@@ -18,11 +19,14 @@ function text(value, max, label) {
   return value.trim();
 }
 
-function decisionNotes({summary, rationale = ''}) {
+const decisionFields = ['choices','supersedesDecisionIds','supersedesChoiceIds'];
+function decisionNotes(args) {
+  const {summary,rationale = ''} = args;
   const decision = {summary:text(summary, 2048, 'Decision summary')};
   if (typeof rationale !== 'string' || rationale.length > 2048 || rationale.includes('\0'))
     fail(400, 'invalid_design_request', 'Provide up to 2048 characters of rationale.');
   if (rationale.trim()) decision.rationale = rationale.trim();
+  for (const key of decisionFields) if (args[key] !== undefined) decision[key] = args[key];
   return decision;
 }
 
@@ -159,10 +163,15 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
       project, view.requestId, view.version, canonical(submission(view)));
   }
 
-  function recordDecision(row, actorId, outcome, notes, evidence = {}) {
+  function recordDecision(row, actor, outcome, notes, evidence = {}) {
     const {requestId, version, title, changeIds} = row.request;
-    const {createdAt} = store.recordForkDecision({requestId, version, title, changeIds,
-      baseRevisionId:publication(row.publication).revision, actor:{id:actorId}, outcome, ...notes, ...evidence});
+    const base = publication(row.publication);
+    // Compare exactly the submitted subset for a decline, and the actual
+    // published revisions for an acceptance (including any source build).
+    const before = evidence.mergedRevisionId ? store.getRevision(evidence.targetHeadRevisionId).state : JSON.parse(base.state);
+    const after = evidence.mergedRevisionId ? store.getRevision(evidence.mergedRevisionId).state : row.request.state;
+    const {createdAt} = store.recordForkDecision({requestId, version, title, changeIds, targetBranch:'main',
+      baseRevisionId:base.revision,...evidence}, {actor,outcome,...notes},decisionScope(before,after),[before,after]);
     // Only the outcome is shared. The ledger ID, actor, rationale and
     // unpublished revisions belong to the private project.
     return {outcome, version, createdAt:Date.parse(createdAt)};
@@ -242,19 +251,21 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     return operation.save(result, fork.publicationId);
   }
 
-  function review(args, actorId, owner, operation) {
+  function review(args, actor, owner, operation) {
     if (!['comment', 'request_changes', 'decline', 'close'].includes(args.action)) fail(400, 'invalid_design_review', 'Choose a review action.');
-    const row = requestRow(args.requestId, actorId, owner), {request} = row;
+    const row = requestRow(args.requestId, actor.id, owner), {request} = row;
     expectVersion(request.version, args.expectedRequestVersion);
     expectEditable(request);
     const decline = args.action === 'close' || args.action === 'decline';
+    if (!decline && decisionFields.some(key=>args[key] !== undefined))
+      fail(400,'invalid_design_review','Only a decision can record or replace choices.');
     const status = decline ? 'closed' : args.action === 'request_changes' ? 'changes_requested' : request.status;
     const blank = args.message === undefined || (typeof args.message === 'string' && !args.message.trim() && args.message.length <= 2048);
     const message = decline && blank ? '' : text(args.message, 2048, 'Message');
     const comments = message ? [...request.comments, {message, author:owner ? 'Owner' : 'Contributor',
       version:request.version, createdAt:now()}] : request.comments;
     const result = {...request, status, comments};
-    if (decline) result.decision = recordDecision(row, actorId, 'declined', decisionNotes(args));
+    if (decline) result.decision = recordDecision(row, actor, 'declined', decisionNotes(args));
     return saveRequest(row, result, operation);
   }
 
@@ -278,6 +289,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     });
     if (equal(current, candidate)) conflict('design_request_no_changes', 'The current design already includes these changes.');
     const reviewId = makeId(), plan = {branch, headRevisionId, actor:context.actor.id, requestId:row.id, version:row.request.version};
+    const scope = decisionScope(current,candidate);
     let previewUrl;
     if (hasProjectSource(current)) {
       if (!sourceAuthoring) conflict('source_build_required', 'A verified source build service is required to merge this design.');
@@ -293,6 +305,9 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
       if (report.shared) summaries.push({roomId:null, text:summary(report.globalChanges, row.request.title)});
       plan.source = {workingCopyId:draft.workingCopyId, expectedDraftVersion:draft.draftVersion,
         reportId:report.reportId, intent:row.request.title, summaries};
+      // The verified build may also change a room outside the typed edit.
+      const builtRooms = report.changes.filter(change=>change.kind==='geometry' && !change.path).flatMap(change=>change.roomIds);
+      for (const key of ['roomIds','wideRoomIds']) scope[key] = [...new Set([...scope[key],...builtRooms])].sort();
       previewUrl = report.viewerUrl;
     } else {
       store.validateCommitCandidate({branch, expectedHeadRevisionId:headRevisionId, state:candidate});
@@ -303,7 +318,8 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
       expectHead(headRevisionId);
       sql.exec('INSERT INTO design_request_reviews VALUES(?,?,?)', project, reviewId, canonical(plan));
       const base = publicDesign(current), state = publicDesign(candidate, current);
-      return {headRevisionId, reviewId, base, state, changes:designChanges(base, state), ...(previewUrl ? {previewUrl} : {})};
+      return {headRevisionId, reviewId, base, state, changes:designChanges(base, state),
+        ...scope, relatedDecisions:store.relatedDecisions(scope), ...(previewUrl ? {previewUrl} : {})};
     });
   }
 
@@ -327,7 +343,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     }
     function finish(receipt) {
       const row = requestRow(args.requestId, context.actor.id, true);
-      const decision = recordDecision(row, context.actor.id, 'accepted', notes, {
+      const decision = recordDecision(row, context.actor, 'accepted', notes, {
         mergedRevisionId:receipt.revisionId, targetHeadRevisionId:plan.headRevisionId, reviewId:args.reviewId,
       });
       return saveRequest(row, {...row.request, status:'merged', mergedRevisionId:receipt.revisionId, decision}, operation);
@@ -424,7 +440,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
           return operation.save(forkView({...row, state, version}));
         }
         case 'submit_design_request': return submit(args, actorId, operation);
-        case 'review_design_request': return review(args, actorId, owner, operation);
+        case 'review_design_request': return review(args, context.actor, owner, operation);
         default: fail(404, 'unknown_design_request_action', 'This proposal action is unavailable.');
       }
     });

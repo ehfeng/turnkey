@@ -493,6 +493,41 @@ function decisionDate(value) {
 function actorName(actor) {
   return typeof actor === 'string' ? actor : actor?.displayName ?? actor?.name ?? actor?.id;
 }
+function decisionTitle(item) {
+  return (item.outcome === 'accepted' ? 'Accepted' : 'Declined') + ' · ' + item.summary;
+}
+function appendDecisionNotes(entry, item) {
+  if (item.supersededById) entry.append(textElement('p','Replaced by a later decision.'));
+  if (item.rationale) entry.append(textElement('p',item.rationale));
+  if (!item.choices?.length) return;
+  const list = document.createElement('ul');
+  list.className = 'decision-choices';
+  for (const choice of item.choices) {
+    const row = textElement('li',choice.summary);
+    if (choice.supersededById) row.prepend(textElement('small','Replaced · '));
+    if (choice.rationale) row.append(textElement('p',choice.rationale));
+    list.append(row);
+  }
+  entry.append(list);
+}
+
+const related = document.createElement('section');
+related.id = 'related-decisions';
+related.hidden = true;
+el('plan-summary').after(related);
+function showRelatedDecisions(decisions) {
+  related.replaceChildren();
+  related.hidden = !decisions?.length;
+  if (related.hidden) return;
+  related.append(textElement('h3','Related decisions'));
+  for (const item of decisions) {
+    const entry = document.createElement('div');
+    entry.append(textElement('strong',decisionTitle(item)));
+    appendDecisionNotes(entry,item);
+    related.append(entry);
+  }
+}
+
 function showComments(container, comments) {
   container.replaceChildren(...comments.map(({actor, createdAt, message}) => {
     const item = document.createElement('div');
@@ -557,11 +592,9 @@ async function refreshReviews() {
   }));
   el('decision-history').replaceChildren(...decisions.map(item => {
     const entry = document.createElement('details');
-    const outcome = item.outcome === 'accepted' ? 'Accepted' : 'Declined';
-    entry.append(textElement('summary',outcome+' · '+item.summary));
+    entry.append(textElement('summary',decisionTitle(item)));
     entry.append(textElement('small',[item.title,actorName(item.actor),decisionDate(item.createdAt)].filter(Boolean).join(' · ')));
-    if (item.supersededById) entry.append(textElement('p','Replaced by a later decision.'));
-    if (item.rationale) entry.append(textElement('p',item.rationale));
+    appendDecisionNotes(entry,item);
     if (item.origin === 'branch') attachDiscussion(entry,item.planId);
     const revisionId = item.mergedRevisionId ?? item.sourceHeadRevisionId;
     if (revisionId) {
@@ -577,8 +610,9 @@ async function loadDiscussion(selected) {
   const thread = el('proposal-discussion');
   thread.replaceChildren(textElement('h3','Discussion'));
   try {
-    const {comments} = await request('/proposals/'+enc(selected.id));
+    const {comments,relatedDecisions} = await request('/proposals/'+enc(selected.id));
     if (plan !== selected) return;
+    showRelatedDecisions(relatedDecisions);
     const list = document.createElement('div');
     showComments(list, comments);
     const form = document.createElement('form');
@@ -613,6 +647,7 @@ async function showPlan(next) {
   walkthrough?.refresh();
   refreshButtons();
   el('plan').hidden = false;
+  showRelatedDecisions(next.relatedDecisions);
   void loadDiscussion(next);
   void refreshReviews().catch(error => notice(error.message));
   el('plan-title').textContent = next.title;

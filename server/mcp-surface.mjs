@@ -47,7 +47,7 @@ const workflows = [
   },
   {
     id:'inspect_design', title:'Inspect a saved design',
-    guide:'Resolve the exact branch head. Use object IDs from that revision to read a room or measure geometry. For an image, choose a room schematic or a saved 3D view where available.',
+    guide:'Resolve the exact branch head. Use object IDs from that revision to read a room or measure geometry. Check relatedDecisions before suggesting changes. For an image, choose a room schematic or a saved 3D view where available.',
     tools:['list_branches','get_project_revision','find_model_objects','get_room_context','measure_geometry','query_geometry','render_room',
       'render_view','get_model_documentation'],
     requires:['list_branches','get_project_revision'],
@@ -97,13 +97,13 @@ const workflows = [
   },
   {
     id:'merge_alternatives', title:'Review a private branch proposal',
-    guide:'Check branch permissions. Prepare a proposal at both exact heads. Discuss the changes and inspect validation. Resolving conflicts creates a new proposal version. Accept or decline the reviewed version with a summary and the reason whenever known.',
+    guide:'Check branch permissions. Prepare a proposal at both exact heads. Review relatedDecisions and explain any reversal. Discuss the changes and inspect validation. Resolving conflicts creates a new proposal version. Accept or decline the reviewed version with a summary and the reason whenever known.',
     tools:['list_branches','prepare_merge','get_merge_plan','resolve_merge_conflicts','list_proposals','get_proposal','comment_proposal','accept_proposal','decline_proposal'],
     requires:['list_branches','prepare_merge','get_merge_plan','accept_proposal'],
   },
   {
     id:'decision_history', title:'Review past decisions',
-    guide:'Check the project’s private decision history for the outcome of a branch or fork proposal and the reason for the choice.',
+    guide:'Filter private decision history by roomId, objectId, target branch or outcome. Read the full decision to distinguish individual choices before replacing any.',
     tools:['list_decisions','get_decision'],
     requires:['list_decisions','get_decision'],
   },
@@ -115,13 +115,13 @@ const workflows = [
   },
   {
     id:'review_fork_proposals', title:'Review public fork proposals',
-    guide:'Read the proposal and its changes before discussing it. The designated owner can request changes or decline with a private summary. Include an optional rationale when known.',
+    guide:'Read the proposal and its changes before discussing it. The designated owner can request changes or decline with a private summary. Record private choices and include rationale when known.',
     tools:['list_fork_proposals','get_fork_proposal','review_fork_proposal'],
     requires:['list_fork_proposals','get_fork_proposal'],
   },
   {
     id:'accept_fork_proposal', title:'Accept a public fork proposal', ownerOnly:true,
-    guide:'The designated owner prepares a comparison against main and reviews the exact request version. Accept with the review ID and a private decision summary while the proposal and main head still match. Include the rationale whenever known.',
+    guide:'The designated owner prepares a comparison against main and reviews relatedDecisions and the exact request version. Accept with the review ID and a private decision summary while the proposal and main head still match. Record independent choices and include rationale whenever known.',
     tools:['get_fork_proposal','prepare_fork_merge','accept_fork_proposal'],
     requires:['get_fork_proposal','prepare_fork_merge','accept_fork_proposal'],
   },

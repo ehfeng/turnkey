@@ -76,7 +76,10 @@ test('project documentation preserves the tool list and routes each exact revisi
   for (const name of proposalTools) assert.ok(proposals.text.includes(name),name);
   assert.doesNotMatch(proposals.text,/commit_merge|submit_fork_proposal/);
   const decisions = await docs(fetch,{topic:'decisions'});
-  assert.match(decisions.text,/supersedesDecisionId/);
+  for (const key of ['relatedDecisions','supersedesChoiceIds','supersedesDecisionIds','roomId','objectId','branch','outcome'])
+    assert.ok(decisions.text.includes(key),key);
+  for (const id of ['inspect_design','merge_alternatives']) assert.match(workflow(index,id).guide,/relatedDecisions/);
+  assert.match(proposals.text,/relatedDecisions/);
   const grouped = new Set(index.workflows.flatMap(group => group.tools));
   assert.deepEqual(index.tools.filter(tool => !grouped.has(tool.name)),[]);
 

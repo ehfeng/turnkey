@@ -71,19 +71,46 @@ The account and project MCP endpoints advertise the [inline comparison](https://
 
 ## Private proposals and decisions
 
+Read `get_room_context({projectId,revisionId,roomId})` before suggesting changes. Its `relatedDecisions` includes the current accepted and declined choices for the room across the project. Read the outcome before interpreting a choice. A declined option can explain what the owner already considered. If a proposal would reverse a choice, explain that tradeoff to the user.
+
 An alternative lives on a branch. Save directly whenever the branch allows it. To put a specific alternative up for discussion, use `prepare_merge` with the two branch names and their exact heads. Optional `title` (1–120 characters) and `description` (up to 2048) explain the proposal. The returned `id` is its `planId`. Neither branch moves. See [the worked example](#reviewed-merge-example) or request the `proposals` topic from `get_model_documentation`.
 
 | Task | MCP call |
 | --- | --- |
 | Find a proposal | `list_proposals({projectId})` returns `proposals` with the plan ID, title, source and target branches and status. |
-| Review it | `get_proposal({projectId,planId})` includes discussion. `get_merge_plan` takes the same IDs for the exact candidate and validation. |
+| Review it | `get_proposal({projectId,planId})` includes discussion and `relatedDecisions`. `get_merge_plan` takes the same IDs for the exact candidate and validation. |
 | Discuss it | `comment_proposal({projectId,planId,operationId,message})` adds a private comment. A comment leaves the choice open. |
 | Decide | `accept_proposal` advances the target branch. `decline_proposal` records the choice without moving either branch. Each needs target write access and takes `projectId`, `planId`, `operationId` and `summary`. Include `rationale` whenever known. |
 | Recall a choice | `list_decisions({projectId})` returns `decisions`. Use the row’s `id` as `decisionId` in `get_decision({projectId,decisionId})`. Outcomes are `accepted` or `declined`. |
 
 Each proposal version has its own `planId`. Versions share a `proposalId` and discussion. Each comment records which plan it addressed. A superseded plan points to `currentPlanId`. A stale proposal needs a fresh comparison before acceptance. Pass its latest plan ID as `previousPlanId` to `prepare_merge` with the current heads. You can change the source branch for a counterproposal. The target must stay the same. For a plan created before 0.58, start a fresh proposal.
 
-The private decision history covers branch proposals and public fork proposals. State the actual choice in a nonblank `summary` of up to 2048 characters. A separate `rationale` of up to 2048 characters is strongly encouraged. Preserve the user’s reason, including any conditions or tradeoffs. Omit it when unknown. When a new branch decision replaces a previous decision, pass the earlier ID in `supersedesDecisionId`. Room-specific choices stored by the `record_decision` edit remain part of the saved model.
+The private decision history covers branch proposals and public fork proposals. State the actual choice in a nonblank `summary` of up to 2048 characters. A separate `rationale` of up to 2048 characters is strongly encouraged. Preserve the user’s reason, including any conditions or tradeoffs. Omit it when unknown. Room-specific choices stored by the `record_decision` edit remain part of the saved model.
+
+### Recording and revisiting choices
+
+Use `choices` when different parts of a proposal might change independently. With no choices supplied, Turnkey associates the overall decision with the affected geometry. Otherwise supply 1–50 choices. Each requires its own nonblank summary and can include a rationale. Use `objectIds` for specific items or `roomIds` for a room-wide choice. Use stable IDs from the target or proposed model. If the verified build only identifies the room, use `roomIds` instead of guessing an object ID. Omit both ID fields on a choice to use the affected geometry. Both `prepare_merge` and `get_proposal` identify affected `roomIds` and `objectIds`. The `wideRoomIds` subset indicates rooms where at least one change affects the whole room or cannot be narrowed to an object. Each input ID list accepts 1–100 distinct IDs.
+
+For example, an agent approving a reading nook could call `accept_proposal` with the following arguments on a native model. Replace the sample IDs with IDs from the project.
+
+```json
+{
+  "projectId": "courtyard",
+  "planId": "plan-1",
+  "operationId": "approve-nook",
+  "summary": "Approve the reading nook",
+  "choices": [
+    {"summary": "Widen the window", "objectIds": ["window-west"], "rationale": "Bring daylight to the reading chair."},
+    {"summary": "Move the chair near the window", "objectIds": ["reading-chair"]}
+  ]
+}
+```
+
+A later chair move should leave the window choice intact. Check `relatedDecisions` in `prepare_merge`, `resolve_merge_conflicts`, `get_merge_plan` and `get_proposal`. Decisions can change while the reviewed geometry stays pinned. These results include only current matching choices. When `partialChoices` is true, use the returned choices for this review and `get_decision` for the full original decision. Specific objects match by ID. Room-wide choices and changes without precise object IDs match by room. A match invites review and does not block the change.
+
+- To replace only the chair choice, pass its returned `choices[].id` in `supersedesChoiceIds` on the new choice or on the decision.
+- To replace whole decisions, use their `id` values in `supersedesDecisionIds`. Branch decisions also accept `supersedesDecisionId` for one predecessor instead of the array. Replace each item only once. Never include a whole decision and its individual choices together. Follow `supersededById` on a decision or choice to the decision that replaced it.
+- To see earlier choices as well, use `list_decisions({projectId,roomId,objectId,branch,outcome})`. All filters are optional. `branch` selects the target branch. Combined room and object filters must match the same choice. Each matching decision includes all its choices, including replaced ones. Use `get_decision` to follow an individual decision by ID.
 
 <a id="design-requests"></a>
 
@@ -100,7 +127,7 @@ Use the account connector at `/mcp` with the project ID from a [shared design li
 | Discuss | Use `list_fork_proposals` and `get_fork_proposal`. Inspect the before and after values or open the returned link. Send `review_fork_proposal` with `requestId`, `expectedRequestVersion`, a message and action `comment`. The owner can also choose `request_changes` with a message or `decline` with a private summary and optional rationale. A message on decline is optional and visible to the contributor. Before a final decision the author can resubmit from the same fork by including the request ID and its expected version. |
 | Accept | The designated owner calls `prepare_fork_merge` with the request ID and expected request version. Inspect the changes against current main and the private build preview when supplied. Pass those same inputs plus `reviewId` and the reviewed `expectedHeadRevisionId`, a private `summary` and any `rationale` to `accept_fork_proposal`. Rebuild the comparison if either side changes. Republish explicitly to update the public snapshot. |
 
-Fork contributors see discussion messages. The decision summary and rationale stay private to the project. The `fork_proposals` topic covers the shared fork workflow. The private `proposals` topic requires project access.
+The designated owner can inspect `relatedDecisions` in `prepare_fork_merge`. When accepting or declining, the owner can use the same [choices and replacement arrays](#recording-and-revisiting-choices) as a private proposal. Fork contributors see discussion messages. Decision summaries, rationales, choices and replacements stay private to the project. The `fork_proposals` topic covers the shared fork workflow. The private `proposals` topic requires project access.
 
 On directory-backed projects with public fork proposals enabled, every current project owner with write access can edit, restore and merge branches into `main`. Admins and editors can save alternatives. Reviewers have read access. Check `list_branches` with `includeAccess: true` for the current connection. Public snapshot publication and acceptance of public fork proposals remain with the designated owner.
 
@@ -159,14 +186,14 @@ All paths below follow `/api/projects/{projectId}`. Responses are JSON and `Cach
 | GET `/history?head=...&cursor=...&limit=...` | Explicit head; opaque cursor, limit 1–200 | Revisions and `nextCursor` |
 | GET `/diff?from=...&to=...` | Exact revision IDs | Semantic changes |
 | POST `/commits` | `branch, expectedHeadRevisionId, operationId, state, message?` | New revision and branch head |
-| POST `/merge-plans` | Source/target branches, both expected head IDs, operation ID, optional title, description and previousPlanId | Saved proposal, candidate and conflicts |
-| GET `/proposals` or `/proposals/{id}` | None | Private proposals or one proposal including comments |
+| POST `/merge-plans` | Source/target branches, both expected head IDs, operation ID, optional title, description and previousPlanId | Saved proposal, candidate, conflicts and related decisions |
+| GET `/proposals` or `/proposals/{id}` | None | Private proposals or one proposal including comments and related decisions |
 | POST `/merge-plans/{id}/comments` | `operationId, message` | Private discussion |
-| GET `/merge-plans/{id}` | None | Saved candidate plan |
-| POST `/merge-plans/{id}/resolutions` | `operationId, resolutions` | New immutable plan version |
-| POST `/merge-plans/{id}/commit` | `operationId, summary, rationale?, supersedesDecisionId?, message?, intent?, summaries?` | New merge revision and decision ID |
-| POST `/merge-plans/{id}/decline` | `operationId, summary, rationale?, supersedesDecisionId?` | Declined decision, unchanged branches |
-| GET `/decisions` or `/decisions/{id}` | None | Private project decision history or one decision |
+| GET `/merge-plans/{id}` | None | Saved candidate plan and current related decisions |
+| POST `/merge-plans/{id}/resolutions` | `operationId, resolutions` | New immutable plan version and related decisions |
+| POST `/merge-plans/{id}/commit` | `operationId, summary, rationale?, choices?, supersedesDecisionIds?, supersedesChoiceIds?, message?, intent?, summaries?` | New merge revision and decision ID |
+| POST `/merge-plans/{id}/decline` | `operationId, summary, rationale?, choices?, supersedesDecisionIds?, supersedesChoiceIds?` | Declined decision, unchanged branches |
+| GET `/decisions` or `/decisions/{id}` | Optional list filters `roomId`, `objectId`, `branch`, `outcome` | Private project decision history or one decision |
 | POST `/reverts` | `branch, expectedHeadRevisionId, revisionId, operationId, message?` | New restore commit |
 | GET `/events?cursor=0&limit=100` | Numeric event cursor | Durable events and numeric next cursor |
 | GET `/operations/{operationId}` | Original retry ID | Original operation result |
@@ -481,7 +508,7 @@ When `upload_project_image` is listed, send a chat attachment in `file` or inlin
 1. `list_branches` → read `main` at `revision-a`.
 2. `create_branch({projectId,name:"kitchen-option",fromRevisionId:"revision-a",operationId:"branch-1"})`.
 3. Check `editPath` at `revision-a`. On a native model send `apply_project_edits` on the option branch with `baseRevisionId:"revision-a"`. On a source build, edit a working copy and commit its reviewed version.
-4. `prepare_merge` with both current branch heads. Inspect `candidate`, `diff`, `conflicts`, `validation` and `preview`. A `preview.status` of `not-generated` is not a rendered preview.
+4. `prepare_merge` with both current branch heads. Inspect `relatedDecisions`, `candidate`, `diff`, `conflicts`, `validation` and `preview`. A `preview.status` of `not-generated` is not a rendered preview.
 5. Use each conflict's listed `choices`. For `/extensions/<namespace>` choose the entire entry with `{[conflictId]:{choice:"source"}}` or `{[conflictId]:{choice:"target"}}`. Other conflicts may also offer `base`, `value` with a JSON `value`, or `delete`. JSON null and deletion differ. Use `resolve_merge_conflicts` with the current plan ID. The new plan supersedes the old one. Review the new candidate before deciding.
 6. After the owner chooses the reviewed option, call `accept_proposal({projectId,planId:plan.id,operationId:"accept-1",summary:"Rotate the kitchen table",rationale:"The owner prefers the approach from the hall."})`. Supply any required revision annotations separately in `intent` and `summaries`. Both heads must still match. If either moved, prepare a new merge and review it again.
 7. Retry the exact same successful commit request using the same operation ID after a lost response. Reusing that ID with different data or a different actor fails.

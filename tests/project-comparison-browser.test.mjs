@@ -96,6 +96,7 @@ test('compare three pinned room options, inspect fork history, accept one and de
   const accept=page.getByRole('button',{name:'Accept and merge'});
   const summary=page.getByLabel('Decision summary');
   await accept.click();
+  assert.equal(await page.locator('#related-decisions').isVisible(),false);
   assert.equal(await summary.evaluate(input=>input===document.activeElement),true);
   assert.equal((await call('/branches/main/snapshot')).revision.id,base.revisionId);
   await page.getByLabel('Project comment').fill('Keep the window aligned.');
@@ -116,6 +117,17 @@ test('compare three pinned room options, inspect fork history, accept one and de
   const latest = (await call('/branches/main/snapshot')).revision;
   assert.deepEqual(latest.parentRevisionIds,[base.revisionId,tips.ash]);
   assert.equal(latest.state.model.openings[0].widthMm,1200);
+  // Two decisions on the same alternative replace just one of its choices.
+  async function declineOak(notes) {
+    const plan=await call('/merge-plans',{sourceBranch:'oak',targetBranch:'main',
+      expectedSourceHeadRevisionId:tips.oak,expectedTargetHeadRevisionId:latest.id});
+    return call('/merge-plans/'+plan.id+'/decline',notes);
+  }
+  const previous=await declineOak({summary:'Keep the reading room layout',choices:[
+    {summary:'Avoid a narrow window',objectIds:['pane'],rationale:'The desk needs daylight.'},
+    {summary:'Leave room for books',objectIds:['face']},
+  ]});
+  await declineOak({summary:'Reserve wall space for a wardrobe',supersedesChoiceIds:[previous.choices[1].id]});
   await page.getByLabel('Source branch').selectOption('maple');
   await page.getByText('Add a title and description').click();
   await page.getByLabel('Proposal title').fill('Try the widest window');
@@ -123,6 +135,11 @@ test('compare three pinned room options, inspect fork history, accept one and de
   await page.getByRole('button',{name:'Prepare proposal'}).click();
   await page.getByRole('heading',{name:'Try the widest window'}).waitFor();
   await page.getByText('Measure the additional daylight.').waitFor();
+  const related=page.locator('#related-decisions');
+  await related.getByRole('heading',{name:'Related decisions'}).waitFor();
+  await related.getByText('Declined · Keep the reading room layout').waitFor();
+  await related.getByText('The desk needs daylight.').waitFor();
+  assert.equal(await related.getByText('Leave room for books').count(),0);
   await summary.fill('A larger opening is unnecessary');
   page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button',{name:'Decline proposal'}).click();
@@ -166,6 +183,11 @@ test('compare three pinned room options, inspect fork history, accept one and de
   assert.equal(await latestMain.count(),0);
   assert.equal(await mainStatus.isVisible(),true);
   await accepted.waitFor();
+  await page.getByText('Declined · Keep the reading room layout',{exact:true}).press('Enter');
+  const choices=page.locator('#decision-history .decision-choices li');
+  await choices.first().waitFor();
+  assert.match(await choices.first().innerText(),/^Avoid a narrow window/);
+  assert.match(await choices.last().innerText(),/^Replaced · Leave room for books/);
   assert.equal(await page.getByRole('button',{name:'Prepare proposal'}).count(),0);
   await call('/edits',{branch:'main',baseRevisionId:latest.id,message:'Second window',
     edits:[{type:'add_window',id:'second',wallId:'face',heightMm:800,widthMm:600,sillMm:1000,offsetMm:2600}]});

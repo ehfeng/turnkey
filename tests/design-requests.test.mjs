@@ -326,6 +326,11 @@ test('a fork decision requires a private summary and leaves a public outcome onl
   const plan = await prepare({requestId, version:1});
   const accept = {...target, expectedHeadRevisionId:plan.headRevisionId, reviewId:plan.reviewId};
   const decline = {...target, action:'decline'};
+  await assert.rejects(call('review_fork_proposal',{...target,action:'comment',message:'Consider this',
+    choices:[{summary:'A public comment cannot make a decision'}]},owner),{code:'invalid_design_review'});
+  await assert.rejects(call('accept_fork_proposal',{...accept,summary:'Raise the wall',
+    choices:[{summary:'Invalid object',objectIds:['missing']}]},owner),{code:'invalid_proposal'});
+  assert.equal(current(), initial);
   for (const extra of [{}, {summary:'  '}, {summary:'x'.repeat(2049)}, {summary:'One', rationale:12},
     {summary:'One', rationale:'x'.repeat(2049)}, {summary:'One', rationale:'a\0b'}]) {
     await assert.rejects(call('accept_fork_proposal', {...accept, ...extra}, owner), {status:400});
@@ -348,6 +353,7 @@ test('a fork decision requires a private summary and leaves a public outcome onl
   assert.equal(result.decision.createdAt, Date.parse(createdAt));
   assert.deepEqual(decision, {requestId, version:1, title:'Adjust the studio', changeIds:['walls:west'],
     projectId:store.projectId, origin:'fork', actor:owner.actor, baseRevisionId:initial,
+    targetBranch:'main',roomIds:['studio'],objectIds:['west'],wideRoomIds:[],
     outcome:'declined', summary:'Retain the original.', rationale:'Cost\nand time.'});
   const views = [result, await call('get_fork_proposal', {requestId}), await call('list_fork_proposals', {})];
   for (const view of views) {

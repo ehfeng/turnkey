@@ -439,3 +439,77 @@ test('a fork decline requires a private summary, with optional public feedback a
   assert.equal(decisions[0].rationale,undefined);
   assert.equal(decisions[0].mergedRevisionId,undefined);
 });
+
+test('one empty-account catalog covers private choices on declined and accepted public forks',async t=>{
+  const {env,directory,request,login,settle}=homeApp(t);
+  env.DESIGN_REQUEST_PROJECTS=[projectId];
+  env.DESIGN_REQUEST_OWNERS=JSON.stringify({[projectId]:'primary'});
+  const owner=await connectRpc(request,await login('primary'));
+  const contributor=await connectRpc(request,await login('visitor'));
+  const tools=new Map((await (await owner('tools/list')).json()).result.tools.map(tool=>[tool.name,tool]));
+  const call=async(client,name,args={},denied=false)=>{
+    const schema=tools.get(name)?.inputSchema;
+    assert.ok(schema,name);
+    const input=name==='list_homes'?args:{projectId,...args};
+    for (const key of schema.required) assert.ok(Object.hasOwn(input,key),name+' requires '+key);
+    for (const key of Object.keys(input)) assert.ok(schema.properties[key],name+'.'+key);
+    const {result}=await (await client('tools/call',{name,arguments:input})).json();
+    assert.equal(result.isError,denied,name+' '+JSON.stringify(result.structuredContent.error));
+    if (denied) assert.equal(result.structuredContent.error.code,'project_not_found');
+    return result.structuredContent;
+  };
+  for (const client of [owner,contributor])
+    assert.deepEqual((await call(client,'list_homes',{includeArchived:true})).homes,[]);
+
+  // Publication is opt-in. Provision the designated fixture after discovery.
+  directory.registerHome({...home,members:[{subject:'primary',role:'owner'}]});
+  env.PROJECTS.get(env.PROJECTS.idFromName(projectId)).provisionProject(home);
+  const {state}=setupArguments(null,{roomId:'library',levelId:'terrace'});
+  const {revisionId}=await call(owner,'initialize_project',{state,branch:'main',operationId:'init'});
+  const published=await call(owner,'publish_design',{expectedHeadRevisionId:revisionId,operationId:'publish'});
+  for (const name of ['review_fork_proposal','accept_fork_proposal']) {
+    const schema=tools.get(name).inputSchema;
+    const doc=await call(contributor,'get_model_documentation',{topic:'tool/'+name});
+    assert.deepEqual(doc.inputSchema,schema);
+    assert.deepEqual(schema.properties.choices.items.required,['summary']);
+    assert.ok(!schema.required.includes('choices'));
+    for (const key of ['choices','supersedesDecisionIds','supersedesChoiceIds'])
+      assert.deepEqual(schema.properties[key],tools.get('accept_proposal').inputSchema.properties[key]);
+  }
+  const author={call:(name,args)=>call(contributor,name,args)};
+  async function offer(key) {
+    const input=await submission(author,published,key);
+    const {forkId,expectedVersion,changeIds}=input;
+    await author.call('preview_fork_proposal',{forkId,expectedVersion,changeIds});
+    const proposal=await author.call('submit_fork_proposal',input);
+    return {requestId:proposal.requestId,expectedRequestVersion:proposal.version};
+  }
+  const first=await offer('initial');
+  const closed=await call(owner,'review_fork_proposal',{...first,action:'decline',operationId:'decline',
+    summary:'Retain the existing wall',choices:[{summary:'Keep the current height',objectIds:[edit.id],rationale:'Private budget'}]});
+  assert.equal(closed.decision.outcome,'declined');
+  const filters={roomId:'library',objectId:edit.id,branch:'main'};
+  const [prior]=(await call(owner,'list_decisions',{...filters,outcome:'declined'})).decisions;
+  assert.equal(prior.choices[0].rationale,'Private budget');
+  const next=await offer('funded');
+  const plan=await call(owner,'prepare_fork_merge',next);
+  assert.deepEqual(plan.relatedDecisions.map(d=>d.id),[prior.id]);
+  const accepted=await call(owner,'accept_fork_proposal',{...next,operationId:'merge',reviewId:plan.reviewId,
+    expectedHeadRevisionId:revisionId,summary:'Approve the taller wall',choices:[{
+      summary:'Allow full-height shelves',objectIds:[edit.id],supersedesChoiceIds:[prior.choices[0].id],
+    }]});
+  const context=await call(owner,'get_room_context',{revisionId:accepted.mergedRevisionId,roomId:'library'});
+  assert.deepEqual(context.relatedDecisions.map(d=>d.outcome),['accepted']);
+  const [current]=context.relatedDecisions;
+  assert.equal(current.choices[0].summary,'Allow full-height shelves');
+  assert.equal((await call(owner,'get_decision',{decisionId:prior.id})).choices[0].supersededById,current.id);
+  const shared=[await author.call('list_fork_proposals'),await author.call('get_public_design')];
+  for (const {requestId} of [first,next]) shared.push(await author.call('get_fork_proposal',{requestId}));
+  for (const decision of [prior,current]) {
+    for (const value of [decision.id,decision.summary,decision.choices[0].id,decision.choices[0].summary,'Private budget'])
+      assert.ok(!JSON.stringify(shared).includes(value));
+  }
+  await call(contributor,'list_decisions',filters,true);
+  await call(contributor,'get_decision',{decisionId:current.id},true);
+  await settle();
+});

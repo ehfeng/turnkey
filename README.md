@@ -100,7 +100,7 @@ Open the printed loopback URL. Upload the PNG floor plan and draw the room bound
 
 Open **Versions** to name the revision on screen, create an alternative, compare and resolve changes, or merge. Opening a checkpoint shows its saved state. Restoring a checkpoint creates a revision and retains the intervening history. Reference images, source evidence, catalog geometry and historical viewer files are retained with the project. A source-only historical revision identifies the records available from its import. [Project design](docs/project-spec.md)
 
-To discuss an alternative before merging, use `prepare_merge` to save a [private branch proposal](docs/project-api.md#private-proposals-and-decisions). Accepting or declining records the choice in `list_decisions`. Include the reason so later reviewers can see why. Ordinary edits can still go directly to a writable branch.
+To discuss an alternative before merging, use `prepare_merge` to save a [private branch proposal](docs/project-api.md#private-proposals-and-decisions). Check `relatedDecisions` in `get_room_context` and the proposed merge. Record independent choices when accepting or declining so a future reviewer can replace one and keep the others. Include the reason whenever known. Ordinary edits can still go directly to a writable branch.
 
 Use distinct working and backup directories. The backup captures a consistent SQLite snapshot and checks its referenced files. Restore into a new directory to keep the backup available for another recovery.
 

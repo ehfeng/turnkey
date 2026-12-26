@@ -822,13 +822,22 @@ test('independent sources merge and reconcile with actual checked heads; stale a
   }
   const one=await change('main','wall.mjs','west');
   const differently=await change('main','stair.mjs','open');
-  const alt=await change('alt','lamp.mjs','low');
+  const alt=await change('alt','design/vessel.mjs','export const segments = 14;');
   const a=await accept(one,'main-save'),b=await accept(alt,'alt-save');
   await assert.rejects(accept(differently,'stale'),/branch_conflict/);
   const next=await call('reconcile_working_copy',{workingCopyId:differently.workingCopyId,draftVersion:1,ontoRevisionId:a.revisionId,operationId:'reconcile'});
   assert.notEqual(next.workingCopyId,differently.workingCopyId);
   assert.deepEqual(next.changedPaths,['stair.mjs']);
-  const plan=await call('prepare_merge',{sourceBranch:'alt',targetBranch:'main',expectedSourceHeadRevisionId:b.revisionId,expectedTargetHeadRevisionId:a.revisionId,operationId:'merge'});
+  const review={sourceBranch:'alt',targetBranch:'main',expectedSourceHeadRevisionId:b.revisionId,expectedTargetHeadRevisionId:a.revisionId,operationId:'merge'};
+  const plan=await call('prepare_merge',review);
+  assert.deepEqual(plan.relatedDecisions,[]);
+  assert.deepEqual(plan.roomIds,['observatory']);
+  const other=await call('prepare_merge',{...review,operationId:'separate-proposal'});
+  const declined=await call('decline_proposal',{planId:other.id,operationId:'decline',summary:'Keep the original vase',
+    choices:[{summary:'Keep the silhouette',roomIds:['observatory']}]});
+  const retried=await call('prepare_merge',review);
+  assert.equal(retried.id,plan.id);
+  assert.deepEqual(retried.relatedDecisions,[declined]);
   assert.deepEqual(plan.conflicts,[]);
   assert.equal(plan.validation.valid,true);
   assert.equal(plan.preview.status,'ready');

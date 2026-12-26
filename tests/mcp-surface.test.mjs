@@ -87,6 +87,49 @@ test('proposal and decision schemas match the MCP catalog and its examples', asy
   assert.ok(!examples.some(row=>row.tool==='commit_merge'));
   const decisions = examples.filter(row=>row.tool==='accept_proposal');
   assert.ok(decisions.length && decisions.every(row=>row.arguments.summary && row.arguments.rationale));
+  const prior=examples.find(row=>row.tool==='get_proposal').result.relatedDecisions[0];
+  const choices=decisions.find(row=>row.arguments.choices).arguments.choices;
+  assert.equal(choices.length,2);
+  assert.deepEqual(choices[0].supersedesChoiceIds,[prior.choices[0].id]);
+});
+
+test('one initial empty account catalog exposes scoped choices and decision filters for both proposal paths',async () => {
+  const client=agent(createAccountMcpService({
+    authenticate:()=>({actor:{id:'owner'},canManageHomes:true,canWrite:true,supportsHomeCreation:true,supportsAgentSetup:true,homes:[]}),
+    createHome:async()=>{}, publicDesign:async()=>{}, projectService:()=>assert.fail('No project exists yet.'),
+  }));
+  const {tools}=await client.list();
+  const byName=new Map(tools.map(tool=>[tool.name,tool]));
+  for (const name of ['get_room_context','prepare_merge','resolve_merge_conflicts','get_merge_plan','get_proposal','prepare_fork_merge'])
+    assert.match(byName.get(name).description,/relatedDecisions/,name);
+  const list=byName.get('list_decisions').inputSchema;
+  assert.deepEqual(list.required,['projectId']);
+  for (const key of ['roomId','objectId','branch']) assert.equal(list.properties[key].type,'string');
+  assert.deepEqual(list.properties.outcome.enum,['accepted','declined']);
+  const {choices}=byName.get('accept_proposal').inputSchema.properties;
+  assert.equal(choices.minItems,1);
+  assert.equal(choices.maxItems,50);
+  assert.deepEqual(choices.items.required,['summary']);
+  assert.equal(choices.items.additionalProperties,false);
+  assert.match(choices.items.properties.rationale.description,/encouraged/);
+  for(const key of ['objectIds','roomIds','supersedesChoiceIds']) assert.ok(choices.items.properties[key].uniqueItems);
+  for(const name of ['accept_proposal','decline_proposal','accept_fork_proposal','review_fork_proposal']){
+    const schema=byName.get(name).inputSchema;
+    assert.deepEqual(schema.properties.choices,choices,name);
+    assert.ok(!schema.required.includes('choices'));
+    for(const field of ['supersedesDecisionIds','supersedesChoiceIds']) assert.ok(schema.properties[field].uniqueItems);
+  }
+});
+
+test('MCP rejects invalid choices and history filters before dispatch',async () => {
+  const client=agent(createProjectService({store:{projectId},authorize:()=>({actor:'editor'})}));
+  const base={planId:'offer',operationId:'accept',summary:'Adjust the nook'};
+  const valid={summary:'Move the chair'};
+  for(const choices of [[],Array(51).fill(valid),[{}],[{summary:' '}],[{...valid,id:'forged'}],
+    [{...valid,roomIds:[]}],[{...valid,objectIds:['chair','chair']}],[{...valid,supersedesChoiceIds:[2]}]])
+    await client.call('accept_proposal',{...base,choices},'invalid_arguments');
+  await client.call('decline_proposal',{...base,supersedesDecisionIds:['d','d']},'invalid_arguments');
+  await client.call('list_decisions',{outcome:'pending'},'invalid_arguments');
 });
 
 test('internal calls are unavailable through MCP, including guessed tool names and documentation topics', async () => {

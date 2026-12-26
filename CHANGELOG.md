@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.60.0
+
+Agents see [relevant decisions](docs/project-api.md#recording-and-revisiting-choices) when they inspect a room or review a proposal. Both accepted and declined choices appear. Each choice can have its own summary, optional rationale and affected rooms or objects. Without explicit choices, Turnkey derives the decision's scope from the changes. Replace a specific choice or several decisions together. Filter history by room, object, target branch and outcome.
+
+The project viewer shows individual choices in decision history and matching choices during branch review. Agents record choices through MCP or HTTP. Upgrade project coordinators and the account app together. An empty creation-enabled account gets the new arguments on its first tool listing. A client caching an older catalog may need to refresh it.
+
 ## 0.59.0
 
 Each successful push to `main` publishes the tested `turnkey-core` archive. The private `turnkey.place` repository owns production deployment. Self-hosters can [deploy the same package](docs/hosted-worker.md#deploy-a-pinned-package) with their own Worker profile and credentials. The optional [application entry](docs/hosted-worker.md#optional-application-entry) lets a trusted host wrap routing and group MCP catalogs. It adds no MCP tools or storage migrations.

@@ -1,5 +1,5 @@
 import {designEditTypes} from '../shared/design-changes.mjs';
-import {designEditSchemas} from './project-docs.mjs';
+import {decisionDetails, designEditSchemas} from './project-docs.mjs';
 import {projectError} from '../shared/project.mjs';
 
 const id = {type:'string', minLength:1, maxLength:256};
@@ -73,12 +73,12 @@ export const designRequestTools = [
     ...selection,title:{...id,maxLength:120},description:message,operationId},true,requestVersion),
   tool('list_design_requests','List proposals submitted by you or, for the owner, all proposals on this home.',{}),
   tool('get_design_request','Read a fork proposal, submission history, discussion and per-object comparison. Open the returned URL for visual review.',{requestId:id},false,detail),
-  tool('review_design_request','Discuss a fork proposal. Comments and requests for changes require a contributor-visible message. Only the owner may request changes or permanently decline. Decline (also called close) requires a private summary. A private rationale is strongly encouraged.',{
+  tool('review_design_request','Discuss a fork proposal. Comments and requests for changes require a contributor-visible message. Only the owner may request changes or decline. A decline requires a private summary and may include independent choices. A private rationale is strongly encouraged.',{
     ...requestVersion,action:{type:'string',enum:['comment','request_changes','decline','close']},operationId},true,{
-    message:{...message,minLength:0,description:'Feedback shared with the contributor. Optional when declining.'},summary,rationale}),
-  tool('prepare_design_merge','Owner only. Validate this submission against current main and review the resulting comparison before merging.',requestVersion,true),
-  tool('merge_design_request','Owner only. Accept the exact reviewed fork proposal into main if both versions still match. Record a private decision summary. A private rationale is strongly encouraged.',{
-    ...requestVersion,expectedHeadRevisionId:id,reviewId:id,summary,operationId},true,{rationale}),
+    message:{...message,minLength:0,description:'Feedback shared with the contributor. Optional when declining.'},summary,rationale,...decisionDetails}),
+  tool('prepare_design_merge','Owner only. Validate this submission against current main and review the comparison and private relatedDecisions before merging.',requestVersion,true),
+  tool('merge_design_request','Owner only. Accept the exact reviewed fork proposal into main if both versions still match. Record a private decision summary and optionally separate choices. A private rationale is strongly encouraged.',{
+    ...requestVersion,expectedHeadRevisionId:id,reviewId:id,summary,operationId},true,{rationale,...decisionDetails}),
 ];
 
 export function designRequestTool(name) {

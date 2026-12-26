@@ -414,3 +414,75 @@ test('unsupported furniture fields cannot silently disappear on save or history 
   }
   assert.equal(store.listBranches()[0].headRevisionId,'root');
 });
+
+test('replacements are scoped, authorized and atomic even when a merge would otherwise succeed',t=>{
+  const {store,db}=fixture({mainOwner:actor.id});
+  t.after(()=>db.close());
+  branch(store,'option');
+  const source=edit(store,'option','root','move',s=>s.design.instances[0].xMm=600);
+  const prepare=(operationId,targetBranch='main')=>store.prepareMerge({sourceBranch:'option',targetBranch,
+    expectedSourceHeadRevisionId:source,expectedTargetHeadRevisionId:'root',operationId,actor});
+  const early=prepare('early');
+  const first=prepare('first');
+  const original=store.declineProposal({planId:first.id,actor,operationId:'no',summary:'Keep the seating',choices:[
+    {summary:'Retain this chair',objectIds:['chair']},
+    {summary:'Keep the walkway open',roomIds:['studio'],rationale:'Leave space for a stroller.'},
+  ]});
+  const [chair,walkway]=original.choices;
+  // A decline changes a pending review's context, even though no geometry moved.
+  assert.deepEqual(early.relatedDecisions,[]);
+  for(const plan of [prepare('early'),store.getMergePlan(early.id),store.getProposal(early.id)])
+    assert.deepEqual(plan.relatedDecisions,[original]);
+  assert.deepEqual(store.relatedDecisions({roomIds:['studio'],objectIds:['different']})[0].choices,[walkway]);
+  assert.deepEqual(store.relatedDecisions({roomIds:['elsewhere']}),[]);
+  branch(store,'other');
+  const separate=prepare('separate','other');
+  for(const replacement of [{supersedesChoiceIds:[chair.id]},{supersedesDecisionIds:[original.id]}]) {
+    assert.throws(()=>store.declineProposal({planId:separate.id,actor:{id:'other'},operationId:'unauthorized',
+      summary:'Reverse a main decision',...replacement}),{code:'protected_branch'});
+  }
+  const accept={planId:early.id,actor,operationId:'yes',summary:'Adjust seating'};
+  for (const invalid of [
+    {choices:[{summary:' '}]}, {choices:[{summary:'Missing room',roomIds:['typo']}]},
+    {choices:[{summary:'Missing chair',objectIds:['typo']}]}, {supersedesChoiceIds:['unknown']},
+    {supersedesDecisionIds:[original.id,'unknown']}, {supersedesDecisionIds:[original.id],supersedesChoiceIds:[chair.id]},
+    {supersedesChoiceIds:[chair.id],choices:[{summary:'Twice',supersedesChoiceIds:[chair.id]}]},
+  ]) {
+    assert.throws(()=>store.commitMerge({...accept,...invalid}),e=>e.status===400 || e.status===404);
+    assert.equal(store.getProposal(early.id).status,'open');
+    assert.deepEqual(store.listDecisions(),[original]);
+  }
+  const later=prepare('later');
+  const decision=store.declineProposal({actor,operationId:'instead',planId:later.id,
+    summary:'Choose a different chair',supersedesChoiceIds:[chair.id]});
+  assert.throws(()=>store.commitMerge({...accept,supersedesChoiceIds:[chair.id]}),{code:'decision_superseded'});
+  assert.equal(store.getProposal(early.id).status,'open');
+  const approved=store.commitMerge({...accept,supersedesDecisionIds:[original.id,decision.id]});
+  const previous=store.getDecision(original.id);
+  assert.equal(previous.choices[0].supersededById,decision.id);
+  assert.equal(previous.choices[1].supersededById,approved.decisionId);
+  assert.deepEqual(store.relatedDecisions({roomIds:['studio']}).map(d=>d.id),[approved.decisionId]);
+});
+
+test('history room and object filters apply to the same choice and default scope follows the diff',t=>{
+  const {store,db}=fixture();
+  t.after(()=>db.close());
+  branch(store,'option');
+  const source=edit(store,'option','root','arrange',s=>{
+    s.design.instances[0].xMm=400;
+    s.design.instances.push({...s.design.instances[0],id:'bench',roomId:'porch'});
+  });
+  const proposal=plan(store,source,'root');
+  const result=store.commitMerge({planId:proposal.id,actor,operationId:'yes',summary:'Arrange seating',
+    choices:[{summary:'Keep the bench',objectIds:['bench']},{summary:'Move the chair',objectIds:['chair']}]});
+  assert.deepEqual(store.listDecisions({roomId:'porch',objectId:'chair'}),[]);
+  assert.deepEqual(store.listDecisions({roomId:'studio',objectId:'chair'}),[store.getDecision(result.decisionId)]);
+  assert.deepEqual(store.relatedDecisions({roomIds:['porch']})[0].choices.map(c=>c.summary),['Keep the bench']);
+  const next=edit(store,'option',source,'adjust',s=>s.design.instances[0].xMm=550);
+  const second=plan(store,next,result.revisionId);
+  assert.deepEqual(second.objectIds,['chair']);
+  const declined=store.declineProposal({planId:second.id,actor,operationId:'no',summary:'Leave as is',
+    choices:[{summary:'The chair stays here'}]});
+  assert.deepEqual(declined.choices[0].roomIds,['studio']);
+  assert.deepEqual(declined.choices[0].objectIds,['chair']);
+});
