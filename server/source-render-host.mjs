@@ -19,28 +19,42 @@ export function retainedRenderer({bucket, prefix, runtimeDigest, repositoryId, c
       if (result.runtimeDigest !== runtimeDigest || result.outputId !== outputId) throw Error('Mismatched render output.');
       return result;
     }
+    const digests = new Set(entries.map(([, digest]) => digest));
+    let transferredFiles = 0;
     let result = await render();
     if (result === null) return null;
     if (result.status === 'missing') {
       // A cold process can restore an immutable bundle with the existing
       // verified upload path. No Git token, builder or editor state required.
       const jobId = crypto.randomUUID(), path = 'jobs/' + jobId;
-      await call(path, {repositoryId, renderOutputId:outputId, cacheOwner:request.cacheOwner});
+      const start = await call(path, {repositoryId, renderOutputId:outputId, cacheOwner:request.cacheOwner,
+        runtimeDigest, renderFiles:files});
       try {
+        // Older servers omit missingAssets and receive the entire bundle.
+        const receipt = start.body && await start.json();
+        let uploads = digests;
+        if (receipt?.missingAssets !== undefined) {
+          const requested = new Set(digests);
+          if (receipt.id !== jobId || receipt.renderOutputId !== outputId || receipt.runtimeDigest !== runtimeDigest ||
+              !Array.isArray(receipt.missingAssets) || receipt.missingAssets.some(hash => !requested.delete(hash)))
+            throw Error('Invalid render asset inventory.');
+          uploads = receipt.missingAssets;
+        }
         let missing = false;
-        await transferBatch(new Set(entries.map(([, digest]) => digest)), async digest => {
+        await transferBatch(uploads, async digest => {
           const file = await bucket.get(prefix + 'files/' + digest);
           if (!file) { missing = true; return; }
-          await call(path + '/assets/' + digest, file.body, 'PUT');
+          await (await call(path + '/assets/' + digest, file.body, 'PUT')).body?.cancel();
+          transferredFiles++;
         });
         if (missing) return null;
-        result = await render({jobId, files});
+        result = await render(receipt?.missingAssets === undefined ? {jobId, files} : {jobId});
         if (result === null) return null;
       } finally {
         await call(path, null, 'DELETE').catch(() => {});
       }
     }
     if (result?.status !== 'ready' || !result.still) throw Error('Unable to render retained scene.');
-    return {...result.still, profile:result.profile};
+    return {...result.still, profile:{...result.profile, transferredFiles, reusedFiles:digests.size - transferredFiles}};
   };
 }

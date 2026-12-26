@@ -44,11 +44,11 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest,sourceOptions={}) {
     ],walls:[],openings:[]},
     boards:{},viewer:{},design:{schemaVersion:1,geometryRevision:'fixture',instances:[]}
   }}).revisionId;
-  source=createSourceWorkingCopies({store,sql,transaction,repository,runtimeDigest,...sourceOptions,async build({sourceCommit,state,workingCopyId,draftPreview,view,cacheOwner,cleanBuild}) {
+  source=createSourceWorkingCopies({store,sql,transaction,repository,runtimeDigest,...sourceOptions,async build({sourceCommit,state,workingCopyId,draftPreview,view,cacheOwner,cleanBuild,deferValidation}) {
     const bytes=await repository.read(sourceCommit,'design/vessel.mjs');
     if(bytes.toString().includes('broken')) return {status:'failed',diagnostics:['vessel syntax error']};
     const outputId=createHash('sha256').update(bytes).update(JSON.stringify(state)).digest('hex');
-    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...await buildExtras(workingCopyId,draftPreview,view,{cacheOwner,cleanBuild,state})};
+    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...await buildExtras(workingCopyId,draftPreview,view,{cacheOwner,cleanBuild,state,deferValidation})};
   }});
   const service=createProjectService({store,authorize:(req)=>({actor:req.headers.get('x-user')}),sourceAuthoring:source});
   const call=async(name,input,user='owner')=>{
@@ -1137,4 +1137,99 @@ test('a camera can use the unchanged published scene without attesting a new dra
   assert.equal(builds,1);
   await call('review_working_copy',{workingCopyId,draftVersion});
   assert.equal(builds,2);
+});
+
+test('MCP returns a fast draft before strict validation and shares that check with review',async t=>{
+  const tasks=[],builds=[],started=Promise.withResolvers(),finish=Promise.withResolvers();
+  const {call,base,store}=await fixture(t,async(id,draftPreview,view,{deferValidation})=>{
+    builds.push({draftPreview,deferValidation,view});
+    if(!draftPreview) {
+      started.resolve();
+      await finish.promise;
+      return {strictValidated:true,outputId:'strict'};
+    }
+    // Even a provider claiming strict validation cannot promote a fast draft.
+    return {strictValidated:true,outputId:deferValidation?'fast':'ordinary'};
+  },undefined,{waitUntil:task=>tasks.push(task),shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const version={workingCopyId,draftVersion},view={backgroundValidation:true};
+  assert.match((await call('get_model_documentation',{topic:'source_authoring'})).text,/backgroundValidation/);
+  await assert.rejects(call('preview_working_copy',{...version,view:{backgroundValidation:'true'}}),/invalid_arguments/);
+  await assert.rejects(call('preview_working_copy',{...version,view:{...view,cleanBuild:true}}),/invalid_view/);
+  const result=await call('preview_working_copy',{...version,view});
+  assert.equal(result.outputId,'fast');
+  assert.equal(result.status,'ready');
+  assert.equal(result.validation.status,'pending');
+  assert.equal(result.reportId,undefined);
+  await started.promise;
+  try {
+    const orbit=await call('preview_working_copy',{...version,view:{...view,roomId:'annex',orbitDeg:90}});
+    assert.match(orbit.viewerUrl,/orbitDeg=90/);
+    assert.equal(orbit.validation.status,'pending');
+    assert.equal(tasks.length,1);
+    assert.equal((await call('get_working_copy',{workingCopyId})).validation.status,'pending');
+    await assert.rejects(call('get_working_copy',{workingCopyId},'other'),/working_copy_not_found/);
+  } finally {finish.resolve();}
+  const [report]=await Promise.all([call('review_working_copy',version),...tasks]);
+  assert.equal(report.outputId,'strict');
+  assert.ok(report.reportId);
+  assert.deepEqual(builds,[
+    {draftPreview:true,deferValidation:true,view:{}},
+    {draftPreview:false,deferValidation:undefined,view:{}}
+  ]);
+  assert.equal((await call('get_working_copy',{workingCopyId})).validation.status,'passed');
+  assert.equal((await call('preview_working_copy',{...version,view})).validation.status,'passed');
+  assert.equal(tasks.length,1);
+  assert.equal(store.listBranches()[0].headRevisionId,base);
+});
+
+test('a failed background review leaves the draft visible and its version isolated',async t=>{
+  const tasks=[];
+  const {call,base,store}=await fixture(t,(id,draftPreview,view,{deferValidation})=>{
+    if(!draftPreview) return {status:'failed',diagnostics:[{message:'Bad placement'}]};
+    return {draftPreview:true,outputId:deferValidation?'fast':'standard'};
+  },undefined,{waitUntil:task=>tasks.push(task),shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const version={workingCopyId,draftVersion},fast={...version,view:{backgroundValidation:true}};
+  assert.equal((await call('preview_working_copy',fast)).outputId,'fast');
+  await Promise.all(tasks);
+  assert.deepEqual((await call('get_working_copy',{workingCopyId})).validation,
+    {status:'failed',code:'source_build_incomplete',message:'Bad placement'});
+  assert.equal((await call('preview_working_copy',fast)).validation.status,'failed');
+  assert.equal((await call('preview_working_copy',version)).outputId,'standard');
+  await assert.rejects(call('review_working_copy',version),/Bad placement/);
+  await assert.rejects(call('commit_working_copy',{workingCopyId,expectedDraftVersion:draftVersion,expectedHeadRevisionId:base,
+    reportId:'fast',operationId:'commit',intent:'Check',summaries:[]}),/Bad placement/);
+  await call('edit_working_files',{workingCopyId,expectedDraftVersion:draftVersion,operationId:'edit',
+    edits:[{op:'write',path:'design/vessel.mjs',text:'broken'}]});
+  assert.equal((await call('get_working_copy',{workingCopyId})).validation,undefined);
+  assert.equal((await call('preview_working_copy',{...fast,draftVersion:1})).status,'failed');
+  assert.equal(tasks.length,1);
+  assert.equal(store.listBranches()[0].headRevisionId,base);
+});
+
+test('finishing a background room check cannot certify a newer edit',async t=>{
+  const tasks=[],started=Promise.withResolvers(),release=Promise.withResolvers();
+  const {call,base}=await fixture(t,async(id,draftPreview,view,{deferValidation})=>{
+    if(draftPreview) return {draftPreview:true,draftRoomId:view.roomId};
+    assert.deepEqual(view,{});
+    assert.equal(deferValidation,undefined);
+    started.resolve();
+    await release.promise;
+    return {strictValidated:true};
+  },undefined,{roomDrafts:true,shareUnrenderedPreviews:true,waitUntil:task=>tasks.push(task)});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const fast={workingCopyId,draftVersion,view:{roomId:'annex',backgroundValidation:true}};
+  const draft=await call('preview_working_copy',fast);
+  assert.equal(draft.draftRoomId,'annex');
+  await started.promise;
+  try {
+    await call('edit_working_files',{workingCopyId,expectedDraftVersion:draftVersion,operationId:'edit',
+      edits:[{op:'write',path:'design/vessel.mjs',text:'export const segments=42;'}]});
+  } finally {release.resolve();}
+  await Promise.all(tasks);
+  assert.equal((await call('preview_working_copy',fast)).validation.status,'passed');
+  const current=await call('get_working_copy',{workingCopyId});
+  assert.equal(current.draftVersion,1);
+  assert.equal(current.validation,undefined);
 });

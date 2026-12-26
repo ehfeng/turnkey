@@ -93,3 +93,73 @@ test('cold and warm hosted views render the requested angle from the same author
     storage.delete(prefix+'files/'+files['viewer.js']);
     assert.equal(await host.renderStill({...input,cacheOwner:'other'}),null);
   });
+
+test('a retained scene change transfers only new content, scoped to the editor',async t=>{
+  const {chromium}=await import('playwright-core');
+  t.mock.method(chromium,'launch',async()=>({
+    newContext:async()=>({
+      route:async()=>{},newPage:async()=>({goto:async()=>{},waitForFunction:async()=>({jsonValue:async()=>'/9j/fixture'})})
+    }),close:async()=>{}
+  }));
+  const {host,input,files,prefix,storage,requests,options}=fixture(t);
+  const reads=[];
+  const get=options.bucket.get;
+  options.bucket.get=async key=>{
+    if(key.startsWith(prefix+'files/')) reads.push(key.slice((prefix+'files/').length));
+    return get(key);
+  };
+  function revision(scene,mesh) {
+    const put=bytes=>{
+      const hash=digest(bytes);
+      storage.set(prefix+'files/'+hash,bytes);
+      return hash;
+    };
+    const inventory={['blobs/'+digest('a')]:put('shared glass'),['blobs/'+digest('b')]:put('shared glass'),
+      ['blobs/'+digest('c')]:put(mesh),...files,'scene.json':put(scene)};
+    const ordered=Object.fromEntries(Object.keys(inventory).sort().map(name=>[name,inventory[name]]));
+    const outputId=digest(JSON.stringify(ordered));
+    storage.set(prefix+'manifests/'+outputId,JSON.stringify({files:ordered}));
+    return {...input,outputId};
+  }
+  async function render(request,count) {
+    const {profile}=await host.renderStill(request);
+    assert.equal(profile.transferredFiles,count);
+    assert.equal(profile.reusedFiles,6-count);
+    assert.equal(requests.filter(r=>r.startsWith('PUT ')).length,count);
+    requests.length=0;
+    assert.equal(reads.length,count);
+    return reads.splice(0).sort();
+  }
+  const original=revision('v1','spruce');
+  await render(original,6);
+  const moved=revision('v2','spruce');
+  assert.deepEqual(await render(moved,1),[digest('v2')]);
+  assert.deepEqual(await render(moved,0),[]);
+  assert.deepEqual(await render(revision('v3','birch'),2),[digest('v3'),digest('birch')].sort());
+  await render({...moved,cacheOwner:'other'},6);
+});
+
+test('render upload negotiation rejects mismatched inventories and supports earlier servers',async t=>{
+  const {options,input,files}=fixture(t);
+  const uploaded=[],cleaned=[];
+  const render=reply=>createCloudflareSourceHost({...options,compute:{async fetch(request) {
+    const path=new URL(request.url).pathname;
+    if(path==='/render') {
+      const {jobId,outputId,files:inventory}=await request.json();
+      if(jobId) assert.deepEqual(inventory,files);
+      return Response.json({outputId,runtimeDigest,...(jobId?{status:'ready',still:{}}:{status:'missing'})});
+    }
+    if(request.method==='PUT') uploaded.push(path.split('/').at(-1));
+    if(request.method==='DELETE') cleaned.push(path);
+    if(request.method!=='POST') return Response.json({});
+    const id=path.split('/').at(-1);
+    return Response.json(reply ? {id,renderOutputId:input.outputId,runtimeDigest,missingAssets:[],...reply} : {id});
+  }}}).renderStill(input);
+  for(const invalid of [{id:'other'},{renderOutputId:digest('other')},{runtimeDigest:digest('other')},
+    {missingAssets:[digest('unrelated')]},{missingAssets:[files['viewer.js'],files['viewer.js']]},{missingAssets:null}])
+    await assert.rejects(render(invalid),/Invalid render asset inventory/);
+  assert.equal(cleaned.length,6);
+  assert.deepEqual(uploaded,[]);
+  assert.equal((await render()).profile.transferredFiles,4);
+  assert.deepEqual(uploaded.sort(),Object.values(files).sort());
+});

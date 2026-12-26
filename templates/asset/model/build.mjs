@@ -1,3 +1,6 @@
+// Remove this opt-in if the builder depends on project state or shared side effects.
+export const turnkeyIncremental = 'geometry-v1';
+
 // Supply the actual product data alongside buildAsset to enable placement in the viewer.
 // Example for a floor-standing chair (replace with the measured or reported values):
 // export const catalogEntry = {

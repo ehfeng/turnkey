@@ -2,7 +2,9 @@ import { Worker } from 'node:worker_threads';
 import { createServer } from 'node:http';
 import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { link,mkdir,mkdtemp,readdir,readFile,rename,rm,writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname,join } from 'node:path';
+import { createPartCache } from './source-part-cache.mjs';
 import { sourcePreviewOutput } from './authoring-output.mjs';
 import { sceneFingerprintWithRecords, verifiedInventory } from './source-inventory.mjs';
 import { historicalPreviewStyle } from '../shared/preview-typography.mjs';
@@ -109,16 +111,38 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
   const root = join(directory,'source-previews');
   await mkdir(root,{recursive:true,mode:0o700});
   const signingKey = randomBytes(32);
+  // Scope local caches to this compiler process. Never use a session key as
+  // the deployment digest on a published revision.
+  const runtimeDigest=randomBytes(32).toString('hex');
+  const parts=createPartCache();
+  const geometryScope=randomBytes(32).toString('hex');
   const signature = (id,expiry) => createHmac('sha256',signingKey).update(id+'/'+expiry).digest('hex');
   const server = createServer(async(req,res) => {
     const deny = () => {res.writeHead(404);res.end();};
     if (req.headers.host !== '127.0.0.1:'+server.address().port || !['GET','HEAD'].includes(req.method)) return deny();
     const path = new URL(req.url,'http://127.0.0.1').pathname;
-    const match = /^\/([a-f\d]{64})\/(\d{1,14})\/([a-f\d]{64})\/(index\.html|viewer\.(?:css|js)|scene\.json|blobs\/[a-f\d]{64})$/.exec(path);
-    if (!match) return deny();
-    const [,id,expiry,mac,name] = match;
+    const asset=/^\/geometry\/([a-f0-9]{64})\/([a-f0-9]{64})$/.exec(path);
+    const grant=asset ? req.headers['x-turnkey-preview'] : path;
+    const match = /^\/([a-f\d]{64})\/(\d{1,14})\/([a-f\d]{64})\/(index\.html|viewer\.(?:css|js)|scene\.json|blobs\/[a-f\d]{64})$/.exec(grant);
+    if (!match || (asset && (asset[1]!==geometryScope || match[4]!=='index.html'))) return deny();
+    const [,id,expiry,mac] = match;
+    const name=asset ? 'blobs/'+asset[2] : match[4];
     if (+expiry<Date.now() || !timingSafeEqual(Buffer.from(mac),Buffer.from(signature(id,expiry)))) return deny();
     try {
+      if(asset) {
+        const hash=new Map(await inventory(id)).get(name);
+        if(!hash) return deny();
+        const headers={'Cache-Control':'private, no-cache, must-revalidate',ETag:'"'+hash+'"'};
+        if(req.headers['if-none-match']===headers.ETag) {
+          res.writeHead(304,headers);
+          return res.end();
+        }
+        const data=await readFile(join(root,id,name));
+        if(createHash('sha256').update(data).digest('hex')!==hash) return deny();
+        res.writeHead(200,{...headers,'Content-Type':'application/json','X-Content-Type-Options':'nosniff'});
+        return res.end(req.method==='HEAD'?undefined:data);
+      }
+      if(name==='scene.json') res.setHeader('X-Turnkey-Geometry',geometryScope);
       let data = await readFile(join(root,id,name));
       if (req.method==='GET' && name==='viewer.css') {
         const digest=createHash('sha256').update(data).digest('hex');
@@ -173,10 +197,15 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
       const still=await (await import('./authoring-still.mjs')).captureSourceStill(files,roomId,orbitDeg);
       return {...still,profile:{readMs,elapsedMs:elapsed(start)}};
     },
-    async build({sourceCommit,state,view={},draftPreview=false,cleanBuild=false}) {
+    async build({sourceCommit,state,view={},draftPreview=false,cleanBuild=false,cacheOwner,deferValidation}) {
+      let staging;
       try {
         const draftRoomId=roomDrafts && draftPreview && !cleanBuild ? view.roomId : undefined;
+        const scope=cacheOwner && !cleanBuild ? JSON.stringify([projectId,runtimeDigest,cacheOwner]) : null;
+        if(scope) staging=await mkdtemp(join(tmpdir(),'turnkey-parts-build-'));
+        const partCache=scope ? parts.snapshot(scope,staging,draftRoomId,draftPreview) : undefined;
         const result = await compileSourceInWorker({repositoryPath,sourceCommit,state,draftPreview,blobRoot:join(directory,'blobs'),
+          partCache,runtimeDigest,deferValidation:!cleanBuild && deferValidation===true,
           ...(draftRoomId?{draftRoomId,draftDetail}:{})});
         const output = await sourcePreviewOutput(result);
         const temp = await mkdtemp(join(root,'.build-'));
@@ -191,12 +220,15 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
         } finally {await rm(temp,{recursive:true,force:true});}
         const {outputId,roomFingerprints,sharedFingerprint}=output;
         const still=view.includeStill ? await (await import('./authoring-still.mjs')).captureSourceStill(output.files,view.roomId,view.orbitDeg) : null;
+        if(partCache && (result.strictValidated || (partCache.draftScope && result.draftRoomId===draftRoomId)))
+          await parts.promote(scope,partCache,result.partCacheUpdates,result.strictValidated);
         const validation=result.strictValidated ? {strictValidated:true} : {draftPreview:true,...(result.draftRoomId?{draftRoomId:result.draftRoomId}:{})};
         return {status:'ready',...validation,...(output.diagnostics ? {diagnostics:output.diagnostics} : {}),...(still?{still}:{}),
           ...(output.renderWarnings?.length?{renderWarnings:output.renderWarnings}:{}),
           outputId,viewerUrl:routeBase+outputId+'/index.html',sceneFingerprint:output.manifest.files['scene.json'],
           roomFingerprints,sharedFingerprint,profile:result.profile};
       } catch(error) {return sourceBuildFailure(error,{flattenDetails:true});}
+      finally {if(staging) await rm(staging,{recursive:true,force:true});}
     },
     async route(request) {
       const url = new URL(request.url);
@@ -206,6 +238,8 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
       return new Response(null,{status:302,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
         Location:'http://127.0.0.1:'+server.address().port+'/'+id+'/'+expiry+'/'+signature(id,expiry)+'/index.html'+url.search}});
     },
-    close:() => new Promise(resolve => server.close(resolve))
+    async close() {
+      await Promise.all([parts.close(),new Promise(resolve=>server.close(resolve))]);
+    }
   };
 }

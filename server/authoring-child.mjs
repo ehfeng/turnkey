@@ -81,7 +81,7 @@ try {
   } else {
     const partCache=workerData.partCache && openPartCache(workerData.partCache);
     const result = await compileSourceScene({state,read,draftPreview,changedPathsSince,onStage,onProfile,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
-      draftRoomId:workerData.draftRoomId,draftDetail:workerData.draftDetail,
+      deferValidation:workerData.deferValidation, draftRoomId:workerData.draftRoomId,draftDetail:workerData.draftDetail,
       partCache,incrementalPolicy:workerData.incrementalPolicy,runtimeDigest:workerData.runtimeDigest,
       readAsset:hash => readFile(join(blobRoot,hash))});
     if(partCache) result.partCacheUpdates=partCache.updates();

@@ -54,9 +54,12 @@ export async function sourcePreviewOutput(compiled) {
   const files = new Map([['index.html',Buffer.from(html)],['viewer.css',Buffer.from(css)],['viewer.js',Buffer.from(await viewerScript())],
     ['scene.json',Buffer.from(JSON.stringify(compiled.state))]]);
   if(compiled.draftRoomId) {
-    const label=compiled.profile?.geometry?.detail?.assets ? 'Room draft · Reduced detail' : 'Room draft';
     files.set('viewer.js',Buffer.concat([Buffer.from('if(('+openDraft.toString()+')('+JSON.stringify(compiled.draftRoomId)+')){\n'),
       files.get('viewer.js'),Buffer.from('\n}')]));
+  }
+  if(compiled.draftRoomId || compiled.deferValidation) {
+    const label=[compiled.draftRoomId?'Room draft':'Draft',compiled.profile?.geometry?.detail?.assets && 'Reduced detail',
+      compiled.deferValidation && 'Unvalidated'].filter(Boolean).join(' · ');
     files.set('index.html',Buffer.from(html.replace('</body>','<aside class="draft-label">'+label+'</aside></body>')));
     files.set('viewer.css',Buffer.from(css+'.draft-label{position:fixed;right:1rem;bottom:1rem;padding:.35rem .65rem;border-radius:.4rem;background:var(--espresso);color:var(--parchment);font:500 .85rem/1.5 var(--sans);pointer-events:none}'));
   }

@@ -64,7 +64,15 @@ function fixture(t) {
       }
       return Response.json({id});
     }
-    if(action==='build') return Response.json({status:'ready',runtimeDigest,outputId,manifest:{files}});
+    if(action==='build') {
+      const inventory=config.files??files;
+      return Response.json({status:'ready',runtimeDigest,outputId:digest(JSON.stringify(inventory)),manifest:{files:inventory}});
+    }
+    if(action==='output') {
+      events.push('output');
+      const data=config.output;
+      return new Response(data,{headers:{'Content-Length':String(data.length)}});
+    }
     if(action==='checkout') return Response.json({id,runtimeDigest,commit});
     assert.equal((await req.json()).assetBatch,1);
     return Response.json({id,checkoutCommit:commit,runtimeDigest,missingAssets:config.missing,assetBatch:config.batch});
@@ -117,4 +125,28 @@ test('a slow item does not stall another lane, and failure drains started work b
     stopped.push(n);
   }),/failed/);
   assert.deepEqual(stopped,[2,3,4,1]);
+});
+
+
+test('output aliases transfer a new digest once and preserve both paths in the manifest',async t=>{
+  const {build,events,config,stored,bucket}=fixture(t);
+  config.missing=[];
+  config.output=Buffer.from('shared glazing');
+  const hash=digest(config.output);
+  config.files={...files,['blobs/'+hashes[0]]:hash,['blobs/'+hashes[1]]:hash};
+  const prefix='turnkey-source/atrium/';
+  const put=bucket.put;
+  bucket.put=async(key,body,opts)=>{
+    if(key===prefix+'files/'+hash) {
+      assert.equal(opts.sha256,hash);
+      body=Buffer.from(await new Response(body).arrayBuffer());
+      assert.deepEqual(body,config.output);
+    }
+    put(key,body);
+  };
+  const result=await build();
+  assert.deepEqual(JSON.parse(stored.get(prefix+'manifests/'+result.outputId)).files,config.files);
+  assert.equal(events.filter(e=>e==='output').length,1);
+  await build();
+  assert.equal(events.filter(e=>e==='output').length,1);
 });

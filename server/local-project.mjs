@@ -71,6 +71,7 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
       server.closeAllConnections();
       await done;
     }
+    await sourceAuthoring?.drainValidations();
     await sourcePreview?.close();
     database?.close();
     database = null;
