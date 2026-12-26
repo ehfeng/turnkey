@@ -1,5 +1,5 @@
 // Bump when the default framing or wall visibility calculation changes.
-const storageKey = 'turnkey:framing:v2';
+const storageKey = 'turnkey:framing:v3';
 const lifetime = 90 * 24 * 60 * 60 * 1000;
 const maxChars = 65536;
 const disabled = {get:()=>null, set(){}};
