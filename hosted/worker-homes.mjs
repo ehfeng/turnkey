@@ -1,3 +1,4 @@
+import {routeSharing} from './worker-sharing.mjs';
 import {recordViewerPerformance} from './worker-performance.mjs';
 import {serveWorkspaceAsset} from './worker-workspace.mjs';
 import {fetchAccountPage} from './worker-account-page.mjs';
@@ -132,7 +133,7 @@ async function changeHome(request, env, directory, user) {
     if (typeof input.id !== 'string' || typeof input.revisionId !== 'string' || !input.revisionId) return unavailable();
     const access = await directory.membership(user.subject, input.id);
     if (!access) return unavailable();
-    if (!canEditProject(access.role)) return answer({error:'Only an owner or admin can retry this preview.'}, 403);
+    if (!canEditProject(access.role)) return answer({error:'Only an owner, admin or contributor can retry this preview.'}, 403);
     const project = await directory.projectById(input.id);
     if (!project) return unavailable();
     const {coordinator} = projectStorage(env, project.id);
@@ -234,6 +235,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       if (resource) return resource;
     }
     if (url.origin !== env.IDENTITY_ORIGIN) return missing();
+    if (pathname === '/api/sharing' || pathname.startsWith('/s/')) return routeSharing(request,directory);
     if (pathname === '/api/viewer-performance') return recordViewerPerformance(request, url, user);
     if (pathname === projectMembersRoute) {
       const current = await user();

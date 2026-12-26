@@ -26,7 +26,7 @@ export function createHomeDirectory(DurableObject) {
       super(ctx, env);
       this.#env = env;
       this.#storage = {sql:ctx.storage.sql, transaction:fn => ctx.storage.transactionSync(fn)};
-      this.#directory = createProjectDirectory({...this.#storage,
+      this.#directory = createProjectDirectory({...this.#storage,env,storage:ctx.storage,
         provision:project => this.#coordinator(project.id).provisionProject(project),
         purge:async id => {
           const receipt = await this.#coordinator(id).purgeHome(id);
@@ -59,8 +59,7 @@ export function createHomeDirectory(DurableObject) {
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS directory_upgrades (feature TEXT PRIMARY KEY)');
     }
 
-    #coordinator(id) {
-      const namespace = this.#env.PROJECTS;
+    #coordinator(id, namespace = this.#env.PROJECTS) {
       return namespace.get(namespace.idFromName(id));
     }
 
@@ -82,7 +81,7 @@ export function createHomeDirectory(DurableObject) {
 
     getAccountSession(hash) {
       const session = this.#accounts.getAccountSession(hash);
-      return session && {...session, ...this.accountProfile(session.subject)};
+      return session && {...session, ...this.accountProfile(session.subject),supportsSharing:true};
     }
     accountDisplayName(subject) {
       const [row] = this.#storage.sql.exec('SELECT display_name FROM account_profiles WHERE subject=?', subject);
@@ -258,17 +257,20 @@ export function createHomeDirectory(DurableObject) {
       }
     }
 
-    #memberCredential(subject, credential) {
+    #memberCredential(subject, credential, consent = true) {
       if (typeof credential?.authorization === 'string')
-        return this.#accountOAuth().creationCheck(credential.authorization, subject, true);
+        return this.#accountOAuth().creationCheck(credential.authorization, subject, consent);
       return () => credential !== undefined && this.#browserAccess(subject, credential);
     }
 
     async projectMembers(subject, projectId, credential) {
       try {
-        const authorized = await this.#memberCredential(subject, credential);
+        const [authorized,canShare] = await Promise.all([
+          this.#memberCredential(subject,credential),this.#memberCredential(subject,credential,'sharing'),
+        ]);
         if (!authorized()) return {status:403,code:'access_denied',error:'Sign in to manage project members.'};
         const roster = this.#directory.projectMembers(subject, projectId);
+        if (!canShare()) roster.invitations = roster.invitations.filter(invite => !invite.viaEmail);
         return {...roster,members:roster.members.map(member => {
           const displayName = this.accountDisplayName(member.subject);
           return displayName ? {...member,displayName} : member;
@@ -282,16 +284,47 @@ export function createHomeDirectory(DurableObject) {
 
     async changeProjectMember(subject, action, input, credential) {
       try {
-        const stillAuthorized = await this.#memberCredential(subject, credential);
+        const [stillAuthorized,canShare] = await Promise.all([
+          this.#memberCredential(subject,credential),this.#memberCredential(subject,credential,'sharing'),
+        ]);
         if (!stillAuthorized()) return {status:403,code:'access_denied',error:'Sign in to manage project members.'};
         const legacyProjectId = this.#env.ORIGINAL_CONNECTOR === 'legacy' ? this.#env.PROJECT_ID : undefined;
-        return await this.#directory.changeProjectMember(subject, action, input, {stillAuthorized, legacyProjectId});
+        return await this.#directory.changeProjectMember(subject, action, input, {stillAuthorized, canShare, legacyProjectId});
       } catch (error) {
         if (error.status >= 400 && error.status < 500)
           return {status:error.status,code:error.code,error:error.message};
         return {status:503,error:'Could not save project access. Try again.'};
       }
     }
+
+    async sharing(subject, action, input, credential) {
+      try {
+        const anonymous = subject == null && action === 'resolve';
+        if (!anonymous && (typeof subject !== 'string' || isReviewerSubject(subject) ||
+            (['accept','request','publish'].includes(action) && typeof credential !== 'string') ||
+            !(typeof credential === 'string' || typeof credential?.authorization === 'string')))
+          return {status:403,code:'access_denied',error:'Sign in to continue.'};
+        const authorized = anonymous ? () => true : await this.#memberCredential(subject,credential,'sharing');
+        if (!authorized()) return {status:403,code:'access_denied',error:'Sign in to continue.'};
+        const result = await this.#directory.shares.sharing(subject,action,input ?? {},{
+          authorized,session:typeof credential === 'string' ? credential : undefined,
+          selection:(id,revision) => {
+            const original = id === this.#env.PROJECT_ID ? this.#env.ORIGINAL_PROJECTS : undefined;
+            return this.#coordinator(id,original).browserSelection({revision,branch:'main'},false);
+          },
+        });
+        if (result.members) result.members = result.members.map(member => ({
+          ...member, displayName:this.accountDisplayName(member.subject),
+        }));
+        return result;
+      } catch (error) {
+        if (error.status >= 400 && error.status < 500 || error.code === 'email_unavailable')
+          return {status:error.status,code:error.code,error:error.message};
+        return {status:503,error:'Sharing is unavailable. Try again.'};
+      }
+    }
+
+    alarm() { return this.#directory.shares.alarm(); }
 
     bindReview(room, projectId, selector, access) {
       if (!this.projectById(projectId)) return false;
@@ -351,7 +384,8 @@ export function createHomeDirectory(DurableObject) {
         // home. Only a role-aware caller can be given read-only homes.
         const homes = projectRoles === true ? grant.homes : grant.homes.filter(home => home.role !== 'reviewer');
         return {...grant, homes, supportsHomeCreation:true, supportsHomeManagement:true,
-          supportsMallorn:true, supportsProjectMembers:true, supportsAgentSetup:true};
+          supportsMallorn:true, supportsAgentSetup:true, supportsProjectMembers:true, supportsProjectSharing:true,
+          supportsShareEmail:this.#directory.shares.emailEnabled()};
       } catch (error) {
         if (![401,403].includes(error.status)) throw error;
         return {status:error.status, code:error.code, message:error.message, headers:error.headers};

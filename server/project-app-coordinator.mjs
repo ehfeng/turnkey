@@ -427,7 +427,7 @@ export function createProjectAppCoordinator(DurableObject, options) {
         const namespace = this.#env.HOME_DIRECTORY;
         const directory = namespace.get(namespace.idFromName(this.#env.HOME_OBJECT));
         const member = await directory.membership(subject, projectId);
-        if (!canEditProject(member?.role)) denied='Only an owner or admin can edit this layout.';
+        if (!canEditProject(member?.role)) denied='Only an owner, admin or contributor can edit this layout.';
       }
       if (!isLayoutSubject(subject)) denied??='Sign in with a project editor account.';
       const request=new Request('https://project.invalid/api/projects/'+encodeURIComponent(projectId)+'/');

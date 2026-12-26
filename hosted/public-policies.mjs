@@ -48,6 +48,7 @@ export function policyContent(kind, settings, {draft = false} = {}) {
     ['account','Account and sign-in', [
       'Turnkey uses your Google account identifier to sign you in and check which homes you can open. If invitations are pending, Turnkey can ask Google for your verified email address and match a hash of it against invitations. You can set a display name and choose a collaborator icon.',
       'When someone invites you to a project, Turnkey stores the email address they enter. Owners and admins of that project can see it while the invitation is pending and after you join through it. Turnkey removes the address from active records when the invitation is canceled, your membership is removed, or your account or the home is deleted. An invitation hash can remain to prevent reuse.',
+      'When email sharing is enabled, Turnkey keeps your verified Google email for invitations and notifications until the address changes or you delete your account. If you request access, owners can see your email and optional note. Turnkey clears the note when an owner decides. Cloudflare delivers these messages. Recipients can keep copies.',
       'Turnkey uses cookies to complete sign-in and keep your session active. The sign-in step expires after 10 minutes. A browser session lasts up to 30 days unless you sign out earlier.',
     ]],
     ['designs','Your plans and designs', [
@@ -56,6 +57,7 @@ export function policyContent(kind, settings, {draft = false} = {}) {
     ]],
     ['access','Who can see your data', [
       'People with access to a home can see shared designs and history. When you have the interactive viewer open, other signed-in members of that home can see your display name, your collaborator icon and that you are present. Members viewing the same version can follow your view of the design. During an invited review, participants may see your name, collaborator icon, role and cursor. Proposals and comments can be visible to the other participants in a design request.',
+      'A shared view saves the version and camera or plan position. Joining through an invitation or approved request gives access to the whole project. If an owner enables Anyone with the link, anyone holding that link can see and copy the saved image. Revocation stops new loads. Downloaded images and third-party previews can remain.',
       'If you publish a design, people outside the home can view and copy the shared snapshot, including room names, dimensions, openings and furnishings. Withdrawing it stops new access through that publication. Copies, forks and previously delivered files may remain.',
       'Google provides sign-in. Cloudflare runs the hosted service and stores project records, files and previews. Turnkey processes technical information such as request identifiers, project and revision IDs, timing and errors to operate and troubleshoot the service.',
       'When you open a project as a signed-in member, the viewer can send Turnkey a summary of loading times and animation delays. These summaries exclude design content, project identifiers and camera positions.',

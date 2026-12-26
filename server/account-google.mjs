@@ -55,6 +55,9 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
   transaction(() => {
     run('CREATE TABLE IF NOT EXISTS account_logins (digest TEXT PRIMARY KEY, destination TEXT NOT NULL, expires INTEGER NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS account_sessions (digest TEXT PRIMARY KEY, subject TEXT NOT NULL, expires INTEGER NOT NULL)');
+    run(`CREATE TABLE IF NOT EXISTS share_session_emails (
+      session TEXT PRIMARY KEY REFERENCES account_sessions(digest) ON DELETE CASCADE,
+      email_hash TEXT NOT NULL)`);
     run('CREATE INDEX IF NOT EXISTS account_login_expiry ON account_logins(expires)');
     run('CREATE INDEX IF NOT EXISTS account_session_expiry ON account_sessions(expires)');
   });
@@ -73,7 +76,7 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
     const login = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     login.search = new URLSearchParams({
       client_id:clientId, redirect_uri:callback, response_type:'code',
-      scope:invitations?.hasPendingInvitations() ? 'openid email' : 'openid', prompt:'select_account',
+      scope:invitations?.shares?.emailEnabled() || invitations?.hasPendingInvitations() ? 'openid email' : 'openid', prompt:'select_account',
       state, code_challenge:await challenge(verifier), code_challenge_method:'S256',
     });
     run('DELETE FROM account_logins WHERE expires<=?', now());
@@ -86,7 +89,7 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
   }
 
   // Both identity claims come directly from Google's UserInfo response.
-  // Email matching is confined to the first claim of a pending invitation.
+  // The user cannot supply an arbitrary notification address.
   async function googleAccount(code, verifier) {
     const token = await fetcher('https://oauth2.googleapis.com/token', {
       method:'POST', redirect:'manual', body:new URLSearchParams({
@@ -104,7 +107,7 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
     const {sub, email, email_verified} = await profile.json();
     if (typeof sub !== 'string' || !/^[\x21-\x7e]{1,255}$/.test(sub) || isReviewerSubject(sub)) return null;
     const address = email_verified === true && typeof email === 'string' && email.trim().toLowerCase();
-    return {subject:sub, emailHash:address ? hex(await hash(address)) : null};
+    return {subject:sub, email:address, emailHash:address ? hex(await hash(address)) : null};
   }
 
   async function finish(request, params) {
@@ -119,8 +122,14 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
     catch { return failure(502); }
     if (!identity) return failure(403);
     if (identity.emailHash) invitations?.claimInvitations(identity.subject, identity.emailHash);
-    const token = random();
-    run('INSERT INTO account_sessions VALUES (?,?,?)', hex(await hash(token)), identity.subject, now() + sessionLifetime * 1000);
+    const token = random(), digest = hex(await hash(token));
+    transaction(() => {
+      run('INSERT INTO account_sessions VALUES (?,?,?)', digest, identity.subject, now() + sessionLifetime * 1000);
+      if (invitations?.shares?.emailEnabled()) {
+        invitations.shares.verifyContact(identity.subject,identity.email,identity.emailHash);
+        if (identity.emailHash) run('INSERT INTO share_session_emails VALUES(?,?)',digest,identity.emailHash);
+      }
+    });
     const response = new Response(null, {status:303, headers:{...headers, Location:login.destination}});
     response.headers.append('Set-Cookie', cookie(sessionName, token, sessionLifetime));
     response.headers.append('Set-Cookie', cookie(challengeName, '', 0));

@@ -658,6 +658,7 @@ export function createProjectStage(container, options = {}) {
       return true;
     },
     get isWalking() { return Boolean(walkView?.stage); },
+    get walkingLevelId() { return walkFloorId; },
     updateWalkthroughLocation() { walkLocation?.update(); },
     pickSurface,
     cancelPick:()=>endPick?.(),

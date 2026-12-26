@@ -738,3 +738,11 @@ body[data-overview] [data-review-measuring] > .review-fallback-tip { visibility:
 @media (max-width: 25rem) {
   .project-panel { max-height: calc(100dvh - 3 * var(--overview-edge) - 6.75rem); }
 }
+
+.home-content textarea {
+  resize: vertical; width: 100%; min-height: 6rem; padding: .75rem;
+  font: 1rem/1.4 var(--sans); color: inherit; background: var(--paper); border: 1px solid var(--field-border);
+}
+.shared-snapshot { display: grid; place-items: center; gap: 1rem; padding: 1rem; }
+.shared-snapshot h1 { font: 1rem/1.4 var(--mono); margin: 0; }
+.shared-snapshot img { max-width: 100%; max-height: calc(100dvh - 6rem); object-fit: contain; }

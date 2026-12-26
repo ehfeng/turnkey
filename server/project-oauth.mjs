@@ -17,7 +17,11 @@ const homeConsentVersion = 'homes-v1';
 const homeGrantPrefix = homeConsentVersion+'.';
 const membersConsentVersion = 'homes-v2';
 const membersGrantPrefix = membersConsentVersion+'.';
-const managesHomes = id => id.startsWith(homeGrantPrefix) || id.startsWith(membersGrantPrefix);
+const sharingConsentVersion = 'homes-v3';
+const sharingGrantPrefix = sharingConsentVersion+'.';
+const managesSharing = id => id.startsWith(sharingGrantPrefix);
+const managesMembers = id => id.startsWith(membersGrantPrefix) || managesSharing(id);
+const managesHomes = id => id.startsWith(homeGrantPrefix) || managesMembers(id);
 const reviewerCopyPrefix = 'reviewer-copy-v1.';
 const properties = { 'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff' };
 const rand = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -240,7 +244,7 @@ function createOAuth({origin,projectId,resourcePath,issuerPath='',resourceName='
         // Render only recognized fields. Neither the client name nor the
         // requested permissions are accepted as human-readable caller input.
         const data={client_id:c.id,redirect_uri:c.redirect,response_type:'code',resource:target,scope,code_challenge:challenge,code_challenge_method:'S256',...(state?{state}:{})};
-        if(account && write) data.consent_version=projectMembers ? membersConsentVersion : homeConsentVersion;
+        if(account && write) data.consent_version=projectMembers ? sharingConsentVersion : homeConsentVersion;
         if(reviewer) data.reviewer_consent=reviewerConsent;
         const hidden=Object.entries(data).map(([k,v])=>'<input type="hidden" name="'+k+'" value="'+escape(v)+'">').join('');
         const rights=write?'view designs, edit working copies and save revisions':'view designs and their history';
@@ -258,7 +262,7 @@ ${issuerPath ? '<body data-onboarding="consent"><main class="home-content">' : '
 ${copy ? '<p>Each connection gets its own copy. Only new branches can be edited. The main branch is read-only. The copy resets after 24 hours.</p>' : ''}
 ${reviewer ? '<p>This connection cannot access personal homes or manage homes. Access ends when the reviewer credential is disabled or replaced.</p>' : ''}
 ${account && write ? '<p>This also lets the assistant create new homes where enabled and rename, archive or restore homes you own. Permanent deletion of a managed home requires your explicit confirmation.</p>' : ''}
-${account && write && projectMembers ? '<p>It can also invite people and manage project members wherever your project role allows it.</p>' : ''}
+${account && write && projectMembers ? '<p>It can also save private view links, invite people by email, manage members, review and decide access requests, and revoke public view links wherever your project role allows it.</p>' : ''}
 <p>This connection can stay active for up to 90 days.</p>
 <form method="post" action="${endpoints}/authorize">${hidden}
 <button class="home-primary" name="decision" value="allow">Allow access</button>
@@ -276,7 +280,8 @@ ${account && write && projectMembers ? '<p>It can also invite people and manage 
         invalid('access_denied','Open the consent page again after switching accounts.',403);
       // A form opened before the expanded consent was shown can still post.
       const consent=account && write && single(fields,'consent_version');
-      const prefix=projectMembers && consent===membersConsentVersion ? membersGrantPrefix :
+      const prefix=projectMembers && consent===sharingConsentVersion ? sharingGrantPrefix :
+        projectMembers && consent===membersConsentVersion ? membersGrantPrefix :
         consent===homeConsentVersion ? homeGrantPrefix : '';
       const grant=copy ? reviewerCopyPrefix+crypto.randomUUID() : prefix+rand();
       const code=rand(),digest=await sha(code);
@@ -375,17 +380,19 @@ ${account && write && projectMembers ? '<p>It can also invite people and manage 
     return {sub:row.subject,aud:[...targets.keys()],projects:[projectId],scope:(reviewer && !reviewerCopyId) || projectReadOnly?'turnkey:read':row.scope,
       ...(reviewerCopyId && {reviewerCopyId}),
       canManageHomes:account && !reviewer && managesHomes(row.grant_id),
-      canManageProjectMembers:account && !reviewer && row.grant_id.startsWith(membersGrantPrefix)};
+      canManageProjectMembers:account && !reviewer && managesMembers(row.grant_id),
+      canManageSharing:account && !reviewer && managesSharing(row.grant_id)};
   }
   // The app first authorizes the MCP request, then calls the directory again
   // to create the home. Recheck at the actual write, after both async digests.
-  async function creationCheck(authorization, subject, requireMemberConsent = false) {
+  async function creationCheck(authorization, subject, consent = false) {
     const raw = /^Bearer ([\w-]{43})$/i.exec(authorization ?? '')?.[1];
     const digest = raw && await sha(raw);
+    const permitted = consent === 'sharing' ? managesSharing : consent ? managesMembers : managesHomes;
     return () => {
       const row = digest && tokenRow(digest);
       return account && !isReviewerSubject(subject) && row?.kind === 'access' && !row.spent && row.subject === subject &&
-        (requireMemberConsent ? row.grant_id.startsWith(membersGrantPrefix) : managesHomes(row.grant_id)) &&
+        permitted(row.grant_id) &&
         row.scope.split(' ').includes('turnkey:write');
     };
   }
@@ -393,9 +400,9 @@ ${account && write && projectMembers ? '<p>It can also invite people and manage 
   // grant but forwarded only the resulting subject to the private create RPC.
   function hasCreationGrant(subject) {
     return account && !isReviewerSubject(subject) && Boolean(first(`SELECT 1 FROM turnkey_oauth_grants g JOIN turnkey_oauth_tokens t
-      ON g.realm=t.realm AND g.id=t.grant_id WHERE g.realm=? AND g.subject=? AND (g.id GLOB ? OR g.id GLOB ?)
+      ON g.realm=t.realm AND g.id=t.grant_id WHERE g.realm=? AND g.subject=? AND (g.id GLOB ? OR g.id GLOB ? OR g.id GLOB ?)
       AND instr(' '||g.scope||' ',' turnkey:write ')>0 AND g.expires>? AND t.expires>?
-      AND t.spent=0 AND t.kind='access' LIMIT 1`,realm,subject,homeGrantPrefix+'*',membersGrantPrefix+'*',now(),now()));
+      AND t.spent=0 AND t.kind='access' LIMIT 1`,realm,subject,homeGrantPrefix+'*',membersGrantPrefix+'*',sharingGrantPrefix+'*',now(),now()));
   }
   const authorize=async(request,context)=>{
     const {origin:host,pathname}=new URL(request.url);

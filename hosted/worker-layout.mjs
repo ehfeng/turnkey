@@ -36,7 +36,7 @@ export async function routeLayoutRequest(request,coordinator,resolveMember,api='
     const member=await resolveMember();
     if(!member)return answer(401,'Sign in with a project editor account.');
     // Coordinators deploy separately, and older ones rely on this check.
-    if(!canEditProject(member.role))return answer(403,'Only an owner or admin can edit this layout.');
+    if(!canEditProject(member.role))return answer(403,'Only an owner, admin or contributor can edit this layout.');
     const input=action==='catalog'?{revisionId:url.searchParams.get('revision')}:await layoutBody(request);
     const response=await coordinator.productionLayout(member.subject,action,input);
     return Response.json(response.value,{status:response.status,headers});

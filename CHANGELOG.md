@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.55.0
+
+**Share** copies a private link to the current revision, room and camera or plan. Owners can email invitations, approve or decline requests, manage access and publish a revocable image of a saved view. Can view and Can edit apply to the whole project. Can edit allows design changes without membership administration. Existing admins and legacy editors keep their permissions.
+
+Account MCP adds [saved links and sharing management](docs/project-api.md#share-a-saved-view). Accepting invitations, requesting access and capturing public images use the viewer. Upgrade the native coordinators, private directory and app, [configure email](docs/hosted-worker.md#saved-view-sharing) and sign in again. Reconnect the account connector to approve sharing and refresh its catalog.
+
 ## 0.54.0
 
 The first account tool list now covers model setup, evaluation, object lookup, measurement, editing and preview. Agents can check and save a 3D room from measurements alone. An attached PNG is optional.

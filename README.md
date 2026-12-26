@@ -53,6 +53,8 @@ To place the location controls in another part of an embedded viewer, pass `navi
 
 ### See who is viewing the project
 
+In a directory-backed hosted viewer, open **Share** to copy a link to the current revision and view. **People with access** keeps the design private. With [email configured](docs/hosted-worker.md#saved-view-sharing), owners can invite people and review requests from signed-in visitors. Both **Can view** and **Can edit** grant access to the whole project, including its history. Only owners can create an **Anyone with the link** image. Check the visible details before sharing it. Revoking the link blocks future loads.
+
 In the hosted interactive viewer, signed-in project members appear in the header when two or more people have the project open in a visible tab. Each account gets one bubble. Open the project menu and choose **Account** to set your display name and choose an animal face for your collaborator bubble. Icon choices save as you select them. Choose **Initials** to use your initials again. A blank name gets a temporary label such as **Member 2**.
 
 Select someone’s bubble to follow their camera. You can see who is looking at a different version, but following requires the same revision. Moving your own camera stops following. Hiding or closing the tab disconnects it. Public visitors are excluded.

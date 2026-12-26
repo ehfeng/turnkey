@@ -1,3 +1,4 @@
+import {connectSharing, sharedCamera} from './browser-saved-view.mjs';
 import {reviewPanelsChanged} from '../preview/review-location.mjs';
 import {mountHouseReview, reviewLocation} from '../preview/house-review.mjs';
 import {viewerPerformance} from './browser-performance.mjs';
@@ -132,6 +133,7 @@ async function start() {
   if (settings.directory === 'signed-in') restoreInvitation();
   const revisionId = settings.projectRevision, projectId = settings.projectId;
   if (settings.member === 'true' && settings.branch === 'main') watchMain(projectId, updateLatestMain);
+  const saved = sharedCamera(revisionId);
   const output = projectUrl(settings.output);
   const metadata = settings.reviewData && loadProjectReview().catch(error => {
     reviewWarning('Review information unavailable.', error);
@@ -196,7 +198,7 @@ async function start() {
     assetBase, assetUrl:hash => localAssets.get(hash) ?? (published.has(hash) || !service
       ? assetBase+hash+'?render='+RENDER_VERSION : '/api/projects/'+encodeURIComponent(projectId)+'/blobs/'+hash),
     fetchAsset:geometryFetcher(output, projectId, state),
-    framingCache:createFramingCache(output, state),
+    framingCache:saved ? undefined : createFramingCache(output, state),
     reviewReady, furnitureService:service, presenceApi:settings.presenceApi, reviewSessions:settings.roomsApi || false, accountName,
     onFirstView:showView, onLocation:setLocation, onMotionFrame:metrics?.onMotionFrame,
   };
@@ -229,6 +231,7 @@ async function start() {
   menu.connectTools(review.host);
   // A wall selected during loading may now have a project-specific alias.
   setLocation(app.navigation.getParams(), {replace:true});
+  connectSharing({app,host:review.host,projectId,revisionId,saved});
   metrics?.toolsReady();
 }
 

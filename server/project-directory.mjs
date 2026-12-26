@@ -1,3 +1,4 @@
+import {createShareDirectory} from './share-directory.mjs';
 import {suggestSlug, validSlug} from '../shared/project-slug.mjs';
 import {sha256Hex} from '../shared/digest.mjs';
 import {isReviewerHomeId, isReviewerSubject} from '../shared/reviewer.mjs';
@@ -14,7 +15,7 @@ function checkSubject(subject) {
 
 function checkRole(role) {
   if (role !== 'owner' && !isInvitableProjectRole(projectMemberRole(role)))
-    fail(400, 'invalid_role', 'Expected an owner, admin or reviewer.');
+    fail(400, 'invalid_role', 'Expected an owner, admin, contributor or reviewer.');
 }
 
 function homeFields(input) {
@@ -50,7 +51,7 @@ async function inviteAddress(email) {
 
 // One SQLite directory serializes claims for the whole host. The coordinator
 // may be remote, so provisioning by stable ID must be safe to repeat.
-export function createProjectDirectory({sql, transaction, provision, purge, cleanup, now = Date.now}) {
+export function createProjectDirectory({sql, transaction, provision, purge, cleanup, now = Date.now, env = {}, storage}) {
   const run = (query, ...args) => sql.exec(query, ...args);
   const first = (query, ...args) => [...run(query, ...args)][0];
   transaction(() => {
@@ -73,6 +74,9 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     run('CREATE TABLE IF NOT EXISTS deleted_homes (id TEXT PRIMARY KEY)');
     run('CREATE TABLE IF NOT EXISTS deleted_home_claims (digest TEXT PRIMARY KEY)');
   });
+
+  const shares = createShareDirectory({run,first,transaction,now,fail,inviteAddress,projectById,
+    membership,projectMembers,addMember,env,storage});
 
   function projectById(id) {
     return project(first('SELECT * FROM homes WHERE id=? AND ready=1', id));
@@ -115,7 +119,10 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     if (!projectById(id) && !(role === 'owner' && first(`SELECT 1 FROM homes WHERE id=? AND ready IN (?,?)
       AND NOT EXISTS (SELECT 1 FROM home_members WHERE home=id AND role='owner')`, id, archived, deleting)))
       fail(404, 'unavailable', 'Project unavailable.');
-    if (role !== 'owner') run('DELETE FROM home_deletion_requests WHERE home=? AND subject=?', id, subject);
+    if (role !== 'owner') {
+      run('DELETE FROM home_deletion_requests WHERE home=? AND subject=?', id, subject);
+      if (membership(subject,id)?.role === 'owner') shares.forgetMember(subject,id);
+    }
     run('INSERT INTO home_members(subject,home,role) VALUES (?,?,?) ON CONFLICT(subject,home) DO UPDATE SET role=excluded.role', subject, id, role);
   }
   function hasPendingInvitations() {
@@ -133,7 +140,10 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       for (const {home, role} of claimed) {
         const joined = first(`INSERT INTO home_members(subject,home,role) VALUES (?,?,?)
           ON CONFLICT(subject,home) DO NOTHING RETURNING subject`, subject, home, role);
-        if (joined) run('UPDATE home_invitation_contacts SET subject=? WHERE email_hash=? AND home=?', subject, emailHash, home);
+        if (joined) {
+          shares.forgetMember(subject,home);
+          run('UPDATE home_invitation_contacts SET subject=? WHERE email_hash=? AND home=?', subject, emailHash, home);
+        }
         else run('DELETE FROM home_invitation_contacts WHERE email_hash=? AND home=?', emailHash, home);
       }
     });
@@ -147,6 +157,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
   }
 
   function removeMember(subject, id) {
+    shares.forgetMember(subject,id);
     run('DELETE FROM home_members WHERE subject=? AND home=?', subject, id);
     run('DELETE FROM home_preferences WHERE subject=? AND home=?', subject, id);
     run('DELETE FROM home_invitation_contacts WHERE subject=? AND home=?', subject, id);
@@ -170,10 +181,12 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       .map(row => ({subject:row.subject,role:projectMemberRole(row.role),...(row.email && {email:row.email})}));
     const invitations = [...run(`SELECT c.email, i.role FROM home_invitations i
       JOIN home_invitation_contacts c USING(email_hash,home) WHERE i.home=? AND i.claimed=0 ORDER BY c.email`, id)].map(row => ({...row}));
+    for (const {email,role:target,share} of run('SELECT email,role,share FROM share_invitations WHERE home=? ORDER BY email',id))
+      invitations.push({email,role:target,viaEmail:true,...(role==='owner' && {shareId:share})});
     return {project:projectById(id),role,members,invitations};
   }
 
-  async function changeProjectMember(subject, action, input, {stillAuthorized, legacyProjectId} = {}) {
+  async function changeProjectMember(subject, action, input, {stillAuthorized, legacyProjectId, canShare = () => true} = {}) {
     const {projectId:id, role, subject:target, email} = input ?? {};
     const address = ['invite','cancel'].includes(action) ? await inviteAddress(email) : null;
     return transaction(() => {
@@ -184,11 +197,19 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
           fail(403, 'role_forbidden', 'You do not have permission to manage that role.');
       };
       if (action === 'invite' || action === 'update') {
-        if (!isInvitableProjectRole(role)) fail(400, 'invalid_role', 'Choose Admin or Reviewer.');
+        if (!isInvitableProjectRole(role)) fail(400, 'invalid_role', 'Choose Admin, Contributor or Reviewer.');
         checkTarget(role);
       }
       const project = projectById(id);
       if (address) {
+        const explicit = shares.invitation(id,address.hash);
+        if (explicit) {
+          if (!canShare()) fail(403,'reauthorization_required','Reconnect and approve project sharing.');
+          checkTarget(explicit.role);
+          if (action !== 'cancel') fail(409,'pending_invitation','Cancel the saved-view invitation first.');
+          shares.cancel(id,address.hash);
+          return {project};
+        }
         const prior = first(`SELECT i.role, i.claimed, c.email, c.subject FROM home_invitations i
           LEFT JOIN home_invitation_contacts c USING(email_hash,home) WHERE i.email_hash=? AND i.home=?`, address.hash, id);
         if (prior && !prior.claimed) checkTarget(prior.role);
@@ -377,6 +398,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
   function forgetAccount(subject, legacyProjectId) {
     const impact = accountImpact(subject, legacyProjectId);
     if (impact.blockers.length) return impact;
+    shares.forgetAccount(subject);
     run('INSERT OR IGNORE INTO managed_homes SELECT home FROM home_claims WHERE subject=?', subject);
     for (const table of ['home_members','home_preferences','home_deletion_requests','home_claims','home_invitation_contacts'])
       run('DELETE FROM '+table+' WHERE subject=?', subject);
@@ -479,6 +501,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       transaction(() => {
         if (first('SELECT 1 FROM deleted_homes WHERE id=?', projectId)) return;
         cleanup?.(projectId);
+        shares.forgetHome(projectId);
         run('INSERT INTO deleted_homes VALUES (?)', projectId);
         for (const digest of digests) run('INSERT INTO deleted_home_claims VALUES (?)', digest);
         for (const table of ['home_members','home_preferences','home_invitations','home_invitation_contacts','home_claims','home_starters',
@@ -494,5 +517,5 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
   return {projectById, archivedProjectById, projectBySlug, membership, homes, defaultHome, selectHome,
     ownerHomes, updateHome, archiveHome, restoreHome, prepareHomeDeletion, reviewHomeDeletion, deleteHome,
     registerHome, hasPendingInvitations, claimInvitations, addMember, revoke, createHome, accountImpact, forgetAccount,
-    projectMembers, changeProjectMember};
+    projectMembers, changeProjectMember, shares};
 }

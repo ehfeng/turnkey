@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {accountSessionDigest} from '../server/account-google.mjs';
 import {connectRpc,homeApp,origin} from './fixtures/home-app.mjs';
 import {pngBase64,setupArguments} from './fixtures/native-home.mjs';
 
@@ -103,12 +104,20 @@ test('private member roles apply to account and project MCP grants before and af
   assert.deepEqual(await call(member,'list_homes'),{homes:[]});
   assert.equal((await call(member,'create_branch',branch('old-app'))).error.code,'project_not_found');
   legacyApp.mock.restore();
+  await call(owner,'update_home_member',{projectId,subject:'ivy',role:'contributor'});
+  assert.equal(directory.membership('ivy',projectId).role,'contributor');
+  assert.equal((await call(member,'create_branch',branch('edited'))).branch,'edited');
+  assert.equal((await invoke(member,'list_home_members',{projectId})).status,403);
+  assert.equal((await invoke(member,'invite_home_member',{projectId,email:'aster@example.com',role:'reviewer'})).status,403);
+  assert.equal((await invoke(member,'list_home_sharing',{projectId})).status,403);
+  assert.equal((await request('/settings/project-members?projectId='+projectId,{headers:{Cookie:cookie}})).status,404);
   await call(owner,'update_home_member',{projectId,subject:'ivy',role:'admin'});
   assert.equal((await call(member,'create_branch',branch('account'))).branch,'account');
   assert.equal((await invoke(scoped,'create_branch',branch('requires-consent'))).status,403);
   const scopedAdmin = await connectRpc(request,cookie,'/api/projects/'+projectId+'/mcp');
   assert.equal((await call(scopedAdmin,'create_branch',branch('scoped'))).branch,'scoped');
   assert.equal((await invoke(member,'invite_home_member',{projectId,email:'aster@example.com',role:'admin'})).status,403);
+  assert.equal((await invoke(member,'invite_home_member',{projectId,email:'aster@example.com',role:'contributor'})).status,403);
   await call(member,'invite_home_member',{projectId,email:'aster@example.com',role:'reviewer'});
   await call(member,'cancel_home_invitation',{projectId,email:'Aster@example.com'});
   assert.deepEqual((await call(member,'list_home_members',{projectId})).invitations,[]);
@@ -119,4 +128,107 @@ test('private member roles apply to account and project MCP grants before and af
   await call(owner,'remove_home_member',{projectId,subject:'ivy'});
   assert.equal((await call(member,'list_branches',{projectId})).error.code,'project_not_found');
   assert.equal((await invoke(scopedAdmin,'list_branches',{projectId})).status,401);
+});
+
+test('private MCP view links pin the camera and require current project membership and consent',async t=>{
+  const {directory,request,owner,ownerCookie,projectId,settle} = await fixture(t);
+  const image = await call(owner,'upload_project_image',{projectId,imageBase64:pngBase64});
+  const setup = {projectId,...setupArguments(image.id,{roomId:'meadow',levelId:'terrace'})};
+  const {revisionId} = await call(owner,'initialize_project',setup);
+  await settle();
+  const pose = {position:[7,2,-4],target:[1,1,0],zoom:1.3};
+  const view = {revisionId,scope:'room/meadow',view:'3d',pose};
+  const args = {projectId,view};
+  const {tools} = (await (await owner('tools/list')).json()).result;
+  const doc = await call(owner,'get_model_documentation',{projectId});
+  const group = doc.workflows.find(flow=>flow.id==='share_home_view');
+  assert.deepEqual(group.tools,['create_view_link','list_home_sharing','cancel_home_invitation','revoke_public_view']);
+  assert.ok(!tools.some(tool=>tool.name==='send_view_invitation'));
+  for (const name of group.tools) {
+    const tool = tools.find(tool=>tool.name===name);
+    const schema = await call(owner,'get_model_documentation',{projectId,topic:'tool/'+name});
+    assert.deepEqual(schema.inputSchema,tool.inputSchema);
+    assert.deepEqual(tool.securitySchemes[0].scopes,['turnkey:read','turnkey:write']);
+  }
+  const reader = await connectRpc(request,ownerCookie,'/mcp','turnkey:read');
+  assert.equal((await invoke(reader,'list_home_sharing',{projectId})).status,403);
+  assert.equal((await invoke(reader,'create_view_link',args)).status,403);
+  for (const invalid of [{revisionId:'missing'},{scope:'javascript:alert(1)'},{pose:{...pose,zoom:0}},
+    {pose:{...pose,target:pose.position}},{redirectUrl:'/untrusted'}]) {
+    assert.ok((await call(owner,'create_view_link',{projectId,view:{...view,...invalid}})).error);
+  }
+  assert.deepEqual((await call(owner,'list_home_sharing',{projectId})).shares,[]);
+  const link = await call(owner,'create_view_link',args);
+  assert.ok(link.shareId);
+  assert.equal(link.url,origin+'/s/'+link.shareId);
+  assert.deepEqual(await call(owner,'create_view_link',args),link);
+  assert.deepEqual((await call(owner,'list_home_sharing',{projectId})).shares,[{shareId:link.shareId,view}]);
+  const authorize = directory.authorizeAccount.bind(directory);
+  t.mock.method(directory,'authorizeAccount',async (...args)=>({...await authorize(...args),supportsProjectSharing:false}));
+  const older = (await (await owner('tools/list')).json()).result.tools;
+  assert.ok(!older.some(tool=>tool.name==='create_view_link'));
+  assert.deepEqual(older.find(tool=>tool.name==='invite_home_member').inputSchema.properties.role.enum,['admin','reviewer']);
+  assert.equal((await call(owner,'create_view_link',args)).error.code,'unsupported_tool');
+});
+
+test('account sharing routes exact email invitations and request decisions through the directory',async t=>{
+  const {directory,env,request,login,projectId,owner,settle} = await fixture(t);
+  env.EMAIL = {send:async () => ({messageId:'fixture'})};
+  env.SHARE_EMAIL_FROM = 'share@example.org';
+  const verified = await login('owner');
+  const {tools} = (await (await owner('tools/list')).json()).result;
+  for (const name of ['send_view_invitation','resend_view_invitation','decide_access_request']) {
+    const tool = tools.find(tool=>tool.name===name);
+    const doc = await call(owner,'get_model_documentation',{projectId,topic:'tool/'+name});
+    assert.deepEqual(doc.inputSchema,tool.inputSchema);
+    assert.equal(tool.annotations.openWorldHint,true);
+  }
+  const image = await call(owner,'upload_project_image',{projectId,imageBase64:pngBase64});
+  const setup = {projectId,...setupArguments(image.id,{roomId:'gallery',levelId:'upper'})};
+  const {revisionId} = await call(owner,'initialize_project',setup);
+  await settle();
+  const {shareId} = await call(owner,'create_view_link',{projectId,view:{revisionId,scope:'house',view:'3d'}});
+  const session = cookie=>accountSessionDigest(new Request(origin,{headers:{Cookie:cookie}}));
+  const email = 'fern@example.com';
+  const args = {projectId,email,shareId,role:'contributor'};
+  assert.equal((await call(owner,'send_view_invitation',{...args,role:'admin'})).error.code,'invalid_arguments');
+  assert.ok((await call(owner,'send_view_invitation',args)).ok);
+  assert.ok((await call(owner,'resend_view_invitation',{projectId,email})).ok);
+  assert.equal((await call(owner,'list_home_sharing',{projectId})).invitations[0].shareId,shareId);
+  // A form opened before sharing launched grants only the membership operations
+  // it described. Exercise both the app's grant check and the private RPC.
+  let oldToken;
+  const legacy = await connectRpc(async (url,init)=>{
+    if (init?.body instanceof URLSearchParams && init.body.has('consent_version'))
+      init.body.set('consent_version','homes-v2');
+    const response = await request(url,init);
+    if (init?.body instanceof URLSearchParams && init.body.has('grant_type'))
+      oldToken = (await response.clone().json()).access_token;
+    return response;
+  },verified);
+  const denied = await invoke(legacy,'list_home_sharing',{projectId});
+  assert.equal(denied.status,403);
+  assert.equal((await denied.json()).error.data.code,'reauthorization_required');
+  assert.equal((await directory.sharing('owner','list',{projectId},{authorization:'Bearer '+oldToken})).status,403);
+  assert.deepEqual((await call(legacy,'list_home_members',{projectId})).invitations,[]);
+  assert.equal((await invoke(legacy,'cancel_home_invitation',{projectId,email})).status,403);
+  assert.ok((await call(legacy,'invite_home_member',{projectId,email:'manual@example.com',role:'reviewer'})).invitationUrl);
+  await call(legacy,'cancel_home_invitation',{projectId,email:'manual@example.com'});
+  await call(owner,'cancel_home_invitation',{projectId,email});
+  assert.deepEqual((await call(owner,'list_home_sharing',{projectId})).invitations,[]);
+  const guest = await login('fern');
+  assert.equal(directory.membership('fern',projectId),null);
+  assert.ok((await directory.sharing('fern','request',{shareId,note:'Review the plans'},await session(guest))).ok);
+  const [pending] = (await call(owner,'list_home_sharing',{projectId})).requests;
+  assert.equal(pending.email,email);
+  const decision = {projectId,requestId:pending.requestId,decision:'approve'};
+  assert.equal((await call(owner,'decide_access_request',decision)).error.code,'invalid_arguments');
+  assert.ok((await call(owner,'decide_access_request',{...decision,role:'contributor'})).ok);
+  assert.equal(directory.membership('fern',projectId).role,'contributor');
+  const {publicId} = await directory.sharing('owner','publish',{projectId,shareId,image:'data:image/jpeg;base64,/9j/2Q=='},await session(verified));
+  assert.ok(publicId);
+  assert.equal((await call(owner,'revoke_public_view',{projectId,shareId})).shareId,shareId);
+  assert.equal((await directory.sharing(null,'resolve',{shareId:publicId})).status,404);
+  delete env.EMAIL;
+  assert.equal((await call(owner,'resend_view_invitation',{projectId,email})).error.code,'unsupported_tool');
 });

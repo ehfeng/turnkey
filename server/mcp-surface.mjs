@@ -130,6 +130,12 @@ const workflows = [
     tools:['list_homes','list_home_members','invite_home_member','update_home_member','remove_home_member','cancel_home_invitation'],
     requires:['list_home_members','invite_home_member'],
   },
+  {
+    id:'share_home_view', title:'Share an exact view and review access requests',
+    guide:'Pin a private revision and camera. Owners can review pending requests, invite by email when supported and revoke public links. Use the viewer to request access or enable public sharing.',
+    tools:['create_view_link','list_home_sharing','send_view_invitation','resend_view_invitation','cancel_home_invitation','decide_access_request','revoke_public_view'],
+    requires:['create_view_link','list_home_sharing'],
+  },
 ];
 
 export function withMcpWorkflows(doc) {
