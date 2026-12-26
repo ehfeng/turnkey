@@ -2,7 +2,7 @@
 
 Plan a renovation in 3D with [turnkey.place](https://turnkey.place/). Use floor plans and measurements to model your home, try furniture layouts and compare saved designs. [Connect ChatGPT or Claude to Turnkey with MCP](https://turnkey.place/docs/mcp).
 
-The Cloudflare Worker opens a hosted project at a branch, checkpoint, or exact revision. The project stores its house model, furniture, reference material, and design history. A push to the app repository can deploy a new viewer, and a saved project revision can change the house independently. See [deploy the Turnkey app](docs/hosted-worker.md) for the Git build and Worker configuration.
+The Cloudflare Worker opens a hosted project at a branch, checkpoint, or exact revision. The project stores its house model, furniture, reference material, and design history. This repository builds the reusable Turnkey package. The private `turnkey.place` repository deploys the hosted service from a pinned release. Each project keeps its own history across app upgrades. See [what makes up a project](docs/project-data.md) for storage, versioning and recovery. To run your own service, see [Deploy a Turnkey Worker](docs/hosted-worker.md#deploy-a-pinned-package).
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 
@@ -86,6 +86,8 @@ For shared cursors or a presentation, choose **Collaborate** from the project me
 Following affects your view alone. **Take control** still presents to the room. Selecting someone while presenting releases that control. To prevent loops, a participant who is following someone else cannot lead a second follower.
 
 ## Work on a database-backed project
+
+See the [data architecture and rollout plan](docs/data-architecture.md) for storage ownership, recovery and customer deployments. Application forks can save [versioned project extensions](docs/project-extensions.md) without changing the core format.
 
 Use Node 22.12 or newer. For a new local project, create its directory and run the editor. A restored project uses the same command with its existing project ID.
 

@@ -1,3 +1,4 @@
+import {PROJECT_SCHEMA_VERSION} from '../shared/project.mjs';
 import {initializeTool} from './project-board-tools.mjs';
 import {renovationLimits as limits} from '../shared/renovation.mjs';
 import {mcpVersion} from './mcp-catalog.mjs';
@@ -207,7 +208,7 @@ const tools = [
   ['get_branch_snapshot', 'Read the branch head, complete revision and its opaque sync cursor at one committed point.', input({branch}), false],
   ['get_branch_changes', 'Catch up from a cursor issued for this project and branch. Fetch each exact resulting revision, and take a new snapshot on cursor_expired.', input({branch,cursor:standalone(schema.$defs.BranchSnapshot.properties.cursor),limit:pagination.limit,includePatch:{type:'boolean',description:'Include field changes and immutable revision metadata for each change.'}},['branch','cursor']), false],
   ['compare_revisions', 'Compare two project states using stable entity IDs. Returns a semantic diff; does not write.', input({ from: revisionId, to: revisionId }), false],
-  ['commit_changes', 'Save a complete supported project state against the explicit branch head. Preserve untouched components. Repository geometry changes require the project adapter and validation.', input({ branch, expectedHeadRevisionId, operationId, message, ...summaryFields, state: { type: 'object', description: 'Complete resolved state returned by get_project_revision, with supported edits applied.' } }, ['branch', 'expectedHeadRevisionId', 'operationId', 'state']), true],
+  ['commit_changes', 'Save a complete supported project state against the explicit branch head. Preserve untouched components and all extensions. Repository geometry changes require the project adapter and validation.', input({ branch, expectedHeadRevisionId, operationId, message, ...summaryFields, state: { type: 'object', description: 'Complete resolved state returned by get_project_revision, with supported edits applied.' } }, ['branch', 'expectedHeadRevisionId', 'operationId', 'state']), true],
   ['prepare_merge', 'Save a private proposal comparing two branches at their exact heads. Optionally name and describe the alternative. Inspect conflicts and validation before deciding. Neither branch moves.', input({
     sourceBranch: branch, targetBranch: branch, expectedSourceHeadRevisionId: revisionId, expectedTargetHeadRevisionId: revisionId, operationId,
     title: { ...proposalText, minLength: 1, maxLength: 120 }, description: proposalText,
@@ -217,7 +218,7 @@ const tools = [
   ['get_proposal', 'Read a private proposal and its discussion. Use get_merge_plan for the full candidate.', input({planId}), false],
   ['comment_proposal', 'Add a private comment on this proposal version. A comment leaves the decision open.', input({planId, operationId, message:{...proposalText, minLength:1}}), true],
   ['get_merge_plan', 'Inspect an immutable merge plan, candidate, conflicts and validation before accepting it.', input({ planId: id('Immutable merge plan ID.') }), false],
-  ['resolve_merge_conflicts', 'Create a new immutable plan version with explicit resolutions. This supersedes the previous proposal. Inspect validation and use the new ID to decide.', input({ planId: id('Plan being resolved.'), resolutions: { type: 'object', description: 'Map each conflict ID to {choice: base|target|source|value|delete, value?: JSON}. JSON null differs from delete.', additionalProperties: { type: 'object', required: ['choice'], properties: { choice: { type: 'string', enum: ['base', 'target', 'source', 'value', 'delete'] }, value: {} }, additionalProperties: false } }, operationId }), true],
+  ['resolve_merge_conflicts', 'Create a new immutable plan version with explicit resolutions. This supersedes the previous proposal. Inspect validation and use the new ID to decide.', input({ planId: id('Plan being resolved.'), resolutions: { type: 'object', description: 'Map each conflict ID to {choice, value?} using its listed choices. For /extensions/<namespace> choose only source or target and omit value. JSON null differs from delete.', additionalProperties: { type: 'object', required: ['choice'], properties: { choice: { type: 'string', enum: ['base', 'target', 'source', 'value', 'delete'] }, value: {} }, additionalProperties: false } }, operationId }), true],
   ['accept_proposal', 'Accept a private proposal, record the decision and advance the target branch. Requires resolved conflicts, passing validation and both reviewed heads unchanged. Include the reason when known.', input({ ...decisionFields, message, ...summaryFields }, decisionRequired), true],
   ['decline_proposal', 'Decline a private proposal and record the decision without changing either branch. Include the reason when known.', input(decisionFields, decisionRequired), true],
   ['list_decisions', 'Read the private decision history for accepted and declined proposals from branches and public forks.', input({}), false],
@@ -258,7 +259,14 @@ const operationSchemas = new Map(nativeEdits.map(([definition, description]) => 
   return [operation.properties.type.const, operation];
 }));
 
-// Working copies share the original operations. Clearance rules are native only.
+// Account catalogs combine operations by type across homes. Keep the wire
+// schema stable and discover registered namespaces on the selected project.
+const extensionSchemas = new Map(['SetExtension','RemoveExtension','UpgradeExtension'].map(definition => {
+  const operation = standalone(schema.$defs[definition]);
+  return [operation.properties.type.const, operation];
+}));
+
+// Working copies share the original operations. Constraints and extensions are native only.
 export const workingEditSchema = {
   type:'object', required:['type'], oneOf:batchEdits.map(([key])=>operationSchemas.get(schema.$defs[key].properties.type.const)),
 };
@@ -271,7 +279,7 @@ export function projectToolsForEditTypes(editTypes) {
   return tools.map(([name, description, inputSchema, mutates, outputSchema]) => {
     if (['apply_project_edits','evaluate_project_edits'].includes(name) && editTypes?.length) {
       const {properties} = inputSchema;
-      const oneOf = Array.from(new Set(editTypes), type => operationSchemas.get(type) ?? {
+      const oneOf = Array.from(new Set(editTypes), type => operationSchemas.get(type) ?? extensionSchemas.get(type) ?? {
         type:'object', required:['type'], properties:{type:{const:type}},
       });
       const edits = {...properties.edits, items:{...properties.edits.items, oneOf}};
@@ -332,6 +340,10 @@ export function workflowTools(workflows) {
 }
 
 const topics = {
+  extensions: [
+    'Read state.extensions with get_project_revision. Each dotted namespace has its own schemaVersion, dependsOn list and data object. The complete map can contain up to 32 entries and 256 KiB of UTF-8 JSON.',
+    'The host registers versions, dependencies and validators. Keep legacy fields unchanged and use registered namespaces for new custom data. Preserve unfamiliar entries and their dependencies unchanged. Without a compatible validator, changes to those core components are blocked. Resolve namespace conflicts by choosing the entire source or target entry.',
+  ].join(' '),
   jobs: 'When a model runner is configured, request_room_model_update accepts a branch, its expected head, room ID, instruction and retry ID. Read get_project_job for progress. A completed job links the proposal revision and its pinned preview. A stale result leaves the current branch alone. Use the ordinary merge workflow to apply a proposal.',
   webhooks: 'A configured subscription delivers a filtered committed event over HTTPS with an HMAC signature, timestamp and event ID. Receivers deduplicate event IDs. Provider completions use their own signature verifier and completion IDs. Only an explicit room.model_update_requested event can start a runner job. Read get_event_deliveries for retry status.',
   setup: 'Author the floor plan and 3D model in state.model and supply state.design. Use stable IDs, millimeters and level-local coordinates (y up). Confirm scale and distinguish clear spans from wall centerlines. For inside measurements put the wall centerlines half a wall thickness outside the footprint. Supply wall heights and thicknesses. Confirm missing measurements or document assumptions. Replace all example values with the actual design. '+
@@ -371,11 +383,11 @@ const topics = {
   checkpoints: 'Use create_design_checkpoint with the exact acknowledged revision and a human-readable name. It records a stable checkpoint ID and revision ID. Use get_design_checkpoint to open it and pass its revisionId to create_branch, compare_revisions or revert_revision. After restoring an earlier design, use list_project_history from the new head and get_project_revision on the submission revision to recover a later frozen permit and its file digests.',
   decisions_and_conflicts: 'Inspect both alternatives with prepare_merge. Resolve conflicts explicitly. Review the new proposal and validation before calling accept_proposal. Use decline_proposal to record a rejection without moving either branch.',
   edits: 'On native revisions, send apply_project_edits with branch, baseRevisionId, operationId and up to 100 typed edits. Read topic tool/apply_project_edits for their schemas. Use add_room on an existing level. Add measured furniture with add_catalog_asset, then reference the same ID as instance.assetRevision in place_furniture. Use update_catalog_asset with that ID to replace only placementEnvelope across all instances. Operation IDs in dependsOnOperationIds identify causal predecessors. Independent changes can reconcile. On edit_conflict preserve the draft, inspect the conflicting fields, and submit the chosen resolution against a new base with a new operation ID.',
-  branch_sync: 'Use get_branch_snapshot to obtain the current state and branch cursor together. Subscribe or call get_branch_changes with that cursor and apply each change in order. Persist the cursor with the state it represents. On cursor_expired take a new snapshot and replay pending local operations. A sync cursor belongs to one project and branch. A checkpoint ID names a permanent design, a history cursor pages ancestry at a head, and an event cursor pages the project event log.',
+  branch_sync: 'HTTP clients use get_branch_snapshot to obtain the state and branch cursor together. Subscribe or call get_branch_changes with that cursor and apply each change in order. If a patch disagrees with cached values, reload its exact revision. In MCP use list_branches and get_project_revision. Persist the cursor with the state it represents. On cursor_expired take a new snapshot and replay pending local operations. A sync cursor belongs to one project and branch. A checkpoint ID names a permanent design, a history cursor pages ancestry at a head, and an event cursor pages the project event log.',
   local_preview: 'Open the project viewer at the intended branch or revision. In a hosted viewer with Furniture enabled, open Furniture and call the WebMCP site tool turnkey_preview_state in that same tab. Read the selected room and piece, catalog, design, sharing status and revision. Pass that revision as expectedRevision to turnkey_preview_apply with operations (place, move or remove) or to turnkey_preview_undo. Each batch and each completed gesture shares a single undo history. Read again if the draft changed. Only Save layout submits the draft for project review and publication. A remote MCP connection alone cannot access an open tab’s draft. Without site tools, use the labeled controls. The separate database-backed editor exposes inspect_design_preview, edit_design_preview and undo_design_preview.',
   coordinates: 'Physical plan coordinates use millimeters: x right, y up-plan, z up; yaw degrees counterclockwise. Three.js meters/Y-up maps [x,y,z] to [x/1000,z/1000,-y/1000]. PNG region coordinates use 0..1, origin top left, x right and y down. A calibrated transform is required for physical scale.',
-  ownership: 'The database owns versioned model geometry, project records, furniture, boards and image associations. Imports can retain immutable legacy sources and frozen deliverables as evidence. Use the supported typed operations to change model records.',
-  revisions: 'Page list_project_history from the same head. Restart without a cursor if the head changes. Project revisions pin all known component versions, including Git commits and furniture snapshots when present. Check completeness before editing or previewing imported history. Parent IDs preserve recorded ancestry. Read affectedObjectIds with get_project_revision. In addition to changed records, new revisions include room IDs for changes detected in built room geometry. A source refactor with unchanged geometry can leave this list empty.',
+  ownership: 'Use get_project_revision with a project revision ID. SQLite stores branch heads, revisions and their components. A native model needs no Git checkout. A source-backed revision pins its project Git commit and verified build in state.source. Several revisions can share the same commit. Asset and preview bytes live in separate storage. Use typed edits for native data and verified working copies for source edits. The designSchema below lists the only accepted furniture snapshot fields. Use room-local millimeters and yawDeg. Keep asset dimensions in the catalog and notes in records or boards.',
+  revisions: 'Read schemaVersion on the revision separately from model and design. An unsupported_revision_schema requires a compatible reader or a migration. Page list_project_history from the same head. Restart without a cursor if the head changes. Project revisions pin all known component versions, including Git commits and furniture snapshots when present. Check completeness before editing or previewing imported history. Parent IDs preserve recorded ancestry. Read affectedObjectIds with get_project_revision. In addition to changed records, new revisions include room IDs for changes detected in built room geometry. A source refactor with unchanged geometry can leave this list empty.',
   branches: 'Use list_branches with includeAccess and create an alternative from the selected head if needed. For apply_project_edits supply branch, baseRevisionId and operationId. For commit_working_copy or revert_revision supply the exact expectedHeadRevisionId. A conflict preserves the existing head; fetch the new state and reconcile explicitly. Retries must retain the exact original payload.',
   merges: 'prepare_merge pins source and target heads and finds a common ancestor. Inspect conflicts and validation. Resolve conflicts into a new immutable plan. Use accept_proposal with its planId and decision summary. If either head has moved, prepare and review a fresh proposal. The merge revision retains both parents.',
   evidence: 'Retain original source files, measurement units/endpoints, source locations and uncertainty. Unknown values stay null; measured, reported, inferred and assumed values are distinct. Preserve conflicting readings and the rationale for choosing one.',
@@ -398,7 +410,7 @@ const topics = {
   ].join(' '),
   permits: 'Existing, demolition and proposed states are distinct from alternatives. Frozen releases retain exact source and artifact references. Validation is not permit approval. Unknown required geometry remains a blocker.',
   images: 'Use upload_project_image when listed to stage a verified PNG, JPEG or WebP attachment or imageBase64. Pass its id as assetId to attach_pin_image or a save_pins item. Attached floor-plan images require PNG. Image roles are current photo, model render, inspiration or generated concept. Renders identify their input revision; generated concepts retain selected inputs and prompt. Generating images does not mutate spatial geometry.',
-  validation: 'The project adapter validates domain rules and compatibility of changed geometry, frames and furniture. Unsupported geometric edits fail explicitly. Errors include code, field/path details when available and a documentation topic. Never retry a rejected geometry change by bypassing validation.',
+  validation: 'Keep each retained mesh on its room’s level. Supply positive catalog dimensions when measured. Correction links must be reciprocal and acyclic. Replacing a decision keeps its questionId and marks the preceding decision superseded. Unsupported geometric edits fail explicitly. Errors include code, field/path details when available and a documentation topic. Never retry a rejected geometry change by bypassing validation.',
   board_snapshots: 'GET /api/projects/{projectId}/board-snapshot accepts exactly one explicit branch or revisionId. A branch is resolved once; the response is {projectId,branch,revisionId,boards}. Exact revision reads return branch:null. Send the returned ETag in If-None-Match to receive an authenticated 304 with no body when unchanged. ETags identify project, selector, immutable revision and representation version. Responses are private and require revalidation; historical reads remain pinned. Missing historical board state is null, not invented empty history.',
   transport: 'HTTP and MCP use the same authorization, operation validation and store calls. MCP is stateless Streamable HTTP using JSON responses. Mutations require an authenticated server-resolved actor and project membership; the client cannot assert actor identity.',
 };
@@ -425,6 +437,18 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
       .map(({name,description})=>({name,description})),
   };
   if (topic === 'renovation' && !installed.has('get_renovation')) return null;
+  if (topic === 'extensions') {
+    const editTypes = (capabilities.editTypes ?? []).filter(type => extensionSchemas.has(type));
+    const guide = editTypes.length
+      ? ' For a native revision with editPath typed, check edits with evaluate_project_edits before saving with apply_project_edits. Use set_extension with the registered schemaVersion and complete data, or remove_extension with that version. For older data, use upgrade_extension with the observed fromVersion. The host must supply every migration step.'
+      : ' This host offers no extension edits.';
+    return {schemaVersion:PROJECT_SCHEMA_VERSION,topic,text:topics.extensions+guide,editTypes,
+      definitions:capabilities.extensionDefinitions ?? [],extensionsSchema:standalone(schema.$defs.ProjectExtensions)};
+  }
+  if (topic === 'ownership') return {
+    schemaVersion:PROJECT_SCHEMA_VERSION, topic, text:topics.ownership, schemaUrl:base+'/schemas/project-v1.json',
+    designSchema:standalone(schema.$defs.DesignSnapshot),
+  };
   if (topic === 'setup') {
     if (!installed.has('initialize_project')) return {schemaVersion:1,topic,text:'Setup is unavailable on this host.'};
     const upload = installed.has('upload_project_image') ? 'Upload the PNG with upload_project_image using file or imageBase64.'
@@ -463,8 +487,8 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
   return { schemaVersion: 1, schemaUrl: `${base}/schemas/project-v1.json`, ...(topic ? { topic, text: topics[topic] } : {
     coordinatorVersion:mcpVersion,
     introduction: 'Call list_branches with includeAccess. For an empty project read topic setup. Otherwise use the exact branch head. '+editGuide,
-    discovery:'Use topic tool/<name> for an installed input schema. If a listed tool or argument is missing from your client, refresh its tools or reconnect to this endpoint and compare tools/list. Check the selected project and deployment versions before retrying.',
-    supportedSchemaVersions: [1], topics: [...Object.keys(topics).filter(key=>!topicTools[key] || installed.has(topicTools[key])), 'examples', ...(requests?['fork_proposals']:[])], capabilities,
+    discovery:'Use topic tool/<name> for an installed input schema. See topic extensions for registered namespaces and compatibility rules. If a listed tool or argument is missing from your client, refresh its tools or reconnect to this endpoint and compare tools/list. Check the selected project and deployment versions before retrying.',
+    supportedSchemaVersions: [PROJECT_SCHEMA_VERSION], topics: [...Object.keys(topics).filter(key=>!topicTools[key] || installed.has(topicTools[key])), 'examples', ...(requests?['fork_proposals']:[])], capabilities,
     tools: tools.map(({ name, description }) => ({ name, description })),
   }) };
 }

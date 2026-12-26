@@ -69,7 +69,9 @@ test('private source preview binds a retained inventory to an authorized actor, 
   const host=createCloudflareSourceHost({projectId:'atelier',artifacts:{get:async()=>repo},name:'house',id:'private',initialCommit:'c'.repeat(40),compute,
     runtimeDigest,bucket,retained:{get:async()=>null},previewOrigin,previewSecret:secret});
   const input={projectId:'atelier',sourceCommit:'c'.repeat(40),state:{}};
-  const result=await host.build({...input,cacheOwner:'invited'});
+  const extensions={'studio.lights':{schemaVersion:1,dependsOn:[],data:{note:'private'}}};
+  const result=await host.build({...input,state:{extensions},cacheOwner:'invited'});
+  assert.deepEqual(requests[0].state,{});
   assert.equal(result.outputId,outputId);assert.ok(revoked);
   assert.deepEqual(result.profile,profile);
   assert.deepEqual(result.renderWarnings,renderWarnings);

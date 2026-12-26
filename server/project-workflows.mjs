@@ -1,4 +1,5 @@
 import { canonical, copy, projectError, required } from '../shared/project.mjs';
+import { withoutProjectExtensions } from '../shared/project-extensions.mjs';
 import { projectWebhooks } from './project-webhooks.mjs';
 
 // The host provides a project-scoped database, delivery transport, and (optionally)
@@ -73,6 +74,10 @@ export function createProjectWorkflows({store,sql,transaction,subscriptions=[],s
     });
   }
 
+  function runnerRevision(id) {
+    const revision=store.getRevision(id);
+    return {...revision,state:withoutProjectExtensions(revision.state),components:withoutProjectExtensions(revision.components)};
+  }
   async function advanceJob(id) {
     const job=getJob(id);
     if (job.status === 'preparing') {
@@ -80,7 +85,7 @@ export function createProjectWorkflows({store,sql,transaction,subscriptions=[],s
       return 0;
     }
     if (job.status !== 'queued') return 0;
-    const revision=store.getRevision(job.baseRevisionId);
+    const revision=runnerRevision(job.baseRevisionId);
     if (store.listBranches().find(b=>b.name===job.branch)?.headRevisionId !== revision.id) {
       transaction(()=>{if (getJob(id).status==='queued') put({...job,status:'stale',updatedAt:iso()});});
       return 0;
@@ -146,7 +151,7 @@ export function createProjectWorkflows({store,sql,transaction,subscriptions=[],s
     });
     let preview, published, failure;
     try {
-      const revision=store.getRevision(job.baseRevisionId);
+      const revision=runnerRevision(job.baseRevisionId);
       if (preparePreview) {
         preview=await preparePreview({job,revision,edits});
       } else {

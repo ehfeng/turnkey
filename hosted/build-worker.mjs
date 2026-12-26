@@ -1,9 +1,10 @@
 // Build the deployed app from this checkout. Only resource names and routing
 // come from the operator's profile. Project content resides in project storage.
-import {mkdir, readFile, writeFile, copyFile, cp, realpath} from 'node:fs/promises';
+import {mkdir, readFile, writeFile, copyFile, cp, realpath, stat} from 'node:fs/promises';
 import {resolve, relative} from 'node:path';
-import {fileURLToPath, pathToFileURL} from 'node:url';
+import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
+import {isWorkerCommand} from './worker-command.mjs';
 import {build} from 'vite';
 import {buildWorkspace} from './build-workspace.mjs';
 import {policySettings} from './public-policies.mjs';
@@ -12,7 +13,7 @@ import {reviewNavigationStyles} from '../preview/review-navigation-styles.mjs';
 import {keyboardHintStyles} from '../preview/keyboard-hint-styles.mjs';
 import {previewTypography} from '../server/preview-typography-node.mjs';
 import {validateWebhookOrigins} from '../server/mcp-event-webhooks.mjs';
-import {loadLocalCompatibility, localWorkerConfig, writeLocalWorker} from './build-local-compatibility.mjs';
+import {loadLocalCompatibility, localWorkerConfig, modulePath, writeLocalWorker} from './build-local-compatibility.mjs';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
 const resourceName = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -107,7 +108,13 @@ export function workerConfig(profile, output=resolve(root,'dist/hosted')) {
   };
 }
 
-export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
+export async function buildWorker(profile, target=resolve(root,'dist/hosted'), {hostEntry}={}) {
+  // Only the operator's explicit build option can load a trusted entry point.
+  // Never resolve a module named by a project or by the deployment profile.
+  if (hostEntry!==undefined) {
+    hostEntry=await realpath(hostEntry);
+    if (!(await stat(hostEntry)).isFile()) throw Error('The host entry must be a module file.');
+  }
   await mkdir(target,{recursive:true});
   const output=await realpath(target);
   const local=await loadLocalCompatibility(profile);
@@ -142,14 +149,22 @@ export async function buildWorker(profile, target=resolve(root,'dist/hosted')) {
   }
   await copyFile(resolve(root,'preview/design-requests.css'),resolve(app,'design-requests.css'));
   await buildWorkspace(assetDirectory);
-  if (local) await writeLocalWorker(local,output,assetDirectory,resolve(root,'hosted'),deployment);
+  if (local) await writeLocalWorker(local,output,assetDirectory,resolve(root,'hosted'),deployment,hostEntry);
+  else if (hostEntry) {
+    appConfig.main='application-worker.mjs';
+    await writeFile(resolve(output,appConfig.main),[
+      'import {createApplication} from '+modulePath(output,hostEntry)+';',
+      'export default createApplication();',
+      '',
+    ].join('\n'));
+  }
   const configPath=resolve(output,'wrangler.json');
   await writeFile(configPath,JSON.stringify(deployment?.config ?? appConfig,null,2)+'\n');
   return configPath;
 }
 
-if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const {values}=parseArgs({options:{profile:{type:'string'},output:{type:'string'}}});
+if(isWorkerCommand(import.meta)) {
+  const {values}=parseArgs({options:{profile:{type:'string'},output:{type:'string'},'host-entry':{type:'string'}}});
   const input=values.profile ? await readFile(values.profile,'utf8'):process.env.TURNKEY_DEPLOYMENT;
   if(!input)throw Error('Set the TURNKEY_DEPLOYMENT build variable or supply --profile /path/to/deployment.json.');
   const profile=JSON.parse(input);
@@ -161,5 +176,5 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   if (process.env.TURNKEY_GOOGLE_VERIFICATION_FILE) profile.googleVerificationFile = process.env.TURNKEY_GOOGLE_VERIFICATION_FILE;
   if (process.env.TURNKEY_PUBLIC_POLICIES) profile.publicPolicies = JSON.parse(process.env.TURNKEY_PUBLIC_POLICIES);
   if (process.env.TURNKEY_OPENAI_APPS_CHALLENGE) profile.openaiAppsChallenge = process.env.TURNKEY_OPENAI_APPS_CHALLENGE;
-  console.log('Worker configuration written to '+await buildWorker(profile,values.output));
+  console.log('Worker configuration written to '+await buildWorker(profile,values.output,{hostEntry:values['host-entry']}));
 }

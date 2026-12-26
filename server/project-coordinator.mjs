@@ -61,7 +61,7 @@ export function createMainAccess(env,projectId,mainOwner) {
   };
 }
 
-export function createProjectCoordinator({authorize,validateState,createWorkflows,createSourceAuthoring,imageFileOrigins,sendEventWebhook,
+export function createProjectCoordinator({authorize,validateState,createProjectExtensions,createWorkflows,createSourceAuthoring,imageFileOrigins,sendEventWebhook,
   namespace=env=>env.PROJECTS,bucket=env=>env.PROJECT_ASSETS,viewerAssets=env=>env.ASSETS,workflowIntervalMs=60_000}={}) {
   if (typeof authorize !== 'function') throw new TypeError('Supply a project membership authorizer.');
   if (!Number.isSafeInteger(workflowIntervalMs) || workflowIntervalMs<1000) throw new TypeError('Invalid workflow alarm interval.');
@@ -124,6 +124,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       const mainOwner=designOwner(env,projectId);
       const mainAccess=createMainAccess(env,projectId,mainOwner);
       const store=createProjectStore({sql,transaction,projectId,mainOwner,canWriteMain:mainAccess?.allows,
+        projectExtensions:createProjectExtensions?.({env,projectId}),
         validateState(state,parent,context) {
           guardSourcePublication(sourceAuthoring,state,parent,context);
           if (home && (state.viewer?.renderer===nativeRenderer || parent?.viewer?.renderer===nativeRenderer)) {

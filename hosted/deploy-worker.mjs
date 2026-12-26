@@ -4,8 +4,8 @@ import {execFileSync} from 'node:child_process';
 import {appendFile, mkdtemp, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
+import {isWorkerCommand} from './worker-command.mjs';
 import {deployRetainedWorker} from './deploy-retained-worker.mjs';
 
 const wranglerVersion = '4.162.0';
@@ -55,7 +55,7 @@ export async function deployWorker({config='dist/hosted/wrangler.json',env=proce
   }
 }
 
-if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+if(isWorkerCommand(import.meta)) {
   const {values}=parseArgs({options:{config:{type:'string'}}});
   console.log('Deployed Worker version '+await deployWorker({config:values.config}));
 }

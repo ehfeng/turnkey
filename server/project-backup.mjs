@@ -9,6 +9,8 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {sourcePath} from './source-paths.mjs';
 import {collectionRoots,directoryCollectionStore,transferCollections} from './project-collections.mjs';
+import {copy} from '../shared/project.mjs';
+import {checkProjectExtensions} from '../shared/project-extensions.mjs';
 import {fileURLToPath} from 'node:url';
 
 const execute=promisify(execFile);
@@ -28,6 +30,29 @@ async function hashFile(path, destination) {
   return {sha256:digest.digest('hex'),size};
 }
 
+// SQLite's integrity_check cannot follow project-scoped IDs embedded in JSON.
+function checkHistory(db, hasTable) {
+  if (!hasTable('project_revisions')) return;
+  const refs = [
+    'SELECT project,head AS id FROM project_branches',
+    "SELECT r.project,p.value FROM project_revisions r,json_each(r.document,'$.parentRevisionIds') p",
+  ];
+  if (hasTable('project_checkpoints')) refs.push("SELECT project,json_extract(document,'$.revisionId') FROM project_checkpoints");
+  if (hasTable('source_migration_bindings')) refs.push('SELECT project,revision FROM source_migration_bindings');
+  if (hasTable('source_drafts')) {
+    refs.push('SELECT project,base FROM source_drafts');
+    if (db.prepare(`SELECT 1 FROM source_drafts d LEFT JOIN source_versions v
+        ON v.project=d.project AND v.draft=d.id AND v.version=d.version
+        WHERE v.draft IS NULL LIMIT 1`).get()) throw Error('Missing version referenced by a project draft.');
+  }
+  if (db.prepare(`SELECT 1 FROM (${refs.join(' UNION ALL ')}) ref
+      LEFT JOIN project_revisions r ON r.project=ref.project AND r.id=ref.id
+      WHERE r.id IS NULL LIMIT 1`).get()) throw Error('Missing revision referenced by project history.');
+  if (db.prepare(`SELECT 1 FROM project_revisions r, json_each(r.document,'$.components') ref
+      LEFT JOIN project_components c ON c.project=r.project AND c.id=ref.value AND c.kind=ref.key
+      WHERE c.id IS NULL LIMIT 1`).get()) throw Error('Missing component referenced by project history.');
+}
+
 function inventory(db, pruneStaging) {
   const checks = db.prepare('PRAGMA integrity_check').all();
   if (checks.length !== 1 || checks[0].integrity_check !== 'ok') throw Error('Project database failed its integrity check.');
@@ -37,6 +62,7 @@ function inventory(db, pruneStaging) {
   const uploads=new Set();
   const files = db.prepare('SELECT DISTINCT sha256 AS key,sha256,byte_length FROM project_retained_blobs ORDER BY sha256').all();
   const hasTable = table => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table);
+  checkHistory(db,hasTable);
   if (hasTable('project_uploads')) {
     const tables = [['project_components','content'],['project_merge_plans','document']].filter(([table])=>hasTable(table));
     const lookups = tables.map(([table,col]) => db.prepare(`SELECT 1 FROM ${table} r,json_tree(r.${col}) node WHERE r.project=? AND node.type='text' AND node.atom IN (?,?,?) LIMIT 1`));
@@ -58,21 +84,41 @@ function inventory(db, pruneStaging) {
   }
   const frozen=[],collections=[];
   const builds=new Set();
-  const commits=new Set(), outputs=new Set();
-  function sourceCommit(oid) {
+  const commits=new Set(), dependencies=new Set(), outputs=new Map();
+  function sourceCommit(oid, target=commits) {
     if (!/^[a-f0-9]{40}$/.test(oid)) throw Error('Invalid retained source commit.');
-    commits.add(oid);
+    target.add(oid);
   }
-  function sourceOutput(id) {
+  function sourceOutput({outputId:id,sceneFingerprint}) {
     if (!/^[a-f0-9]{64}$/.test(id)) throw Error('Invalid retained source preview ID.');
-    outputs.add(id);
+    const previous=outputs.get(id);
+    if (previous!==undefined && sceneFingerprint!=null && previous!==sceneFingerprint)
+      throw Error('Conflicting scene fingerprints for a retained source preview.');
+    outputs.set(id,sceneFingerprint ?? previous);
   }
+  // Some captured geometry is only referenced by a migration binding.
+  function checkBinding(project,binding) {
+    sourceCommit(binding.baselineCommit,dependencies);
+    for (const hash of Object.values(binding.presentationAssets??{})) requireBlob(project,hash);
+    for (const scope of Object.values(binding.roomScopes??{})) {
+      for (const surfaces of [scope.walls,scope.floors,scope.parts]) {
+        for (const surface of Object.values(surfaces??{})) requireBlob(project,surface.sha256);
+      }
+    }
+  }
+  // The seed may be the only pin before the first working copy is opened.
+  if (hasTable('source_seeds')) for(const row of db.prepare('SELECT commit_id FROM source_seeds').iterate())
+    sourceCommit(row.commit_id,dependencies);
+  if (hasTable('source_migration_bindings')) for(const row of db.prepare('SELECT project,document FROM source_migration_bindings').iterate())
+    checkBinding(row.project,JSON.parse(row.document));
   if (hasTable('source_versions')) for(const row of db.prepare('SELECT document FROM source_versions').iterate()) {
-    sourceCommit(JSON.parse(row.document).commit);
+    const version=JSON.parse(row.document);
+    sourceCommit(version.commit);
+    if (version.baseCommit) sourceCommit(version.baseCommit,dependencies);
   }
   if (hasTable('source_builds')) for(const row of db.prepare('SELECT result FROM source_builds').iterate()) {
     const build=JSON.parse(row.result);
-    if (build.status==='ready') sourceOutput(build.outputId);
+    if (build.status==='ready') sourceOutput(build);
   }
   function requireBlob(project,sha,allowUpload=false) {
     const key=JSON.stringify([project,sha]);
@@ -98,10 +144,12 @@ function inventory(db, pruneStaging) {
     for(const row of db.prepare('SELECT DISTINCT project,sha256 FROM project_source_entries WHERE sha256 IS NOT NULL').all()) requireBlob(row.project,row.sha256);
   }
   function checkComponent(project,kind,data) {
+    // Verify even unknown namespaces without requiring the originating fork.
+    if (kind==='extensions') return checkProjectExtensions(copy({extensions:data}).extensions);
     if (!data) return;
     if (kind==='source') {
       sourceCommit(data.commit);
-      if (data.build) sourceOutput(data.build.outputId);
+      if (data.build) sourceOutput(data.build);
     }
     if (kind==='boards') for(const a of data.assets??[]) requireBlob(project,a.sha256,true);
     if (kind==='catalog') for(const a of Object.values(data.assets??{})) if(a.sha256) requireBlob(project,a.sha256,true);
@@ -130,6 +178,7 @@ function inventory(db, pruneStaging) {
       for(const item of data.permits??[]) for(const file of item.frozenRelease?.artifacts??[]) requireBlob(project,file.sha256,true);
     }
     if (kind==='importProvenance') {
+      if (data.sourceBindings?.baselineCommit) checkBinding(project,data.sourceBindings);
       for(const ref of [data.meshInventory,data.legacyArchive,data.historyIndex,data.frozenViewer?.index]) if(ref) requireBlob(project,ref.sha256);
       if(data.frozenViewer?.index) frozen.push({project,sha256:data.frozenViewer.index.sha256,fileCount:data.frozenViewer.fileCount});
     }
@@ -139,11 +188,19 @@ function inventory(db, pruneStaging) {
   }
   if(hasTable('project_merge_plans')) {
     for(const row of db.prepare('SELECT project,document FROM project_merge_plans').iterate()) {
-      const candidate=JSON.parse(row.document).candidate??{};
-      for(const [kind,content] of Object.entries(candidate)) checkComponent(row.project,kind,content);
+      const {candidate,validation}=JSON.parse(row.document);
+      for(const [kind,content] of Object.entries(candidate??{})) {
+        // A blocked merge can exceed aggregate extension limits even though
+        // both accepted revisions are valid. Preserve it as a rejected plan.
+        if (kind==='extensions' && validation?.valid===false) continue;
+        checkComponent(row.project,kind,content);
+      }
     }
   }
-  return {projects,files,frozen,collections,requireBlob,commits:[...commits].sort(),outputs:[...outputs].sort()};
+  // Keep the v1 manifest's accepted/draft commit list stable. Verify all
+  // additional pins from the hashed database against the same mirror.
+  const pins=new Set([...commits,...dependencies]);
+  return {projects,files,frozen,collections,requireBlob,pins,commits:[...commits].sort(),outputs:[...outputs.keys()].sort(),fingerprints:outputs};
 }
 
 async function git(args) {
@@ -154,7 +211,7 @@ async function git(args) {
 }
 
 async function sourceFiles(list,root,destination) {
-  if (!list.commits.length && !list.outputs.length) return null;
+  if (!list.pins.size && !list.outputs.length) return null;
   let repo=join(root,'source.git');
   if (!(await lstat(repo)).isDirectory()) throw Error('Missing local source repository.');
   if (destination) {
@@ -164,7 +221,7 @@ async function sourceFiles(list,root,destination) {
     repo=clone;
   }
   await git(['--git-dir',repo,'fsck','--strict','--no-dangling']);
-  for (const commit of list.commits) await git(['--git-dir',repo,'cat-file','-e',commit+'^{commit}']);
+  for (const commit of list.pins) await git(['--git-dir',repo,'cat-file','-e',commit+'^{commit}']);
   const refs=await git(['--git-dir',repo,'for-each-ref','--sort=refname','--format=%(refname) %(objectname)']);
   const head=(await git(['--git-dir',repo,'rev-parse','HEAD'])).trim();
   let previewFiles=0, previewBytes=0;
@@ -175,6 +232,8 @@ async function sourceFiles(list,root,destination) {
     const paths=Object.keys(manifest.files).sort();
     const files=Object.fromEntries(paths.map(path=>[path,manifest.files[path]]));
     if (!paths.length || sha256(JSON.stringify(files))!==id) throw Error('Retained preview manifest differs from its output ID.');
+    const fingerprint=list.fingerprints.get(id);
+    if (fingerprint!==undefined && fingerprint!==files['scene.json']) throw Error('Retained preview differs from the recorded scene fingerprint.');
     for (const path of paths) {
       sourcePath(path);
       if (path==='manifest.json' || !/^[a-f0-9]{64}$/.test(files[path])) throw Error('Invalid retained preview entry.');

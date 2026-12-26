@@ -4,6 +4,7 @@
 import {elapsedMs,logPerformance} from './performance-log.mjs';
 import {createArtifactsSourceRepository} from './source-artifacts.mjs';
 import {projectError} from '../shared/project.mjs';
+import {withoutProjectExtensions} from '../shared/project-extensions.mjs';
 import {objectSizes} from './project-object-sizes.mjs';
 import {prepackInputs,transferBatch,uploadInputs} from './source-transfer.mjs';
 import {computeTiming} from './source-compute-timing.mjs';
@@ -186,7 +187,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
         try {return await post(action,{...fields,token:credential.plaintext});}
         finally {await repo.revokeToken(credential.id);}
       }
-      const buildInput={state:input.state,draftPreview:input.draftPreview===true,view:input.view??{},
+      const buildInput={state:withoutProjectExtensions(input.state),draftPreview:input.draftPreview===true,view:input.view??{},
         ...(input.deferValidation===true && input.draftPreview===true && !source.cleanBuild?{deferValidation:true}:{}),
         ...(input.prepareStill?{prepareStill:true}:{}),...(draftRoomId?{draftRoomId,draftDetail}:{})};
       let result;

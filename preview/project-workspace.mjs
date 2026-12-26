@@ -652,7 +652,9 @@ async function showPlan(next) {
       label.append(c.message ?? c.path, select);
       selectOptions(select, [
         ['Choose a resolution', ''],
-        ...['source', 'target', 'base'].map((key) => [key + ' · ' + JSON.stringify(c[key]), key]),
+        ...['source', 'target', 'base']
+          .filter((key) => !c.choices || c.choices.includes(key))
+          .map((key) => [key + ' · ' + JSON.stringify(c[key]), key]),
       ]);
       return label;
     }),

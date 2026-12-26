@@ -191,6 +191,28 @@ When the user requests a separate project and the account catalog lists `create_
 
 The caller owns the new private home. Existing projects and the website’s selected home stay unchanged. The result includes the same fields as a single `list_homes` entry. Omit `template` for an empty home.
 
+### Read the project data contract
+
+Use `get_model_documentation` with topic `ownership` for the furniture snapshot schema and the link to the full project schema. Supply `revisionId` to check the available edit path. A source commit can refer to several distinct layouts. Read the selected project revision to recover its exact state. See [project data and compatibility](project-data.md).
+
+### Read and edit project extensions
+
+Use `get_model_documentation` with `topic: "extensions"`, the selected `projectId` and its exact `revisionId`. HTTP clients can use `GET /documentation?topic=extensions&revisionId=...`. The result lists registered namespaces, versions, dependencies and descriptions. Read the saved data from `get_project_revision`. Discovery never includes saved payloads.
+
+The optional `state.extensions` map can hold 32 namespaces and up to 256 KiB of UTF-8 JSON in total. Each namespace stores `{schemaVersion, dependsOn, data}`. The host defines the dependencies and validates the complete data object. Keep unfamiliar entries and their dependencies unchanged. Older HTTP clients can omit the entire map from `POST /commits` to preserve it. A whole-state commit cannot change extension entries. Keep legacy top-level components unchanged and use registered namespaces for new custom data.
+
+For a native revision with `editPath: "typed"`, check the installed edit types before sending a batch to `evaluate_project_edits` and then `apply_project_edits` or HTTP `POST /edits`. Hosts have no registered extensions by default. For a host that registers `studio.lights` at version 2, these are separate example operations.
+
+| Operation | One item in `edits` |
+| --- | --- |
+| Create or replace the complete data object | `{"type":"set_extension","namespace":"studio.lights","schemaVersion":2,"data":{"roomId":"workroom","watts":8}}` |
+| Upgrade older data using host migrations | `{"type":"upgrade_extension","namespace":"studio.lights","fromVersion":1}` |
+| Remove the current entry | `{"type":"remove_extension","namespace":"studio.lights","schemaVersion":2}` |
+
+An upgrade requires the exact stored version and every intervening migration. Reads leave prior revisions intact. Source working copies have no extension edits. Account tool discovery combines catalogs across homes. Use the selected project's documentation to confirm availability.
+
+By default, the hosted Worker requests one catalog for the original home and one for all self-service homes the account can access. When self-service homes offer different edit types, pass `{homeToolGroup: projectId => lightingHomes.has(projectId) ? "lighting" : "standard"}` as the third argument to `createHostedWorker`. Use the same trusted configuration that selects the coordinator's extensions. The function returns a stable string synchronously. Discovery queries one representative per group. Each call still checks access and edit support on the selected home.
+
 ### Save an agent-authored model
 
 On a creation-enabled account with no homes, the first catalog already includes the tools to author, save, render and edit a native model. Use that catalog throughout setup.
@@ -460,7 +482,7 @@ When `upload_project_image` is listed, send a chat attachment in `file` or inlin
 2. `create_branch({projectId,name:"kitchen-option",fromRevisionId:"revision-a",operationId:"branch-1"})`.
 3. Check `editPath` at `revision-a`. On a native model send `apply_project_edits` on the option branch with `baseRevisionId:"revision-a"`. On a source build, edit a working copy and commit its reviewed version.
 4. `prepare_merge` with both current branch heads. Inspect `candidate`, `diff`, `conflicts`, `validation` and `preview`. A `preview.status` of `not-generated` is not a rendered preview.
-5. Resolve conflicts using `{[conflictId]:{choice:"source"}}`, or explicit `base`, `target`, `value` with a JSON `value`, or `delete`. Null is a value, not deletion. Use `resolve_merge_conflicts` with the current plan ID. The new plan supersedes the old one. Review the new candidate before deciding.
+5. Use each conflict's listed `choices`. For `/extensions/<namespace>` choose the entire entry with `{[conflictId]:{choice:"source"}}` or `{[conflictId]:{choice:"target"}}`. Other conflicts may also offer `base`, `value` with a JSON `value`, or `delete`. JSON null and deletion differ. Use `resolve_merge_conflicts` with the current plan ID. The new plan supersedes the old one. Review the new candidate before deciding.
 6. After the owner chooses the reviewed option, call `accept_proposal({projectId,planId:plan.id,operationId:"accept-1",summary:"Rotate the kitchen table",rationale:"The owner prefers the approach from the hall."})`. Supply any required revision annotations separately in `intent` and `summaries`. Both heads must still match. If either moved, prepare a new merge and review it again.
 7. Retry the exact same successful commit request using the same operation ID after a lost response. Reusing that ID with different data or a different actor fails.
 8. To restore `revision-a`, use `revert_revision` against the current head. This appends the exact selected state as a child of the current head. A restore to a date before a permit submission returns the design to its earlier permit state. To inspect the later frozen submission, follow `list_project_history` from the new head, read its submission revision with `get_project_revision`, and open each retained file at `GET /api/projects/{id}/blobs/{sha256}` using the digests in `records.permits[].frozenRelease.artifacts`.

@@ -349,3 +349,68 @@ test('option graph, protected branch deletion and retained fork and merge naviga
   assert.deepEqual(store.revisionNeighbors({revisionId}).parents.map(r=>r.id),['root',tips[0]]);
   assert.equal(store.events().events.filter(e=>e.type==='branch.deleted').length,1);
 });
+
+test('import refuses explicit unsupported revision formats without advancing any branch', t=>{
+  const {store,db}=fixture(); t.after(()=>db.close());
+  const raw={id:'external',parentRevisionIds:[],createdAt:'2026-01-01',actor:null,state:{repository:{commit:sha}}};
+  const input={actor,operationId:'transfer',branches:[{name:'archive',headRevisionId:'external'}]};
+  for(const schemaVersion of [2,'1',null]) {
+    assert.throws(()=>store.importHistory({...input,revisions:[{...raw,schemaVersion}]}),
+      error=>error.code==='unsupported_revision_schema' && error.details.revisionId==='external');
+    assert.equal(store.listBranches().length,1);
+    assert.throws(()=>store.getRevision('external'),{code:'not_found'});
+  }
+  store.importHistory({...input,revisions:[{...raw,schemaVersion:1}]});
+  assert.equal(store.getRevision('external').schemaVersion,1);
+  db.prepare("UPDATE project_revisions SET document=json_remove(document,'$.schemaVersion') WHERE id='external'").run();
+  const legacy=store.getRevision('external');
+  assert.equal(legacy.schemaVersion,1);
+  assert.equal(store.importHistory({...input,operationId:'repeat',revisions:[legacy]}).importedRevisions,0);
+  const child=edit(store,'main','root','move',s=>s.design.instances[0].xMm=45);
+  db.prepare("UPDATE project_revisions SET document=json_set(document,'$.schemaVersion',2) WHERE id IN ('external',?)").run(child);
+  assert.throws(()=>store.revisionNeighbors({revisionId:'root'}),{code:'unsupported_revision_schema'});
+  assert.throws(()=>store.getRevision('external'),{code:'unsupported_revision_schema'});
+});
+
+test('history import preserves merge and restore provenance while rebinding component IDs', t=>{
+  const {store,db}=fixture(); t.after(()=>db.close());
+  branch(store,'option');
+  const left=edit(store,'option','root','move-left',s=>s.design.instances[0].xMm=30);
+  const right=edit(store,'main','root','move-right',s=>s.design.instances[0].xMm=70);
+  const pending=plan(store,left,right);
+  const resolved=store.resolveMerge({actor,operationId:'resolve',planId:pending.id,
+    resolutions:{[pending.conflicts[0].path]:{choice:'source'}}});
+  const merge=store.commitMerge({actor,operationId:'merge',planId:resolved.id,summary:'Keep the option placement'}).revisionId;
+  const restored=store.revert({actor,operationId:'reset',branch:'main',expectedHeadRevisionId:merge,revisionId:'root'}).revisionId;
+  const revisions=[restored,merge,left,right].map(id=>store.getRevision(id));
+  const dest=fixture({makeId:()=>crypto.randomUUID()}); t.after(()=>dest.db.close());
+  const input={actor,operationId:'import',revisions,branches:[{name:'archive',headRevisionId:restored}]};
+  dest.store.importHistory(input);
+  for (const {components,...expected} of revisions) {
+    const {components:local,...actual}=dest.store.getRevision(expected.id);
+    assert.notDeepEqual(local,components);
+    assert.deepEqual(actual,expected);
+  }
+  assert.equal(dest.store.importHistory({...input,operationId:'retry'}).importedRevisions,0);
+});
+
+test('component IDs are bound to their kind, including on partial reads', t=>{
+  const {store,db}=fixture(); t.after(()=>db.close());
+  db.prepare("UPDATE project_revisions SET document=json_set(document,'$.components.boards',json_extract(document,'$.components.viewer')) WHERE id='root'").run();
+  assert.throws(()=>store.getRevision('root',{kinds:['boards']}),{code:'missing_component'});
+});
+
+test('unsupported furniture fields cannot silently disappear on save or history import', t=>{
+  const {store,db}=fixture(); t.after(()=>db.close());
+  for(const target of ['design','instance']) {
+    const state=baseState();
+    const row=target==='design'?state.design:state.design.instances[0];
+    row.rotationDeg=90;
+    const check=err=>err.code==='invalid_design' && err.details.path.endsWith('/rotationDeg');
+    assert.throws(()=>store.commit({branch:'main',expectedHeadRevisionId:'root',operationId:'bad-save',actor,state}),check);
+    assert.throws(()=>store.importHistory({actor,operationId:'bad-import',branches:[],revisions:[
+      {id:'external',createdAt:'2026-01-01',actor:null,parentRevisionIds:[],state}
+    ]}),check);
+  }
+  assert.equal(store.listBranches()[0].headRevisionId,'root');
+});

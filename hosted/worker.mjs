@@ -416,7 +416,7 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
   }
 }
 
-export function createHostedWorker(compatibilityFetch, appAssets) {
+export function createHostedWorker(compatibilityFetch, appAssets, {homeToolGroup} = {}) {
   return {
     fetch(request, bindings, ctx) {
       const fetchLegacy = compatibilityFetch ? req => compatibilityFetch(req, bindings, ctx)
@@ -426,7 +426,7 @@ export function createHostedWorker(compatibilityFetch, appAssets) {
       const assets = env.APP_ASSETS;
       if (url.pathname === '/mcp' || url.pathname === '/.well-known/oauth-protected-resource/mcp' || url.pathname.startsWith('/oauth/') ||
           url.pathname === '/.well-known/oauth-authorization-server/oauth/account')
-        return routeConnector(request, url, env, req => dispatch(req, env, fetchLegacy, assets, ctx), ctx);
+        return routeConnector(request, url, env, req => dispatch(req, env, fetchLegacy, assets, ctx), ctx, homeToolGroup);
       const response = dispatch(request, env, fetchLegacy, assets, ctx, url);
       if (url.pathname === '/edit') return response.then(result => {
         const editorResponse = new Response(result.body, result);

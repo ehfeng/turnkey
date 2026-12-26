@@ -56,7 +56,7 @@ async function localGeometryFile(path, maxBytes) {
   return { size: file.size, body: Readable.toWeb(createReadStream(path, {end:file.size - 1})) };
 }
 
-export async function startLocalProject({ directory, projectId, port = 4173, sourceAuthoring: sourceConfig }) {
+export async function startLocalProject({ directory, projectId, port = 4173, projectExtensions, sourceAuthoring: sourceConfig }) {
   if (!projectId || typeof projectId !== 'string' || /[/\\\x00-\x1f]/.test(projectId))
     throw new Error('Supply a valid --project-id.');
   const webRoot = await mkdtemp(join(tmpdir(), 'turnkey-web-'));
@@ -117,6 +117,7 @@ export async function startLocalProject({ directory, projectId, port = 4173, sou
       transaction,
       projectId,
       editTypes: modelEditTypes,
+      projectExtensions,
       validateState(state, parent, context) {
         guardSourcePublication(sourceAuthoring,state,parent,context);
         if (

@@ -2,7 +2,7 @@
 
 ## Storage and publication decision
 
-Use **Cloudflare Artifacts** for a Turnkey-managed Git repository per source-backed project. A homeowner connects their Turnkey account in Claude Cowork or ChatGPT Work. Turnkey provisions the repository in its own Cloudflare account. Creating a house requires no customer GitHub repository or account. Existing projects that contain only typed data can continue using the native renderer.
+A native home can start from measurements alone. For source authoring, configure a project Git repository in **Cloudflare Artifacts** and bind the matching project ID, repository and compute runtime. The [supplied adapter](../server/source-cloudflare.mjs) selects the configured source project. Creating a home through the account directory does not automatically provision a Git repository. See [project storage and compatibility](project-data.md).
 
 | Owner | Responsibility |
 | --- | --- |

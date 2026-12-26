@@ -23,13 +23,14 @@ test('source backup reopens accepted and draft Git objects plus the exact built 
   const first=await commit('first'),second=await commit('draft');
   git('clone','--bare','--no-local',work,join(live,'source.git'));
   const data=Buffer.from('preview'),hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-  const files={'index.html':hash(data)},outputId=hash(JSON.stringify(files));
+  const files={'index.html':hash(data),'scene.json':hash('{}')},outputId=hash(JSON.stringify(files));
   const preview=join(live,'source-previews',outputId);
   await mkdir(preview,{recursive:true});await writeFile(join(preview,'index.html'),data);
   await writeFile(join(preview,'manifest.json'),JSON.stringify({files}));
+  await writeFile(join(preview,'scene.json'),'{}');
   const db=new DatabaseSync(join(live,'project.sqlite'));
   db.exec('CREATE TABLE project_components(project,kind,content); CREATE TABLE project_retained_blobs(project,sha256,byte_length,mime_type); CREATE TABLE project_branches(project,name,head); CREATE TABLE source_versions(document);');
-  db.prepare('INSERT INTO project_components VALUES(?,?,?)').run('studio','source',JSON.stringify({commit:first,build:{outputId}}));
+  db.prepare('INSERT INTO project_components VALUES(?,?,?)').run('studio','source',JSON.stringify({commit:first,build:{outputId,sceneFingerprint:files['scene.json']}}));
   db.prepare('INSERT INTO source_versions VALUES (?)').run(JSON.stringify({commit:second}));
   db.close();
   const manifest=await backupProject(live,backup);
@@ -38,6 +39,10 @@ test('source backup reopens accepted and draft Git objects plus the exact built 
   assert.deepEqual(await restoreProject(backup,restored),manifest);
   assert.equal(git('--git-dir',join(restored,'source.git'),'show',second+':build.mjs'),'draft');
   assert.deepEqual(await readFile(join(restored,'source-previews',outputId,'index.html')),data);
+  const changed=new DatabaseSync(join(live,'project.sqlite'));
+  changed.prepare('UPDATE project_components SET content=?').run(JSON.stringify({commit:first,build:{outputId,sceneFingerprint:hash('other')}}));
+  changed.close();
+  await assert.rejects(backupProject(live,join(root,'mismatch')),/scene fingerprint/i);
   await writeFile(join(backup,'source-previews',outputId,'index.html'),'changed');
   await assert.rejects(verifyProjectBackup(backup),/preview file differs/);
 });
@@ -153,4 +158,75 @@ test('restoring a pre-submission checkpoint preserves the later permit and artif
     assert.equal(file.sha256,sha256);
     assert.deepEqual(await readFile(join(recovered,'blobs',file.sha256)),bytes);
   } finally {copy.db.close();}
+});
+
+test('backup retains the initial Git seed before a working copy exists and checks migration baselines',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'seed-backup-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const live=join(root,'live'),backup=join(root,'backup'),restored=join(root,'restored');
+  await mkdir(join(live,'blobs'),{recursive:true});
+  const repo=join(live,'source.git');
+  const git=(...args)=>execFileSync('git',['-c','core.hooksPath=/dev/null','-c','user.name=Fixture','-c','user.email=fixture@example.org',...args],{encoding:'utf8',input:''}).trim();
+  git('init','--bare','-b','main',repo);
+  const tree=git('--git-dir',repo,'mktree');
+  const seed=git('--git-dir',repo,'commit-tree',tree,'-m','seed');
+  git('--git-dir',repo,'update-ref','refs/heads/main',seed);
+  const db=new DatabaseSync(join(live,'project.sqlite'));
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE project_branches(project,name,head);
+    CREATE TABLE project_retained_blobs(project,sha256,byte_length,mime_type);
+    CREATE TABLE source_seeds(project,repository,commit_id);
+    CREATE TABLE source_migration_bindings(project,revision,document);`);
+  db.prepare('INSERT INTO source_seeds VALUES(?,?,?)').run('atrium','archive',seed);
+  const manifest=await backupProject(live,backup);
+  assert.equal(manifest.source?.head,seed);
+  assert.deepEqual(await verifyProjectBackup(backup),manifest);
+  assert.deepEqual(await restoreProject(backup,restored),manifest);
+  assert.equal(git('--git-dir',join(restored,'source.git'),'rev-parse','HEAD'),seed);
+  db.prepare('INSERT INTO source_migration_bindings VALUES(?,?,?)').run('atrium','native',JSON.stringify({baselineCommit:'e'.repeat(40)}));
+  await assert.rejects(backupProject(live,join(root,'incomplete')),/commit/);
+  const absent='a'.repeat(64);
+  for (const binding of [{presentationAssets:{original:absent}},{roomScopes:{loft:{floors:{oak:{sha256:absent}}}}}]) {
+    db.prepare('UPDATE source_migration_bindings SET document=?').run(JSON.stringify({...binding,baselineCommit:seed}));
+    await assert.rejects(backupProject(live,join(root,'missing-asset')),/Missing retained blob/);
+  }
+});
+
+test('a structurally intact database still needs project-scoped revision and component references',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'history-backup-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const live=join(root,'live');
+  await mkdir(join(live,'blobs'),{recursive:true});
+  const db=new DatabaseSync(join(live,'project.sqlite'));
+  t.after(()=>db.close());
+  const store=createProjectStore({projectId:'cedar',sql:{exec:(query,...args)=>db.prepare(query).all(...args)},transaction:fn=>fn()});
+  db.exec('CREATE TABLE project_retained_blobs(project,sha256,byte_length,mime_type)');
+  const actor='editor',commit='b'.repeat(40);
+  const {revisionId}=store.initializeProject({actor,operationId:'init',state:{repository:{commit},viewer:{},boards:{},
+    design:{schemaVersion:1,geometryRevision:commit,instances:[]}}});
+  store.createCheckpoint({actor,operationId:'save',revisionId,name:'Original'});
+  // An ordinary repository pointer still works without a local Git checkout.
+  for(const [name,statement] of [
+    ['migration', "CREATE TABLE source_migration_bindings(project,revision,document); INSERT INTO source_migration_bindings VALUES('cedar','missing','{}')"],
+    ['draft', "CREATE TABLE source_drafts(project,id,version,base); CREATE TABLE source_versions(project,draft,version,document); INSERT INTO source_drafts SELECT project,'draft',1,head FROM project_branches"],
+    ['branch',"UPDATE project_branches SET head='missing'"],
+    ['parent',"UPDATE project_revisions SET document=json_set(document,'$.parentRevisionIds',json_array('missing'))"],
+    ['checkpoint',"UPDATE project_checkpoints SET document=json_set(document,'$.revisionId','missing')"],
+    ['component',"UPDATE project_components SET project='other' WHERE kind='design'"]
+  ]) {
+    const saved=join(root,'backup-'+name);
+    const manifest=await backupProject(live,saved);
+    assert.equal(manifest.source,undefined);
+    const copy=new DatabaseSync(join(saved,'project.sqlite'));
+    copy.exec(statement);
+    copy.close();
+    // Simulate a v1 backup written before logical reference checks.
+    const bytes=await readFile(join(saved,'project.sqlite'));
+    const database={sha256:createHash('sha256').update(bytes).digest('hex'),size:bytes.length};
+    await writeFile(join(saved,'backup.json'),JSON.stringify({...manifest,database}));
+    await assert.rejects(verifyProjectBackup(saved),/missing (revision|component|version)/i);
+    const target=join(root,name);
+    await assert.rejects(restoreProject(saved,target),/missing (revision|component|version)/i);
+    await assert.rejects(access(target),{code:'ENOENT'});
+  }
 });

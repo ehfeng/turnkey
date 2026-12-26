@@ -5,6 +5,7 @@ import {nodeDesignStorage} from '../server/design-plugin.mjs';
 import {createProjectService, handleProjectRequest} from '../server/project-api.mjs';
 import {handleProjectMcpRequest} from '../server/project-mcp.mjs';
 import {createProjectStore} from '../server/project-store.mjs';
+import {designInstanceFields, designPoseFields} from '../shared/design.mjs';
 import {setupArguments} from './fixtures/native-home.mjs';
 
 const projectId = 'orchard-loft';
@@ -54,6 +55,15 @@ test('native and working-copy batches describe each built-in edit with standalon
     }
     schemas.push(Object.fromEntries(oneOf.map(op => [op.properties.type.const, op])));
   }
+  const ownership=await call('get_model_documentation',{topic:'ownership'});
+  assert.match(ownership.text,/state.source/);
+  const snapshot=ownership.designSchema;
+  assert.equal(snapshot.additionalProperties,false);
+  const instance=snapshot.properties.instances.items;
+  assert.equal(instance.additionalProperties,false);
+  assert.deepEqual(instance,schemas[0].place_furniture.properties.instance);
+  assert.deepEqual(Object.keys(instance.properties).sort(),[...designInstanceFields].sort());
+  assert.deepEqual(Object.keys(schemas[0].move_furniture.properties.pose.properties).sort(),[...designPoseFields].sort());
   assert.deepEqual(schemas[0], schemas[1]);
   const {set_constraint,remove_constraint,...shared}=schemas[0];
   assert.ok(set_constraint && remove_constraint);
