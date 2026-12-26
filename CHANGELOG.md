@@ -6,6 +6,10 @@ Signed-in project viewers report how long a design takes to open and how often a
 
 Update the app Worker for viewer measurements and each project coordinator for edit and build measurements. Enable persistent application logs on the emitting Workers with query redaction. No compute upgrade is needed. These are operational measurements. The design MCP tools and permissions are unchanged.
 
+## 0.51.2
+
+In dollhouse view, zooming or orbiting past a recessed room keeps its far wall and attached fixtures visible. Walls with a known exterior side fade only when viewed from outside. This viewer-only fix leaves project files and MCP tools unchanged.
+
 ## 0.51.1
 
 Every current project owner with write access can now save to protected `main` and merge alternatives in directory-backed projects. Admins, editors and reviewers cannot update protected `main`. The designated account still manages public design requests. Standalone projects retain their designated owner check.

@@ -7,7 +7,7 @@ const polygon = (left, bottom, right, top) => [[left,bottom],[right,bottom],[rig
 const room = (id, polygonMm, attributes) => ({ id, name: id, levelId, polygonMm, ...attributes });
 const wall = (id, startMm, endMm, roomIds = [], attributes) =>
   ({ id, startMm, endMm, levelId, roomIds, thicknessMm: 160, ...attributes });
-const fullSpan = interior => [{ start: 0, end: 1, interior }];
+const fullSpan = (interior, exteriorSide) => [{ start: 0, end: 1, interior, ...(exteriorSide && { exteriorSide }) }];
 
 test('deck and patio footprints have no interior adjacency', () => {
   const enclosure = room('studio', polygon(-2000,0,2000,3000));
@@ -21,8 +21,34 @@ test('deck and patio footprints have no interior adjacency', () => {
   ]) {
     const shared = room('shared', polygon(-2000,-3000,2000,0), { name, outdoor });
     const result = modelWallClassifications({ rooms: [enclosure,shared], walls: [facade] });
-    assert.deepEqual(result.get('studio-front').spans, fullSpan(interior));
+    assert.deepEqual(result.get('studio-front').spans, interior ? fullSpan(true) : fullSpan(false, -1));
   }
+});
+
+test('one-sided floors orient whole facades in either endpoint order, including explicit exteriors', () => {
+  const rooms = [room('loft', polygon(-2000,-1800,2000,1800))];
+  for (const classification of ['auto', 'exterior']) {
+    const walls = [
+      wall('east', [2000,-2000], [2000,2000], ['loft'], { classification }),
+      wall('reversed', [2000,2000], [2000,-2000], ['loft'], { classification }),
+    ];
+    const result = modelWallClassifications({ rooms, walls });
+    assert.deepEqual(result.get('east').spans, fullSpan(false, -1));
+    assert.deepEqual(result.get('reversed').spans, fullSpan(false, 1));
+  }
+});
+
+test('absent or conflicting floor evidence leaves whole exteriors undirected', () => {
+  const rooms = [
+    room('studio', polygon(-4000,0,0,3000)),
+    room('hall', polygon(0,-3000,4000,0)),
+  ];
+  const walls = [
+    wall('opposing', [-4000,0], [4000,0], ['studio','hall']),
+    wall('gap', [-4000,4000], [4000,4000], ['studio']),
+  ];
+  const result = modelWallClassifications({ rooms, walls });
+  for (const { id } of walls) assert.deepEqual(result.get(id).spans, fullSpan(false));
 });
 
 test('explicit wall classification takes precedence and auto reuses inference', () => {
@@ -51,9 +77,10 @@ test('a joined stairwell facade can cut away while interior and isolated unmappe
     wall('unmapped', [5000,-1000], [6500,-1000]),
   ];
   const classifications = modelWallClassifications({ rooms, walls });
-  for (const [id, interior] of [
-    ['stair-facade',false], ['auto-return',false], ['stair-partition',true], ['unmapped',true],
-  ]) assert.deepEqual(classifications.get(id).spans, fullSpan(interior));
+  assert.deepEqual(classifications.get('stair-facade').spans, fullSpan(false, -1));
+  assert.deepEqual(classifications.get('auto-return').spans, fullSpan(false, 1));
+  assert.deepEqual(classifications.get('stair-partition').spans, fullSpan(true));
+  assert.deepEqual(classifications.get('unmapped').spans, fullSpan(true));
 });
 
 test('an outdoor recess can cut away while the occupied span of the same wall remains opaque', () => {
@@ -70,13 +97,25 @@ test('an outdoor recess can cut away while the occupied span of the same wall re
   const [exterior, interior] = classifications(shared);
   assert.equal(exterior.start, 0);
   assert.equal(exterior.interior, false);
+  assert.equal(exterior.exteriorSide, -1);
   assert.equal(interior.interior, true);
   assert.equal(interior.start, exterior.end);
   assert.equal(interior.end, 1);
   assert.ok(Math.abs(interior.start - .5) < .03);
   const reverseSpans = classifications(reversed);
   assert.deepEqual(reverseSpans.map(span => span.interior), [true,false]);
+  assert.equal(reverseSpans[1].exteriorSide, 1);
   assert.ok(Math.abs(reverseSpans[0].end - (1 - exterior.end)) < 1e-9);
+});
+
+test('exposed spans on opposite sides of a partition retain independent directions', () => {
+  const rooms = [
+    room('gallery', polygon(-4000,0,1000,3000)),
+    room('office', polygon(-1000,-3000,4000,0)),
+  ];
+  const shared = wall('shared', [-4000,0], [4000,0], ['gallery','office']);
+  const { spans } = modelWallClassifications({ rooms, walls: [shared] }).get(shared.id);
+  assert.deepEqual(spans.map(span => [span.interior, span.exteriorSide]), [[false,-1],[true,undefined],[false,1]]);
 });
 
 test('a partition against the inside of a facade stays opaque at the floor outline', () => {
@@ -87,7 +126,7 @@ test('a partition against the inside of a facade stays opaque at the floor outli
   const facade = wall('facade', [0,0], [3200,0], ['workroom','balcony'], { thicknessMm: 200 });
   const panel = wall('joinery-panel', [800,109], [1400,109], ['workroom'], { thicknessMm: 18 });
   const opaque = modelWallClassifications({ rooms, walls: [facade,panel] });
-  assert.deepEqual(opaque.get('facade').spans, fullSpan(false));
+  assert.deepEqual(opaque.get('facade').spans, fullSpan(false, -1));
   assert.deepEqual(opaque.get('joinery-panel').spans, fullSpan(true));
-  assert.deepEqual(modelWallClassifications({ rooms, walls: [panel] }).get('joinery-panel').spans, fullSpan(false));
+  assert.deepEqual(modelWallClassifications({ rooms, walls: [panel] }).get('joinery-panel').spans, fullSpan(false, -1));
 });
