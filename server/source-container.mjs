@@ -1,4 +1,6 @@
 import {SourceOSSeed,installPackages,packageEnv,snapshotRevision,snapshotRoute,sourceSnapshotId,startContainer} from './source-container-os.mjs';
+import {elapsedMs} from './performance-log.mjs';
+import {withComputeTiming} from './source-compute-timing.mjs';
 import {sha256Hex} from '../shared/digest.mjs';
 
 export {sourceSnapshotId};
@@ -125,6 +127,7 @@ export class SourceCompute {
   }
   async #open(prewarm) {
     if(this.#seed) throw new Error('OS seed cannot serve compiler requests.');
+    const started=performance.now();
     const {container,storage}=this.ctx;
     try {
       const {port,reused}=await this.#ready(prewarm);
@@ -133,7 +136,7 @@ export class SourceCompute {
       const remaining=previous?Math.max(1000,Math.min(previous-Date.now(),idle)):speculativeIdle;
       if(reused) await container.setInactivityTimeout(prewarm?remaining:idle);
       if(prewarm&&!previous) await storage.setAlarm(Date.now()+speculativeIdle);
-      return {port,speculative:prewarm&&remaining<idle};
+      return {port,speculative:prewarm&&remaining<idle,reused,startupMs:reused?undefined:elapsedMs(started)};
     } catch(error) {
       if(container.running) await container.destroy();
       throw error;
@@ -145,20 +148,34 @@ export class SourceCompute {
     if(path.startsWith(snapshotRoute)) return new Response(null,{status:404});
     const prewarm=path==='/prewarm';
     if(prewarm&&request.method!=='POST') return new Response(null,{status:405});
+    const job=request.method==='POST' && /^\/jobs\/[^/]+$/.test(path);
+    const started=job?performance.now():undefined;
     if(this.#closing) await this.#closing;
     if(!this.#pending&&!this.ctx.container.running) this.#session=null;
     if(!prewarm||!this.#session) this.#lease=prewarm?speculativeIdle:idle;
     this.#pending++;
-    const opening=this.#session??=this.#open(prewarm);
+    const prior=this.#session;
+    const opening=this.#session??={promise:this.#open(prewarm),ready:false,prewarm};
+    // Snapshot before awaiting. Multiple callers can join the same startup
+    // at different times, including one started by a speculative hint.
+    const {ready,prewarm:computePrewarm}=opening;
     try {
-      const session=await opening;
+      const session=await opening.promise;
+      opening.ready=true;
       if(prewarm) return Response.json({ok:true,runtimeDigest:this.env.SOURCE_RUNTIME_SHA256});
+      opening.prewarm=false;
+      const timing=job && {
+        computeState:ready?'ready':prior?'join':session.reused?'reused':'cold',
+        computePrewarm,computeWaitMs:elapsedMs(started),
+        computeStartupMs:ready&&!computePrewarm?undefined:session.startupMs
+      };
       if(session.speculative) {
         await (session.promoting??=this.ctx.container.setInactivityTimeout(idle));
         session.speculative=false;
       }
       await this.ctx.storage.setAlarm(Date.now()+idle);
-      return await session.port.fetch(request);
+      const response=await session.port.fetch(request);
+      return timing && response.ok ? withComputeTiming(response,timing) : response;
     } catch(error) {
       if(this.#session===opening) this.#session=null;
       throw error;

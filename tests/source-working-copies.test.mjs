@@ -73,7 +73,7 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest,sourceOptions={}) {
   return {call,http,base,store,repository,accept,sql,transaction,dir,git};
 }
 
-test('only a newly committed open hints private compute, without delaying or breaking MCP work',async t=>{
+test('a newly committed open hints private compute without delaying or breaking MCP work',async t=>{
   const tasks=[],pending=Promise.withResolvers();
   let hints=0;
   const {call,base}=await fixture(t,undefined,undefined,{waitUntil:task=>tasks.push(task),
@@ -93,6 +93,92 @@ test('only a newly committed open hints private compute, without delaying or bre
   const preview=await call('preview_working_copy',{workingCopyId,draftVersion});
   assert.equal(preview.status,'ready');
   assert.equal(hints,1);
+});
+
+test('an authorized resume starts compute before preview and skips validation polls',async t=>{
+  const tasks=[],started=Promise.withResolvers(),finish=Promise.withResolvers();
+  const runtimeDigest='f'.repeat(64);
+  let hints=0,now=Date.now();
+  t.mock.method(Date,'now',()=>now);
+  const {call,base,sql}=await fixture(t,async(id,draftPreview)=>{
+    if(!draftPreview) {started.resolve();await finish.promise;}
+    return {runtimeDigest,draftPreview};
+  },runtimeDigest,{prewarm(){hints++;},waitUntil:task=>tasks.push(task)});
+  const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const {workingCopyId,draftVersion}=draft;
+  await Promise.all(tasks);
+  now+=120_000;
+  await assert.rejects(call('get_working_copy',{workingCopyId},'other'),/working_copy_not_found/);
+  await call('read_working_file',{workingCopyId,draftVersion,path:'design/vessel.mjs'});
+  assert.equal(hints,1);
+  assert.deepEqual(await call('get_working_copy',{workingCopyId}),draft);
+  await call('get_working_copy',{workingCopyId});
+  assert.equal(hints,2);
+  const result=await call('preview_working_copy',{workingCopyId,draftVersion,view:{backgroundValidation:true}});
+  assert.equal(result.validation.status,'pending');
+  await started.promise;
+  try {
+    now+=120_000;
+    assert.equal((await call('get_working_copy',{workingCopyId})).validation.status,'pending');
+  } finally {finish.resolve();}
+  await Promise.all(tasks);
+  assert.equal((await call('get_working_copy',{workingCopyId})).validation.status,'passed');
+  assert.equal(hints,2);
+  sql.exec("UPDATE source_reports SET document=json_set(document,'$.runtimeDigest',?)",'a'.repeat(64));
+  assert.equal((await call('get_working_copy',{workingCopyId})).validation,undefined);
+  assert.equal(hints,3);
+});
+
+test('source edits overlap startup with Git preparation only after ownership and version checks',async t=>{
+  const tasks=[],pending=Promise.withResolvers();
+  let now=Date.now(),hints=0;
+  t.mock.method(Date,'now',()=>now);
+  const {call,base,repository}=await fixture(t,undefined,undefined,{
+    prewarm(){if(++hints===2) return pending.promise;},waitUntil:task=>tasks.push(task)});
+  const {workingCopyId}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const edit={workingCopyId,expectedDraftVersion:0,operationId:'edit',
+    edits:[{op:'replace',path:'design/vessel.mjs',oldText:'12',newText:'13'}]};
+  await Promise.all(tasks);
+  now+=120_000;
+  await assert.rejects(call('edit_working_files',edit,'other'),/working_copy_not_found/);
+  await assert.rejects(call('edit_working_files',{...edit,expectedDraftVersion:1}),/draft_conflict/);
+  assert.equal(hints,1);
+  const apply=repository.edit;
+  repository.edit=async(...args)=>{
+    await Promise.resolve();
+    assert.equal(hints,2);
+    return apply(...args);
+  };
+  const result=await call('edit_working_files',edit);
+  assert.equal(result.draftVersion,1);
+  now+=120_000;
+  await call('get_working_copy',{workingCopyId});
+  assert.equal(hints,2,'pending hints are coalesced even after the cooldown');
+  pending.resolve();
+  await Promise.all(tasks);
+  assert.deepEqual(await call('edit_working_files',edit),result);
+  assert.equal(hints,2);
+});
+
+test('only committed non-record working input changes hint compute',async t=>{
+  let now=Date.now(),hints=0;
+  t.mock.method(Date,'now',()=>now);
+  const {call,http,base}=await fixture(t,undefined,undefined,{prewarm(){hints++;},waitUntil(){}});
+  const {workingCopyId}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  now+=120_000;
+  const evidence={type:'add_evidence',record:{id:'notes',sourcePath:'notes.txt'}};
+  await call('edit_working_model',{workingCopyId,expectedDraftVersion:0,operationId:'note',edits:[evidence]});
+  assert.equal(hints,1);
+  const wall={type:'add_wall',id:'south',roomIds:['observatory'],startMm:[0,0],endMm:[4000,0],heightMm:2500,thicknessMm:120};
+  const edit={workingCopyId,expectedDraftVersion:1,operationId:'wall',edits:[wall]};
+  const changed=await call('edit_working_model',edit);
+  assert.equal(hints,2);
+  now+=120_000;
+  assert.deepEqual(await call('edit_working_model',edit),changed);
+  assert.equal(hints,2);
+  const set={workingCopyId,expectedDraftVersion:2,operationId:'catalog',components:{catalog:{assets:[]}}};
+  assert.equal((await http('set_working_inputs',set)).status,200);
+  assert.equal(hints,3);
 });
 
 const pinRequest = (revisionId,operationId,title) => ({branch:'main',roomId:'observatory',baseRevisionId:revisionId,operationId,
@@ -272,6 +358,23 @@ test('a runtime upgrade rebuilds a saved draft and replaces its earlier strict r
   assert.equal((await call('review_working_copy',{workingCopyId,draftVersion})).reportId,next.reportId);
 });
 
+test('MCP advertises host timing and preserves the original preview measurements on replay',async t=>{
+  const host={computeState:'join',computeWaitMs:320,computeStartupMs:4000,computePrewarm:true,
+    cachedAssets:0,packedAssets:48,packetReads:3,packetWrites:0};
+  let builds=0;
+  const {call,base}=await fixture(t,(_,draftPreview)=>{
+    builds++;
+    return {draftPreview,profile:{host}};
+  });
+  const info=await call('get_model_documentation',{topic:'tool/preview_working_copy'});
+  assert.match(info.description,/profile\.host/);
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const input={workingCopyId,draftVersion};
+  for(let i=0;i<2;i++) assert.deepEqual((await call('preview_working_copy',input)).profile.host,host);
+  assert.equal(builds,1);
+  assert.deepEqual((await call('review_working_copy',input)).profile.host,host);
+});
+
 test('room and house previews share a scene build while stills and strict review keep separate receipts',async t=>{
   const builds=[];
   const {call,base}=await fixture(t,(_,draftPreview,view)=>{
@@ -279,7 +382,7 @@ test('room and house previews share a scene build while stills and strict review
     return draftPreview ? {draftPreview:true} : {};
   },undefined,{shareUnrenderedPreviews:true});
   const docs=await call('get_model_documentation',{topic:'source_authoring'});
-  for(const field of ['view.orbitDeg','updateMatrixWorld(true)','profile.reusedBuildFrom','profile.reusedStill','profile.incremental','profile.geometry','draftRoomId','cleanBuild']) assert.ok(docs.text.includes(field));
+  for(const field of ['view.orbitDeg','updateMatrixWorld(true)','profile.reusedBuildFrom','profile.reusedStill','profile.incremental','profile.geometry','profile.host.computeWaitMs','computeStartupMs','packedAssets','draftRoomId','cleanBuild']) assert.ok(docs.text.includes(field));
   const draft=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
   const {workingCopyId,draftVersion}=draft;
   const preview=(view,user)=>call('preview_working_copy',{workingCopyId,draftVersion,...(view?{view}:{})},user);

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.56.0
+
+Hosted editors can start the compiler while resuming an unvalidated draft or preparing changes. The private runtime workflow can also warm a pinned release before the first preview. Small retained inputs can share verified packets across compiler restarts.
+
+Upgrade the [compute and project Workers](templates/hosted-source/README.md#start-work-early) together. The existing MCP `preview_working_copy` and `review_working_copy` tools can return startup, transfer and input-cache counters under `profile.host`. See `get_model_documentation` with topic `source_authoring`. No new MCP arguments are required.
+
 ## 0.55.0
 
 **Share** copies a private link to the current revision, room and camera or plan. Owners can email invitations, approve or decline requests, manage access and publish a revocable image of a saved view. Can view and Can edit apply to the whole project. Can edit allows design changes without membership administration. Existing admins and legacy editors keep their permissions.

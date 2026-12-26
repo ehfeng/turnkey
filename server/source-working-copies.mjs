@@ -156,13 +156,17 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     const existing=saved(operationId,payload);
     if (existing) return existing;
     const apply=await prepare(owner);
-    return transaction(()=>{
+    let hint=false;
+    const committed=transaction(()=>{
       const replay=saved(operationId,payload);
       if (replay) return replay;
-      const result=apply();
+      const result=apply(()=>{hint=true;});
       sql.exec('INSERT INTO source_receipts VALUES(?,?,?,?)',projectId,operationId,payload,canonical(result));
       return result;
     });
+    // A failed transaction or replay must not schedule speculative work.
+    if(hint) warmCompute();
+    return committed;
   }
   // A startup hint carries no project data or Git credentials. Ordinary work
   // always takes the normal readiness path, even if the hint fails or expires.
@@ -174,29 +178,30 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     try {waitUntil(warming);} catch {} // A closed request cannot prevent an edit.
   }
   async function open(input,ctx) {
-    let created=false;
-    const result=await mutate('open',input,ctx,async owner=>{
+    return mutate('open',input,ctx,async owner=>{
       const base=store.getRevision(input.fromRevisionId);
       if(base.completeness!=='complete') error(409,'incomplete_revision','An incomplete imported revision must be reconstructed before editing.');
       // Only the host can register a migration binding for this immutable base.
       const binding=hasProjectSource(base.state)?null:await repository.bindingForRevision?.(base.id);
       const inputs=binding?{importProvenance:{...base.state.importProvenance,sourceBindings:binding}}:{};
       const commit=sourceOf({...base.state,...inputs});
-      return ()=>{
+      return warmAfterCommit=>{
         const head=selectHead(input.branch);
         if (!head || !isAncestor(store,input.fromRevisionId,head)) error(409,'divergent_base','Choose a revision on the selected branch ancestry.');
-        created=true;
+        warmAfterCommit();
         return newDraft(owner,input.branch,base.id,{commit,baseCommit:commit,inputs,changedPaths:[]});
       };
     });
-    if(created) warmCompute();
-    return result;
   }
   async function edit(input,ctx) {
     return mutate('edit',input,ctx,async owner=>{
       const row=draft(input.workingCopyId,owner);
       expect(row,input.expectedDraftVersion);
-      const previous=version(row,row.version), commit=await repository.edit(previous.commit,input.edits);
+      const previous=version(row,row.version);
+      // Hosted Git uses the same compiler. Overlap startup with repository
+      // lookup and token issuance after checking ownership and version.
+      warmCompute();
+      const commit=await repository.edit(previous.commit,input.edits);
       if (!sourceOid(commit)) throw new Error('Source writer returned an invalid commit.');
       const changedPaths=await repository.changes(previous.baseCommit??sourceOf(store.getRevision(row.base).state),commit);
       return ()=>{
@@ -218,7 +223,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     return {component,group:input.group,value:found,draftVersion:input.draftVersion};
   }
   function replaceInputs(input,ctx) {
-    return mutate('replace_inputs',input,ctx,owner=>()=>{
+    return mutate('replace_inputs',input,ctx,owner=>warmAfterCommit=>{
       const row=draft(input.workingCopyId,owner);
       expect(row,input.expectedDraftVersion);
       const components=input.components;
@@ -228,23 +233,31 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
         error(400,'invalid_working_inputs','Supply one or more model, design, catalog or records components.');
       }
       const previous=version(row,row.version);
+      if(keys.some(key=>key!=='records')) warmAfterCommit();
       return advance(row,{...previous,inputs:{...previous.inputs,...components}});
     });
   }
   function updateModel(input,ctx) {
-    return mutate('edit_model',input,ctx,owner=>()=>{
+    return mutate('edit_model',input,ctx,owner=>warmAfterCommit=>{
       const row=draft(input.workingCopyId,owner);
       expect(row,input.expectedDraftVersion);
       const v=version(row,row.version),before=workingState(row,v),after=applyModelOperations(before,input.edits,[]);
       const inputs={...v.inputs};
-      for(const key of ['model','design','catalog','records']) if(!equal(before[key]??null,after[key]??null)) inputs[key]=after[key];
+      for(const key of ['model','design','catalog','records']) if(!equal(before[key]??null,after[key]??null)) {
+        inputs[key]=after[key];
+        if(key!=='records') warmAfterCommit();
+      }
       return advance(row,{...v,inputs,...(input.selection?{selection:input.selection}:{})});
     });
   }
   function get(input,ctx) {
     const row=draft(input.workingCopyId,ownerOf(ctx));
     const validation=validationStatus(row.id,row.version);
-    return {...describe(row,version(row,row.version)),...(validation?{validation}:{})};
+    const result=describe(row,version(row,row.version));
+    // Resume drafts on the current runtime without waking compute for
+    // validation polling. Old runtime reports do not cover this version.
+    if(!validation) warmCompute();
+    return validation ? {...result,validation} : result;
   }
   async function list(input,ctx) {
     const row=draft(input.workingCopyId,ownerOf(ctx)), v=version(row,input.draftVersion);

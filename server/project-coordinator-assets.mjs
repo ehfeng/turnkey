@@ -52,7 +52,20 @@ export function createRetainedProjectBlobs({projectId,sql,bucket}) {
     }
     return verified;
   }
-  return {put,info,get,resolveAsset,verifiedHeads};
+  // Derived packets never enter the retained registry or the public blob
+  // route. Only a verified input inventory can select one for a build.
+  function packetKey(hash) {
+    if(typeof hash!=='string'||!digest.test(hash)) throw new TypeError('Invalid input packet key.');
+    return 'projects/'+encodeURIComponent(projectId)+'/source-packets/'+hash;
+  }
+  async function getPacket(hash) {
+    const item=await bucket.get(packetKey(hash));
+    return item && {body:item.body,byteLength:item.size};
+  }
+  async function putPacket(hash,bytes) {
+    await bucket.put(packetKey(hash),bytes,{sha256:await sha256Hex(bytes)});
+  }
+  return {put,info,get,resolveAsset,verifiedHeads,getPacket,putPacket};
 }
 
 export function retainedBlobResponse(blob,headOnly=false,headers={}) {

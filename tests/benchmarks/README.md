@@ -152,3 +152,29 @@ TURNKEY_BENCHMARK_STILLS=1 node --test --test-name-pattern='retained house camer
 Each run starts with a compiled two-room house and measures two cameras. The order of the normal room preview and the `reuseHouseScene` request alternates. Both paths capture a JPEG in Chrome. The test checks the center pixel for each room and angle and counts compilations. This synthetic house has 6.3 MB of geometry and no reduced-detail textures. An initial run across six pairs gave medians of 2,846 ms for a room build and capture and 2,558 ms for capture from the house. Reuse saved all six room compilations. Browser startup and rendering still dominate.
 
 Doubling the ornament count to 96 per room exposed a QuickJS teardown assertion during the initial house build on both 49a3bde and the experimental code. That larger fixture produced no camera timings.
+
+## Cold preview startup and retained inputs
+
+Run `node tests/benchmarks/cold-preview.mjs 5 4000 40 4250` from a checkout with dependencies and Git. The arguments are rounds, simulated compiler startup in milliseconds, milliseconds per storage GET/list or packet write, and time between resuming a draft and requesting the preview. For a local control use `5 0 0 0`. The script rotates five modes, with a fresh compute server for each mode and round. Each cold build is followed by a warm rebuild.
+
+- **baseline** starts compute at preview time and reads individual originals.
+- **early** moves the start to draft resume.
+- **packed** uses prebuilt packets with the original startup timing.
+- **both** combines the earlier start and prebuilt packets.
+- **firstFill** starts early with no prebuilt packets and populates them during transfer.
+
+The benchmark times the coordinator build call after the lead interval. It runs the private compute handler in process, a pinned local Git checkout, the compiler worker, and output persistence. A fake container and memory-backed bucket supply the delays. Prepacking at ingest is timed separately in `seedMs`. GET counts exclude metadata listings and writes. All cold variants upload the same 481 verified assets in 94 requests. A warm rebuild uploads none. The fixture uses one mesh plus 480 unused presentation alternatives totaling about 143 MB to stress input transfer. It asserts identical output IDs across all builds. Network delivery, background review and browser rendering are outside the timer. These local measurements do not predict elapsed time for a full production house.
+
+### Local results for the 0.56.0 changes
+
+Five rounds per mode on macOS with Node 26.4.0, using 4,000 ms startup, 40 ms storage operations and 4,250 ms lead before the preview request. Times are medians in milliseconds. Each stage has its own median.
+
+| Mode | Cold preview | Startup wait | Input transfer | Cold GETs | Warm preview |
+|---|---:|---:|---:|---:|---:|
+| Baseline | 9,596 | 3,995 | 5,326 | 481 | 512 |
+| Early start | 5,626 | 0 | 5,350 | 481 | 523 |
+| Prebuilt packets | 5,628 | 3,991 | 1,351 | 94 | 503 |
+| Both | 1,631 | 0 | 1,357 | 94 | 506 |
+| Early start with first fill | 6,415 | 0 | 6,133 | 507 | 508 |
+
+Seeding 26 packets before preview took 5,437 ms once. First fill paid for 26 packet misses, 481 original reads and 26 writes. All warm runs used zero input GETs and uploads. Median compiler time was 232 ms for both baseline and combined cold runs. With zero simulated delays and no lead, the baseline and combined cold medians were 584 and 548 ms. A request sent immediately after resume has little time to overlap startup.

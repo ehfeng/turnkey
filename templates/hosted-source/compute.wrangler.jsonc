@@ -3,7 +3,10 @@
   "main": "compute-worker.mjs",
   "compatibility_date": "2026-11-30",
   "vars": {"SOURCE_OS_SNAPSHOT":"v1"},
-  "workflows": [{"name":"turnkey-prepare-source-os","binding":"PREPARE_OS","class_name":"PrepareSourceOS"}],
+  "workflows": [
+    {"name":"turnkey-prepare-source-os","binding":"PREPARE_OS","class_name":"PrepareSourceOS"},
+    {"name":"turnkey-prewarm-source-runtime","binding":"PREWARM_RUNTIME","class_name":"PrewarmSourceRuntime"}
+  ],
   "workers_dev": false,
   "preview_urls": false,
   "containers": [{"class_name":"SourceCompute","scheduling_policy":"durable_object"}],

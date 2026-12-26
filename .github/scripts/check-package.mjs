@@ -131,7 +131,7 @@ async function checkPackage(archive) {
     'server/mcp-event-webhooks.mjs', 'server/mcp-event-stream.mjs', 'server/mcp-usage.mjs',
     'server/source-container-os.mjs', 'server/source-checkout.mjs', 'server/authoring-still.mjs',
     'server/source-preview-reuse.mjs', 'server/source-record-inputs.mjs', 'server/source-three-math.mjs', 'server/project-object-sizes.mjs',
-    'server/source-transfer.mjs', 'server/source-asset-packet.mjs',
+    'server/source-transfer.mjs', 'server/source-asset-packet.mjs', 'server/source-compute-timing.mjs',
     'server/source-part-plan.mjs', 'server/source-part-cache.mjs', 'server/source-render.mjs', 'server/source-render-host.mjs',
     'server/source-tools.mjs', 'server/authoring-local.mjs', 'server/authoring-child.mjs', 'preview/source-preview.mjs',
     'server/still-lighting.mjs', 'server/still-lighting-browser.mjs', 'preview/still-lighting.mjs',
@@ -179,9 +179,10 @@ async function checkPackage(archive) {
       'account-deletion.test.mjs','account-deletion-page.test.mjs','mallorn-fork.test.mjs','native-review-layout.test.mjs',
       'project-members.test.mjs','project-members-mcp.test.mjs','share-directory.test.mjs','sharing.test.mjs','worktree-cli.test.mjs','incremental-builders.test.mjs',
       'incremental-source.test.mjs','deferred-source-scene.test.mjs','source-working-copies.test.mjs',
+      'source-transfer.test.mjs','source-prepack.test.mjs','source-container-readiness.test.mjs','source-cloudflare.test.mjs',
       'reviewer-home.test.mjs','reviewer-auth.test.mjs','reviewer-mcp.test.mjs','reviewer-copy.test.mjs',
       'archived-home-revocation.test.mjs','design-request-mcp.test.mjs','source-os-workflow.test.mjs','source-container-snapshots.test.mjs'];
-    for (const path of [...smokeTests,'fixtures/maple-house.mjs','fixtures/native-home.mjs','fixtures/home-app.mjs']) {
+    for (const path of [...smokeTests,'fixtures/maple-house.mjs','fixtures/native-home.mjs','fixtures/home-app.mjs','fixtures/asset-transfer.mjs']) {
       await copyFile(join('tests',path),join(installed,'tests',path));
     }
     execFileSync(process.execPath,['--test',...smokeTests.map(path=>join('tests',path))],{cwd:installed,stdio:'inherit'});
