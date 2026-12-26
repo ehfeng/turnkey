@@ -46,7 +46,7 @@ export function createDesignEventLog({sql, projectId, now = Date.now}) {
 
   function checkAccess({subject, owner, requestId}) {
     if (typeof subject !== 'string' || !subject) {
-      throw projectError(401, 'design_sign_in_required', 'Sign in to work on a design request.');
+      throw projectError(401, 'design_sign_in_required', 'Sign in to work on a proposal.');
     }
     if (requestId != null && !rows('SELECT 1 FROM design_requests WHERE project=? AND id=? AND (author=? OR ?=1)',
       requestId, subject, Number(owner === true)).length) {

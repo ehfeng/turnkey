@@ -8,7 +8,7 @@ import {canEditProject} from '../shared/project-members.mjs';
 import {validSlug} from '../shared/project-slug.mjs';
 import {nativeRenderer} from './project-native-preview.mjs';
 import {isLayoutSubject,layoutReply} from './project-review-layout.mjs';
-import {designOwner, designRequestTool} from './design-request-tools.mjs';
+import {designOwner, designRequestTool, designRequestAction} from './design-request-tools.mjs';
 import {projectError,validateToolArguments} from './project-api.mjs';
 
 const missing=()=>new Response(null,{status:404});
@@ -41,8 +41,8 @@ async function purgePrefix(bucket,prefix) {
 }
 
 function allowedRead(path) {
-  return ['session','branches','branch-tree','history','diff','checkpoints','boards','board-snapshot'].includes(path) ||
-    /^(?:revisions\/[^/?#]+(?:\/neighbors)?|branches\/[^/?#]+\/(?:snapshot|changes)|checkpoints\/[^/?#]+|rooms\/[^/?#]+\/(?:context|preview)|blobs\/[a-f0-9]{64}|viewers\/[a-f0-9]{64}\/[a-zA-Z0-9._/-]+|assets\/[a-zA-Z0-9_-]+)$/.test(path);
+  return ['session','branches','branch-tree','history','diff','checkpoints','decisions','proposals','boards','board-snapshot'].includes(path) ||
+    /^(?:revisions\/[^/?#]+(?:\/neighbors)?|branches\/[^/?#]+\/(?:snapshot|changes)|(?:proposals|decisions|checkpoints)\/[^/?#]+|rooms\/[^/?#]+\/(?:context|preview)|blobs\/[a-f0-9]{64}|viewers\/[a-f0-9]{64}\/[a-zA-Z0-9._/-]+|assets\/[a-zA-Z0-9_-]+)$/.test(path);
 }
 function publicBranches(value=[]) {
   const rows=typeof value==='string'?JSON.parse(value):value;
@@ -486,13 +486,13 @@ export async function productionDesignEvent(runtime,input) {
 export async function productionDesignRequest(runtime,env,name,input,{subject,member}) {
   const descriptor=designRequestTool(name);
   if (!runtime?.designRequests || !descriptor || input?.projectId!==runtime.store.projectId)
-    return {status:404,error:{code:'unavailable',message:'Design requests are unavailable.'}};
+    return {status:404,error:{code:'unavailable',message:'Fork proposals are unavailable.'}};
   try {
     validateToolArguments(input,descriptor.inputSchema);
     let actor=typeof subject==='string' && subject ? {id:subject} : null;
     const {projectId,...args}=input;
     const owner=member===true && Boolean(actor) && actor.id===designOwner(env,projectId);
-    if (owner && name==='merge_design_request' && runtime.mainAccess)
+    if (owner && designRequestAction(name)==='merge_design_request' && runtime.mainAccess)
       actor=await runtime.mainAccess.authorize(actor);
     const value=await runtime.designRequests.execute(name,args,{actor,owner});
     return {status:200,value,owner};

@@ -1,3 +1,4 @@
+import {forkProposalToolName} from './design-request-tools.mjs';
 import {logPerformance} from './performance-log.mjs';
 import {evaluateProject,queryRevision} from './spatial-tools.mjs';
 import {finishRangeSnapshot} from '../shared/finish-range-data.mjs';
@@ -78,6 +79,7 @@ function topicForError(code) {
   if (code.includes('opening') || code.includes('window')) return 'wall_openings';
   if (code.includes('edit') || code.includes('dependency')) return 'edits';
   if (code.includes('checkpoint')) return 'checkpoints';
+  if (code.includes('proposal') || code.includes('decision')) return 'proposals';
   if (code.includes('merge') || code.includes('conflict')) return 'merges';
   return 'validation';
 }
@@ -223,6 +225,9 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     }
   }
   async function execute(name, argumentsOrReader, request) {
+    // Previously cached tool names go through the same decision schema and
+    // authorization as newly discovered tools, never a second merge path.
+    name = name === 'commit_merge' ? 'accept_proposal' : forkProposalToolName(name);
     const descriptor = descriptors.find(tool => tool.name === name);
     // Authenticate even unknown tools so project discovery is never public.
     const context = await authenticate(request, descriptor?.mutates ? 'write' : 'read', name);
@@ -326,7 +331,13 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       case 'prepare_merge': return documented(sourceAuthoring ? await sourceAuthoring.prepareMerge(input,context) : store.prepareMerge(input), 'MergePlan');
       case 'get_merge_plan': return documented(store.getMergePlan(input.planId), 'MergePlan');
       case 'resolve_merge_conflicts': return documented(sourceAuthoring ? await sourceAuthoring.prepareMerge(input,context,true) : store.resolveMerge(input), 'MergePlan');
-      case 'commit_merge': return store.commitMerge(input);
+      case 'list_proposals': return {proposals:store.listProposals()};
+      case 'get_proposal': return store.getProposal(input.planId);
+      case 'comment_proposal': return store.commentProposal(input);
+      case 'accept_proposal': return store.commitMerge(input);
+      case 'decline_proposal': return store.declineProposal(input);
+      case 'list_decisions': return {decisions:store.listDecisions()};
+      case 'get_decision': return store.getDecision(input.decisionId);
       case 'revert_revision': return sourceAuthoring ? sourceAuthoring.restore(input,context) : store.revert(input);
       case 'list_project_events': return store.events(input);
       case 'get_operation_receipt': return store.receipt(input.operationId);
@@ -462,6 +473,10 @@ export async function handleProjectRequest(request, service) {
     else if (key === 'GET events') tool = 'list_project_events';
     else if (key === 'POST commits') tool = 'commit_changes';
     else if (key === 'POST reverts') tool = 'revert_revision';
+    else if (key === 'GET proposals') tool = 'list_proposals';
+    else if (key === 'GET decisions') tool = 'list_decisions';
+    else if (request.method === 'GET' && route.length === 2 && route[0] === 'proposals') { tool = 'get_proposal'; pathArgs.planId = route[1]; }
+    else if (request.method === 'GET' && route.length === 2 && route[0] === 'decisions') { tool = 'get_decision'; pathArgs.decisionId = route[1]; }
     else if (key === 'POST merge-plans') tool = 'prepare_merge';
     else if (request.method === 'POST' && route.length === 2 && route[0] === 'tools') tool = route[1];
     else if (request.method === 'GET' && route.length === 2 && route[0] === 'revisions') { tool = 'get_project_revision'; pathArgs.revisionId = route[1]; }
@@ -472,7 +487,9 @@ export async function handleProjectRequest(request, service) {
       pathArgs.planId = route[1];
       if (request.method === 'GET' && route.length === 2) tool = 'get_merge_plan';
       else if (request.method === 'POST' && route.length === 3 && route[2] === 'resolutions') tool = 'resolve_merge_conflicts';
-      else if (request.method === 'POST' && route.length === 3 && route[2] === 'commit') tool = 'commit_merge';
+      else if (request.method === 'POST' && route.length === 3 && route[2] === 'commit') tool = 'accept_proposal';
+      else if (request.method === 'POST' && route.length === 3 && route[2] === 'decline') tool = 'decline_proposal';
+      else if (request.method === 'POST' && route.length === 3 && route[2] === 'comments') tool = 'comment_proposal';
     }
     if (!tool) { await service.authenticate(request); fail(404, 'route_not_found', 'Project route was not found.'); }
     const result = await service.execute(tool, async () => {

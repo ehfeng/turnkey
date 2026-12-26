@@ -43,9 +43,9 @@ test('project MCP distinguishes additive writes from edits that can delete or ov
       assert.equal(typeof tool.annotations[key],'boolean',tool.name+' '+key);
     if (tool.annotations.readOnlyHint) assert.equal(tool.annotations.destructiveHint,false,tool.name);
   }
-  const additive=['create_branch','create_design_checkpoint','prepare_merge','resolve_merge_conflicts',
+  const additive=['create_branch','create_design_checkpoint','prepare_merge','resolve_merge_conflicts','comment_proposal',
     'open_working_copy','upload_floor_plan','save_pins','assign_pin_room'];
-  const destructive=['delete_branch','commit_merge','revert_revision','apply_project_edits',
+  const destructive=['delete_branch','accept_proposal','decline_proposal','revert_revision','apply_project_edits',
     'edit_working_files','edit_working_model','commit_working_copy','assign_board_pins','attach_pin_image'];
   for (const name of [...additive,...destructive]) {
     const {annotations}=tools.find(tool=>tool.name===name);
@@ -53,6 +53,40 @@ test('project MCP distinguishes additive writes from edits that can delete or ov
     assert.equal(annotations.destructiveHint,destructive.includes(name),name);
     assert.equal(annotations.openWorldHint,false,name);
   }
+});
+
+test('proposal and decision schemas match the MCP catalog and its examples', async () => {
+  const client = agent(createProjectService({store:{projectId},authorize:()=>({actor:'editor'})}));
+  const {tools} = await client.list();
+  const byName = new Map(tools.map(tool=>[tool.name,tool]));
+  assert.equal(byName.has('commit_merge'),false);
+  for (const name of ['list_proposals','get_proposal','list_decisions','get_decision']) {
+    const tool = byName.get(name);
+    assert.equal(tool.annotations.readOnlyHint,true);
+    const key = name === 'get_proposal' ? ['planId'] : name === 'get_decision' ? ['decisionId'] : [];
+    assert.deepEqual(tool.inputSchema.required,['projectId',...key]);
+  }
+  const prepare = byName.get('prepare_merge').inputSchema;
+  assert.equal(prepare.properties.title.maxLength,120);
+  assert.equal(prepare.properties.description.maxLength,2048);
+  assert.deepEqual(prepare.required,['projectId','sourceBranch','targetBranch','expectedSourceHeadRevisionId','expectedTargetHeadRevisionId','operationId']);
+  for (const name of ['accept_proposal','decline_proposal']) {
+    const schema = byName.get(name).inputSchema;
+    const doc = await client.call('get_model_documentation',{topic:'tool/'+name});
+    assert.deepEqual(doc.inputSchema,schema);
+    assert.deepEqual(schema.required,['projectId','planId','operationId','summary']);
+    assert.equal(schema.properties.summary.minLength,1);
+    for (const field of ['summary','rationale']) {
+      assert.equal(schema.properties[field].format,'source-text');
+      assert.equal(schema.properties[field].maxLength,2048);
+    }
+    assert.equal(schema.properties.supersedesDecisionId.type,'string');
+    assert.equal(Boolean(schema.properties.summaries),name==='accept_proposal');
+  }
+  const {examples} = await client.call('get_model_documentation',{topic:'examples'});
+  assert.ok(!examples.some(row=>row.tool==='commit_merge'));
+  const decisions = examples.filter(row=>row.tool==='accept_proposal');
+  assert.ok(decisions.length && decisions.every(row=>row.arguments.summary && row.arguments.rationale));
 });
 
 test('internal calls are unavailable through MCP, including guessed tool names and documentation topics', async () => {

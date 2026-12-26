@@ -191,21 +191,41 @@
               <div id="restore-notes"></div><button>Restore as a new revision</button>
             </form>
           </section>
+          <section id="proposal-history" hidden>
+            <h2>Proposals and decisions</h2>
+            <div id="open-proposals"></div>
+            <div id="decision-history"></div>
+          </section>
           <section id="merging">
-            <h2>Merge a branch</h2>
+            <h2>Review a branch</h2>
             <form id="merge">
               <label
                 >Source branch
                 <select name="source" required></select></label
-              ><button>Compare with this branch</button>
+              >
+              <details>
+                <summary>Add a title and description</summary>
+                <label>Proposal title<input name="title" maxlength="120" /></label>
+                <label>Description<textarea name="description" maxlength="2048" rows="3"></textarea></label>
+              </details>
+              <button>Prepare proposal</button>
             </form>
             <div id="plan" hidden>
               <button id="cancel-plan">Back to branch</button>
+              <h3 id="plan-title"></h3>
+              <p id="plan-description" hidden></p>
               <p id="plan-summary"></p>
               <ul id="diff"></ul>
               <div id="conflicts"></div>
-              <div id="merge-notes"></div><button id="resolve">Apply resolutions</button
-              ><button id="publish" class="primary">Merge into this branch</button>
+              <button id="resolve">Apply resolutions</button>
+              <div id="merge-notes"></div>
+              <div id="proposal-discussion"></div>
+              <h3>Record a decision</h3>
+              <div id="decision-notes"></div>
+              <div class="actions">
+                <button id="publish" class="primary">Accept and merge</button>
+                <button id="decline">Decline proposal</button>
+              </div>
             </div>
           </section>
         </div>

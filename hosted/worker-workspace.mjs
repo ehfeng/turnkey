@@ -13,7 +13,7 @@ function privateResponse(response, head) {
   return new Response(head ? null : response.body,{status:response.status,headers});
 }
 
-const readRoutes = /^(?:session|branches|branch-tree|history|diff|checkpoints|boards|board-snapshot|revisions\/[^/]+(?:\/neighbors)?|branches\/[^/]+\/(?:snapshot|changes)|checkpoints\/[^/]+|rooms\/[^/]+\/(?:context|preview)|blobs\/[a-f0-9]{64}|assets\/[a-zA-Z0-9_-]+)$/;
+const readRoutes = /^(?:session|branches|branch-tree|history|diff|checkpoints|decisions|proposals|boards|board-snapshot|revisions\/[^/]+(?:\/neighbors)?|branches\/[^/]+\/(?:snapshot|changes)|(?:proposals|decisions|checkpoints)\/[^/]+|rooms\/[^/]+\/(?:context|preview)|blobs\/[a-f0-9]{64}|assets\/[a-zA-Z0-9_-]+)$/;
 const frozenViewer = /^viewers\/[a-f0-9]{64}\/[a-zA-Z0-9._/-]+$/;
 const isolatedPreview = /^source-previews\/[a-f0-9]{64}\/index\.html$/;
 function canonicalWorkspace(url,projectId,selection) {

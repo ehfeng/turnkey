@@ -114,7 +114,7 @@ async function designRequests(request,env,directory,current) {
   if (request.headers.get('Origin')!==url.origin) return answer({error:'Open the design on its own site.'},403);
   let input;
   try { input=await readJsonRequest(request,256*1024); }
-  catch (error) { return answer({error:'Invalid design request.'},error.status||400); }
+  catch (error) { return answer({error:'Invalid proposal.'},error.status||400); }
   if (typeof input?.name!=='string' || !input.args || typeof input.args!=='object' || Array.isArray(input.args))
     return answer({error:'Supply a design action and arguments.'},400);
   const result=await coordinator.productionDesignRequest(input.name,{...input.args,projectId:id},identity);

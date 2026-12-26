@@ -68,7 +68,11 @@ For exact-state commits, restores and prepared merges, require explicit expected
 
 Merge branches by comparing their common ancestor, target and source. Match records by stable IDs. Present a semantic diff grouped by room and object with human-readable actions and underlying field changes. Combine independent edits after validation. Conflicting values on the same field, edit-versus-delete, incompatible geometry or placement, colliding IDs and contradictory accepted decisions require explicit resolution. Return each conflict with entity ID, field path, base/target/source values and resolution options. If there is no unambiguous merge base, require an explicit base selected by the editor or report the merge as unsupported.
 
-Preparing a merge creates an immutable MergePlan pinned to both branch heads and the merge base. It includes the candidate diff, conflicts, preview and validation results. Any project editor can prepare and commit the plan. A design conflict requires a resolution, while a clean, validated merge can proceed immediately. Committing requires resolved conflicts, passing validation and unchanged source and target heads. The new revision records both parents and the resolutions and atomically advances the target. Source history, checkpoints and frozen permit releases remain addressable.
+Preparing a merge saves a private proposal. Its immutable merge plan pins the merge base and both branch heads. Optional title and description explain the alternative. Members can inspect the diff, conflicts, preview, validation and discussion. Resolving conflicts creates a new plan that supersedes the previous version. Review the replacement before deciding. Ordinary saves still follow branch permissions and need no proposal.
+
+Acceptance requires target write access, resolved conflicts, passing validation and unchanged heads. The resulting revision records both parents and the resolutions and atomically advances the target. Declining leaves both branches unchanged. Source history, checkpoints and frozen permit releases remain addressable.
+
+Record accepted and declined outcomes for branch and fork proposals in the private project decision history. Give each decision a stable ID, creation time, outcome and required summary. Preserve the user’s rationale whenever known. A later branch decision may supersede an earlier decision by ID. Keep decision text private even when the fork contributor can read the discussion. The revision’s object and room decisions retain their own question IDs and evidence.
 
 Geometry and furniture share the same branch history. Validate direct edits and merge candidates against the resulting geometry, including placements, room associations, coordinate transforms, evidence references, and shared walls and openings. Return a conflict when a placement or dependent feature cannot be reconciled. Old layouts keep their original geometry revision.
 
@@ -116,12 +120,17 @@ HTTP and MCP share typed edit and history contracts. Internal synchronization an
 | Compare revisions by room and object | GET /projects/{id}/diff?from={revisionId}&to={revisionId} | compare_revisions |
 | Apply typed edits to a branch | POST /projects/{id}/edits | apply_project_edits |
 | Commit exact state with a strict head check | POST /projects/{id}/commits | HTTP only |
-| Prepare merge | POST /projects/{id}/merge-plans | prepare_merge |
+| Propose a branch merge | POST /projects/{id}/merge-plans | prepare_merge |
+| List or inspect branch proposals | GET /projects/{id}/proposals or GET /projects/{id}/proposals/{planId} | list_proposals / get_proposal |
+| Inspect the exact candidate | GET /projects/{id}/merge-plans/{planId} | get_merge_plan |
+| Discuss a proposal | POST /projects/{id}/merge-plans/{planId}/comments | comment_proposal |
 | Submit explicit resolutions | POST /projects/{id}/merge-plans/{planId}/resolutions | resolve_merge_conflicts |
-| Commit a merge | POST /projects/{id}/merge-plans/{planId}/commit | commit_merge |
+| Accept a proposal | POST /projects/{id}/merge-plans/{planId}/commit | accept_proposal |
+| Decline a proposal | POST /projects/{id}/merge-plans/{planId}/decline | decline_proposal |
+| List or inspect decisions | GET /projects/{id}/decisions or GET /projects/{id}/decisions/{decisionId} | list_decisions / get_decision |
 | Restore via new commit | POST /projects/{id}/reverts | revert_revision |
 
-A checkpoint read returns its immutable revision ID. Pass that ID to branch, compare or restore. Typed writes take the base revision observed by the editor. Exact-state commits and restores take the expected target head. Merge preparation takes both expected heads, resolution produces a new immutable plan version, and commit names that version. Document complete request/response examples for independent concurrent edits, a conflicting edit, a lost acknowledgement and retry, saving and branching from a checkpoint, clean and conflicting merges, a stale plan and a restore.
+A checkpoint read returns its immutable revision ID. Pass that ID to branch, compare or restore. Typed writes take the base revision observed by the editor. Exact-state commits and restores take the expected target head. Merge preparation takes both expected heads, resolution produces a new immutable plan version, and acceptance names that version. Document complete request/response examples for independent concurrent edits, a conflicting edit, a lost acknowledgement and retry, saving and branching from a checkpoint, clean and conflicting merges, a stale plan and a restore.
 
 ## Documentation discovery
 

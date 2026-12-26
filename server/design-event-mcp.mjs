@@ -2,9 +2,9 @@ import {designRequestEventActions} from './design-request-events.mjs';
 import {validateToolArguments} from './project-api.mjs';
 
 const descriptions = {
-  'design_request.submitted':'A contributor submitted a design request or revised an existing submission.',
-  'design_request.reviewed':'Someone commented on a design request, requested changes or closed it.',
-  'design_request.merged':'The owner merged a reviewed design request into the accepted design.',
+  'design_request.submitted':'A contributor submitted a proposal or revised an existing submission.',
+  'design_request.reviewed':'Someone commented on a proposal, requested changes or closed it.',
+  'design_request.merged':'The owner merged a reviewed proposal into the accepted design.',
 };
 const identifier = {type:'string', minLength:1, maxLength:256};
 const object = (properties,required=Object.keys(properties)) => ({type:'object',properties,required,additionalProperties:false});

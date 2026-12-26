@@ -69,20 +69,40 @@ On permit tasks `openings` lists possible start dates in ascending order. Includ
 
 The account and project MCP endpoints advertise the [inline comparison](https://developers.openai.com/plugins/build/chatgpt-ui) on both site tools. The versioned resource contains no project data and cannot edit the plan. Hosts pass the tool result to the view. Text clients receive a concise explanation with up to ten task rows and the complete comparison in `structuredContent`.
 
-## Design requests
+## Private proposals and decisions
 
-Use the account connector at `/mcp` with the project ID from a [shared design link](hosted-worker.md#enable-design-requests). Sign in to create a fork. Read `get_model_documentation` with topic `design_requests`. Each write needs write scope. Generate a fresh `operationId` for each action that accepts it and reuse it for retries.
+An alternative lives on a branch. Save directly whenever the branch allows it. To put a specific alternative up for discussion, use `prepare_merge` with the two branch names and their exact heads. Optional `title` (1–120 characters) and `description` (up to 2048) explain the proposal. The returned `id` is its `planId`. Neither branch moves. See [the worked example](#reviewed-merge-example) or request the `proposals` topic from `get_model_documentation`.
+
+| Task | MCP call |
+| --- | --- |
+| Find a proposal | `list_proposals({projectId})` returns `proposals` with the plan ID, title, source and target branches and status. |
+| Review it | `get_proposal({projectId,planId})` includes discussion. `get_merge_plan` takes the same IDs for the exact candidate and validation. |
+| Discuss it | `comment_proposal({projectId,planId,operationId,message})` adds a private comment. A comment leaves the choice open. |
+| Decide | `accept_proposal` advances the target branch. `decline_proposal` records the choice without moving either branch. Each needs target write access and takes `projectId`, `planId`, `operationId` and `summary`. Include `rationale` whenever known. |
+| Recall a choice | `list_decisions({projectId})` returns `decisions`. Use the row’s `id` as `decisionId` in `get_decision({projectId,decisionId})`. Outcomes are `accepted` or `declined`. |
+
+Each proposal version has its own `planId`. Versions share a `proposalId` and discussion. Each comment records which plan it addressed. A superseded plan points to `currentPlanId`. A stale proposal needs a fresh comparison before acceptance. Pass its latest plan ID as `previousPlanId` to `prepare_merge` with the current heads. You can change the source branch for a counterproposal. The target must stay the same. For a plan created before 0.58, start a fresh proposal.
+
+The private decision history covers branch proposals and public fork proposals. State the actual choice in a nonblank `summary` of up to 2048 characters. A separate `rationale` of up to 2048 characters is strongly encouraged. Preserve the user’s reason, including any conditions or tradeoffs. Omit it when unknown. When a new branch decision replaces a previous decision, pass the earlier ID in `supersedesDecisionId`. Room-specific choices stored by the `record_decision` edit remain part of the saved model.
+
+<a id="design-requests"></a>
+
+## Public fork proposals
+
+Use the account connector at `/mcp` with the project ID from a [shared design link](hosted-worker.md#enable-design-requests). Sign in to create a fork. Read `get_model_documentation` with topic `fork_proposals`. Each write needs write scope. Generate a fresh `operationId` for each action that accepts it and reuse it for retries.
 
 | Step | Tools and result |
 | --- | --- |
 | Publish | The owner reads `get_public_design` and calls `publish_design` with the exact `expectedHeadRevisionId`. Call `unpublish_design` with the current `publicationId` to withdraw it. |
 | Fork | Read `get_public_design`, then `fork_design` with its `publicationId`. Resume a private draft through `list_design_forks` and `get_design_fork`. Supply `roomId` for one room or `includeState: true` for the entire plan. |
 | Edit | `edit_design_fork` takes `forkId`, `expectedVersion` and a batch of `edits`. For example, move a chair with `[{"type":"move_furniture","id":"chair","pose":{"xMm":1200}}]`. The tool schema lists supported placement, wall, opening and footprint operations. |
-| Propose | Select the desired `changes[].id` values. Call `preview_design_request` with `forkId`, `expectedVersion` and `changeIds`. Send those same values with a title and description to `submit_design_request`. Only selected objects enter the request. Related changes must form a valid plan. |
-| Discuss | Use `list_design_requests` and `get_design_request`. Inspect the before and after values or open the returned link. Send `review_design_request` with `requestId`, `expectedRequestVersion`, a message and action `comment`. The owner can also choose `request_changes` or `close`. The author can resubmit from the same fork by including the request ID and its expected version. |
-| Accept | The designated owner calls `prepare_design_merge` with the request ID and expected request version. Inspect the changes against current main and the private build preview when supplied. Pass those same inputs plus `reviewId` and the reviewed `expectedHeadRevisionId` to `merge_design_request`. Rebuild the comparison if either side changes. Republish explicitly to update the public snapshot. |
+| Propose | Select the desired `changes[].id` values. Call `preview_fork_proposal` with `forkId`, `expectedVersion` and `changeIds`. Send those same values with a title and description to `submit_fork_proposal`. Only selected objects enter the request. Related changes must form a valid plan. |
+| Discuss | Use `list_fork_proposals` and `get_fork_proposal`. Inspect the before and after values or open the returned link. Send `review_fork_proposal` with `requestId`, `expectedRequestVersion`, a message and action `comment`. The owner can also choose `request_changes` with a message or `decline` with a private summary and optional rationale. A message on decline is optional and visible to the contributor. Before a final decision the author can resubmit from the same fork by including the request ID and its expected version. |
+| Accept | The designated owner calls `prepare_fork_merge` with the request ID and expected request version. Inspect the changes against current main and the private build preview when supplied. Pass those same inputs plus `reviewId` and the reviewed `expectedHeadRevisionId`, a private `summary` and any `rationale` to `accept_fork_proposal`. Rebuild the comparison if either side changes. Republish explicitly to update the public snapshot. |
 
-On directory-backed projects with design requests enabled, every current project owner with write access can edit, restore and merge branches into `main`. Admins and editors can save alternatives. Reviewers have read access. Check `list_branches` with `includeAccess: true` for the current connection. Public snapshot publication and acceptance of public design requests remain with the designated owner.
+Fork contributors see discussion messages. The decision summary and rationale stay private to the project. The `fork_proposals` topic covers the shared fork workflow. The private `proposals` topic requires project access.
+
+On directory-backed projects with public fork proposals enabled, every current project owner with write access can edit, restore and merge branches into `main`. Admins and editors can save alternatives. Reviewers have read access. Check `list_branches` with `includeAccess: true` for the current connection. Public snapshot publication and acceptance of public fork proposals remain with the designated owner.
 
 ### Design request events
 
@@ -94,13 +114,13 @@ On a [configured host](hosted-worker.md#enable-mcp-events), ask an event-capable
 | `design_request.reviewed` | `comment`, `request_changes`, `close` |
 | `design_request.merged` | `merge` |
 
-Each committed occurrence has an `eventId`, `name`, `timestamp`, `cursor` and `data`. Only `projectId`, `requestId`, `version`, `status` and `action` appear in `data`. Resubmission changes the version. Comments, decisions and merges retain the proposal version. Deduplicate by `eventId` across deliveries. Read `get_design_request` for the current proposal, discussion and link. Follow the usual review and approval steps before taking action.
+Each committed occurrence has an `eventId`, `name`, `timestamp`, `cursor` and `data`. Only `projectId`, `requestId`, `version`, `status` and `action` appear in `data`. Declining a proposal keeps the existing `close` event action. Resubmission changes the version. Comments, decisions and merges retain the proposal version. Deduplicate by `eventId` across deliveries. Read `get_fork_proposal` for the current proposal, discussion and link. Follow the usual review and approval steps before taking action.
 
 **Push** uses an authenticated `events/stream` POST with parameters such as `{"name":"design_request.submitted","arguments":{"projectId":"courtyard"}}` plus the [request metadata](#mcp-transport). The server returns an SSE stream starting with `notifications/events/active`, followed by event and heartbeat notifications. The default heartbeat is 30 seconds. Request 1–30 seconds with `heartbeatMs`. Close the response to stop. Access loss terminates the stream.
 
 **Webhook** uses `events/subscribe` with the same selection and `delivery` containing `mode:"webhook"`, an approved HTTPS `url` and a client-generated Standard Webhooks `secret`. Verify the timestamp and signature over the exact request body before processing any POST, including verification. Return the verification challenge in a JSON object with the same `challenge` value. Acknowledge deliveries with 2xx. Turnkey retries unsuccessful deliveries up to four times with increasing delays. HTTP 410 and 413 skip the rejected occurrence. Refresh by repeating the subscription before `refreshBefore` (24 hours by default and at most). To stop, send `events/unsubscribe` with the same name, arguments and delivery URL, omitting the secret.
 
-Omit `cursor` to start with new activity. Save the opaque cursor for this selection and pass it to reconnect. Use `maxAgeMs` to limit replay. If `truncated` is true, reconcile through `list_design_requests` and `get_design_request`. General project event offsets belong to a separate log. Clients without MCP Events can still use the request tools directly.
+Omit `cursor` to start with new activity. Save the opaque cursor for this selection and pass it to reconnect. Use `maxAgeMs` to limit replay. If `truncated` is true, reconcile through `list_fork_proposals` and `get_fork_proposal`. General project event offsets belong to a separate log. Clients without MCP Events can still use the request tools directly.
 
 ## Project access
 
@@ -139,10 +159,14 @@ All paths below follow `/api/projects/{projectId}`. Responses are JSON and `Cach
 | GET `/history?head=...&cursor=...&limit=...` | Explicit head; opaque cursor, limit 1–200 | Revisions and `nextCursor` |
 | GET `/diff?from=...&to=...` | Exact revision IDs | Semantic changes |
 | POST `/commits` | `branch, expectedHeadRevisionId, operationId, state, message?` | New revision and branch head |
-| POST `/merge-plans` | Source/target branch, both expected head IDs, operation ID | Immutable candidate and conflicts |
+| POST `/merge-plans` | Source/target branches, both expected head IDs, operation ID, optional title, description and previousPlanId | Saved proposal, candidate and conflicts |
+| GET `/proposals` or `/proposals/{id}` | None | Private proposals or one proposal including comments |
+| POST `/merge-plans/{id}/comments` | `operationId, message` | Private discussion |
 | GET `/merge-plans/{id}` | None | Saved candidate plan |
 | POST `/merge-plans/{id}/resolutions` | `operationId, resolutions` | New immutable plan version |
-| POST `/merge-plans/{id}/commit` | `operationId, message?` | New merge revision and target head |
+| POST `/merge-plans/{id}/commit` | `operationId, summary, rationale?, supersedesDecisionId?, message?, intent?, summaries?` | New merge revision and decision ID |
+| POST `/merge-plans/{id}/decline` | `operationId, summary, rationale?, supersedesDecisionId?` | Declined decision, unchanged branches |
+| GET `/decisions` or `/decisions/{id}` | None | Private project decision history or one decision |
 | POST `/reverts` | `branch, expectedHeadRevisionId, revisionId, operationId, message?` | New restore commit |
 | GET `/events?cursor=0&limit=100` | Numeric event cursor | Durable events and numeric next cursor |
 | GET `/operations/{operationId}` | Original retry ID | Original operation result |
@@ -311,7 +335,7 @@ Both profiles support `ping`, `tools/list` and `tools/call`. Notifications retur
 
 ## Check the installed tools
 
-On the account connector, call `list_homes` and choose the requested home by name or URL. Its `projectId` is required for each project call. The account catalog combines tools across homes. Read `get_model_documentation({projectId})` to check availability for the selected home. A design link can also identify a published project. Its `design_requests` topic is available to signed-in visitors while the publication is active. The app and selected coordinator must both enable design requests.
+On the account connector, call `list_homes` and choose the requested home by name or URL. Its `projectId` is required for each project call. The account catalog combines tools across homes. Read `get_model_documentation({projectId})` to check availability for the selected home. A design link can also identify a published project. Its `fork_proposals` topic is available to signed-in visitors while the publication is active. The app and selected coordinator must both enable design requests.
 
 The documentation overview also returns `workflows`, with an `id`, `title`, `guide` and ordered `tools` list for each workflow. Start with finding the right home or opening a shared design, then follow the guides for setup, inspection, edits, or comparison and review. Groups reflect the tools available on the selected connector and project. When you supply a revision, use its `editPath` to choose the editing workflow. The flat `tools` and `accountTools` lists are still available, and `topic: "tool/<name>"` still returns the individual schema.
 
@@ -436,8 +460,8 @@ When `upload_project_image` is listed, send a chat attachment in `file` or inlin
 2. `create_branch({projectId,name:"kitchen-option",fromRevisionId:"revision-a",operationId:"branch-1"})`.
 3. Check `editPath` at `revision-a`. On a native model send `apply_project_edits` on the option branch with `baseRevisionId:"revision-a"`. On a source build, edit a working copy and commit its reviewed version.
 4. `prepare_merge` with both current branch heads. Inspect `candidate`, `diff`, `conflicts`, `validation` and `preview`. A `preview.status` of `not-generated` is not a rendered preview.
-5. Resolve conflicts using `{[conflictId]:{choice:"source"}}`, or explicit `base`, `target`, `value` with a JSON `value`, or `delete`. Null is a value, not deletion. Resolution returns a new plan ID; the old plan remains unchanged.
-6. Commit the reviewed plan using a new operation ID. Both heads must still match. If either moved, prepare a new merge and review it again.
+5. Resolve conflicts using `{[conflictId]:{choice:"source"}}`, or explicit `base`, `target`, `value` with a JSON `value`, or `delete`. Null is a value, not deletion. Use `resolve_merge_conflicts` with the current plan ID. The new plan supersedes the old one. Review the new candidate before deciding.
+6. After the owner chooses the reviewed option, call `accept_proposal({projectId,planId:plan.id,operationId:"accept-1",summary:"Rotate the kitchen table",rationale:"The owner prefers the approach from the hall."})`. Supply any required revision annotations separately in `intent` and `summaries`. Both heads must still match. If either moved, prepare a new merge and review it again.
 7. Retry the exact same successful commit request using the same operation ID after a lost response. Reusing that ID with different data or a different actor fails.
 8. To restore `revision-a`, use `revert_revision` against the current head. This appends the exact selected state as a child of the current head. A restore to a date before a permit submission returns the design to its earlier permit state. To inspect the later frozen submission, follow `list_project_history` from the new head, read its submission revision with `get_project_revision`, and open each retained file at `GET /api/projects/{id}/blobs/{sha256}` using the digests in `records.permits[].frozenRelease.artifacts`.
 
