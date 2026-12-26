@@ -239,6 +239,10 @@ The setup prompt identifies the project. Connection help shows `/mcp` for all ho
 
 Run `node --test tests/account-connector.test.mjs tests/hosted-connector.test.mjs tests/home-onboarding.test.mjs tests/home-routing.test.mjs tests/native-preview.test.mjs` for the local acceptance checks. They use synthetic homes, SQLite and simulated Google and cloud bindings. For browser checks, set `PLAYWRIGHT_MODULE=playwright-core` and `CHROMIUM_EXECUTABLE` to the installed Chromium binary and run `node --test tests/onboarding-browser.test.mjs tests/hosted-browser.test.mjs`.
 
+## Investigate slow edits, previews and viewer loads
+
+Use the [agent query and interpretation guide](performance.md) for aggregate Workers Logs queries, deployment checks and measurement boundaries. The public app and project coordinators can have different logging settings.
+
 ## Inspect MCP usage
 
 Enable persistent application logs on the public Turnkey Worker or a standalone project Worker serving the connector. In [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), filter on `event = mcp_tool_call`, then group by `tool`, `scope`, or `outcome`. Use `version` to compare logging Worker releases and `reviewer` to identify authenticated account reviewer traffic. Invocation logs and traces can stay off. To check the rollout, call `list_homes` once through the account connector and `list_branches` once through a scoped connector on a disposable home. Each should emit one event. An account call forwarded to a project is counted at the public boundary.

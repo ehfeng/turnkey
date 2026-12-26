@@ -1140,6 +1140,8 @@ test('a camera can use the unchanged published scene without attesting a new dra
 });
 
 test('MCP returns a fast draft before strict validation and shares that check with review',async t=>{
+  const events=[];
+  t.mock.method(console,'info',entry=>{if(entry.event==='source_preview') events.push(entry);});
   const tasks=[],builds=[],started=Promise.withResolvers(),finish=Promise.withResolvers();
   const {call,base,store}=await fixture(t,async(id,draftPreview,view,{deferValidation})=>{
     builds.push({draftPreview,deferValidation,view});
@@ -1150,7 +1152,7 @@ test('MCP returns a fast draft before strict validation and shares that check wi
     }
     // Even a provider claiming strict validation cannot promote a fast draft.
     return {strictValidated:true,outputId:deferValidation?'fast':'ordinary'};
-  },undefined,{waitUntil:task=>tasks.push(task),shareUnrenderedPreviews:true});
+  },undefined,{logSourcePerformance:true,waitUntil:task=>tasks.push(task),shareUnrenderedPreviews:true});
   const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
   const version={workingCopyId,draftVersion},view={backgroundValidation:true};
   assert.match((await call('get_model_documentation',{topic:'source_authoring'})).text,/backgroundValidation/);
@@ -1173,6 +1175,9 @@ test('MCP returns a fast draft before strict validation and shares that check wi
   const [report]=await Promise.all([call('review_working_copy',version),...tasks]);
   assert.equal(report.outputId,'strict');
   assert.ok(report.reportId);
+  assert.deepEqual(events.filter(e=>e.mode==='deferred').map(e=>e.scene),['build','cache']);
+  assert.deepEqual(events.filter(e=>e.mode==='background').map(e=>e.scene),['build']);
+  assert.equal(events.filter(e=>e.mode==='review').length,1);
   assert.deepEqual(builds,[
     {draftPreview:true,deferValidation:true,view:{}},
     {draftPreview:false,deferValidation:undefined,view:{}}

@@ -14,6 +14,11 @@ Work in this repository for the reusable viewer, build and project-loading code,
 - On `main`, show no prompt when the displayed revision is current. When a newer revision is available, show **New design available** with **View latest**. Treat another branch as a deliberate choice and offer a quieter **Latest main** link.
 - Let people choose when to switch revisions. Preserve the selected floor, room or wall when it still exists.
 
+## Investigating performance
+
+- Start with the [production performance guide](docs/performance.md). Use read-only Cloudflare aggregates for the affected operation. Check which Worker emits it, the release, sample count, outcome and comparison window. State any gaps in access or coverage.
+- Keep raw logs, URLs and home data private. Separate real builds from reused work and the first usable view from complete geometry. Reproduce a suspected regression on an independent fixture and repeat the query after rollout.
+
 ## When adding or changing a control
 
 - Consider its keyboard path during design. Start with native Tab, Enter and Space behavior. Give a dedicated shortcut to a frequent action with a clear benefit. Leaving a key unassigned keeps room for future tools.

@@ -1,3 +1,4 @@
+import {logPerformance} from './performance-log.mjs';
 import {evaluateProject,queryRevision} from './spatial-tools.mjs';
 import {hasProjectSource} from '../shared/project.mjs';
 import {isReviewerCopyId,isReviewerSubject} from '../shared/reviewer.mjs';
@@ -154,7 +155,7 @@ export function roomPreviewTool(custom = false) {
   return preview;
 }
 
-export function createProjectService({ store, authorize, roomContext, renderRoom, geometryAssets, boardTools = {}, workflows, sourceAuthoring, layoutEditor, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
+export function createProjectService({ store, authorize, roomContext, renderRoom, geometryAssets, boardTools = {}, workflows, sourceAuthoring, layoutEditor, logEdits = false, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
   const editTypes = store.supportedEditTypes ?? [];
   const nativeModel = editTypes.includes('add_window');
@@ -197,6 +198,25 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       return await authenticate(request,'write','apply_project_edits');
     } catch (error) {
       if (error.status !== 401 && error.status !== 403) throw error;
+    }
+  }
+  // Measure only authorized saves in hosted coordinators. Local services can
+  // use stdout as a transport and stay quiet by default.
+  async function measureSave(operation, input, run) {
+    if (!logEdits) return run();
+    const started = performance.now();
+    let outcome = 'success';
+    try {
+      return await run();
+    } catch (error) {
+      const status = error?.status;
+      if (status === 409) outcome = 'conflict';
+      else if (Number.isInteger(status) && status >= 400 && status < 500) outcome = 'rejected';
+      else outcome = 'error';
+      throw error;
+    } finally {
+      const editCount = Array.isArray(input?.edits) ? Math.min(100, input.edits.length) : null;
+      logPerformance('project_edit', started, {operation, outcome, editCount});
     }
   }
   async function execute(name, argumentsOrReader, request) {
@@ -288,7 +308,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       case 'get_branch_changes': return documented({schemaVersion:1,...store.branchChanges(input)},'BranchChanges');
       case 'query_geometry': return queryRevision(store,input);
       case 'evaluate_project_edits': return evaluateProject(store,input,context.actor,boardTools);
-      case 'apply_project_edits': return documented({schemaVersion:1,...store.applyEdits(input)},'EditReceipt');
+      case 'apply_project_edits': return measureSave(name, input, () => documented({schemaVersion:1,...store.applyEdits(input)},'EditReceipt'));
       case 'compare_revisions': return store.compare(input);
       case 'commit_changes': return store.commit(input);
       case 'prepare_merge': return documented(sourceAuthoring ? await sourceAuthoring.prepareMerge(input,context) : store.prepareMerge(input), 'MergePlan');
@@ -336,6 +356,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
   async function editLayout(request, action, input) {
     const context = await authenticate(request, 'write', 'edit_layout');
     if (!layoutEditor) fail(404, 'unsupported_tool', 'This project does not support layout editing.');
+    if (action === 'save') return measureSave('layout_save', input, () => layoutEditor(action, input, context));
     return layoutEditor(action, input, context);
   }
   async function boardSnapshot(request, input) {

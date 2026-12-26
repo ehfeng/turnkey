@@ -1,12 +1,18 @@
 # Changelog
 
-## 0.52.0
+## 0.54.0
 
 The first account tool list now covers model setup, evaluation, object lookup, measurement, editing and preview. Agents can check and save a 3D room from measurements alone. An attached PNG is optional.
 
 On native models, `query_geometry` measures furniture gaps and wall spans and lists wall relationships. `evaluate_project_edits` checks initial geometry or an edit batch without saving. [Clearance rules](docs/project-api.md#check-geometry-and-save-clearance-rules) can warn or block changes, including concurrent saves and merges. Doorway checks cover the threshold only. Source projects retain their working-copy review workflow.
 
 [Upgrade the project coordinator, directory and app Worker](docs/hosted-worker.md#first-project-on-the-account-connector) in that order. Update the published connector catalog separately. A client caching a pre-upgrade catalog may need to reconnect once.
+
+## 0.52.0
+
+Signed-in project viewers report how long a design takes to open and how often animation frames stall. Hosted coordinators log edit times, geometry reuse, preview waits and build phases. See [production performance](docs/performance.md) for a read-only Cloudflare query and rollout checks.
+
+Update the app Worker for viewer measurements and each project coordinator for edit and build measurements. Enable persistent application logs on the emitting Workers with query redaction. No compute upgrade is needed. These are operational measurements. The design MCP tools and permissions are unchanged.
 
 ## 0.51.2
 

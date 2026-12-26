@@ -10,6 +10,7 @@ import {WebSocketServer} from 'ws';
 import {createRoomService} from '../server/rooms.mjs';
 import {createProjectPresence} from '../hosted/project-presence.mjs';
 import {reviewPage} from '../hosted/browser-page.mjs';
+import {mcpVersion} from '../server/mcp-catalog.mjs';
 import {brandFonts, checkBrandHeader, checkUnbrandedHeader, checkTypography} from './fixtures/brand.mjs';
 import {projectReview,savedLayoutLocation} from '../hosted/browser-review.mjs';
 
@@ -690,6 +691,109 @@ test('late hosted review controls leave the 3D canvas in place and menus usable 
     assert.deepEqual(await canvas.boundingBox(),before,path+' menu at '+width);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   }
+});
+
+test('member viewer reports bounded load and active motion summaries without design data', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:90000,
+}, async t => {
+  const {server} = await serveFixture(t);
+  const origin = 'http://127.0.0.1:'+server.address().port;
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  const endpoint = origin+'/api/viewer-performance', events = [], errors = [];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('request',req=>{ if (req.url() === endpoint) events.push(req); });
+  await page.route(endpoint,route=>route.abort()); // Reporting must never block the viewer.
+  let member = true, failure;
+  await page.route(origin+'/measure*',async route=>{
+    const response = reviewPage(new Request(route.request().url()),{...options, member,
+      performanceVersion:mcpVersion,layoutApi:'',roomsApi:'',homes:[]});
+    await route.fulfill({headers:Object.fromEntries(response.headers),body:await response.text()});
+  });
+  const {hash,lamp,scene} = lampFixture();
+  const mesh = Promise.withResolvers();
+  let review = Promise.withResolvers();
+  t.after(()=>{mesh.resolve();review.resolve();});
+  await page.route('**/scene.json*',route=>failure==='scene'?route.fulfill({status:503}):route.fulfill({json:scene}));
+  await page.route('**/blobs/'+hash+'*',async route=>{
+    await mesh.promise;
+    return failure==='mesh'?route.fulfill({status:404}):route.fulfill({json:lamp.toJSON()});
+  });
+  await page.route(origin+options.reviewDataUrl,async route=>{
+    await review.promise;
+    return route.fulfill({json:descriptor});
+  });
+  const visit = (query='') => page.goto(origin+'/measure?private=secret'+query,{waitUntil:'domcontentloaded'});
+  const next = () => page.waitForRequest(endpoint).then(req=>req.postDataJSON());
+  const initial = next();
+  await visit();
+  await page.locator('#review-status').waitFor({state:'hidden'});
+  assert.equal(events.length,0,'shell is usable before geometry arrives');
+  mesh.resolve();
+  await page.getByText('Loading details…').waitFor({state:'detached'});
+  assert.equal(events.length,0,'review controls still loading');
+  review.resolve();
+  const load = await initial;
+  const {sceneMs,firstViewMs,geometryMs,toolsMs,elapsedMs} = load;
+  assert.deepEqual(load,{version:mcpVersion,kind:'load',view:'3d',outcome:'complete',
+    sceneMs,firstViewMs,geometryMs,toolsMs,elapsedMs});
+  assert.ok(sceneMs <= firstViewMs && firstViewMs < geometryMs && geometryMs <= toolsMs && toolsMs <= elapsedMs);
+  assert.equal(events[0].headers().referer,undefined);
+  assert.equal(events[0].headers().origin,origin);
+  assert.equal(events[0].headers()['content-type'],'application/json');
+  assert.equal(events[0].method(),'POST');
+  assert.ok(events[0].postDataBuffer().length < 512);
+
+  await openProject(page);
+  await page.getByLabel('Floor',{exact:true}).selectOption('garden');
+  await page.waitForURL(url=>url.searchParams.get('scope')==='level/garden');
+  await page.evaluate(async()=>{for(let i=0;i<5;i++) await new Promise(requestAnimationFrame);});
+  const motion = next();
+  await page.evaluate(()=>{dispatchEvent(new Event('pagehide'));dispatchEvent(new Event('pagehide'));});
+  const {frames,slowFrames,maxGapMs} = await motion;
+  assert.deepEqual(await motion,{version:mcpVersion,kind:'motion',frames,slowFrames,maxGapMs});
+  assert.ok(frames > 0 && frames <= 120 && slowFrames <= frames && maxGapMs >= 0);
+  assert.equal(events.length,2);
+  for (const [fault,outcome] of [['mesh','incomplete'],['scene','failed']]) {
+    failure = fault;
+    const result = next();
+    await visit();
+    assert.equal((await result).outcome,outcome);
+    assert.equal((await result).geometryMs,undefined);
+  }
+  failure = undefined;
+  const sheet = next();
+  await visit('&view=plan');
+  assert.equal((await sheet).view,'sheet');
+  assert.equal((await sheet).geometryMs,undefined);
+  review = Promise.withResolvers();
+  const aborted = next();
+  await visit();
+  await page.locator('#review-status').waitFor({state:'hidden'});
+  await page.evaluate(()=>dispatchEvent(new Event('pagehide')));
+  assert.equal((await aborted).outcome,'aborted');
+  assert.equal((await aborted).toolsMs,undefined);
+  review.resolve();
+
+  await page.addInitScript(()=>{
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type,...args) {
+      return type==='webgl2'?null:get.call(this,type,...args);
+    };
+  });
+  const fallback = next();
+  await visit();
+  assert.equal((await fallback).outcome,'fallback');
+  member = false;
+  await visit();
+  await page.locator('#review-status').waitFor({state:'hidden'});
+  await page.evaluate(()=>dispatchEvent(new Event('pagehide')));
+  assert.equal(events.length,7,'no public visitor event');
+  assert.deepEqual(errors,[]);
 });
 
 test('hosted 3D renders retained meshes and accepts navigation before review data and lights arrive', {

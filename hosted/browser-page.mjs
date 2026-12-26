@@ -87,7 +87,7 @@ export function reviewPage(request, {
   projectId, title = projectId, revisionId, branch = 'main', output, reviewDataUrl, renderUrl,
   member = false, editorKey = '', workspaceUrl, mainRevisionId, signInUrl = '/edit', layoutApi = '/api/review-layout/', nativeLayout,
   presenceApi, roomsApi = '/api/rooms', scriptUrl = '/app/house-review.js', styleUrl = '/app/house.css', homes, canCreate, designRequests, signOutUrl,
-  displayName, icon, membersUrl,
+  displayName, icon, membersUrl, performanceVersion,
 }) {
   if (!projectId || !revisionId || !output) throw Error('A project, selected revision, and model output are required.');
   const base = new URL(request.url);
@@ -104,6 +104,7 @@ export function reviewPage(request, {
     'layout-api': member && layoutApi ? localPath(layoutApi, base) : '',
     ...(member && nativeLayout ? {'native-layout':'true'} : {}),
     'sign-in': signInUrl ? localPath(signInUrl, base) : '',
+    ...(member && performanceVersion ? {'performance-version':performanceVersion} : {}),
     ...(member && presenceApi ? {'presence-api':localPath(presenceApi, base)} : {}),
     'rooms-api': roomsApi ? localPath(roomsApi, base) : '',
     ...(homes !== undefined ? {directory:homes ? 'signed-in' : 'signed-out'} : {}),
