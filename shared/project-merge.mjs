@@ -35,11 +35,16 @@ export function mergeProjectStates(base, target, source, resolutions = {}, {chec
   // sameJson() needs valid states. Check each one here, not at every level.
   if (!equal(target,source)) canonical(base);
   function merge(b,t,s,path) {
-    // Version 1 permits omitting empty record tables. Two branches can add their
-    // first records independently even when the imported ancestor omitted them.
-    if (b===absent && path.length===1 && path[0]==='records' && base.model && object(t) && object(s)) b={};
-    if (b===absent && path.length===2 && path[0]==='records' && base.model && idList(t) && idList(s)) b=[];
-    if (b===absent && path.length===2 && path[0]==='model' && path[1]==='constraints' && idList(t) && idList(s)) b=[];
+    // Match the initializers used by typed edits. Independent additions to
+    // previously empty collections still have row identities. Leave unknown
+    // JSON and explicit deletions to the usual three-way conflict rules.
+    const [component,group]=path;
+    if (base.model && (b===absent || (component==='catalog' && b===null))) {
+      if (path.length===1 && ['records','catalog'].includes(component) && object(t) && object(s)) b={};
+      if (path.length===2 && (component==='records' || (component==='catalog' && group==='assets') ||
+          (component==='model' && ['finishes','meshes','calibrations','constraints'].includes(group))) &&
+          idList(t) && idList(s)) b=[];
+    }
     if (sameJson(t,s)) return t;
     if (sameJson(b,t)) return s;
     if (sameJson(b,s)) return t;

@@ -1405,6 +1405,16 @@
             "source-only"
           ]
         },
+        "state": {"$ref":"#/$defs/ProjectState"},
+        "mergePlanId": {"$ref":"#/$defs/identifier"},
+        "resolutions": {"type":"object"},
+        "restoredRevisionId": {"$ref":"#/$defs/identifier"},
+        "reconstruction": {"type":"object"},
+        "sourceRevisionId": {"$ref":"#/$defs/identifier"},
+        "sourceBranch": {"$ref":"#/$defs/identifier"},
+        "roomId": {"$ref":"#/$defs/identifier"},
+        "jobId": {"$ref":"#/$defs/identifier"},
+        "originEventId": {"$ref":"#/$defs/identifier"},
         "source": {
           "type": "object"
         },
@@ -1456,11 +1466,25 @@
           "dependentRequired":{"faceSide":["doorType"]},
           "if":{"required":["doorType"]},"then":{"properties":{"kind":{"const":"door"}}}
         }},
-        "finishes":{"type":"array"}, "meshes":{"type":"array"}, "calibrations":{"type":"array"}
+        "finishes":{"type":"array"},
+        "meshes":{"type":"array","items":{
+          "type":"object","required":["id","assetRevision","editableParameters"],
+          "description":"Supply a roomId or levelId. If both are supplied they must identify the same level.",
+          "anyOf":[{"required":["roomId"]},{"required":["levelId"]}],
+          "properties":{
+            "id":{"$ref":"#/$defs/identifier"},
+            "roomId":{"type":["string","null"]},
+            "levelId":{"type":["string","null"]},
+            "assetRevision":{"type":"string","minLength":1},
+            "editableParameters":{"type":"array","items":{"type":"string","minLength":1}}
+          }
+        }},
+        "calibrations":{"type":"array"}
       }
     },
     "ProjectRecords": {
       "type":"object",
+      "description":"Each correction links to its predecessor with supersedesId. The predecessor points back with supersededById. Chains must be acyclic. Replaced decisions have status superseded and keep the same questionId.",
       "properties":{
         "decisions":{"type":"array"}, "measurements":{"type":"array"}, "permits":{"type":"array"},
         "evidence":{"type":"array"}, "validations":{"type":"array"}
@@ -1470,15 +1494,39 @@
       "type": "object",
       "description": "Immutable resolved component values. The model and project records are stored as versioned database components. A legacy repository reference identifies historical source. Imported partial records may omit unavailable components.",
       "properties": {
-        "catalog":{"type":["object","null"],"properties":{"assets":{"type":"array","items":{"type":"object","properties":{"placementEnvelope":{"$ref":"#/$defs/PlacementEnvelope"}}}}}},
+        "catalog":{"type":["object","null"],"properties":{
+          "assets":{"type":"array","items":{"type":"object","required":["id"],"properties":{
+            "id":{"$ref":"#/$defs/identifier"},
+            "widthMm":{"type":["number","null"],"exclusiveMinimum":0},
+            "depthMm":{"type":["number","null"],"exclusiveMinimum":0},
+            "heightMm":{"type":["number","null"],"exclusiveMinimum":0},
+            "placementEnvelope":{"$ref":"#/$defs/PlacementEnvelope"}
+          }}}
+        }},
         "model": {"$ref":"#/$defs/HouseModel"},
         "records": {"$ref":"#/$defs/ProjectRecords"},
         "repository": {
-          "type": [
-            "object",
-            "null"
-          ]
+          "type":["object","null"],
+          "description":"Legacy repository reference. A revision without a typed model must identify an immutable repository commit.",
+          "required":["commit"],
+          "properties":{"commit":{"type":"string","pattern":"^(?:[a-f0-9]{40}|[a-f0-9]{64})$"}}
         },
+        "source": {
+          "type":["object","null"],
+          "description":"Source-backed state pins the project repository, its Git commit and the verified build. Several design revisions may use the same commit.",
+          "properties":{
+            "repositoryId":{"$ref":"#/$defs/identifier"},
+            "commit":{"type":"string","pattern":"^[a-f0-9]{40}$"},
+            "entrypoints":{"type":"array","items":{"type":"string"}},
+            "build":{"type":"object","properties":{
+              "outputId":{"type":"string"},
+              "viewerUrl":{"type":"string"},
+              "runtimeDigest":{"type":"string"},
+              "sceneFingerprint":{"type":"string"}
+            }}
+          }
+        },
+        "importProvenance":{"type":["object","null"],"description":"Retained import references and any captured geometry bindings."},
         "design": {
           "anyOf": [
             {
@@ -1504,59 +1552,13 @@
       }
     },
     "DesignSnapshot": {
-      "type": "object",
-      "required": [
-        "schemaVersion",
-        "geometryRevision",
-        "instances"
-      ],
-      "properties": {
-        "schemaVersion": {
-          "const": 1
-        },
-        "geometryRevision": {
-          "type": "string"
-        },
-        "instances": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": [
-              "id",
-              "roomId",
-              "assetRevision",
-              "xMm",
-              "yMm",
-              "zMm",
-              "yawDeg"
-            ],
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "roomId": {
-                "type": "string"
-              },
-              "assetRevision": {
-                "type": "string"
-              },
-              "xMm": {
-                "type": "number"
-              },
-              "yMm": {
-                "type": "number"
-              },
-              "zMm": {
-                "type": "number"
-              },
-              "wallMount": {"$ref":"#/$defs/WallMount"},
-              "supportInstanceId": {"$ref":"#/$defs/identifier"},
-              "yawDeg": {
-                "type": "number"
-              }
-            }
-          }
-        }
+      "type":"object",
+      "required":["schemaVersion","geometryRevision","instances"],
+      "additionalProperties":false,
+      "properties":{
+        "schemaVersion":{"const":1},
+        "geometryRevision":{"$ref":"#/$defs/identifier"},
+        "instances":{"type":"array","items":{"$ref":"#/$defs/FurnitureInstance"}}
       }
     },
     "MergePlan": {

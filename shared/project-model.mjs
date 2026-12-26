@@ -1,4 +1,4 @@
-import { DesignError, normalizeDesignSnapshot, requiredDesignString } from './design.mjs';
+import { DesignError, designInstanceFields, designPoseFields, normalizeDesignSnapshot, requiredDesignString } from './design.mjs';
 import { validateRoomPolygon } from './project-board.mjs';
 import { placementRelationships, roomToLevel, validPlacementEnvelope } from './placement-geometry.mjs';
 import { queryGeometry } from './spatial-queries.mjs';
@@ -166,6 +166,25 @@ function relationshipTables(model,records,collections=groups) {
   return {tables,add,references,problems};
 }
 
+// Reciprocal links give each record at most one predecessor and one successor.
+// A walk along those links can only loop back to its own starting point.
+function checkCorrectionCycles(group, rows, add) {
+  const visited=new Set();
+  for (const start of rows.values()) {
+    if (visited.has(start.id) || start.supersededById==null) continue;
+    const chain=[];
+    let row=start;
+    while (row && !visited.has(row.id)) {
+      visited.add(row.id);
+      chain.push(row.id);
+      const next=rows.get(row.supersededById);
+      row=next?.supersedesId===row.id ? next : null;
+    }
+    if (row===start && chain.length>1) add('incompatible_supersession','A correction cannot supersede itself through earlier records.',
+      chain.map(id=>ref(group,id)),{field:'supersededById'});
+  }
+}
+
 function checkRecords(tables,add,references) {
   // Boundary attachments are the model's incoming references to evidence.
   for (const wall of tables.walls.values()) {
@@ -188,6 +207,7 @@ function checkRecords(tables,add,references) {
       if (linked && (linked[inverse]!==row.id || linked.id===row.id)) add('incompatible_supersession','The correction and preceding record must refer to each other.',[ref(group,row.id),ref(group,linked.id)],{field});
     }
   }
+  for (const group of recordGroups) checkCorrectionCycles(group,tables[group],add);
   for (const permit of tables.permits.values()) {
     const release=permit.frozenRelease;
     if (release!=null && (!text(release.revisionId) || !Array.isArray(release.artifacts) || !release.artifacts.length || release.artifacts.some(file=>!record(file)||!/^[a-f0-9]{64}$/.test(file.sha256)))) {
@@ -197,6 +217,11 @@ function checkRecords(tables,add,references) {
   const answers = new Map();
   for (const decision of tables.decisions.values()) {
     if (!text(decision.questionId) || !['accepted','proposed','superseded'].includes(decision.status) || !text(decision.choice)) invalid('/records/decisions/'+decision.id,'A decision requires a stable questionId, status, and choice.');
+    const next=tables.decisions.get(decision.supersededById);
+    if (next && (decision.status!=='superseded' || decision.questionId!==next.questionId)) {
+      add('incompatible_supersession','A replaced decision must be superseded by an answer to the same question.',
+        [ref('decisions',decision.id),ref('decisions',next.id)],{field:'supersededById'});
+    }
     if (decision.status!=='accepted') continue;
     if (!answers.has(decision.questionId)) answers.set(decision.questionId,[]);
     answers.get(decision.questionId).push(decision);
@@ -277,9 +302,12 @@ function checkConstraints(state,add) {
 
 export function modelRelationships(model, records = {}, design = {instances:[]}, catalog) {
   const {tables,add,references,problems}=relationshipTables(model,records);
+  if (catalog!=null && !record(catalog)) invalid('/catalog','Expected an asset catalog.');
   const assets = indexed(catalog?.assets ?? [], '/catalog/assets');
   for (const asset of assets.values()) {
-    if (asset.widthMm!=null&&!positive(asset.widthMm) || asset.depthMm!=null&&!positive(asset.depthMm) || asset.offsetMm!=null&&!point(asset.offsetMm)) invalid('/catalog/assets/'+asset.id,'Asset footprint dimensions must be positive millimeters, with optional center offset.');
+    if ([asset.widthMm,asset.depthMm,asset.heightMm].some(size=>size!=null&&!positive(size)) || asset.offsetMm!=null&&!point(asset.offsetMm)) {
+      invalid('/catalog/assets/'+asset.id,'Asset dimensions must be positive millimeters, with optional center offset.');
+    }
     if (asset.placementEnvelope!==undefined && !validPlacementEnvelope(asset.placementEnvelope)) invalid('/catalog/assets/'+asset.id+'/placementEnvelope','Provide floor or wall support and finite solid bounds in asset-local millimetres.');
   }
   for (const level of tables.levels.values()) {
@@ -370,7 +398,12 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
       }
     }
     if (mesh.roomId != null) references('meshes',mesh.id,'roomId','rooms',mesh.roomId);
-    if (mesh.levelId != null) references('meshes',mesh.id,'levelId','levels',mesh.levelId);
+    if (mesh.levelId != null) {
+      references('meshes',mesh.id,'levelId','levels',mesh.levelId);
+      const room=tables.rooms.get(mesh.roomId);
+      if (room && mesh.levelId!==room.levelId) add('incompatible_geometry','A room mesh must be on the same level as its room.',
+        [ref('meshes',mesh.id),ref('rooms',room.id)],{field:'levelId'});
+    }
     if ((!text(mesh.roomId) && !text(mesh.levelId)) || !text(mesh.assetRevision) || !Array.isArray(mesh.editableParameters) || !mesh.editableParameters.every(text) || mesh.positionMm!=null&&!point(mesh.positionMm,3) || mesh.yawDeg!=null&&!Number.isFinite(mesh.yawDeg)) invalid('/model/meshes/'+mesh.id,'Identify the retained mesh and its editable parameters and placement.');
   }
   for (const calibration of tables.calibrations.values()) {
@@ -433,9 +466,9 @@ function findRecord(model, group, id) {
   if (!row) throw new DesignError(404,'model_object_not_found','Unknown '+group+' ID.',{path:'/model/'+group,entityId:id,documentationTopic:'model'});
   return row;
 }
-function checkFields(edit, allowed) {
+function checkFields(edit, allowed, path='/operations', type=edit.type) {
   const unsupported = Object.keys(edit).find(key=>!allowed.includes(key));
-  if (unsupported) invalid('/operations/'+unsupported,'Unsupported field for '+edit.type+'.');
+  if (unsupported!==undefined) invalid(path+'/'+unsupported,'Unsupported field for '+type+'.');
 }
 const wallFields = ['startMm','endMm','heightMm','thicknessMm','boundaryAttachments','classification'];
 const openingFields = ['offsetMm','widthMm','sillMm','heightMm'];
@@ -654,6 +687,7 @@ function editFurniture(state,edit) {
   if (edit.type==='place_furniture') {
     checkFields(edit,['type','instance']);
     if (!record(edit.instance)) invalid('/operations/instance','Supply a furniture instance.');
+    checkFields(edit.instance,designInstanceFields,'/operations/instance',edit.type);
     instances.push(structuredClone(edit.instance));
   } else {
     const instance = instances.find(row=>row.id===edit.id);
@@ -665,7 +699,7 @@ function editFurniture(state,edit) {
     }
     checkFields(edit,['type','id','pose']);
     if (!record(edit.pose) || !Object.keys(edit.pose).length) invalid('/operations/pose','Supply furniture pose fields.');
-    checkFields(edit.pose,['xMm','yMm','zMm','yawDeg','roomId','wallMount','supportInstanceId']);
+    checkFields(edit.pose,designPoseFields,'/operations/pose',edit.type);
     Object.assign(instance,edit.pose);
   }
   const id=edit.type==='place_furniture'?edit.instance.id:edit.id;

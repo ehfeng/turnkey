@@ -2,7 +2,7 @@
 
 Plan a renovation in 3D with [turnkey.place](https://turnkey.place/). Use floor plans and measurements to model your home, try furniture layouts and compare saved designs. [Connect ChatGPT or Claude to Turnkey with MCP](https://turnkey.place/docs/mcp).
 
-The Cloudflare Worker opens a hosted project at a branch, checkpoint, or exact revision. The project stores its house model, furniture, reference material, and design history. A push to the app repository can deploy a new viewer, and a saved project revision can change the house independently. See [deploy the Turnkey app](docs/hosted-worker.md) for the Git build and Worker configuration.
+The Cloudflare Worker opens a hosted project at a branch, checkpoint, or exact revision. The project stores its house model, furniture, reference material, and design history. A push to the app repository can deploy a new viewer, and a saved project revision can change the house independently. See [what makes up a project](docs/project-data.md) for storage, versioning and recovery. See [deploy the Turnkey app](docs/hosted-worker.md) for the Git build and Worker configuration.
 
 The CLI also opens a local renovation project, assembles its Three.js builders and furniture schedules, and builds a static site for review. The public helper modules keep project builders independent of the viewer implementation.
 

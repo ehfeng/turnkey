@@ -1,4 +1,4 @@
-import { DesignError, normalizeDesignSnapshot, requiredDesignString } from './design.mjs';
+import { DesignError, checkDesignFields, normalizeDesignSnapshot, requiredDesignString } from './design.mjs';
 import { modelRelationships, validateProjectModel, validateProjectRecords } from './project-model.mjs';
 export { DesignError as ProjectError };
 export const PROJECT_SCHEMA_VERSION = 1;
@@ -70,7 +70,10 @@ function normalizeComponents(value, completeness) {
     required(state.repository?.commit, 'repository commit');
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(state.repository.commit)) throw projectError(400, 'invalid_state', 'Repository commit must be a full immutable Git object ID.');
   }
-  if (state.design != null) state.design = normalizeDesignSnapshot(state.design);
+  if (state.design != null) {
+    checkDesignFields(state.design);
+    state.design = normalizeDesignSnapshot(state.design);
+  }
   if (completeness === 'complete') {
     if (!state.design || !state.viewer || typeof state.viewer !== 'object' || Array.isArray(state.viewer) || !state.boards || typeof state.boards !== 'object' || Array.isArray(state.boards)) throw projectError(400, 'incomplete_state', 'Complete project state requires design, boards, and viewer components.');
   } else if (completeness !== 'source-only') throw projectError(400, 'invalid_state', 'Unknown completeness classification.');

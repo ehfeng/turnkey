@@ -167,6 +167,10 @@ When the user requests a separate project and the account catalog lists `create_
 
 The caller owns the new private home. Existing projects and the website’s selected home stay unchanged. The result includes the same fields as a single `list_homes` entry. Omit `template` for an empty home.
 
+### Read the project data contract
+
+Use `get_model_documentation` with topic `ownership` for the furniture snapshot schema and the link to the full project schema. Supply `revisionId` to check the available edit path. A source commit can refer to several distinct layouts. Read the selected project revision to recover its exact state. See [project data and compatibility](project-data.md).
+
 ### Save an agent-authored model
 
 On a creation-enabled account with no homes, the first catalog already includes the tools to author, save, render and edit a native model. Use that catalog throughout setup.

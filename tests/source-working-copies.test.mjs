@@ -1529,3 +1529,46 @@ test('a clean rebuild mismatch during house capture falls back to a partial draf
   finally {resume.resolve();}
   assert.equal((await still).draftRoomId,'annex');
 });
+
+test('unrecognized furniture fields cannot disappear from new or pre-upgrade source drafts', async t=>{
+  const {call,http,base,store,sql}=await fixture(t);
+  const {workingCopyId}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const mutation={workingCopyId,expectedDraftVersion:0,operationId:'change'};
+  const design={...store.getRevision(base).state.design,lighting:'custom'};
+  const response=await http('set_working_inputs',{...mutation,components:{design}});
+  assert.equal(response.status,400);
+  assert.equal((await response.json()).error.details.path,'/design/lighting');
+  sql.exec("UPDATE source_versions SET document=json_set(document,'$.inputs.design',json(?)) WHERE draft=? AND version=0",JSON.stringify(design),workingCopyId);
+  await assert.rejects(call('edit_working_model',{...mutation,edits:[
+    {type:'add_wall',id:'south',roomIds:['observatory'],startMm:[0,0],endMm:[4000,0],heightMm:2500,thicknessMm:120}
+  ]}),/invalid_design/);
+  assert.equal((await call('get_working_copy',{workingCopyId})).draftVersion,0);
+  assert.deepEqual((await call('read_working_input',{workingCopyId,draftVersion:0,component:'design'})).value,design);
+});
+
+test('a layout revision shares its Git commit while an independent builder edit shares the layout',async t=>{
+  const {call,base,store,accept}=await fixture(t);
+  const open=(fromRevisionId,operationId)=>call('open_working_copy',{branch:'main',fromRevisionId,operationId});
+  const change=({workingCopyId,draftVersion},operationId)=>({workingCopyId,expectedDraftVersion:draftVersion,operationId});
+  const asset={id:'bench',name:'Bench',widthMm:600,depthMm:300,heightMm:400,
+    placementEnvelope:{support:'floor',minMm:[-300,-150,0],maxMm:[300,150,400]}};
+  const instance={id:'bench-west',roomId:'observatory',assetRevision:'bench',xMm:900,yMm:900,zMm:0,yawDeg:0};
+  const create=await call('edit_working_model',{...change(await open(base,'start'),'furnish'),edits:[
+    {type:'add_catalog_asset',...asset},{type:'place_furniture',instance},
+  ]});
+  const placed=store.getRevision((await accept(create,'accept-layout')).revisionId);
+  const move=await call('edit_working_model',{...change(await open(placed.id,'reopen'),'move'),
+    edits:[{type:'move_furniture',id:instance.id,pose:{xMm:1300}}]});
+  const moved=store.getRevision((await accept(move,'accept-move')).revisionId);
+  assert.equal(placed.state.source.commit,moved.state.source.commit);
+  assert.notEqual(placed.components.design,moved.components.design);
+  assert.equal(placed.components.catalog,moved.components.catalog);
+  assert.notEqual(placed.state.source.build.outputId,moved.state.source.build.outputId);
+  const file=await call('edit_working_files',{...change(await open(moved.id,'open-source'),'change-source'),
+    edits:[{op:'replace',path:'design/vessel.mjs',oldText:'12',newText:'13'}]});
+  const rebuilt=store.getRevision((await accept(file,'accept-source')).revisionId);
+  assert.notEqual(rebuilt.state.source.commit,moved.state.source.commit);
+  assert.equal(rebuilt.components.design,moved.components.design);
+  assert.equal(rebuilt.state.design.instances[0].xMm,1300);
+  assert.equal(store.getRevision(placed.id).state.design.instances[0].xMm,900);
+});

@@ -1,4 +1,4 @@
-import { normalizeDesignSnapshot, normalizeWallMount } from '../shared/design.mjs';
+import { designInstanceFields, designPoseFields, normalizeDesignSnapshot, normalizeWallMount } from '../shared/design.mjs';
 import { furnitureDependencies as roomFrame, requirePlacementFrame } from '../shared/project-model.mjs';
 import { copy, equal, evaluateProjectState, normalizeProjectState, projectError, required } from '../shared/project.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
@@ -9,9 +9,6 @@ function fields(object, allowed) {
     throw projectError(400, 'invalid_edit', 'Unexpected edit fields.', { allowed });
   }
 }
-
-const poseFields = ['roomId', 'xMm', 'yMm', 'zMm', 'yawDeg', 'wallMount','supportInstanceId'];
-const itemFields = ['id', 'assetRevision', ...poseFields];
 
 function furnitureIndex(state, id) {
   required(id, 'furniture ID');
@@ -37,7 +34,7 @@ export const furnitureEditTypes = {
     dependencies: furnitureDependencies,
     apply(state, edit) {
       fields(edit, ['type', 'id', 'pose']);
-      fields(edit.pose, poseFields);
+      fields(edit.pose, designPoseFields);
       if (!Object.keys(edit.pose).length) throw projectError(400, 'invalid_edit', 'Supply at least one pose field.');
       for (const [field,value] of Object.entries(edit.pose)) {
         if (field === 'roomId') required(value,'room ID');
@@ -55,7 +52,7 @@ export const furnitureEditTypes = {
     dependencies: furnitureDependencies,
     apply(state, edit) {
       fields(edit, ['type', 'instance']);
-      fields(edit.instance, itemFields);
+      fields(edit.instance, designInstanceFields);
       const id = required(edit.instance.id, 'furniture ID');
       if (state.design.instances.some(item => item.id === id)) {
         throw projectError(400, 'duplicate_instance', 'Furniture ID already exists.', { id });

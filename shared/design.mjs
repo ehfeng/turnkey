@@ -15,6 +15,28 @@ export function requiredDesignString(value, field, maxLength = 256) {
   return value;
 }
 
+export const designPoseFields = Object.freeze(['roomId', 'xMm', 'yMm', 'zMm', 'yawDeg', 'wallMount', 'supportInstanceId']);
+export const designInstanceFields = Object.freeze(['id', 'assetRevision', ...designPoseFields]);
+
+// Public snapshots deliberately project to these fields. At a project write
+// boundary, reject unknown fields before that projection could discard them.
+// A draft can be incomplete, so leave required fields to snapshot validation.
+export function checkDesignFields(design) {
+  function check(value, fields, path) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+    const key = Object.keys(value).find(key => !fields.includes(key));
+    if (key !== undefined) {
+      throw new DesignError(400, 'invalid_design', 'Unsupported furniture field: ' + key + '.', {
+        path: path + '/' + key.replaceAll('~','~0').replaceAll('/','~1'), documentationTopic:'ownership',
+      });
+    }
+  }
+  check(design, ['schemaVersion', 'geometryRevision', 'instances'], '/design');
+  if (Array.isArray(design?.instances)) {
+    design.instances.forEach((row, index) => check(row, designInstanceFields, '/design/instances/' + index));
+  }
+}
+
 export function normalizeWallMount(value) {
   if (!value || !['left', 'right'].includes(value.side) || Object.keys(value).some(key => !['wallId','side'].includes(key))) {
     throw new DesignError(400, 'invalid_design', 'A wall mount needs a wall ID and a left or right face.');

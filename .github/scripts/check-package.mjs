@@ -112,7 +112,7 @@ async function checkPackage(archive) {
     asset: [],
   };
   const requiredFiles = [
-    'index.html', 'design.html', 'preview/viewer.mjs', 'preview/project-workspace.mjs',
+    'docs/project-data.md', 'index.html', 'design.html', 'preview/viewer.mjs', 'preview/project-workspace.mjs',
     'hosted/worker-presence.mjs', 'hosted/project-presence.mjs',
     'preview/camera-presence.mjs', 'preview/collaboration-transport.mjs', 'preview/review-session.mjs',
     'preview/wall-classification.mjs', 'preview/wall-cutaway-spans.mjs', 'preview/wall-sightlines.mjs', 'preview/wall-transparency.mjs',
@@ -175,7 +175,8 @@ async function checkPackage(archive) {
     // Exercise the installed account Worker and coordinators with synthetic
     // homes, real OAuth and SQLite, and an in-process webhook receiver.
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
-    const smokeTests=['chatgpt-review.test.mjs','account-connector.test.mjs','mcp-tool-usage.test.mjs','hosted-connector.test.mjs','account-home-management.test.mjs','home-routing.test.mjs','native-preview.test.mjs','home-purge.test.mjs',
+    const smokeTests=['agent-batch-schema.test.mjs','project-model-integrity.test.mjs','project-merge-integrity.test.mjs',
+      'project-store.test.mjs','project-backup.test.mjs','chatgpt-review.test.mjs','account-connector.test.mjs','mcp-tool-usage.test.mjs','hosted-connector.test.mjs','account-home-management.test.mjs','home-routing.test.mjs','native-preview.test.mjs','home-purge.test.mjs',
       'account-deletion.test.mjs','account-deletion-page.test.mjs','mallorn-fork.test.mjs','native-review-layout.test.mjs',
       'project-members.test.mjs','project-members-mcp.test.mjs','share-directory.test.mjs','sharing.test.mjs','worktree-cli.test.mjs','incremental-builders.test.mjs',
       'incremental-source.test.mjs','deferred-source-scene.test.mjs','source-working-copies.test.mjs',

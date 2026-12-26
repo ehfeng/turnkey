@@ -2,7 +2,7 @@
 
 Turnkey is a database-backed application for designing a house. Agents author the whole project in a private working copy, hosted by Turnkey for chat clients or checked out locally. People use the website to compare iterations and make visual placements. Turnkey validates the complete candidate before accepting each commit. An editor can work alone, invite someone into a live walkthrough, or work with another editor on the same branch. An alternative design lives on its own branch. A named design checkpoint lets people return to the exact house they discussed.
 
-This spec describes the target product. The [migration plan](migration-plan.md) describes import and recovery. Floor-plan navigation connects each room to its model, current photos, inspiration, and generated concepts. The user can ask an agent to interpret evidence, find products, edit the model, or generate images, then compare the results on the website and adjust fixture or furniture placements visually. Browser extensions are outside the product scope.
+This spec describes the target product. The [project data guide](project-data.md) covers the current storage and compatibility rules. The [migration plan](migration-plan.md) describes import and recovery. Floor-plan navigation connects each room to its model, current photos, inspiration, and generated concepts. The user can ask an agent to interpret evidence, find products, edit the model, or generate images, then compare the results on the website and adjust fixture or furniture placements visually. Browser extensions are outside the product scope.
 
 ## Floor plans and room pins
 

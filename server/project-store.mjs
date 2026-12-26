@@ -1,4 +1,4 @@
-import { canonical, copy, equal, evaluateProjectState, hasProjectSource, normalizeProjectState, projectError, required } from '../shared/project.mjs';
+import { PROJECT_SCHEMA_VERSION, canonical, copy, equal, evaluateProjectState, hasProjectSource, normalizeProjectState, projectError, required } from '../shared/project.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
 
 import { modelEditTypes } from '../shared/project-model.mjs';
@@ -7,6 +7,28 @@ import { projectChangeGroups } from '../shared/project-change-groups.mjs';
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
 import { createProjectRenovation } from './project-renovation.mjs';
 import { projectBranchSync } from './project-branch-sync.mjs';
+
+// Legacy history imports predate schemaVersion. Never label an explicitly
+// different format as v1 when importing it or opening an existing database.
+function checkRevisionSchema({id, schemaVersion = PROJECT_SCHEMA_VERSION}) {
+  if (schemaVersion !== PROJECT_SCHEMA_VERSION) {
+    throw projectError(409,'unsupported_revision_schema','Migrate this revision before opening it.',{
+      revisionId:id, receivedVersion:schemaVersion, supportedVersion:PROJECT_SCHEMA_VERSION, documentationTopic:'revisions',
+    });
+  }
+}
+
+function readRevisionDocument(row) {
+  const revision=JSON.parse(row.document);
+  checkRevisionSchema(revision);
+  revision.schemaVersion=PROJECT_SCHEMA_VERSION;
+  return revision;
+}
+
+// Import resolved component values into this store's own component namespace.
+// Preserve the provenance written by publish(), including historical plan IDs.
+const provenanceFields = ['source','sourceReview','mergePlanId','resolutions','restoredRevisionId',
+  'reconstruction','jobId','roomId','originEventId','sourceBranch','sourceRevisionId'];
 
 // An edit's base is usually at or just behind the head, so load one revision at
 // a time and stop when it is found. A revision counts as its own ancestor.
@@ -57,7 +79,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     required(id,'revision ID');
     const row=first('SELECT document FROM project_revisions WHERE project=? AND id=?',projectId,id);
     if(!row) throw missing('Project revision');
-    const rev=JSON.parse(row.document);
+    const rev=readRevisionDocument(row);
     if(includeState) rev.state=readComponents(rev,kinds && (kind=>kinds.includes(kind)));
     return rev;
   }
@@ -65,7 +87,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const state = {};
     for (const [kind,id] of Object.entries(revision.components)) {
       if (!includes(kind,id)) continue;
-      const component = first('SELECT content FROM project_components WHERE project=? AND id=?',projectId,id);
+      const component = first('SELECT content FROM project_components WHERE project=? AND id=? AND kind=?',projectId,id,kind);
       if (!component) throw projectError(500,'missing_component','A retained revision references a missing component.',{revisionId:revision.id,componentId:id});
       state[kind] = JSON.parse(component.content);
     }
@@ -154,7 +176,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     if(result===false||result?.valid===false) throw projectError(400,'validation_failed','Project validation failed.',{errors:result?.errors??[]});
   }
   function emit(type,operationId,actor,branch,previousRevisionId,revisionId,extra={}) {
-    const event={id:makeId(),schemaVersion:1,type,createdAt:now(),projectId,operationId,actor,branch,previousRevisionId,revisionId,...extra};
+    const event={id:makeId(),schemaVersion:PROJECT_SCHEMA_VERSION,type,createdAt:now(),projectId,operationId,actor,branch,previousRevisionId,revisionId,...extra};
     sql.exec('INSERT INTO project_events(project,id,document) VALUES(?,?,?)',projectId,event.id,canonical(event));
   }
   function revisionFields(input) {
@@ -235,7 +257,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const groups = impact?.changes ?? projectChangeGroups(parent.state,state,diff);
     fields.affectedObjectIds = [...new Set([...fields.affectedObjectIds,...groups.map(group=>group.objectId).filter(Boolean)])];
     const roomIds = [...new Set([...(eventDetails.roomIds ?? []),...(impact?.roomIds ?? groups.flatMap(group=>group.roomIds))])].sort();
-    const rev={schemaVersion:1,id,projectId,parentRevisionIds:parents,createdAt:now(),actor:input.actor,...fields,operationId:input.operationId,completeness:'complete',components:storeComponents(state),...extra};
+    const rev={schemaVersion:PROJECT_SCHEMA_VERSION,id,projectId,parentRevisionIds:parents,createdAt:now(),actor:input.actor,...fields,operationId:input.operationId,completeness:'complete',components:storeComponents(state),...extra};
     sql.exec('INSERT INTO project_revisions(project,id,document) VALUES(?,?,?)',projectId,id,canonical(rev));
     sql.exec('UPDATE project_branches SET head=? WHERE project=? AND name=? AND head=?',id,projectId,input.branch,parents[0]);
     sync.append(input.branch,parents[0],id,input.operationId,rev.affectedObjectIds,roomIds);
@@ -318,7 +340,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const parents = selected.parentRevisionIds.map(id => getRevision(id, {includeState:false}));
     const children = rows(`SELECT document FROM project_revisions WHERE project=? AND EXISTS
       (SELECT 1 FROM json_each(project_revisions.document, '$.parentRevisionIds') WHERE value=?)
-      ORDER BY ordinal DESC`, projectId, revisionId).map(row => JSON.parse(row.document));
+      ORDER BY ordinal DESC`, projectId, revisionId).map(readRevisionDocument);
     return {projectId, revisionId, parents, children};
   }
   function createBranch(input) {
@@ -355,7 +377,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       if (prepareState?.(draft,op)?.then) throw projectError(500,'async_initializer','Initialization must complete synchronously.');
       const state = normalizeProjectState(draft);
       validate(state,null,{kind:'project.initialized',parentRevisionIds:[]});
-      const id = makeId(), revision = {schemaVersion:1,id,projectId,parentRevisionIds:[],createdAt:now(),actor:op.actor,
+      const id = makeId(), revision = {schemaVersion:PROJECT_SCHEMA_VERSION,id,projectId,parentRevisionIds:[],createdAt:now(),actor:op.actor,
         ...revisionFields(op),operationId:op.operationId,completeness:'complete',components:storeComponents(state)};
       sql.exec('INSERT INTO project_revisions(project,id,document) VALUES (?,?,?)',projectId,id,canonical(revision));
       sql.exec('INSERT INTO project_branches VALUES (?,?,?)',projectId,branch,id);
@@ -368,7 +390,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     return operation('create_checkpoint',input,op=>{
       const name = required(op.name,'checkpoint name');
       const revisionId = getRevision(op.revisionId,{includeState:false}).id;
-      const checkpoint = {schemaVersion:1,projectId,id:makeId(),name,revisionId,actor:op.actor,createdAt:now(),operationId:op.operationId};
+      const checkpoint = {schemaVersion:PROJECT_SCHEMA_VERSION,projectId,id:makeId(),name,revisionId,actor:op.actor,createdAt:now(),operationId:op.operationId};
       sql.exec('INSERT INTO project_checkpoints VALUES (?,?,?)',projectId,checkpoint.id,canonical(checkpoint));
       emit('checkpoint.created',op.operationId,op.actor,null,null,revisionId,{checkpointId:checkpoint.id});
       return checkpoint;
@@ -599,7 +621,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       try {merged.candidate=normalizeProjectState(merged.candidate,{validatedParent:target.state});validate(merged.candidate,target.state,{kind:'merge-preview',sourceRevisionId:source.id,baseRevisionId:base.id},source.state);validation={valid:true,errors:[]};}
       catch(error) {validation={valid:false,errors:[{code:error.code??'validation_failed',message:error.message,details:error.details??{}}]};}
     }
-    const plan={schemaVersion:1,id:makeId(),projectId,createdAt:now(),actor:op.actor,operationId:op.operationId,previousPlanId,...details,
+    const plan={schemaVersion:PROJECT_SCHEMA_VERSION,id:makeId(),projectId,createdAt:now(),actor:op.actor,operationId:op.operationId,previousPlanId,...details,
       resolutions,...merged,validation,diff:diffProjectStates(target.state,merged.candidate),preview:sourcePreparation?.preview ?? {status:'not-generated',revisionIds:[target.id,source.id]}};
     plan.groups = projectChangeGroups(target.state,merged.candidate,plan.diff);
     sql.exec('INSERT INTO project_merge_plans VALUES(?,?,?)',projectId,plan.id,canonical(plan));
@@ -681,7 +703,8 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     if(!Array.isArray(op.revisions)||!Array.isArray(op.branches)) throw projectError(400,'invalid_import','Import revisions and branches are required.');
     const pending=new Map();
     for(const raw of op.revisions) {
-      required(raw.id,'import revision ID');
+      required(raw?.id,'import revision ID');
+      checkRevisionSchema(raw);
       if(raw.projectId!==undefined&&raw.projectId!==projectId) throw projectError(400,'project_mismatch','Imported revision belongs to another project.');
       if(pending.has(raw.id)) throw projectError(400,'duplicate_revision','Duplicate imported revision ID.');
       if(!Array.isArray(raw.parentRevisionIds)||new Set(raw.parentRevisionIds).size!==raw.parentRevisionIds.length) throw projectError(400,'invalid_parents','Revision parents must be unique IDs.');
@@ -703,7 +726,9 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     for(const id of pending.keys())visit(id);
     let imported=0;
     for(const {raw,state,completeness} of ordered) {
-      const metadata={schemaVersion:1,id:raw.id,projectId,parentRevisionIds:raw.parentRevisionIds,createdAt:raw.createdAt,actor:raw.actor,...revisionFields(raw),operationId:raw.operationId??null,completeness,...(raw.source!==undefined?{source:raw.source}:{}),...(raw.sourceReview!==undefined?{sourceReview:raw.sourceReview}:{})};
+      const metadata={schemaVersion:PROJECT_SCHEMA_VERSION,id:raw.id,projectId,parentRevisionIds:raw.parentRevisionIds,
+        createdAt:raw.createdAt,actor:raw.actor,...revisionFields(raw),operationId:raw.operationId??null,completeness};
+      for (const key of provenanceFields) if (Object.hasOwn(raw,key)) metadata[key]=raw[key];
       const existing=first('SELECT id FROM project_revisions WHERE project=? AND id=?',projectId,raw.id);
       if(existing) {
         const old=getRevision(raw.id),{state:oldState,components,...oldMetadata}=old;
