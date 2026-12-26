@@ -38,6 +38,7 @@ test('sparse filesystem worktree publishes annotated source and preserves unfetc
   const {tools}=(await listing.json()).result;
   const schema=tools.find(tool=>tool.name==='preview_working_copy').inputSchema;
   assert.equal(schema.properties.view.properties.backgroundValidation.type,'boolean');
+  assert.equal(schema.properties.view.properties.reuseHouseScene.type,'boolean');
   const dest=join(dir,'work'),args=['--directory',dest];
   const opening=await worktree(['open',...args,'--endpoint',app.url+'/mcp','--project-id','studio','--path',path]);
   assert.equal(await readFile(join(dest,path),'utf8'),code);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {inspectRetainedUnit,planRetainedUnit} from '../server/source-part-plan.mjs';
+import {inspectRetainedUnit,planRetainedUnit,planGeometryUnit} from '../server/source-part-plan.mjs';
 
 const declaration="export const turnkeyIncremental='retained-document-v1';";
 const builder="export function editRetainedPart({document,furniture}) {document.width=furniture[0].width;return document;}";
@@ -79,6 +79,27 @@ test('the cache key distinguishes exact runtime, identity, scopes, placement, mo
   changed({assetDependencies:['e'.repeat(64)]});
   job.retained.document.toJSON=()=>{throw Error('Large geometry must not be serialized by the planner.');};
   assert.deepEqual(planRetainedUnit(options),first);
+});
+
+test('only retained resource identifiers admit the seeded Three.js UUID call',()=>{
+  const {files,options}=fixture();
+  const allocate='THREE.MathUtils.generateUUID()';
+  const body=property=>'export function editRetainedPart({THREE,document}) {return {...document,'+property+'};}';
+  files[entry]=body('uuid:'+allocate);
+  const graph=inspectRetainedUnit(options);
+  assert.equal(graph.math,false);
+  assert.equal(planRetainedUnit(options),null,'still requires opt-in');
+  assert.ok(planRetainedUnit({...options,policy:[graph.sourceDigest]}));
+  for(const property of ['name:'+allocate,'uuid:'+allocate+'.slice(0,3)',
+    'uuid:THREE.MathUtils.generateUUID(1)','uuid:other.generateUUID()',
+    'uuid:THREE.MathUtils["generateUUID"]()','uuid:'+allocate+',value:Math.random()']) {
+    files[entry]=declaration+body(property);
+    assert.equal(inspectRetainedUnit(options),null,property);
+  }
+  files[entry]=declaration+'const value={uuid:'+allocate+'};'+builder;
+  assert.equal(inspectRetainedUnit(options),null);
+  files[entry]="export const turnkeyIncremental='geometry-v1';"+body('uuid:'+allocate).replace('editRetainedPart','buildRoom');
+  assert.equal(planGeometryUnit({...options,job:{path:entry,method:'buildRoom'}}),null);
 });
 
 test('unsafe or unresolved modules fall back even with a declaration',()=>{
