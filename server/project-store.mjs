@@ -10,6 +10,7 @@ import { applyTypedBatch, editConflict, evaluateTypedBatch, furnitureEditTypes }
 import { projectChangeGroups } from '../shared/project-change-groups.mjs';
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
 import { createProjectRenovation } from './project-renovation.mjs';
+import { createProjectPermits } from './project-permits.mjs';
 import { projectBranchSync } from './project-branch-sync.mjs';
 
 // Legacy history imports predate schemaVersion. Never label an explicitly
@@ -810,7 +811,8 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     if(!row) throw missing('Operation receipt'); return JSON.parse(row.result);
   }
   const renovation = createProjectRenovation({sql,projectId,operation,emit,now});
-  return {projectId,...renovation,commonBase,allowsBranchWrite,validateCommitCandidate,extensionDefinitions:extensions.definitions,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,evaluateInitialState,evaluateEdits,applyEdits,createProposal,updateBoards,
+  const permits = createProjectPermits({sql,projectId,transaction,operation,emit,now,first,rows,missing,getRevision,getRenovation:renovation.getRenovation});
+  return {projectId,...renovation,...permits,commonBase,allowsBranchWrite,validateCommitCandidate,extensionDefinitions:extensions.definitions,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,evaluateInitialState,evaluateEdits,applyEdits,createProposal,updateBoards,
     listProposals:proposals.listProposals,getProposal:proposals.getProposal,commentProposal,declineProposal,
     relatedDecisions:proposals.relatedDecisions,listDecisions:proposals.listDecisions,getDecision:proposals.getDecision,recordForkDecision:proposals.recordForkDecision,
     branchChanges:sync.branchChanges,branchSnapshot:sync.branchSnapshot,getRevision,listBranches,defaultBranch,createBranch,deleteBranch,revisionNeighbors,branchTree,commit,history,compare,

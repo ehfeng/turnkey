@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.61.0
+
+Agents can [record permit milestones and correct reports](docs/project-api.md#permit-history-and-review-times) in the project’s private history. Hosted projects can estimate the remaining time to a first agency response from comparable reviews in the same installation. Owners can opt into sharing historical and future review timing. Sharing starts off. At least five homes with completed responses must qualify for an estimate.
+
+This release adds five MCP tools and additive SQLite tables in existing coordinators and the shared directory. [Upgrade the directory, coordinators and account app](docs/hosted-worker.md#permit-history) and refresh discovery. Local stores support the two private history tools. The feature leaves the viewer, schedule and calendar unchanged and never submits an application.
+
 ## 0.60.0
 
 Agents see [relevant decisions](docs/project-api.md#recording-and-revisiting-choices) when they inspect a room or review a proposal. Both accepted and declined choices appear. Each choice can have its own summary, optional rationale and affected rooms or objects. Without explicit choices, Turnkey derives the decision's scope from the changes. Replace a specific choice or several decisions together. Filter history by room, object, target branch and outcome.

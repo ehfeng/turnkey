@@ -81,6 +81,7 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     if (!grant.homes.length && grant.supportsAgentSetup === true && tools.has('create_home')) {
       const names = ['get_model_documentation','list_branches','get_project_revision','apply_project_edits',
         'query_geometry','evaluate_project_edits','create_branch','compare_revisions',
+        'get_permit_history','record_permit_event','estimate_duration','get_work_history_sharing','set_work_history_sharing',
         'prepare_merge','get_merge_plan','resolve_merge_conflicts',
         'list_proposals','get_proposal','comment_proposal','accept_proposal','decline_proposal','list_decisions','get_decision'];
       const native = projectToolsForEditTypes(Object.keys({...modelEditTypes,...furnitureEditTypes})).filter(tool => names.includes(tool.name));

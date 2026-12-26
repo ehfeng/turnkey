@@ -71,6 +71,8 @@ function discovery(service, legacy) {
   if (!legacy && service.events) capabilities.extensions = { 'io.modelcontextprotocol/events': {} };
   let instructions = service.instructions ?? defaultInstructions;
   if (service.renovationApp) instructions += ' For site reports, use get_renovation when available to match the task and version. Clarify ambiguous facts. Preview hypotheticals with preview_site_update and save confirmed completions or updated supplier ETAs with record_site_update. Count only reported active labor days. Explain the finish change and any booking to confirm. Use show_finish_ranges for a visual review of the current plan without making edits.';
+  if (service.permitHistory) instructions += ' Record dated, confirmed permit milestones with record_permit_event separately from schedule updates.';
+  if (service.permitEstimates) instructions += ' Use estimate_duration for time to first agency response only.';
   return { capabilities, instructions };
 }
 

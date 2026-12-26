@@ -1,6 +1,7 @@
 import {PROJECT_SCHEMA_VERSION} from '../shared/project.mjs';
 import {initializeTool} from './project-board-tools.mjs';
 import {renovationLimits as limits} from '../shared/renovation.mjs';
+import {permitTools,permitHistoryGuide,workHistoryGuide} from './permit-tools.mjs';
 import {mcpVersion} from './mcp-catalog.mjs';
 import { summaryFields } from './source-tools.mjs';
 import schema from '../schemas/project-v1.json' with { type: 'json' };
@@ -160,6 +161,8 @@ function siteResult(preview) {
 }
 
 export const storeToolMethods = {
+  get_permit_history: 'getPermitCase',
+  record_permit_event: 'recordPermitEvent',
   get_renovation: 'getRenovation',
   show_finish_ranges: 'getRenovation',
   save_renovation: 'saveRenovation',
@@ -207,6 +210,7 @@ const tools = [
   ['get_revision_neighbors', 'Read the immediate parents and children of this revision, including both sides of a merge and retained revisions of deleted branches.', input({revisionId}), false],
   ['delete_branch', 'Remove a named alternative at its expected head. Its revisions and checkpoints remain readable. The default branch is protected.', input({branch,expectedHeadRevisionId,operationId}), true],
   ['create_branch', 'Create a named alternative from a retained project revision. Does not alter its source branch.', input({ name: branch, fromRevisionId: revisionId, operationId }), true],
+  ...permitTools({input,taskId,date,revisionId,operationId}),
   ['get_renovation', 'Read the shared renovation timeline across all branches, including permits, materials, labor, blockers, forecast finish and latestUpdate if available. Check version and canEdit before saving.', input({}), false],
   ['show_finish_ranges', 'Show an interactive timeline in chat with current project and task finish ranges, deadline probabilities, dependencies and evidence behind the estimates. Read-only.', input({}), false, rangeSnapshot],
   ['save_renovation', 'Plan or correct tasks and their uncertainty or set a project targetFinish. For new tasks supply id, title, kind, start and days. For existing tasks send id and only changed fields. For a site report use record_site_update. Cannot submit permits, book contractors or order materials.', {
@@ -216,7 +220,7 @@ const tools = [
   }, true],
   ['preview_site_update', 'Show how a task completion or revised supplier ETA would affect the shared renovation forecast, with labor estimates and dependency changes. Read-only. Match the task ID and current version with get_renovation.',
     input({expectedVersion:scheduleVersion,update}),false,siteResult(true)],
-  ['record_site_update', 'Record a revised supplier ETA, confirmed work completion, delivery or permit milestone and explain how the renovation finish changes. Read get_renovation first. Use activeDays only for measured labor. Does not place orders, change bookings or file permits.',
+  ['record_site_update', 'Record a revised supplier ETA, confirmed work completion, delivery or completed permit task and explain how the renovation finish changes. Read get_renovation first. Use activeDays only for measured labor. Does not place orders, change bookings or file permits.',
     input({expectedVersion:scheduleVersion,operationId,update}),true,siteResult(false)],
   ['replace_renovation', 'Replace the entire renovation schedule from the planner at its observed version.', input({
     expectedVersion:scheduleVersion, operationId, targetFinish, tasks:{type:'array', maxItems:limits.tasks, items:task},
@@ -438,6 +442,8 @@ const topics = {
     'Download an iCalendar file in the viewer. On directory-backed hosted homes, owners and admins also manage calendar subscriptions in the viewer. Calendar links are unavailable over MCP.',
     'These tools track estimates and reported progress only. They cannot file or approve permits, place orders or book contractors.',
   ].join(' '),
+  permit_history: permitHistoryGuide,
+  work_history: workHistoryGuide,
   permits: 'Existing, demolition and proposed states are distinct from alternatives. Frozen releases retain exact source and artifact references. Validation is not permit approval. Unknown required geometry remains a blocker.',
   images: 'Use upload_project_image when listed to stage a verified PNG, JPEG or WebP attachment or imageBase64. Pass its id as assetId to attach_pin_image or a save_pins item. Attached floor-plan images require PNG. Image roles are current photo, model render, inspiration or generated concept. Renders identify their input revision; generated concepts retain selected inputs and prompt. Generating images does not mutate spatial geometry.',
   validation: 'Keep each retained mesh on its room’s level. Supply positive catalog dimensions when measured. Correction links must be reciprocal and acyclic. Replacing a decision keeps its questionId and marks the preceding decision superseded. Unsupported geometric edits fail explicitly. Errors include code, field/path details when available and a documentation topic. Never retry a rejected geometry change by bypassing validation.',
@@ -446,7 +452,7 @@ const topics = {
 };
 
 const editGuide = 'Check editPath by passing revisionId to get_model_documentation. If editPath is typed, send one or more operations in apply_project_edits.edits. Each operation needs a type and its own fields. Keep branch, baseRevisionId and operationId on the outer request. If it is working_copy, call open_working_copy at that revision and pass type and operation fields in edit_working_model.edits. Use preview_working_copy for a room preview, camera angle or still. Run review_working_copy for the full validated preview and the report ID required by commit_working_copy. An unavailable result means this host cannot edit the model at that revision.';
-const topicTools = {renovation:'get_renovation',proposals:'prepare_merge',decisions:'list_decisions',spatial:'query_geometry',jobs:'get_project_job',webhooks:'get_event_deliveries',source_authoring:'open_working_copy'};
+const topicTools = {permit_history:'get_permit_history',work_history:'estimate_duration',renovation:'get_renovation',proposals:'prepare_merge',decisions:'list_decisions',spatial:'query_geometry',jobs:'get_project_job',webhooks:'get_event_deliveries',source_authoring:'open_working_copy'};
 
 export function getProjectDocumentation({ projectId, topic, capabilities = {}, tools = projectTools }) {
   const base = `/api/projects/${encodeURIComponent(projectId)}`;
@@ -466,7 +472,11 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
     tools:tools.filter(tool=>tool.name==='fork_design'||tool.name.endsWith('_design')||tool.name.includes('_design_fork')||tool.name.includes('_fork_proposal')||tool.name==='prepare_fork_merge')
       .map(({name,description})=>({name,description})),
   };
-  if (topic === 'renovation' && !installed.has('get_renovation')) return null;
+  if (['renovation','permit_history','work_history'].includes(topic) && !installed.has(topicTools[topic])) return null;
+  if (['renovation','permits'].includes(topic) && installed.has('get_permit_history')) {
+    const estimate = installed.has('estimate_duration') ? ' See work_history for first response estimates and opt-in sharing.' : '';
+    return {schemaVersion:1,topic,text:topics[topic]+' See permit_history for confirmed permit events.'+estimate};
+  }
   if (topic === 'extensions') {
     const editTypes = (capabilities.editTypes ?? []).filter(type => extensionSchemas.has(type));
     const guide = editTypes.length

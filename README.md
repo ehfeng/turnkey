@@ -28,6 +28,8 @@ Tell your connected assistant what happened. For example, “The kitchen tile is
 
 Ask the assistant to set up [comparable work](docs/project-api.md#site-reports) with quantities, units, trade and crew. Report active days separately from time spent waiting. The forecast uses only confirmed measurements. **Compare dates** in the plan opens the last recorded report for other members. Later edits can move the live finish again.
 
+For a [permit review](docs/project-api.md#permit-history-and-review-times), try “The county accepted our application May 2. We were still waiting on May 16. Record that and tell me how long comparable reviews usually take from here.” The assistant can report the range and the evidence behind it. A home can use shared estimates without contributing its own history. Only an owner can opt in.
+
 Ask “Show me the finish ranges. What could push us past June 20?” Set a project target to see the share of modeled outcomes that meet it. A line spans the 10th to 90th percentile, a solid dot marks the median, and a check marks a confirmed finish. A hollow dot means only a scheduled date is available. Look for the dashed target and gray previous estimate. Select a row to see the distribution and its inputs. These [modeled scenarios](docs/project-api.md#finish-ranges) depend on the assumptions and measurements available.
 
 Open **Renovation plan** from the project menu, the first model setup page or the local project workspace. Everyone on the project sees the same plan across design versions. Owners and admins can change it. Reviewers can inspect it.

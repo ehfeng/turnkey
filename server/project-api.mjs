@@ -1,6 +1,7 @@
 import {forkProposalToolName} from './design-request-tools.mjs';
 import {logPerformance} from './performance-log.mjs';
 import {evaluateProject,queryRevision} from './spatial-tools.mjs';
+import {validPermitGroup} from '../shared/permit-history.mjs';
 import {finishRangeSnapshot} from '../shared/finish-range-data.mjs';
 import {hasProjectSource} from '../shared/project.mjs';
 import {isReviewerCopyId,isReviewerSubject} from '../shared/reviewer.mjs';
@@ -73,6 +74,8 @@ export const projectErrorHeaders = error => [401,403].includes(error?.status) &&
 
 function topicForError(code) {
   if (code.includes('extension')) return 'extensions';
+  if (code.includes('permit')) return 'permit_history';
+  if (code.includes('work_history') || code.includes('consent')) return 'work_history';
   if (code.includes('renovation')) return 'renovation';
   if (code === 'branch_conflict' || code === 'operation_reused') return 'branches';
   if (code === 'source_build_required') return 'source_authoring';
@@ -161,11 +164,14 @@ export function roomPreviewTool(custom = false) {
   return preview;
 }
 
-export function createProjectService({ store, authorize, roomContext, renderRoom, geometryAssets, boardTools = {}, workflows, sourceAuthoring, layoutEditor, logEdits = false, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
+export function createProjectService({ store, authorize, roomContext, renderRoom, geometryAssets, boardTools = {}, workflows, workHistory, sourceAuthoring, layoutEditor, logEdits = false, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
   const editTypes = store.supportedEditTypes ?? [];
   const nativeModel = editTypes.includes('add_window');
-  const enabled = projectToolsForEditTypes(editTypes).filter(tool => !storeToolMethods[tool.name] || typeof store[storeToolMethods[tool.name]] === 'function');
+  const historyTools = new Set(['get_work_history_sharing','set_work_history_sharing','estimate_duration']);
+  const enabled = projectToolsForEditTypes(editTypes).filter(tool =>
+    (workHistory || !historyTools.has(tool.name)) && (!storeToolMethods[tool.name] || typeof store[storeToolMethods[tool.name]] === 'function'));
+  if (workHistory?.projectId !== undefined && workHistory.projectId !== store.projectId) throw new TypeError('Work history belongs to a different project.');
   if (workflows && workflows.projectId !== store.projectId) throw new TypeError('Workflow store belongs to a different project.');
   const optional = semanticEditTools(store);
   if (typeof store.getRevision === 'function') optional.push(findModelObjectsTool(store, geometryAssets), measureGeometryTool(store, geometryAssets));
@@ -312,6 +318,39 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       case 'delete_branch': return store.deleteBranch(input);
       case 'create_branch': return store.createBranch(input);
       case 'create_design_checkpoint': return documented(store.createCheckpoint(input),'DesignCheckpoint');
+      case 'get_permit_history': return input.caseId === undefined ? {cases:store.listPermitCases()} : store.getPermitCase(input.caseId);
+      case 'record_permit_event': {
+        const receipt = store.recordPermitEvent(input);
+        await workHistory?.schedule();
+        return receipt;
+      }
+      case 'get_work_history_sharing':
+      case 'set_work_history_sharing':
+      case 'estimate_duration': {
+        const {actor} = context;
+        const subject = typeof actor === 'string' ? actor : actor?.id ?? actor?.subject;
+        if (typeof subject !== 'string' || !subject) fail(401,'invalid_actor','Sign in to access work history.');
+        if (name === 'get_work_history_sharing') {
+          const settings = await workHistory.status(subject);
+          const canManage = settings.canManage && Boolean(await editIdentity(request,'set_work_history_sharing'));
+          return {...settings,canManage};
+        }
+        if (name === 'estimate_duration') {
+          if (input.caseId !== undefined) {
+            if (Object.keys(input).length !== 1) fail(400,'invalid_arguments','Supply either caseId alone or the public permit categories.',{documentationTopic:'work_history'});
+            const {permit,status,firstResponse} = store.getPermitCase(input.caseId);
+            if (!firstResponse || firstResponse.observed || status === 'withdrawn')
+              fail(409,'permit_not_pending','A remaining-time estimate requires confirmed intake and an outstanding first response.');
+            // Keep all case identifiers, dates, notes and links inside this project.
+            const {jurisdiction,permitType,pathway} = permit;
+            return workHistory.estimate(subject,{jurisdiction,permitType,pathway,elapsedDays:firstResponse.days});
+          }
+          if (!validPermitGroup(input)) fail(400,'invalid_arguments','Use public lowercase slugs for jurisdiction, permitType and pathway.',{documentationTopic:'work_history'});
+          return workHistory.estimate(subject,input);
+        }
+        const {expectedVersion,enabled,operationId} = input;
+        return workHistory.configure(subject,{expectedVersion,enabled,operationId});
+      }
       case 'show_finish_ranges': return finishRangeSnapshot(store.getRenovation());
       case 'get_renovation': {
         const canEdit = names.has('save_renovation') && Boolean(await editIdentity(request,'save_renovation'));
@@ -418,6 +457,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     return jsonResponse({projectId:store.projectId,branch,revisionId,...(input.roomId ? {roomId:input.roomId} : {}),boards},200,headers);
   }
   return { projectId: store.projectId, authenticate, execute, editLayout, boardSnapshot, workflows, listTools: publicTools, schema: projectSchema,
+    permitHistory:names.has('record_permit_event'),permitEstimates:names.has('estimate_duration'),
     renovationApp:names.has('show_finish_ranges') || names.has('preview_site_update') || names.has('record_site_update') };
 }
 
