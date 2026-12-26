@@ -41,7 +41,7 @@ The hosted [registry manifest](https://github.com/ehfeng/turnkey/blob/main/serve
 ## Enable design requests
 
 1. Upgrade the project coordinator first. Configure its private `DESIGN_REQUEST_OWNERS` JSON binding with one verified account subject per protected project, for example `{"courtyard":"example-owner-subject"}`. Use the same stable subject for browser and MCP authentication. Check membership in the account directory. The designated account manages public design requests. With a home directory, every current project owner with write access can update protected `main`, including direct writes, merges, restores and furniture saves. The coordinator checks `membership(subject, projectId)` on the private directory binding. Without a directory, only the designated account can update protected `main`. Projects omitted from this binding keep their existing permissions.
-2. On a host with an account directory, add `"designRequestProjects":["courtyard"]` to the application profile. The production workflow also accepts the JSON array through the environment variable `TURNKEY_DESIGN_REQUEST_PROJECTS`. Omitting both leaves the public routes disabled. A host wrapping a coordinator can forward its private `productionDesignRequest(name,input,identity)` method to `productionDesignRequest(runtime,env,name,input,identity)` from `turnkey/project-app-coordinator`. The app supplies the verified subject and current membership flag on the private binding.
+2. On a host with an account directory, add `"designRequestProjects":["courtyard"]` to the application profile. The app build also accepts the JSON array through the environment variable `TURNKEY_DESIGN_REQUEST_PROJECTS`. Omitting both leaves the public routes disabled. A host wrapping a coordinator can forward its private `productionDesignRequest(name,input,identity)` method to `productionDesignRequest(runtime,env,name,input,identity)` from `turnkey/project-app-coordinator`. The app supplies the verified subject and current membership flag on the private binding.
 3. Open **Proposals** in the viewer. **Publish design** copies the current main plan into a new public snapshot. Share the resulting `/design-requests?projectId=courtyard` URL. It exposes names, IDs, room dimensions, walls, openings and placed furniture including product labels. Project records, history, source files, detailed meshes and photo attachments stay outside the copy. Existing branch publication through `PUBLIC_BRANCHES` is independent. Unpublishing withdraws the snapshot from new visits and forks. Existing private copies and their requests remain available.
 
 Check the [account MCP workflow](project-api.md#design-requests) with an account that has no memberships. Use `preview_fork_proposal` and `submit_fork_proposal` for selected changes. Confirm that the contributor can read feedback through `get_fork_proposal` and cannot read the private decision history. The designated owner can decline through `review_fork_proposal` or prepare and accept the latest reviewed candidate with `prepare_fork_merge` and `accept_fork_proposal`. Check that the summary and rationale stay private in both cases.
@@ -87,27 +87,51 @@ The v6 browser projection packs large floating-point mesh attributes as base64-e
 
 When changing the geometry projection, bump `RENDER_VERSION` in `hosted/browser-geometry.mjs` and review the stored projection version in `hosted/worker-storage.mjs`. To verify a release, leave browser caching enabled and open two successive revisions. Check that the new scene loads, unchanged published files come from the browser cache and changed files draw correctly. The viewer Worker supplies this behavior. The project coordinators and preview compiler need no upgrade. MCP clients continue to resolve revisions through the existing tools.
 
-## Deploy a consolidated Worker from GitHub Actions
+## Deploy a pinned package
 
-The `Check viewer` workflow runs the tests for pull requests, `main`, and release tags. A successful push to `main` also deploys its exact commit to the production Worker. GitHub serializes production deployments and skips queued commits that `main` has superseded. Use the GitHub workflow as the production deploy trigger.
+The public `Check viewer` workflow tests pull requests, pushes to `main` and release tags. A successful `main` run uploads one tested package, `turnkey-<version>.tgz`, in the `turnkey-core` artifact. A release tag such as `v0.59.0` publishes the same kind of package under `viewer-v0.59.0`. CI installs the archive in a clean host project, builds a synthetic Worker and exercises its request handler before upload. The run records the exact source commit. Production credentials and deployment jobs belong in the hosting repository.
 
-Set up a GitHub Actions `production` environment restricted to `main`. Configure its variables as follows.
+The managed service uses the private `turnkey.place` repository. You can run your own service from the public package with your own accounts, storage and domain. Keep a copy of the tested archive, its source commit and digest with your deployment. Pin it in your lockfile and install with Node 22.12 or newer. For example, in a clean hosting repository with a `package.json`, the [deployment profile](#connect-git-builds) and an archive under `vendor/`, run
 
-- `CLOUDFLARE_ACCOUNT_ID` is the account containing the Worker and the private R2 bucket.
-- `TURNKEY_COMPATIBILITY_OBJECT` is the private `s3://bucket/key` URL of the pinned compatibility archive. The archive contains `deployment.json`, `legacy-worker.mjs`, and `legacy-wrangler.json` at its root. The deployment profile references the two files by relative path.
-- `TURNKEY_COMPATIBILITY_SHA256` is the SHA-256 digest of that archive.
-- `TURNKEY_PRODUCTION_URL` is the public website URL displayed in the deployment record.
+```sh
+npm install --save-exact ./vendor/turnkey-0.59.0.tgz
+node node_modules/turnkey/hosted/build-worker.mjs --profile ./deployment.json --output ./dist/hosted
+```
 
-Set `TURNKEY_R2_ACCESS_KEY_ID` and `TURNKEY_R2_SECRET_ACCESS_KEY` as environment secrets for a read-only R2 credential scoped to the archive bucket. Set `CLOUDFLARE_API_TOKEN` as an environment secret for a separate token with Editor permission on the production Worker. The deploy command verifies that the uploaded version inherited the earlier version's runtime settings and bindings before promoting it.
+Use `npm ci` for later builds. Run from the directory containing the profile if it uses relative compatibility paths. Keep the installed package available until deployment because the generated configuration references its Worker modules. Use the [hosted backend templates](../templates/hosted-source/) from the same package, and update the affected coordinators and directory before the app.
 
-To verify a deploy, compare the commit in the GitHub Actions run with the `Git <commit>` annotation on the active version in Cloudflare Workers Deployments. The job also logs the exact deployed version ID.
+Test the build on an isolated Worker with a synthetic project. In the deployment step, set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` and the full tested commit in `WORKERS_CI_COMMIT_SHA`. To upload and promote that version, run
+
+```sh
+node node_modules/turnkey/hosted/deploy-worker.mjs --config ./dist/hosted/wrangler.json
+```
+
+Record the returned Worker version and compare the active version's Git annotation with the tested commit. For a first release, check the site, login, an exact project revision and MCP discovery before directing users to the app. For upgrades, retain the previous version for rollback. When adopting an existing Worker, follow the [compatibility instructions](#adopt-an-existing-worker) to preserve bindings, storage and assets.
+
+### Optional application entry
+
+Pass `--host-entry ./application.mjs` to the build command to wrap the standard Worker with trusted routing code. Resolve this path from the build directory. Keep the file outside the output directory. Only the deployment operator should supply it. A project snapshot or a customer's branch must never control this path.
+
+A standalone build calls `createApplication()` and supplies its configured bindings at request time. A [consolidated build](#adopt-an-existing-worker) calls `createApplication(compatibilityFetch, appAssets, forkBindings)` for each request. The third argument contains only the existing `FORK_BUILDS` and `FORK_HOSTS` bindings when present. The ordinary `fetch` environment retains the profile's variables and aliases. Only the legacy handler receives its original bindings. Omit the option to use the standard Worker directly.
+
+An operator can use the entry point to [group MCP catalogs](project-api.md#read-and-edit-project-extensions) by the capabilities of each home.
+
+```js
+import { createHostedWorker } from 'turnkey/hosted-worker';
+
+export function createApplication(compatibilityFetch, appAssets) {
+  const homeToolGroup = projectId => projectId === 'courtyard' ? 'lighting' : 'standard';
+  return createHostedWorker(compatibilityFetch, appAssets, { homeToolGroup });
+}
+```
 
 ## Connect Git Builds
 
-1. In the app Worker's Cloudflare Builds settings connect this repo, branch `main`. Bind a deploy credential for that Worker.
-2. Use Node 22.12 or newer. Set the build command to `npm test && npm run build:worker`, the production deploy command to `npm run deploy:worker`, and the root to the repository root. Set `TURNKEY_DEPLOYMENT` as a build environment variable containing a JSON deployment profile.
-3. For non-production branch previews, use `npx wrangler@4.162.0 versions upload --config dist/hosted/wrangler.json` as their deploy command. It uploads an inactive version.
-4. Before attaching a production route, deploy to an isolated Worker and exercise an exact project revision. For an upgrade, retain the previous Worker version for rollback. The Git build only changes app code and its bindings.
+If you prefer a source checkout, connect your own Turnkey repository and deployment branch to the app Worker's Cloudflare Builds settings. Configure only one automatic deploy trigger for a given Worker.
+
+1. Use Node 22.12 or newer. Set the build command to `npm test && npm run build:worker`, the production deploy command to `npm run deploy:worker`, and the root to the repository root. Set `TURNKEY_DEPLOYMENT` as a build environment variable containing a JSON deployment profile.
+2. For non-production branch previews, use `npx wrangler@4.162.0 versions upload --config dist/hosted/wrangler.json` as their deploy command. It uploads an inactive version.
+3. Before attaching a production route, deploy to an isolated Worker and exercise an exact project revision. For an upgrade, retain the previous Worker version for rollback. The Git build only changes app code and its bindings.
 
 The following example uses fictional resource names. Each named Worker, external Durable Object namespace and R2 bucket must already exist. New coordinators can use the packaged `templates/hosted-source/project-worker.mjs` entry. Set its `SOURCE_PROJECT_ID` to the project ID. Set its `PUBLIC_BRANCHES` JSON binding to an explicit array of published branch names; the default permits only members. The coordinator resolves public revisions and render outputs from those branches and their ancestry. Configure preview and production in separate profiles.
 
@@ -139,7 +163,7 @@ The production command uploads with pinned Wrangler, reads the version ID from t
 
 Set `"browserRun": true` in the deployment profile to give the hosted app a [Cloudflare Browser Run binding](https://developers.cloudflare.com/browser-run/script/) named `BROWSER`. Leave this field out or set it to `false` to disable the integration. The renderer uses the binding directly and needs no Cloudflare API token in the Worker. The app build includes a standalone renderer at `/app/render-page.js`.
 
-For a consolidated Worker, provision the `BROWSER` binding on the active Worker first. The retained uploader checks the binding name and type before uploading and verifies the inherited settings before promotion. Update the pinned deployment profile in the private compatibility archive and its checksum together. For rollback, turn off `browserRun` in the profile. The app stops using the binding and the uploader preserves it on the Worker.
+For a consolidated Worker, provision the `BROWSER` binding on the active Worker first. The retained uploader checks the binding name and type before uploading and verifies the inherited settings before promotion. Update the pinned profile in your hosting repository and verify any compatibility archive against its recorded checksum. For rollback, turn off `browserRun` in the profile. The app stops using the binding and the uploader preserves it on the Worker.
 
 Test on an isolated deployment with a synthetic model. Verify an authenticated request returns a JPEG and that unauthorized requests cannot retrieve private renders. Check the viewer with WebGL disabled and check `render_view` in the authenticated account MCP tool catalog. Local Wrangler mode needs a remote browser binding to exercise `script()`. A dry run alone cannot verify a render.
 

@@ -21,7 +21,7 @@ test('the Worker build embeds app assets while retaining existing archive storag
       fetch(request) { return new Response('invitation '+new URL(request.url).pathname); }
     }
     export default {fetch(request,env) {
-      if (new URL(request.url).pathname==='/new') return new Response(env.ARCHIVE_SCOPE);
+      if (['/new','/edit'].includes(new URL(request.url).pathname)) return new Response(env.ARCHIVE_SCOPE);
       return env.ASSETS.fetch(request);
     }};
   `);
@@ -48,7 +48,8 @@ test('the Worker build embeds app assets while retaining existing archive storag
     reviewRooms:{script:'orchard',className:'ReviewRoom'},identityOrigin:'https://orchard.example',
     localCompatibility:{module,config},
   };
-  const configPath=await buildWorker(profile,join(root,'output'));
+  // A profile alone cannot replace the public router.
+  const configPath=await buildWorker({...profile,hostEntry:'./missing.mjs'},join(root,'output'));
   const output=dirname(configPath);
   const generated=JSON.parse(await readFile(configPath,'utf8'));
   assert.equal(generated.assets,undefined);
@@ -247,12 +248,46 @@ test('the Worker build embeds app assets while retaining existing archive storag
     } else assert.ok((await file.arrayBuffer()).byteLength > 0,name);
   }
 
-  const sharedConfig=await buildWorker({...combined,browserRun:true,newProjectCoordinator:undefined},join(root,'shared-coordinator'));
+  const hostEntry=join(root,'private routing.mjs');
+  await assert.rejects(buildWorker(combined,join(root,'missing'),{hostEntry}),{code:'ENOENT'});
+  await assert.rejects(buildWorker(combined,join(root,'invalid'),{hostEntry:root}),/module file/);
+  await writeFile(hostEntry,`
+    import {createHostedWorker} from ${JSON.stringify(new URL('../hosted/worker.mjs',import.meta.url).href)};
+    export function createApplication(legacy,assets,forks) {
+      const app=createHostedWorker(legacy,assets,{homeToolGroup:id=>id});
+      return {fetch(request,env,ctx) {
+        if (new URL(request.url).hostname==='fork.orchard.example') {
+          return Response.json({
+            keys:Object.keys(forks).sort(),
+            match:forks.FORK_BUILDS===ctx.bucket,
+            config:forks.FORK_HOSTS??null,
+            leaked:['FORK_BUILDS','FORK_HOSTS','ARCHIVE_SCOPE','PRIVATE_VALUE','HOME_PROJECTS'].some(key=>key in env),
+            project:env.PROJECT_ID,
+          });
+        }
+        return app.fetch(request,env,ctx);
+      }};
+    }
+  `);
+  const sharedConfig=await buildWorker({...combined,browserRun:true,newProjectCoordinator:undefined},join(root,'shared-coordinator'),{hostEntry});
   const shared=await import(pathToFileURL(resolve(dirname(sharedConfig),retained.main)).href);
   const sharedEnv={...env,
     HOME_DIRECTORY:{idFromName:name=>name,get:()=>({projectById:id=>({id,name:'Second home'})})},
     RECONCILED_PROJECT:{idFromName:name=>name,get:id=>({fetch:()=>new Response(id)})},
   };
+  const forkRequest=new Request('https://fork.orchard.example/');
+  const bucket={};
+  const routing={label:'static'};
+  const forkEnv={...sharedEnv,FORK_BUILDS:bucket,FORK_HOSTS:routing,PRIVATE_VALUE:'private'};
+  assert.deepEqual(await (await shared.default.fetch(forkRequest,forkEnv,{bucket})).json(),{
+    keys:['FORK_BUILDS','FORK_HOSTS'],match:true,config:routing,leaked:false,project:'orchard',
+  });
+  assert.deepEqual(await (await shared.default.fetch(forkRequest,sharedEnv,{bucket})).json(),{
+    keys:[],match:false,config:null,leaked:false,project:'orchard',
+  });
+  assert.equal(shared.HouseLayouts.name,'HouseLayouts');
+  assert.equal((await shared.default.fetch(new Request('https://orchard.example/app/house-review.js'),forkEnv)).status,200);
+  assert.equal(await (await shared.default.fetch(new Request('https://orchard.example/edit'),forkEnv)).text(),'orchard');
   const scoped=await shared.default.fetch(new Request('https://orchard.example/api/projects/second/mcp'),sharedEnv);
   assert.equal(await scoped.text(),'second');
 

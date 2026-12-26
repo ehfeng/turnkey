@@ -1,10 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,symlink,writeFile} from 'node:fs/promises';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {deployWorker} from '../hosted/deploy-worker.mjs';
 import {browserBinding,scriptVersion,workerVersion} from './fixtures/cloudflare-worker-versions.mjs';
+
+test('packaged Worker CLIs cannot silently skip a command through a symlinked install',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'turnkey-linked-cli-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const linked=join(dir,'linked');
+  await symlink(fileURLToPath(new URL('../hosted/',import.meta.url)),linked,'junction');
+  for (const [command,flag] of [['build','--profile'],['deploy','--config']]) {
+    const result=spawnSync(process.execPath,[join(linked,command+'-worker.mjs'),flag,join(dir,'missing.json')],
+      {encoding:'utf8',env:{PATH:process.env.PATH}});
+    assert.equal(result.status,1);
+    assert.match(result.stderr,/ENOENT.*missing[.]json/);
+  }
+});
 
 test('overlapping uploads promote only the version emitted by their own successful command',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'turnkey-deploy-check-'));

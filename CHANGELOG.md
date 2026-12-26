@@ -2,6 +2,8 @@
 
 ## 0.59.0
 
+Each successful push to `main` publishes the tested `turnkey-core` archive. The private `turnkey.place` repository owns production deployment. Self-hosters can [deploy the same package](docs/hosted-worker.md#deploy-a-pinned-package) with their own Worker profile and credentials. The optional [application entry](docs/hosted-worker.md#optional-application-entry) lets a trusted host wrap routing and group MCP catalogs. It adds no MCP tools or storage migrations.
+
 Native projects can store [versioned extensions](docs/project-extensions.md) in the existing SQLite history. Install trusted definitions per project to enable extension edits. In MCP, read the `extensions` topic with `get_model_documentation`, then use `evaluate_project_edits` and `apply_project_edits`. Refresh discovery after updating project and account Workers. The merge dialog and MCP accept whole source or target entries for extension conflicts.
 
 Full-state writes preserve omitted extensions and legacy components. New top-level project components require core support. Builds without a compatible handler block changes to an extension and its declared dependencies. Upgrade every writer before enabling extensions. Source-backed projects retain the data through edits. Builders and public viewers omit the payload.

@@ -85,8 +85,12 @@ async function embedAssets(output, assets) {
   await writeFile(resolve(output,'consolidated-assets.mjs'),'export default '+JSON.stringify(Object.fromEntries(entries))+';\n');
 }
 
-export async function writeLocalWorker(local, output, assets, hosted, {vars,aliases}) {
-  const importPath=path=>JSON.stringify('./'+relative(output,path).split(sep).join('/'));
+export function modulePath(output,path) {
+  return JSON.stringify('./'+relative(output,path).split(sep).join('/'));
+}
+
+export async function writeLocalWorker(local, output, assets, hosted, {vars,aliases}, hostEntry) {
+  const importPath=path=>modulePath(output,path);
   const projectWorker=importPath(resolve(hosted,'worker.mjs'));
   const appAssets=importPath(resolve(hosted,'worker-app-assets.mjs'));
   const legacyWorker=importPath(local.module);
@@ -101,7 +105,7 @@ export async function writeLocalWorker(local, output, assets, hosted, {vars,alia
   ] : [];
   await embedAssets(output,assets);
   await writeFile(resolve(output,'consolidated-worker.mjs'),[
-    'import {createHostedWorker} from '+projectWorker+';',
+    hostEntry ? 'import {createApplication} from '+importPath(hostEntry)+';' : 'import {createHostedWorker} from '+projectWorker+';',
     'import {createAppAssets} from '+appAssets+';',
     'import assets from "./consolidated-assets.mjs";',
     'import legacy from '+legacyWorker+';',
@@ -113,7 +117,17 @@ export async function writeLocalWorker(local, output, assets, hosted, {vars,alia
     'export default {',
     '  fetch(request, env, ctx) {',
     '    const bindings = Object.fromEntries(Object.entries(aliases).map(([key, binding]) => [key, env[binding]]));',
-    '    const app = createHostedWorker((request, _env, ctx) => legacy.fetch(request, env, ctx), appAssets);',
+    '    const compatibilityFetch = (request, _env, ctx) => legacy.fetch(request, env, ctx);',
+    // The optional wrapper can handle fork requests separately. Keep both the
+    // legacy environment and the new routing bindings out of the core app.
+    ...(hostEntry ? [
+      '    const forkBindings = {};',
+      '    if (env.FORK_BUILDS !== undefined) forkBindings.FORK_BUILDS = env.FORK_BUILDS;',
+      '    if (env.FORK_HOSTS !== undefined) forkBindings.FORK_HOSTS = env.FORK_HOSTS;',
+      '    const app = createApplication(compatibilityFetch, appAssets, forkBindings);',
+    ] : [
+      '    const app = createHostedWorker(compatibilityFetch, appAssets);',
+    ]),
     // Raw bindings belong to the legacy handler. Only the selected profile
     // may enable optional onboarding services or rollout flags in the app.
     '    return app.fetch(request, {...vars, ...bindings}, ctx);',

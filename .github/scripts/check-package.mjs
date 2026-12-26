@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 
 const run = promisify(execFile);
 const hash = (bytes, algorithm, encoding) => createHash(algorithm).update(bytes).digest(encoding);
@@ -107,6 +108,36 @@ async function checkLocalEditor(cli, root, version) {
   }
 }
 
+// Build as a separate host would, using only files from the installed package.
+async function checkHostedBuild(root, installed) {
+  const profile = {
+    name: 'greenhouse-app', projectId: 'greenhouse',
+    projectCoordinator: { script: 'greenhouse-backend', className: 'ProjectCoordinator' },
+    projectAssets: 'greenhouse-assets', sourceOutputs: 'greenhouse-outputs',
+  };
+  await writeFile(join(root, 'profile.json'), JSON.stringify(profile));
+  await writeFile(join(root, 'application.mjs'), `
+    import { createHostedWorker } from 'turnkey/hosted-worker';
+    export function createApplication(...args) {
+      if (args.length) throw Error('A standalone Worker uses configured bindings.');
+      return createHostedWorker();
+    }
+  `);
+  await run(process.execPath, [join(installed, 'hosted/build-worker.mjs'),
+    '--profile', 'profile.json', '--output', 'release', '--host-entry', 'application.mjs'],
+    { cwd: root, env: { PATH: process.env.PATH }, timeout: 90_000 });
+  const output = join(root, 'release');
+  const config = await json(join(output, 'wrangler.json'));
+  assert.equal(config.name, profile.name);
+  assert.equal(config.main, 'application-worker.mjs');
+  const { default: worker } = await import(pathToFileURL(join(output, config.main)));
+  const asset = await readFile(join(output, config.assets.directory, 'app/house-review.js'));
+  assert.ok(asset.length);
+  const response = await worker.fetch(new Request('https://greenhouse.example/app/house-review.js'),
+    { ...config.vars, APP_ASSETS: { fetch: () => new Response(asset) } });
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), asset);
+}
+
 async function checkPackage(archive) {
   const tar = args => execFileSync('tar', args, { encoding: 'utf8' });
   const files = new Set(tar(['-tzf', archive]).trim().split('\n'));
@@ -125,6 +156,7 @@ async function checkPackage(archive) {
     'preview/keyboard-hints.mjs', 'preview/keyboard-hint-styles.mjs', 'preview/keyboard-shortcuts.mjs',
     'docs/keyboard-shortcuts.md', 'hosted/public-policies.mjs',
     'schemas/project-v1.json', 'hosted/worker.mjs', 'hosted/build-worker.mjs',
+    'hosted/deploy-worker.mjs', 'hosted/deploy-retained-worker.mjs',
     'server/design-request-events.mjs', 'server/design-event-delivery.mjs', 'server/design-event-mcp.mjs',
     'server/account-home-tools.mjs', 'server/home-deletion-page.mjs', 'hosted/worker-account-mcp.mjs',
     'hosted/worker-mallorn.mjs', 'server/mallorn-house.mjs', 'hosted/public-model.mjs',
@@ -178,6 +210,8 @@ async function checkPackage(archive) {
 
     const installed = join(root, 'node_modules', pkg.name);
     assert.equal((await json(join(installed, 'package.json'))).version, pkg.version);
+    await checkHostedBuild(root, installed);
+    console.log('Built and exercised the installed Worker with a separate host entry.');
     // Exercise the installed account Worker and coordinators with synthetic
     // homes, real OAuth and SQLite, and an in-process webhook receiver.
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
