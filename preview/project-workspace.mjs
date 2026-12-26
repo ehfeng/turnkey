@@ -940,9 +940,19 @@ async function start() {
   const [identity, result] = await Promise.all([request('/session'), request('/branches')]);
   el('title').textContent = identity.projectName || projectId;
   auth = hostedReadOnly ? {...identity,canEdit:false} : identity;
+  if (!hostedReadOnly && !historical) {
+    el('open-renovation').hidden = false;
+    el('open-renovation').onclick = async () => {
+      try {
+        const {openRenovation} = await import('./renovation.mjs');
+        openRenovation(projectId, {editorId:identity.editorId});
+      } catch (error) { notice(error.message); }
+    };
+  }
   if (!result.branches.length && !historical) {
     if (!auth.canEdit) throw new Error('A project editor can set up this project.');
     el('setup').hidden = false;
+    el('setup').append(el('open-renovation'));
     const form = el('setup-form'),
       area = document.createElement('div');
     form.elements.rooms.parentElement.before(area);

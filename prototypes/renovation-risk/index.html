@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turnkey · Move-in forecast prototype</title>
+<style>
+  :root {color-scheme:light dark}
+  body {margin:0 auto; max-width:744px; padding:8px}
+</style>
+<div id="turnkey-risk" class="viz-dotted-background">
+<style>
+#turnkey-risk {
+  --paper:light-dark(#fffdf9,#242320);
+  --ink:light-dark(#24221f,#fffaf1);
+  --muted:light-dark(#686259,#c8c1b6);
+  --line:light-dark(#e4ded4,#4b4840);
+  --tint:light-dark(#f6f2e9,#32302c);
+  --teal:light-dark(#246660,#8fd6ce);
+  --rust:light-dark(#a74524,#ffae85);
+  --dot:light-dark(#cec6b9,#706b63);
+  --focus:color-mix(in srgb,var(--teal) 8%,var(--paper));
+  container-type:inline-size; color:var(--ink);
+  font:400 14px/1.42 "Barlow","Helvetica Neue",system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+#turnkey-risk * {box-sizing:border-box}
+#turnkey-risk .sheet {background:var(--paper); border:1px solid var(--line); border-radius:16px; overflow:hidden}
+#turnkey-risk .pad {padding-inline:clamp(12px,3.5cqw,24px)}
+#turnkey-risk :is(button,select,input) {font:inherit; color:inherit; min-width:0; accent-color:var(--teal)}
+#turnkey-risk button,#turnkey-risk label,#turnkey-risk summary,#turnkey-risk select {cursor:pointer}
+#turnkey-risk :focus-visible {outline:2px solid var(--teal); outline-offset:-2px}
+#turnkey-risk .kicker {font:500 11px/1.4 ui-monospace,monospace; letter-spacing:.07em; color:var(--muted); text-transform:uppercase}
+#turnkey-risk .top {padding-block:14px; background:var(--tint); border-bottom:1px solid var(--line)}
+#turnkey-risk .top label {display:flex; align-items:center; gap:10px; margin-top:7px}
+#turnkey-risk .top select {flex:1; border:1px solid var(--dot); background:var(--paper); font-size:14px; font-weight:500; border-radius:7px; padding:8px 6px}
+#turnkey-risk .hero {display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding-block:11px 8px}
+#turnkey-risk .goal {font-weight:600; display:flex; align-items:center; gap:4px}
+#turnkey-risk .goal select {padding:2px 0; background:var(--paper); color:var(--teal); border:0; border-bottom:1px dashed currentColor; border-radius:0; font-weight:650}
+#turnkey-risk .odds {font-size:clamp(26px,4.8cqw,33px); letter-spacing:-.035em; line-height:1.24; font-weight:650}
+#turnkey-risk .odds span {font-size:.8em; color:var(--muted); font-weight:400}
+#turnkey-risk .odds b {font-weight:700}
+#turnkey-risk .good {color:var(--teal)}
+#turnkey-risk .bad {color:var(--rust)}
+#turnkey-risk .muted {color:var(--muted); font-size:12px}
+#turnkey-risk .quantiles {display:flex; gap:clamp(14px,4cqw,32px); align-items:flex-start}
+#turnkey-risk .quantiles strong {display:block; font-size:clamp(18px,3.1cqw,23px); letter-spacing:-.025em}
+#turnkey-risk .quantiles span {display:block; font-size:12px; color:var(--muted)}
+#turnkey-risk .pivot {margin:0 0 10px; color:var(--ink); font-size:13px}
+#turnkey-risk .experiment {display:flex; gap:5px 18px; flex-wrap:wrap; margin-top:12px; align-items:center}
+#turnkey-risk .experiment label {display:flex; align-items:center; gap:6px; font-size:13px; font-weight:500}
+#turnkey-risk .experiment input {margin:0; width:16px; height:16px}
+#turnkey-risk .grid {display:grid; grid-template-columns:22% minmax(0,1fr) 14%; align-items:center; gap:8px; padding:0 7px}
+#turnkey-risk .axis {height:30px; border-top:1px solid var(--line); color:var(--muted); font-size:12px}
+#turnkey-risk .ticks {position:relative; height:16px}
+#turnkey-risk .ticks span {position:absolute; transform:translateX(-50%); font-size:11px}
+#turnkey-risk .row {background:transparent; width:100%; text-align:left; border:0; border-top:1px solid var(--line); font-size:13px; min-height:42px}
+#turnkey-risk .row:hover {background:var(--tint)}
+#turnkey-risk .row[aria-expanded=true] {background:var(--focus); box-shadow:inset 3px 0 var(--teal)}
+#turnkey-risk .row[aria-expanded=true] .name {color:var(--teal); font-weight:650}
+#turnkey-risk .name {font-weight:500; display:flex; gap:9px; align-items:center; padding-left:4px}
+#turnkey-risk .name small {display:block; font-size:11px; font-weight:400; color:var(--muted)}
+#turnkey-risk .name::before {content:''; width:6px; height:6px; flex:none; transform:rotate(-45deg);
+  border-right:1.5px solid var(--muted); border-bottom:1.5px solid var(--muted)}
+#turnkey-risk .row[aria-expanded=true] .name::before {transform:rotate(45deg); border-color:var(--teal)}
+#turnkey-risk .row:last-child .name {font-weight:700}
+#turnkey-risk .range {text-align:right; font-size:12px; white-space:nowrap}
+#turnkey-risk .plot {position:relative; align-self:stretch; min-height:40px;
+  background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px calc(100% / 27 * 4))}
+#turnkey-risk .plot::after {content:''; position:absolute; left:var(--target); height:100%; border-left:1px dashed var(--rust); top:0}
+#turnkey-risk .bar {position:absolute; top:50%; transform:translateY(-50%); height:17px; border-radius:4px; background:var(--teal)}
+#turnkey-risk .actual {background:var(--ink)}
+#turnkey-risk .possible {display:inline-block; background:var(--teal); border-radius:50%; width:clamp(4px,1.06cqw,8px); aspect-ratio:1}
+#turnkey-risk .plot .possible {position:absolute; top:50%; transform:translate(-50%,-50%); width:min(2.4%,9px)}
+#turnkey-risk .diamond {display:inline-block; background:var(--teal); width:clamp(6px,1.55cqw,11px); aspect-ratio:1; transform:rotate(45deg)}
+#turnkey-risk .plot .diamond {position:absolute; top:50%; transform:translate(-50%,-50%) rotate(45deg)}
+#turnkey-risk .legend {display:flex; flex-wrap:wrap; align-items:center; gap:5px 16px; border-top:1px solid var(--line); padding-block:9px 12px}
+#turnkey-risk .legend span {display:inline-flex; align-items:center; gap:7px}
+#turnkey-risk .legend .solid {width:22px; height:10px; border-radius:3px; background:var(--teal)}
+#turnkey-risk .legend .dots {gap:3px}
+#turnkey-risk .dots i:first-child {opacity:.75}
+#turnkey-risk .dots i:nth-child(2) {opacity:.45}
+#turnkey-risk .dots i:last-child {opacity:.22}
+#turnkey-risk .deadline {height:13px; border-left:1px dashed var(--rust)}
+#turnkey-risk .detail:not([hidden]) {display:grid; grid-template-columns:1fr 1fr; align-items:start; gap:18px;
+  background:var(--tint); padding:14px 16px; border-radius:9px}
+#turnkey-risk .detail strong {display:block; font-size:14px; font-weight:650}
+#turnkey-risk .detail p {margin:5px 0 0; font-size:13px}
+#turnkey-risk .dist {display:grid; gap:5px}
+#turnkey-risk .mass {display:grid; grid-template-columns:50px minmax(0,1fr) 38px; align-items:center; font-size:12px; gap:6px}
+#turnkey-risk .mass:last-child {margin-bottom:1px}
+#turnkey-risk .mass span:last-child {text-align:right; font-weight:600}
+#turnkey-risk .rail {background:color-mix(in srgb,var(--ink) 8%,transparent); height:9px; border-radius:2px}
+#turnkey-risk .rail i {display:block; height:100%; background:var(--teal); border-radius:2px}
+#turnkey-risk .mass.past i {background:var(--rust)}
+#turnkey-risk details {margin:12px 0 14px; font-size:12px; color:var(--muted)}
+#turnkey-risk details p {margin:6px 0 0}
+#turnkey-risk summary {font-weight:500}
+@container (max-width:490px) {
+  #turnkey-risk .grid {grid-template-columns:26% 1fr 19%; gap:5px; padding-inline:5px}
+  #turnkey-risk .range {font-size:11px}
+  #turnkey-risk .name {font-size:12px; line-height:1.2; gap:6px; padding-left:0}
+  #turnkey-risk .axis {font-size:11px}
+  #turnkey-risk .top label {display:block}
+  #turnkey-risk .top select {display:block; width:100%; margin-top:4px; font-size:13px}
+  #turnkey-risk .legend {gap:6px 12px; font-size:11px}
+  #turnkey-risk .detail:not([hidden]) {grid-template-columns:1fr; gap:10px; padding:12px}
+  #turnkey-risk .experiment .kicker {width:100%}
+  #turnkey-risk .experiment {gap:8px}
+  #turnkey-risk .experiment label {font-size:12px}
+  #turnkey-risk .quantiles {gap:10px}
+  #turnkey-risk .quantiles span {font-size:11px}
+  #turnkey-risk .quantiles strong {font-size:16px}
+}
+@container (max-width:382px) {
+  #turnkey-risk .quantiles {width:100%; gap:20px}
+  #turnkey-risk .quantiles div {display:flex; gap:5px; align-items:baseline}
+  #turnkey-risk .quantiles div span:last-child {display:none}
+  #turnkey-risk .axis .ticks span:nth-child(even) {display:none}
+  #turnkey-risk .name::before {display:none}
+}
+@media (pointer:coarse) {
+  #turnkey-risk :is(.row,.experiment label,select,summary) {min-height:44px}
+}
+</style>
+<article class="sheet" aria-label="Turnkey move-in forecast">
+  <div class="top pad">
+    <div class="kicker">Turnkey / May 2027 · Sample plan</div>
+    <label>Site report
+      <select class="cursor-interaction" name="report">
+        <option value="before" selected>Original plan · No update</option>
+        <option value="early">Kitchen done May 4 · 4 active days</option>
+        <option value="slow">Kitchen done May 9 · 9 active days</option>
+        <option value="wait">Kitchen May 9 · 6 active, 3 waiting</option>
+      </select>
+    </label>
+  </div>
+  <div class="pad">
+    <div class="hero">
+      <div>
+        <label class="goal">Move-in by
+          <select class="cursor-interaction" name="target" aria-label="Move-in deadline">
+            <option value="16">May 16</option><option value="20" selected>May 20</option>
+            <option value="23">May 23</option><option value="27">May 27</option>
+          </select>
+        </label>
+        <div class="odds" aria-live="polite"><span id="prior"></span><b id="current"></b></div>
+        <div class="muted" id="basis">Original plan → scenario</div>
+      </div>
+      <div class="quantiles">
+        <div><span>Median</span><strong id="median"></strong><span id="prev50"></span></div>
+        <div><span>90% by</span><strong id="later"></strong><span id="prev90"></span></div>
+      </div>
+    </div>
+    <p class="pivot" id="why"></p>
+    <div class="axis grid" aria-hidden="true">
+      <span>May 2027</span><div class="ticks"></div><span class="range">Median end</span>
+    </div>
+    <div id="rows" role="group" aria-label="Renovation timeline"></div>
+    <div class="legend muted">
+      <span><i class="solid"></i>Median span</span>
+      <span><span class="dots" aria-hidden="true"><i class="possible"></i><i class="possible"></i><i class="possible"></i></span>Other possible days</span>
+      <span><i class="diamond"></i>Milestone</span>
+      <span><i class="deadline"></i>Move-in target</span>
+    </div>
+    <section class="detail" id="risk-detail" aria-live="polite" aria-labelledby="step">
+      <div><strong id="step"></strong><p id="explain"></p></div>
+      <div class="dist"><div class="kicker" id="dist-label"></div><div class="dist" id="chances"></div></div>
+    </section>
+    <div class="experiment">
+      <span class="kicker">What if</span>
+      <label class="cursor-interaction"><input type="checkbox" name="confirmed">Firmer vanity ETA</label>
+      <label class="cursor-interaction"><input type="checkbox" name="earlierSlot">May 15 inspection available</label>
+    </div>
+    <details>
+      <summary class="cursor-interaction">Illustrative probabilities · Model assumptions</summary>
+      <p id="assumptions"></p>
+    </details>
+  </div>
+</article>
+<script type="module">
+import {renovationRisk} from './model.mjs';
+const root=document.getElementById('turnkey-risk');
+const find=selector=>root.querySelector(selector);
+const controls=Object.fromEntries([...root.querySelectorAll('[name]')].map(el=>[el.name,el]));
+const pct=n=>n===0?'0%':n===1?'100%':n<.005?'<1%':n>.995?'>99%':Math.round(n*100)+'%';
+const value=(selector,text)=>find(selector).textContent=text;
+const at=(plan,id)=>plan.tasks.find(t=>t.id===id);
+const range=(a,b)=>a===b?a:a+'–'+b;
+const summary=t=>t.distribution.map(x=>'May '+x.day+' · '+pct(x.probability)).join('   /   ');
+const num=n=>Number(n.toFixed(1));
+const datePos=n=>(n-.5)*100/27+'%';
+let chosen='bath', scenario, original;
+const rowNodes=new Map();
+
+function element(tag,name,text='') {
+  const node=document.createElement(tag);
+  node.className=name;
+  node.textContent=text;
+  return node;
+}
+
+// The fade conveys distance from the median, not a probability scale.
+// Only mark days reached by a modeled path, including for discrete events.
+function gantt(plot,task,actual) {
+  plot.replaceChildren();
+  if(task.daysP90===1) {
+    const pin=element('i','diamond');
+    pin.style.left=datePos(task.p50);
+    plot.append(pin);
+  } else {
+    const bar=element('i',actual?'bar actual':'bar');
+    bar.style.left=(task.start-1)*100/27+'%';
+    bar.style.width=(task.p50-task.start+1)*100/27+'%';
+    plot.append(bar);
+  }
+  for(const {day} of task.occupancy) {
+    const distance=Math.max(task.start-day,day-task.p50);
+    if(distance<=0) continue;
+    const dot=element('i','possible');
+    dot.style.left=datePos(day);
+    dot.style.opacity=0.19+0.56*Math.pow(0.56,distance-1);
+    plot.append(dot);
+  }
+}
+
+function distribution(task) {
+  const chart=find('#chances');
+  chart.replaceChildren();
+  const actual=task.id==='kitchen' && scenario.report!=='before';
+  const event={move:'Move-in',inspection:'Inspection',vanity:'Delivery'}[task.id] ?? 'Finish';
+  value('#dist-label',actual?'Reported finish':event+' probability by date');
+  for(const {day,probability} of task.distribution) {
+    const line=element('div','mass'+(day>scenario.target?' past':''));
+    const rail=element('span','rail');
+    const bar=element('i','');
+    bar.style.width=probability*100+'%';
+    rail.append(bar);
+    line.append(element('span','','May '+day),rail,element('span','',actual?'Done':pct(probability)));
+    chart.append(line);
+  }
+}
+
+function describe() {
+  for (const [id,row] of rowNodes) row.setAttribute('aria-expanded',String(id===chosen));
+  find('#risk-detail').hidden=chosen===null;
+  if(!chosen) return;
+  const {report,pace,confirmed,earlierSlot}=scenario;
+  const t=at(scenario,chosen);
+  const bath=at(scenario,'bath');
+  distribution(t);
+  let title=t.title, text;
+  switch(chosen) {
+    case 'kitchen':
+      if (report==='before') {
+        title+=' · 300 ft²';
+        text='Atlas laid 200 ft² in four days on the entry. At that pace, the kitchen takes six days. The faster and slower scenarios take five and eight days.';
+      } else {
+        title+=' · Completed May '+t.p50;
+        text='Atlas laid 300 ft² in '+pace.samples[1].activeDays+' active days.'+
+          (report==='wait'?' Three more days were spent waiting for supplies. They delay the bath without changing the crew’s measured pace.':
+          ' The finish is now known. The next job still has a range.');
+      }
+      break;
+    case 'bath':
+      title+=' · Atlas Tile · '+range(bath.daysP10,bath.daysP90)+' days';
+      text='The crew averaged '+num(pace.rate)+' ft² per active day across '+pace.quantity+' ft² in '+pace.activeDays+' working days. For 350 ft², the median estimate is '+bath.days+' days'+
+        (bath.days===7?'':', previously 7')+'.'+(report==='wait'?' Three days of waiting are excluded.':'');
+      break;
+    case 'vanity':
+      title+=' · Supplier ETA';
+      text=(confirmed?'The supplier has narrowed the window. May 12 now carries 90% of the weight, up from 50%.':'The supplier expects May 12, with a 17% risk of slipping to May 18.')+
+        ' Fit-out waits for both the vanity and the bath tile. Delivery is still unconfirmed.';
+      break;
+    case 'fit':
+      title+=' · 2–3 days';
+      text='Work starts the day after both the tile and vanity are ready. To keep the May 19 inspection, fit-out must end by May 18. That happens in '+pct(scenario.onTimeForBooking)+' of scenarios.';
+      break;
+    case 'inspection':
+      title+=' · Booked May 19';
+      text=(earlierSlot?'May 15 is a hypothetical opening. It requires fit-out to finish by May 14. ':'The booking limits the earliest move-in to May 20. ')+
+        'If the crew misses May 19, the next openings are May 22 or 26.';
+      break;
+    case 'move':
+      title+=' · One day after inspection';
+      text='The chance of moving in by May '+scenario.target+' is '+pct(scenario.onTime)+'. This counts every move-in date up to and including the target.';
+      break;
+  }
+  value('#step',title);
+  value('#explain',text);
+}
+
+function draw() {
+  const options={report:controls.report.value,target:Number(controls.target.value),
+    confirmed:controls.confirmed.checked,earlierSlot:controls.earlierSlot.checked};
+  const {report,target,confirmed,earlierSlot}=options;
+  original=renovationRisk({target});
+  scenario=renovationRisk(options);
+  const {p50,p90,onTime}=scenario;
+  scenario.onTimeForBooking=renovationRisk({...options,target:20}).onTime;
+  const comparing=report!=='before'||confirmed||earlierSlot;
+  value('#prior',comparing?pct(original.onTime)+' → ':'');
+  value('#current',pct(onTime));
+  find('#current').className=onTime===original.onTime?'':onTime>original.onTime?'good':'bad';
+  value('#basis',comparing?'May 1 plan → scenario':'May 1 plan');
+  value('#median','May '+p50);
+  value('#later','May '+p90);
+  value('#prev50',comparing?(p50===original.p50?'Unchanged':'Was May '+original.p50):'P50');
+  value('#prev90',comparing?(p90===original.p90?'Unchanged':'Was May '+original.p90):'P90');
+  const first=scenario.distribution[0].day;
+  const reason=target<first?
+    (!earlierSlot && target===16?'The May 19 booking rules out May 16 move-in. An earlier inspection would require fit-out by May 14.':
+    'Even the fastest modeled path needs until May '+first+'.'):
+    target===27?'All modeled paths assume an inspection by May 26. A later opening would push move-in past this target.':
+    target===16?'May 16 requires the hypothetical May 15 inspection. Both tile and vanity need to be ready by May 12 at the latest.':
+    target===23?'After a missed May 19 inspection, move-in by May 23 depends on finishing fit-out by May 21 and securing the May 22 slot.':
+    report==='slow'?'Nine working days lower the crew’s measured pace. Most paths miss the May 19 inspection, even if the vanity is on time.':
+    report==='wait'?'The kitchen finished three days late. Waiting for supplies explains the delay, so the bath still needs about seven working days.':
+    confirmed?'A firmer delivery date reduces the risk of missing the May 19 inspection. The vanity still has to arrive.':
+    report==='early'?(earlierSlot?'Finishing early opens a path to May 16 move-in if the May 15 inspection is available. May 19 remains booked.':
+      'Finishing the kitchen early makes the May 19 inspection easier to keep. The booked slot still sets the earliest move-in.'):
+    'The bath and vanity must both be ready in time for fit-out to finish by May 18. Inspection is booked for May 19.';
+  value('#why',reason);
+  find('#rows').style.setProperty('--target',target*100/27+'%');
+  for (const task of scenario.tasks) {
+    const {id,title}=task;
+    const actual=id==='kitchen' && report!=='before';
+    if(!rowNodes.has(id)) {
+      const row=document.createElement('button');
+      row.type='button';
+      row.className='row grid cursor-interaction';
+      for(const name of ['name','plot','range']) {
+        const field=document.createElement('span');
+        field.className=name;
+        row.append(field);
+      }
+      const label=element('span','',title);
+      if(task.daysP90>1) label.append(element('small','duration'));
+      row.firstChild.append(label);
+      row.setAttribute('aria-controls','risk-detail');
+      row.addEventListener('click',()=>{chosen=chosen===id?null:id;describe();remember();});
+      rowNodes.set(id,row);
+      find('#rows').append(row);
+    }
+    const row=rowNodes.get(id);
+    const plot=row.querySelector('.plot');
+    gantt(plot,task,actual);
+    const duration=task.daysP90>1?range(task.daysP10,task.daysP90)+' days':'';
+    if(duration) row.querySelector('.duration').textContent=duration;
+    row.lastChild.textContent=(actual?'✓ ':'')+'May '+task.p50;
+    const timing=duration?duration+'. '+(actual?'Started':'Median start')+' May '+task.start+'. ':'';
+    row.setAttribute('aria-label',title+'. '+timing+(actual?'Finished May '+task.p50:'Median finish May '+task.p50+'. '+summary(task)));
+  }
+  describe();
+  value('#assumptions','Bars connect median start and finish dates. Black bars show completed work. Diamonds mark median milestone dates. Dots mark other possible days and fade with distance from the median. Select a row for the probability of finishing on each date. Move-in odds include all dates up to the target. '+
+    'The model gives the observed tile pace 60% weight, with 20% each for working 30% faster or 20% slower. The crew shares one pace across unfinished tile jobs. '+
+    'Vanity ETA weights for May 11, 12, 14 and 18 are '+(confirmed?'0%, 90%, 7% and 3%.':'15%, 50%, 18% and 17%.')+
+    ' Fit-out takes two days in 85% of cases and three otherwise. May 22 is available in 85% of cases. May 26 is assumed available. These example assumptions have not been calibrated against project outcomes.');
+}
+
+function remember() {
+  const modelContent={report:scenario.report,confirmed:scenario.confirmed,earlierSlot:scenario.earlierSlot,
+    target:scenario.target,selected:chosen,moveInByTarget:scenario.onTime,median:scenario.p50,p90:scenario.p90};
+  window.openai?.setWidgetState?.({modelContent,privateContent:null})?.catch(()=>{});
+}
+function restore(state) {
+  const p=state?.modelContent;
+  if(!p)return;
+  if(['before','early','slow','wait'].includes(p.report))controls.report.value=p.report;
+  if([16,20,23,27].includes(p.target))controls.target.value=p.target;
+  for(const key of ['confirmed','earlierSlot'])if(typeof p[key]==='boolean')controls[key].checked=p[key];
+  if(p.selected===null || rowNodes.has(p.selected))chosen=p.selected;
+  draw();
+}
+for(const n of [1,5,9,13,17,21,25]) {
+  const tick=document.createElement('span');
+  tick.textContent=n;
+  tick.style.left=datePos(n);
+  find('.ticks').append(tick);
+}
+for(const field of Object.values(controls))field.addEventListener('change',()=>{
+  chosen=field===controls.confirmed?'vanity':field===controls.earlierSlot?'inspection':field===controls.target?'move':'bath';
+  draw();remember();
+});
+draw();
+restore(window.openai?.widgetState);
+window.addEventListener('openai:set_globals',event=>restore(event.detail?.globals?.widgetState));
+</script>
+</div>
+</html>

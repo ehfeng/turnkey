@@ -4,6 +4,7 @@ import {legacyEditNames} from './project-docs.mjs';
 // The viewer and HTTP API share the project service with MCP. Keep their
 // synchronization, diagnostics and whole-state writes off the agent transport.
 const internal = new Map([
+  ['replace_renovation', 'Use save_renovation with only the changed tasks and the current schedule version.'],
   ['commit_changes', 'Read get_model_documentation with revisionId and use the supported edit path.'],
   ['set_working_inputs', 'Use edit_working_model for typed edits to the private draft.'],
   ['get_project_session', 'Use list_branches with includeAccess to check branch permissions.'],
@@ -63,6 +64,12 @@ const workflows = [
       'read_working_input','edit_working_model','edit_working_files','preview_working_copy','review_working_copy',
       'commit_working_copy','reconcile_working_copy'],
     requires:['open_working_copy','review_working_copy','commit_working_copy'],
+  },
+  {
+    id:'plan_renovation', title:'Plan renovation work and deliveries',
+    guide:'Read the renovation topic and get_renovation. Match a site report to a task. Preview hypothetical updates or record confirmed completions or supplier ETAs at the observed version. Explain the finish change, including blockers and labor evidence. Show current uncertainty and deadlines with show_finish_ranges. Save planning edits separately.',
+    tools:['get_renovation','save_renovation','preview_site_update','record_site_update','show_finish_ranges'],
+    requires:['get_renovation'],
   },
   {
     id:'references', title:'Collect room references',

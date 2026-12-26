@@ -66,7 +66,8 @@ function watchModel(state, error) {
         const response = await fetch(location.href, {method:'HEAD', cache:'no-store'});
         const next = response.headers.get('X-Turnkey-Model');
         if (!next) throw Error('Missing preview status.');
-        if (next !== state) return location.reload();
+        // Keep a schedule edit intact if the first model finishes in the background.
+        if (next !== state && !document.querySelector('dialog.renovation[open]')) return location.reload();
         error.replaceChildren();
       } catch {
         const retry = document.createElement('button');
@@ -84,6 +85,12 @@ function watchModel(state, error) {
 prepareSwitcher();
 prepareAccountMenu();
 const data = document.body.dataset, error = document.querySelector('#home-error');
+document.querySelector('#open-renovation')?.addEventListener('click',async()=>{
+  try {
+    const {openRenovation}=await import('../preview/renovation.mjs');
+    openRenovation(data.projectId,{subscriptions:true});
+  } catch { error.textContent='Renovation plan unavailable.'; }
+});
 const login = document.querySelector('#google-login');
 if (login) rememberInvitation(login);
 if (data.onboarding === 'create') prepareCreation(document.querySelector('#create-home'));

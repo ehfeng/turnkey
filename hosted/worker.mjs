@@ -1,3 +1,4 @@
+import {routeCalendar} from './worker-calendar.mjs';
 import {renderView} from './worker-render.mjs';
 import {serveProjectRenderMcp} from './worker-render-mcp.mjs';
 import {readJsonRequest} from '../server/project-api.mjs';
@@ -153,6 +154,8 @@ async function dispatch(request, env, fetchLegacy, assets, ctx, url = new URL(re
     catch (error) { return new Response(null,{status:error.status||400,headers:privateHeaders}); }
     return renderView(env,id,coordinator,revision,options);
   }
+  const calendar = prefix+'renovation/calendar/';
+  if (path.startsWith(calendar)) return routeCalendar(request,context,path.slice(calendar.length));
   if (path === prefix+'presence')
     return env.PROJECT_PRESENCE ? routeProjectPresence(request,env.PROJECT_PRESENCE,context) : missing();
   context.presenceApi = env.PROJECT_PRESENCE ? prefix+'presence' : undefined;
@@ -160,6 +163,14 @@ async function dispatch(request, env, fetchLegacy, assets, ctx, url = new URL(re
   if ((path===api+'rooms' || path===api+'rooms/ws') && env.REVIEW_ROOMS)
     return rooms ? routeReviewRoom(request, rooms, coordinator, member, {api, directory, id, original}) : missing();
   if (path.startsWith(api+'review-layout/')) return routeLayoutRequest(request, coordinator, member, api);
+  if (path===prefix+'renovation') {
+    if (!['GET','POST'].includes(request.method) || request.headers.has('Upgrade'))
+      return new Response(null,{status:405,headers:{...privateHeaders,Allow:'GET, POST'}});
+    const viewer=await member();
+    if (!viewer || request.method==='POST' && (!canEditProject(viewer.role) || request.headers.get('Origin')!==url.origin))
+      return new Response(null,{status:403,headers:privateHeaders});
+    return coordinator.productionRenovation(request,viewer.subject);
+  }
   const materials=prefix+'materials/';
   if (path.startsWith(materials)) {
     if (!isRead) return readonly();

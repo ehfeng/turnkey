@@ -71,6 +71,9 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
     ...['mark','icon-light','icon-dark','lockup'].map(name=>['/app/brand/'+name+'.svg','preview/brand/'+name+'.svg']),
     ['/app/house.css','hosted/browser.css'], ['/app/onboarding.js','hosted/onboarding.mjs'],
     ['/app/browser-homes.mjs','hosted/browser-homes.mjs'], ['/shared/project-slug.mjs','shared/project-slug.mjs'],
+    ...['preview/renovation','preview/renovation-styles','shared/renovation','shared/renovation-calendar','shared/design',
+        'shared/renovation-impact','shared/finish-ranges','shared/finish-range-data','shared/renovation-ranges']
+      .map(path=>['/'+path+'.mjs',path+'.mjs']),
     ['/preview/keyboard-hint-styles.mjs','preview/keyboard-hint-styles.mjs'],
     ['/preview/keyboard-hints.mjs','preview/keyboard-hints.mjs'],
     ['/preview/keyboard-shortcuts.mjs','preview/keyboard-shortcuts.mjs'],
@@ -83,6 +86,9 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
     if (assets.has(url.pathname)) return route.fulfill({
       contentType:url.pathname.endsWith('.woff2') ? 'font/woff2' : url.pathname.endsWith('.svg') ? 'image/svg+xml' : url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript',
       body:await readFile(new URL('../'+assets.get(url.pathname),import.meta.url)),
+    });
+    if (url.pathname === '/api/projects/canal/renovation') return route.fulfill({
+      json:{version:0,tasks:[],schedule:{today:'2030-02-01',tasks:[]},canEdit:true},
     });
     if (url.pathname === '/auth/sign-out') {
       assert.equal(request.method(),'POST');
@@ -142,6 +148,9 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
   await checkUnbrandedHeader(page);
   assert.deepEqual(posts[1],posts[2]);
   assert.notEqual(posts[0].requestId,posts[1].requestId);
+  await page.getByRole('button',{name:'Renovation plan'}).press('Enter');
+  await page.getByText('Plan the work in order').waitFor();
+  await page.keyboard.press('Escape');
   await page.getByText('How to connect your agent').click();
   assert.equal(await page.locator('.connection-help code').innerText(), origin+'/mcp');
   const copy = page.getByRole('button',{name:'Copy setup prompt'});

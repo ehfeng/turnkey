@@ -1,4 +1,5 @@
 import {initializeTool} from './project-board-tools.mjs';
+import {renovationLimits as limits} from '../shared/renovation.mjs';
 import {mcpVersion} from './mcp-catalog.mjs';
 import { summaryFields } from './source-tools.mjs';
 import schema from '../schemas/project-v1.json' with { type: 'json' };
@@ -26,7 +27,111 @@ Object.assign(editContext.properties,summaryFields);
 const batchRequest = standalone(schema.$defs.ProjectEditRequest);
 Object.assign(batchRequest.properties,summaryFields);
 const checkpointId = id('Stable design checkpoint ID. Resolves to one exact revision.');
+const taskId = {type:'string', minLength:1, maxLength:limits.id, pattern:limits.idPattern};
+const date = {type:'string', format:'date', pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$', minLength:10, maxLength:10};
+const activeDays = {type:'integer', minimum:1, maximum:limits.days,
+  description:'Confirmed working days for completed labor. Exclude waiting. Omit if unknown.'};
+const label = {type:'string', minLength:1, maxLength:limits.id};
+const targetFinish = {anyOf:[date,{type:'null'}],
+  description:'Project target date. Omit to keep it, or send null to clear.'};
+const offset = {type:'integer',minimum:0,maximum:limits.days};
+const uncertainty = {type:'object',required:['earlyDays','lateDays'],additionalProperties:false,
+  properties:{earlyDays:offset,lateDays:offset},
+  anyOf:[{properties:{earlyDays:{minimum:1}}},{properties:{lateDays:{minimum:1}}}],
+  description:'Calendar days early and late around the estimate or supplier ETA. At least one must be positive. Use only stated assumptions.'};
+const forecastFields = {
+  uncertainty,
+  labor:{type:'object', required:['crewId','trade','unit','quantity'], additionalProperties:false,
+    description:'Work only. Use consistent crew IDs, trades and units for comparable work.',
+    properties:{crewId:taskId,trade:label,unit:label,quantity:{type:'number',exclusiveMinimum:0,maximum:limits.quantity}}},
+  activeDays,
+  expectedDelivery:{...date,description:'Supplier ETA for a material. Overrides the lead time forecast until actual delivery.'},
+  openings:{type:'array', items:date, uniqueItems:true, minItems:1, maxItems:limits.openings,
+    description:'Possible permit or inspection starts, earliest first. Include the existing slot if still feasible.'},
+  bookedOn:{...date,description:'Existing permit appointment for comparison. A forecast cannot reschedule it.'},
+};
+const taskFields = {
+  id:taskId,
+  title:{type:'string', minLength:1, maxLength:limits.title},
+  kind:{type:'string', enum:['permit','work','material']},
+  start:{...date, description:'Earliest planned start or order date (YYYY-MM-DD).'},
+  days:{type:'integer', minimum:1, maximum:limits.days, description:'Estimated calendar days including the start, or lead time for materials.'},
+  owner:{type:'string', maxLength:limits.owner, description:'Contractor, supplier or person responsible.'},
+  dependsOn:{type:'array', items:taskId, uniqueItems:true, maxItems:limits.dependsOn,
+    description:'Task IDs that must finish before this task starts. Supply the complete list or [] to clear.'},
+  due:{...date, description:'Target completion or delivery date (YYYY-MM-DD).'},
+  done:{type:'boolean'},
+  completedOn:{...date, description:'Actual completion date (YYYY-MM-DD) for a finished task. Cannot be in the future.'},
+  notes:{type:'string', format:'multiline', maxLength:limits.notes},
+  ...forecastFields,
+};
+const task = {type:'object', properties:{...taskFields,uncertainty:{anyOf:[uncertainty,{type:'null'}]}},
+  required:['id','title','kind','start','days'], additionalProperties:false};
+const taskEdit = {
+  ...task, required:['id'], minProperties:2,
+  properties:{...taskFields,
+    ...Object.fromEntries(Object.entries(forecastFields).map(([key,field]) =>
+      [key,{anyOf:[field,{type:'null'}],description:'Supply the complete value or null to clear.'}])),
+    due:{anyOf:[date,{type:'null'}], description:'Target finish date (YYYY-MM-DD) or null to clear.'},
+    remove:{type:'boolean', const:true, description:'Delete the task. Supply only id and remove.'},
+  },
+  oneOf:[{required:['remove'],maxProperties:2},{not:{required:['remove']}}],
+};
+const scheduleVersion = {type:'integer', minimum:0, description:'Schedule version returned by get_renovation.'};
+const update = {type:'object', required:['taskId'], additionalProperties:false,
+  oneOf:[{required:['completedOn'],not:{anyOf:[{required:['uncertainty']},{required:['expectedDelivery']}]}},
+    {required:['expectedDelivery'],not:{anyOf:[{required:['activeDays']},{required:['completedOn']}]}}],
+  properties:{
+  expectedDelivery:forecastFields.expectedDelivery,
+  uncertainty:{anyOf:[uncertainty,{type:'null'}],description:'Only with expectedDelivery. Revise the supplier range, omit to preserve or use null to clear.'},
+  taskId, completedOn:taskFields.completedOn, activeDays,
+  note:{...taskFields.notes,description:'Brief report or source. Shared with project members on record.'},
+}};
+const probability = {type:'number',minimum:0,maximum:1};
+const finishRange = {type:'object',properties:{
+  p10:date,p50:date,p90:date,onTime:probability,sampleCount:{type:'integer'},
+  source:{type:'string',enum:['entered','labor','dependencies','project']},
+  conditional:{type:'boolean'},provisional:{type:'boolean'},approximate:{type:'boolean'},
+  distribution:{type:'array',items:{type:'object',properties:{date,endDate:date,probability}}},
+}};
+const comparison = {beforeRange:finishRange,afterRange:finishRange};
+const rangeSnapshot = {type:'object',required:['version','schedule'],properties:{
+  version:{type:'integer'},
+  schedule:{type:'object',required:['today','finish','tasks'],properties:{
+    today:date,finish:{anyOf:[date,{type:'null'}]},targetFinish:date,finishRange,
+    tasks:{type:'array',items:{type:'object',properties:{
+      id:taskId,title:taskFields.title,finish:date,completedOn:date,finishRange,
+      dependsOn:taskFields.dependsOn,pace:{type:'object'},
+    }}},
+  }},
+  previous:{type:'object',properties:{
+    beforeFinish:date,beforeRange:finishRange,
+    changes:{type:'array',items:{type:'object',properties:{id:taskId,beforeFinish:date,beforeRange:finishRange}}},
+  }},
+}};
+function siteResult(preview) {
+  const properties = {
+    version:{type:'integer'},preview:{type:'boolean',const:preview},update,
+    impact:{type:'object',properties:{
+      baselineDay:date,today:date,beforeFinish:date,afterFinish:date,deltaDays:{type:'integer'},
+      ...comparison,targetFinish:date,allCompleted:{type:'boolean'},clockDays:{type:'integer'},summary:{type:'string'},
+      changes:{type:'array',items:{type:'object',properties:{
+        ...comparison,due:date,actual:{type:'boolean'},afterUncertainty:uncertainty,
+        prerequisites:{type:'array',items:{type:'string'}},omittedPrerequisites:{type:'integer'},
+      }}},
+    }},
+    ...(!preview && {recordedAt:{type:'string'},actorId:{type:'string'}}),
+  };
+  return {type:'object',properties,required:Object.keys(properties)};
+}
+
 export const storeToolMethods = {
+  get_renovation: 'getRenovation',
+  show_finish_ranges: 'getRenovation',
+  save_renovation: 'saveRenovation',
+  preview_site_update: 'previewSiteUpdate',
+  record_site_update: 'recordSiteUpdate',
+  replace_renovation: 'saveRenovation',
   get_revision_neighbors: 'revisionNeighbors',
   get_branch_tree:'branchTree',
   delete_branch: 'deleteBranch',
@@ -68,6 +173,20 @@ const tools = [
   ['get_revision_neighbors', 'Read the immediate parents and children of this revision, including both sides of a merge and retained revisions of deleted branches.', input({revisionId}), false],
   ['delete_branch', 'Remove a named alternative at its expected head. Its revisions and checkpoints remain readable. The default branch is protected.', input({branch,expectedHeadRevisionId,operationId}), true],
   ['create_branch', 'Create a named alternative from a retained project revision. Does not alter its source branch.', input({ name: branch, fromRevisionId: revisionId, operationId }), true],
+  ['get_renovation', 'Read the shared renovation timeline across all branches, including permits, materials, labor, blockers, forecast finish and latestUpdate if available. Check version and canEdit before saving.', input({}), false],
+  ['show_finish_ranges', 'Show an interactive timeline in chat with current project and task finish ranges, deadline probabilities, dependencies and evidence behind the estimates. Read-only.', input({}), false, rangeSnapshot],
+  ['save_renovation', 'Plan or correct tasks and their uncertainty or set a project targetFinish. For new tasks supply id, title, kind, start and days. For existing tasks send id and only changed fields. For a site report use record_site_update. Cannot submit permits, book contractors or order materials.', {
+    ...input({expectedVersion:scheduleVersion, operationId, targetFinish,
+      edits:{type:'array', minItems:1, maxItems:limits.tasks, items:taskEdit}},['expectedVersion','operationId']),
+    anyOf:[{required:['edits']},{required:['targetFinish']}],
+  }, true],
+  ['preview_site_update', 'Show how a task completion or revised supplier ETA would affect the shared renovation forecast, with labor estimates and dependency changes. Read-only. Match the task ID and current version with get_renovation.',
+    input({expectedVersion:scheduleVersion,update}),false,siteResult(true)],
+  ['record_site_update', 'Record a revised supplier ETA, confirmed work completion, delivery or permit milestone and explain how the renovation finish changes. Read get_renovation first. Use activeDays only for measured labor. Does not place orders, change bookings or file permits.',
+    input({expectedVersion:scheduleVersion,operationId,update}),true,siteResult(false)],
+  ['replace_renovation', 'Replace the entire renovation schedule from the planner at its observed version.', input({
+    expectedVersion:scheduleVersion, operationId, targetFinish, tasks:{type:'array', maxItems:limits.tasks, items:task},
+  },['expectedVersion','operationId','tasks']), true],
   ['create_design_checkpoint', 'Name an acknowledged immutable design revision. Returns a checkpoint and records a retry receipt.', input({revisionId, name:id('Human-readable design name.'), operationId}), true],
   ['list_design_checkpoints', 'List the saved names, checkpoint IDs and exact project revision IDs.', input({}), false],
   ['get_design_checkpoint', 'Resolve a stable checkpoint link to the exact design revision to open, branch or restore.', input({checkpointId}), false],
@@ -128,7 +247,7 @@ export const workingEditSchema = {
 const additiveWrites = new Set(['create_branch','create_design_checkpoint','prepare_merge','resolve_merge_conflicts']);
 
 export function projectToolsForEditTypes(editTypes) {
-  return tools.map(([name, description, inputSchema, mutates]) => {
+  return tools.map(([name, description, inputSchema, mutates, outputSchema]) => {
     if (['apply_project_edits','evaluate_project_edits'].includes(name) && editTypes?.length) {
       const {properties} = inputSchema;
       const oneOf = Array.from(new Set(editTypes), type => operationSchemas.get(type) ?? {
@@ -137,7 +256,7 @@ export function projectToolsForEditTypes(editTypes) {
       const edits = {...properties.edits, items:{...properties.edits.items, oneOf}};
       inputSchema = {...inputSchema, properties:{...properties, edits}};
     }
-    return {name,description,inputSchema,mutates,
+    return {name,description,inputSchema,mutates,...(outputSchema && {outputSchema}),
       annotations:{readOnlyHint:!mutates, destructiveHint:mutates && !additiveWrites.has(name), idempotentHint:true, openWorldHint:false}};
   });
 }
@@ -239,6 +358,23 @@ const topics = {
   branches: 'Use list_branches with includeAccess and create an alternative from the selected head if needed. For apply_project_edits supply branch, baseRevisionId and operationId. For commit_working_copy or revert_revision supply the exact expectedHeadRevisionId. A conflict preserves the existing head; fetch the new state and reconcile explicitly. Retries must retain the exact original payload.',
   merges: 'prepare_merge pins source and target heads and finds a common ancestor. Inspect conflicts and validation. Resolve conflicts into a new immutable plan and commit that plan. A stale source or target invalidates publication. Merge commits retain both parents; unrelated owner decisions are never implicitly approved.',
   evidence: 'Retain original source files, measurement units/endpoints, source locations and uncertainty. Unknown values stay null; measured, reported, inferred and assumed values are distinct. Preserve conflicting readings and the rationale for choosing one.',
+  renovation: [
+    'Read get_renovation for the current version, canEdit and schedule.tasks. One schedule belongs to the home across design branches. Its version is independent of design revisions and permit records.',
+    'For a changed supplier window, send expectedDelivery, even if the central ETA stayed the same, and update.uncertainty. Omission retains the prior window offsets. Null removes the offsets. Never send uncertainty with completedOn.',
+    'Call show_finish_ranges to open the interactive timeline in chat without changing the plan. Inspect schedule.finishRange and each task’s finishRange, prerequisites and pace evidence. Compare impact.beforeRange and afterRange even when the point estimate stays put. A missing range means there is no modeled spread, never a guarantee.',
+    'Use save_renovation to set targetFinish with or without edits. Omit to keep it or use null to clear. Set task uncertainty only from stated assumptions, using earlyDays and lateDays as offsets from the estimated duration or supplier ETA. Supply both as whole calendar days from 0 to 3650 with at least one positive. Null clears the override. Early, central and late outcomes have weights of 20%, 60% and 20%. Otherwise, two or more comparable measured jobs can supply equally weighted crew paces. Shared crew paces and dependencies propagate through the plan.',
+    'The finish range runs from p10 to p90. Its median p50 can differ from the pooled pace finish. The distribution gives probability by date or inclusive date to endDate bin. onTime is the modeled share from 0 to 1 finishing by targetFinish or task due. Treat approximate results as sampled estimates, conditional dates as dependent on unconfirmed slots and provisional dates as lower bounds. Avoid quoting odds for provisional dates.',
+    'For a site report, identify the exact unfinished task and actual completion date. Clarify ambiguity before recording. Use preview_site_update for a what-if and record_site_update for a confirmed completion or supplier ETA. Give both expectedVersion and update with taskId, completedOn and optional note and activeDays. For a supplier ETA use expectedDelivery instead of completedOn and omit activeDays. The material stays open until actual delivery. Recording also needs a fresh operationId. Repeated reports about a completed task must be reconciled, never applied twice.',
+    'Explain impact.beforeFinish to afterFinish, deltaDays and the tasks in changes that moved or held the finish. Compare with the previous saved forecast. clockDays measures the effect of advancing to today before the report. Do not add overlapping task shifts. latestUpdate captures the last recorded report at its version. Later edits and elapsed time can change the live forecast.',
+    'To learn labor estimates supply labor with crewId, trade, quantity and unit on comparable work. Use activeDays only when actual working days are known. Exclude waits and never infer working days from calendar dates. For matching crew, trade and unit, total quantity divided by total active days gives the pace. Only observations completed before the scheduled start count. The forecast rounds estimatedDays up and falls back to days without a usable pace. Check sampleCount for the full count behind up to four recent examples.',
+    'For a permit or inspection, openings lists possible dates and bookedOn records an existing appointment. Flag changes requiring confirmation or needsOpening when availability runs out. Treat needsConfirmation and deliveryConflict as provisional. A forecast cannot change the booking.',
+    'Use calendar days. A task starts on or after start and the day after each dependency finishes. For materials use start for the order date, days for lead time and due for the date needed. With a due date, orderBy is the latest order date that allows the full lead time. Put the material ID in the installation task’s dependsOn.',
+    'Check blockedBy for unfinished prerequisites. delayDays measures the shift from start to scheduledStart. An unfinished task past its estimate extends to at least today (UTC). Check overdueDays, lateDays against due, and critical for tasks driving the forecast finish.',
+    'Use save_renovation with expectedVersion, a fresh operationId and one edit per changed ID. New tasks require id, title, kind, start and days. Omitted fields on existing tasks stay unchanged. Use null to clear labor, activeDays, openings, bookedOn, expectedDelivery or due. Setting done to true defaults completedOn to today. Reopening with done false clears completedOn and activeDays. To delete, send only id and remove set to true and update any dependencies in the same batch.',
+    `Keep the plan and edits within ${limits.tasks} tasks and ${limits.bytes} UTF-8 JSON bytes each. Retry identical arguments after a lost response. If another member edited the schedule, reread it and reconcile before saving with a new operationId.`,
+    'Download an iCalendar file in the viewer. On directory-backed hosted homes, owners and admins also manage calendar subscriptions in the viewer. Calendar links are unavailable over MCP.',
+    'These tools track estimates and reported progress only. They cannot file or approve permits, place orders or book contractors.',
+  ].join(' '),
   permits: 'Existing, demolition and proposed states are distinct from alternatives. Frozen releases retain exact source and artifact references. Validation is not permit approval. Unknown required geometry remains a blocker.',
   images: 'Use upload_project_image when listed to stage a verified PNG, JPEG or WebP attachment or imageBase64. Pass its id as assetId to attach_pin_image or a save_pins item. Attached floor-plan images require PNG. Image roles are current photo, model render, inspiration or generated concept. Renders identify their input revision; generated concepts retain selected inputs and prompt. Generating images does not mutate spatial geometry.',
   validation: 'The project adapter validates domain rules and compatibility of changed geometry, frames and furniture. Unsupported geometric edits fail explicitly. Errors include code, field/path details when available and a documentation topic. Never retry a rejected geometry change by bypassing validation.',
@@ -247,7 +383,7 @@ const topics = {
 };
 
 const editGuide = 'Check editPath by passing revisionId to get_model_documentation. If editPath is typed, send one or more operations in apply_project_edits.edits. Each operation needs a type and its own fields. Keep branch, baseRevisionId and operationId on the outer request. If it is working_copy, call open_working_copy at that revision and pass type and operation fields in edit_working_model.edits. Use preview_working_copy for a room preview, camera angle or still. Run review_working_copy for the full validated preview and the report ID required by commit_working_copy. An unavailable result means this host cannot edit the model at that revision.';
-const topicTools = {spatial:'query_geometry',jobs:'get_project_job',webhooks:'get_event_deliveries',source_authoring:'open_working_copy'};
+const topicTools = {renovation:'get_renovation',spatial:'query_geometry',jobs:'get_project_job',webhooks:'get_event_deliveries',source_authoring:'open_working_copy'};
 
 export function getProjectDocumentation({ projectId, topic, capabilities = {}, tools = projectTools }) {
   const base = `/api/projects/${encodeURIComponent(projectId)}`;
@@ -256,8 +392,8 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
   if (topic?.startsWith('tool/')) {
     const tool = tools.find(tool=>tool.name===topic.slice(5));
     if (!tool) return null;
-    const {name,description,inputSchema}=tool;
-    return {schemaVersion:1,topic,name,description,inputSchema};
+    const {name,description,inputSchema,outputSchema}=tool;
+    return {schemaVersion:1,topic,name,description,inputSchema,...(outputSchema && {outputSchema})};
   }
   if (requests && topic==='design_requests') return {
     schemaVersion:1, topic, projectId,
@@ -266,6 +402,7 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
     tools:tools.filter(tool=>tool.name==='fork_design'||tool.name.endsWith('_design')||tool.name.includes('_design_fork')||tool.name.includes('_design_request')||tool.name.includes('_design_merge'))
       .map(({name,description})=>({name,description})),
   };
+  if (topic === 'renovation' && !installed.has('get_renovation')) return null;
   if (topic === 'setup') {
     if (!installed.has('initialize_project')) return {schemaVersion:1,topic,text:'Setup is unavailable on this host.'};
     const upload = installed.has('upload_project_image') ? 'Upload the PNG with upload_project_image using file or imageBase64.'

@@ -8,6 +8,12 @@ Deploy the native home coordinator supporting geometry-only initialization, spat
 
 Verify the published catalog with an empty, creation-enabled test account. Follow [first model setup](project-api.md#save-an-agent-authored-model) without refreshing the tool list, inspect the pinned viewer and verify another authorized editor can read and edit the revision. Check that the first catalog lists `query_geometry`, `evaluate_project_edits` and both constraint edits. Evaluate the initial state, verify the same queries after saving, and test a required clearance against conflicting edits on a disposable home. Check the published connector separately from the Worker. See [plugin rollout](chatgpt-plugin.md).
 
+## Renovation planner
+
+Deploy the 0.57.0 project coordinators first, including the original project backend and the self-service backend where separate. These supply project tools, SQLite plan storage and the private `productionRenovation` and `productionCalendar` bindings. The account app supplies the combined tool catalog, browser routes and viewer. Deploy it next. Use the existing role-aware home directory for editor-managed calendar subscriptions. The preview compiler needs no changes. Saving a task does not build a scene.
+
+Refresh client discovery and check the account and project catalog versions independently. On a disposable home, verify [the five planning tools and the renovation topic](project-api.md#renovation-planning), confirm a reviewer can read but cannot edit, and verify a saved delivery changes the timeline and calendar. Verify that `preview_site_update` leaves the version unchanged, `record_site_update` returns the new finish, and **Compare dates** matches the saved report. Set a target and a delivery window. Verify that a reviewer can call `show_finish_ranges` and that tightening the window can change the odds without moving the scheduled date. Check `resources/read` for the versioned forecast resource at both MCP endpoints and test inline rendering in a connected chat. Revoke the test link and verify it returns 404. Treat calendar URLs as secrets and exclude query strings from request logs.
+
 ## Public homepage and MCP guide
 
 With `homeDirectory` configured and `redirectHome` enabled, signed-out visitors to the identity origin see the homepage at `/`. Returning members still open their selected home. The public setup guide at `/docs/mcp` explains how to connect an assistant to the authenticated account endpoint at `/mcp`. See [Connect a chat client](project-api.md#connect-a-chat-client) for the OAuth flow.

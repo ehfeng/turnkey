@@ -1,5 +1,6 @@
 import {logPerformance} from './performance-log.mjs';
 import {evaluateProject,queryRevision} from './spatial-tools.mjs';
+import {finishRangeSnapshot} from '../shared/finish-range-data.mjs';
 import {hasProjectSource} from '../shared/project.mjs';
 import {isReviewerCopyId,isReviewerSubject} from '../shared/reviewer.mjs';
 import { DesignError } from '../shared/design.mjs';
@@ -70,6 +71,7 @@ export function createProjectResourceMetadata({ resource, authorizationServers, 
 export const projectErrorHeaders = error => [401,403].includes(error?.status) && typeof error.headers?.['WWW-Authenticate'] === 'string' ? { 'WWW-Authenticate': error.headers['WWW-Authenticate'] } : {};
 
 function topicForError(code) {
+  if (code.includes('renovation')) return 'renovation';
   if (code === 'branch_conflict' || code === 'operation_reused') return 'branches';
   if (code === 'source_build_required') return 'source_authoring';
   if (code.includes('cursor')) return 'branch_sync';
@@ -181,8 +183,8 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     if (names.has(descriptor.name)) throw new TypeError('Duplicate project tool: ' + descriptor.name);
     names.add(descriptor.name);
   }
-  const publicTools = () => descriptors.map(({name,description,inputSchema,annotations,_meta}) => ({
-    name,description,annotations,...(_meta && {_meta}),inputSchema:{...inputSchema,properties:{...inputSchema.properties,
+  const publicTools = () => descriptors.map(({name,description,inputSchema,outputSchema,annotations,_meta}) => ({
+    name,description,annotations,...(_meta && {_meta}),...(outputSchema && {outputSchema}),inputSchema:{...inputSchema,properties:{...inputSchema.properties,
       projectId:{...inputSchema.properties.projectId,const:store.projectId}}},
   }));
   const documented = (value, definition) => ({ $schema: `/api/projects/${encodeURIComponent(store.projectId)}/schemas/project-v1.json#/$defs/${definition}`, ...value });
@@ -194,9 +196,9 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     if (action === 'write' && (identity.actor === undefined || identity.actor === null)) fail(403, 'actor_required', 'An authenticated actor is required for changes.');
     return { ...identity, request, projectId: store.projectId };
   }
-  async function editIdentity(request) {
+  async function editIdentity(request, tool = 'apply_project_edits') {
     try {
-      return await authenticate(request,'write','apply_project_edits');
+      return await authenticate(request,'write',tool);
     } catch (error) {
       if (error.status !== 401 && error.status !== 403) throw error;
     }
@@ -303,6 +305,15 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       case 'delete_branch': return store.deleteBranch(input);
       case 'create_branch': return store.createBranch(input);
       case 'create_design_checkpoint': return documented(store.createCheckpoint(input),'DesignCheckpoint');
+      case 'show_finish_ranges': return finishRangeSnapshot(store.getRenovation());
+      case 'get_renovation': {
+        const canEdit = names.has('save_renovation') && Boolean(await editIdentity(request,'save_renovation'));
+        return {...store.getRenovation(),canEdit};
+      }
+      case 'save_renovation':
+      case 'replace_renovation': return {...store.saveRenovation(input),canEdit:true};
+      case 'preview_site_update': return store.previewSiteUpdate(input);
+      case 'record_site_update': return store.recordSiteUpdate(input);
       case 'list_design_checkpoints': return documented({schemaVersion:1,projectId:store.projectId,checkpoints:store.listCheckpoints()},'CheckpointList');
       case 'get_design_checkpoint': return documented(store.getCheckpoint(input.checkpointId),'DesignCheckpoint');
       case 'get_branch_snapshot': return documented({schemaVersion:1,...store.branchSnapshot(input)},'BranchSnapshot');
@@ -385,7 +396,8 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     }
     return jsonResponse({projectId:store.projectId,branch,revisionId,...(input.roomId ? {roomId:input.roomId} : {}),boards},200,headers);
   }
-  return { projectId: store.projectId, authenticate, execute, editLayout, boardSnapshot, workflows, listTools: publicTools, schema: projectSchema };
+  return { projectId: store.projectId, authenticate, execute, editLayout, boardSnapshot, workflows, listTools: publicTools, schema: projectSchema,
+    renovationApp:names.has('show_finish_ranges') || names.has('preview_site_update') || names.has('record_site_update') };
 }
 
 export { createProjectWorkflows } from './project-workflows.mjs';
@@ -417,6 +429,8 @@ export async function handleProjectRequest(request, service) {
     if (key === 'GET ' || key === 'GET documentation') tool = 'get_model_documentation';
     else if (key === 'GET schemas/project-v1.json') { await service.authenticate(request); return jsonResponse(service.schema); }
     else if (key === 'GET session') tool = 'get_project_session';
+    else if (key === 'GET renovation') tool = 'get_renovation';
+    else if (key === 'POST renovation') tool = 'replace_renovation';
     else if (key === 'GET branches') {
       tool = 'list_branches';
       for (const field of ['includeComparison','includeAccess']) {

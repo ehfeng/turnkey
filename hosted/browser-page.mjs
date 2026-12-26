@@ -137,7 +137,7 @@ export function reviewPage(request, {
   <div class="project-panel" id="project-panel" hidden>
     <div id="review-navigation"></div>
     <div id="review-tools" role="group" aria-label="House review controls"></div>
-    <nav class="review-versions" aria-label="Project navigation">${versionsLink}${mainStatus}${requestsLink}${membersLink}</nav>
+    <nav class="review-versions" aria-label="Project navigation">${member ? '<button id="open-renovation" type="button">Renovation plan</button>' : ''}${versionsLink}${mainStatus}${requestsLink}${membersLink}</nav>
     ${switcher}${accountMenu(base, {signOutUrl, displayName, icon})}${record}
   </div>
 </div>
@@ -239,8 +239,10 @@ export function onboardingPage(request, options) {
     ['building','failed','unavailable'].includes(state) ? 'Model preview' : 'Account access';
   const account = accountMenu(base, {signOutUrl, displayName, icon}) || (!header && state !== 'missing' ? '<a href="/">Home</a>' : '');
   const membersLink = membersUrl ? `<a class="home-secondary" href="${escape(localPath(membersUrl, base))}">Project members</a>` : '';
+  const planner = projectId && ['empty','building','failed','unavailable'].includes(state)
+    ? '<button type="button" class="home-secondary" id="open-renovation">Renovation plan</button>' : '';
   const content = `<header class="house-header">${header}<span class="house-section">${section}</span>${account}</header>
-<main class="home-content"><h1>${heading}</h1>${controls}${membersLink}<div class="home-error" id="home-error" role="alert"></div></main>`;
+<main class="home-content"><h1>${heading}</h1>${controls}${planner}${membersLink}<div class="home-error" id="home-error" role="alert"></div></main>`;
   const attrs = {onboarding:state, 'project-id':projectId ?? '', 'project-revision':revisionId ?? ''};
   const status = state === 'missing' ? 404 : ['unavailable','copy-unavailable'].includes(state) ? 503 : 200;
   const response = page(request,{title:title || heading, content, attrs, script:'/app/onboarding.js', state, status});

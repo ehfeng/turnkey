@@ -1201,3 +1201,88 @@ test('the overview leaves the whole canvas available and dismisses menus before 
   await page.keyboard.press('Escape');
   assert.equal(await location.innerText(),'Whole house');
 });
+
+test('members open the renovation plan from the project menu and control their calendar subscription', {
+  skip:!process.env.PLAYWRIGHT_MODULE,timeout:60000,
+}, async t => {
+  const {server} = await serveFixture(t);
+  const local = 'http://127.0.0.1:'+server.address().port;
+  const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
+    args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage({viewport:{width:960,height:700}});
+  page.setDefaultTimeout(10000);
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+
+  // Carry the loopback browser's same-origin requests into a real hosted
+  // directory and coordinator. Only the fixture knows the member cookie.
+  const {homeApp,origin} = await import('./fixtures/home-app.mjs');
+  const {directory,env,request,login} = homeApp(t);
+  const project = {id:options.projectId,slug:options.projectId,name:'Glass House'};
+  directory.registerHome({...project,members:[{subject:'planner',role:'owner'}]});
+  env.PROJECTS.get(env.PROJECTS.idFromName(project.id)).provisionProject(project);
+  const Cookie = await login('planner');
+  const path = '/api/projects/'+project.id+'/renovation';
+  const tasks = [{id:'shelf',title:'Install shelf',kind:'work',start:'2030-02-01',days:2}];
+  const seeded = await request(path,{method:'POST',headers:{Cookie,Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({tasks,expectedVersion:0,operationId:'initial'})});
+  assert.equal(seeded.status,200);
+  await page.route(local+path+'**',async route=>{
+    const req=route.request(), url=new URL(req.url());
+    const headers={Cookie};
+    if (req.method()==='POST') {
+      assert.equal(req.headers().origin,local);
+      Object.assign(headers,{Origin:origin,'Content-Type':req.headers()['content-type']});
+    }
+    const response=await request(url.pathname+url.search,{method:req.method(),headers,body:req.postData()});
+    await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()});
+  });
+
+  const button=name=>page.getByRole('button',{name,exact:true});
+  await page.goto(local+'/public');
+  await openProject(page);
+  assert.equal(await button('Renovation plan').count(),0);
+  await page.goto(local+'/member?scope=room/fernery');
+  await page.locator('#review-status').waitFor({state:'hidden'});
+  await openProject(page);
+  await button('Renovation plan').press('Enter');
+  const planner=page.getByRole('dialog',{name:'Renovation plan'});
+  await planner.waitFor();
+  assert.ok(await page.locator('#project-panel').isHidden());
+  await button('Calendar').press('Enter');
+  const create=button('Create subscription link');
+  await create.press('Space');
+  const link=page.getByRole('textbox',{name:'Subscription URL'});
+  await link.waitFor();
+  const feed=new URL(await link.inputValue());
+  assert.equal(feed.origin,local);
+  assert.equal(feed.pathname,path+'/calendar/schedule.ics');
+  const subscribe=()=>request(feed.pathname+feed.search);
+  assert.match(await (await subscribe()).text(),/SUMMARY:Install shelf/);
+  // Removing the create or revoke button must not cede Escape to room navigation.
+  const calendar=page.getByRole('dialog',{name:'Calendar'});
+  const focused=calendar.locator(':focus');
+  assert.equal(await focused.count(),1);
+  await page.keyboard.press('Escape');
+  await link.waitFor({state:'hidden'});
+  assert.ok(await planner.isVisible());
+  await page.locator('[data-tk-shortcut="renovation.close"]:not([data-learned])').waitFor({state:'attached'});
+  await button('Calendar').press('Enter');
+  await calendar.locator('[data-tk-shortcut="renovation.detail-close"][data-learned]').waitFor({state:'attached'});
+  const revoke=button('Revoke link');
+  await revoke.waitFor();
+  assert.equal(await link.count(),0,'the private URL is displayed only on creation');
+  page.once('dialog',dialog=>dialog.accept());
+  await revoke.click();
+  await create.waitFor();
+  assert.equal((await subscribe()).status,404);
+  assert.equal(await focused.count(),1);
+  await page.keyboard.press('Escape');
+  await create.waitFor({state:'hidden'});
+  await page.keyboard.press('Escape');
+  await planner.waitFor({state:'hidden'});
+  assert.equal(new URL(page.url()).searchParams.get('scope'),'room/fernery');
+  assert.deepEqual(errors,[]);
+});

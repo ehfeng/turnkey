@@ -1,4 +1,6 @@
+import {finishRangeText} from '../shared/finish-range-data.mjs';
 import {catalogMetadata, mcpVersion} from './mcp-catalog.mjs';
+import {impactContents, impactResource, impactText, isSiteUpdate, withImpactTemplate} from './renovation-mcp.mjs';
 import {checkMcpCall, mcpDocumentation, mcpTools} from './mcp-surface.mjs';
 import { jsonResponse, projectError, projectErrorHeaders, readJsonRequest } from './project-api.mjs';
 
@@ -53,6 +55,7 @@ function validateProtocol(headers, id, method, params, version) {
   }
   if (version !== modernVersion) return;
   if (headers.get('Mcp-Method') !== method) return mismatch('Mcp-Method');
+  if (method === 'resources/read' && !nameMatches(headers.get('Mcp-Name'), params.uri)) return mismatch('Mcp-Name');
   if (namedMethods.has(method) && !nameMatches(headers.get('Mcp-Name'), params.name)) return mismatch('Mcp-Name');
   if (id !== null && (!declared || !isObject(meta?.['io.modelcontextprotocol/clientCapabilities']))) {
     return invalid(-32602, 'Include protocolVersion and clientCapabilities in the request _meta.');
@@ -61,11 +64,14 @@ function validateProtocol(headers, id, method, params, version) {
 
 function discovery(service, legacy) {
   const capabilities = { tools: {} };
+  if (service.renovationApp) capabilities.resources = {};
   // ChatGPT uses the draft capability, including on 2026-07-28 connections.
   // https://developers.openai.com/plugins/build/mcp-events#advertise-event-support
   if (service.events?.webhook) capabilities.events = {};
   if (!legacy && service.events) capabilities.extensions = { 'io.modelcontextprotocol/events': {} };
-  return { capabilities, instructions: service.instructions ?? defaultInstructions };
+  let instructions = service.instructions ?? defaultInstructions;
+  if (service.renovationApp) instructions += ' For site reports, use get_renovation when available to match the task and version. Clarify ambiguous facts. Preview hypotheticals with preview_site_update and save confirmed completions or updated supplier ETAs with record_site_update. Count only reported active labor days. Explain the finish change and any booking to confirm. Use show_finish_ranges for a visual review of the current plan without making edits.';
+  return { capabilities, instructions };
 }
 
 function modernResult(result) {
@@ -147,6 +153,20 @@ export async function handleProjectMcpRequest(request, service) {
       case 'server/discover':
         return legacy ? unknown() : respond({supportedVersions:supportedMcpVersions, ...discovery(service, legacy), ...privateCatalog});
       case 'ping': return respond({});
+      case 'resources/list':
+      case 'resources/templates/list': {
+        if (!service.renovationApp) return unknown();
+        if (params.cursor !== undefined) return jsonResponse(rpcError(id, -32602, 'This resource list is not paginated. Omit cursor.'));
+        const list = method === 'resources/list' ? {resources:[impactResource]} : {resourceTemplates:[]};
+        return respond({...list, ...(!legacy && privateCatalog)});
+      }
+      case 'resources/read': {
+        if (!service.renovationApp) return unknown();
+        // https://modelcontextprotocol.io/specification/2026-07-28/server/resources#error-handling
+        if (typeof params.uri !== 'string') return jsonResponse(rpcError(id, -32602, 'Supply a resource URI.'));
+        if (params.uri !== impactResource.uri) return jsonResponse(rpcError(id, legacy ? -32002 : -32602, 'Resource not found.'));
+        return respond({contents:[await impactContents()], ...(!legacy && privateCatalog)});
+      }
       case 'events/list':
       case 'events/poll':
       case 'events/stream':
@@ -165,7 +185,8 @@ export async function handleProjectMcpRequest(request, service) {
         if (params.cursor !== undefined) return jsonResponse(rpcError(id, -32602, 'This tool list is not paginated; omit cursor.'));
         const listed = await service.listTools(request, grant);
         // Account discovery has already filtered each project's catalog.
-        const tools = service.catalogScope === 'account' ? listed : mcpTools(listed);
+        const visible = service.catalogScope === 'account' ? listed : mcpTools(listed);
+        const tools = service.renovationApp ? visible.map(withImpactTemplate) : visible;
         const _meta = service.catalogScope === 'account'
           ? await catalogMetadata(tools,'account','app') : await catalogMetadata(tools);
         return respond({tools, _meta, ...(!legacy && privateCatalog)});
@@ -189,8 +210,18 @@ export async function handleProjectMcpRequest(request, service) {
               }
             }
           }
+          // The schedule already includes every task field alongside its forecast.
+          // Reserve the duplicate raw input array for the browser editor.
+          if (['get_renovation','save_renovation'].includes(params.name) && result?.schedule?.tasks) {
+            const {tasks, ...plan} = result;
+            result = plan;
+          }
           let content;
-          if (params.name==='preview_working_copy' && typeof result?.still?.data==='string') {
+          if (params.name==='show_finish_ranges') {
+            content = [{type:'text',text:finishRangeText(result)}];
+          } else if (isSiteUpdate(params.name) && result?.impact) {
+            content = [{type:'text',text:impactText(result)}];
+          } else if (params.name==='preview_working_copy' && typeof result?.still?.data==='string') {
             const {data,...image}=result.still;
             result={...result,still:image};
             content=[{type:'text',text:JSON.stringify(result)},{type:'image',mimeType:image.mimeType,data}];

@@ -33,6 +33,9 @@ test('map a new room and recover a pending reference only for its editor and bra
     await page.getByRole('combobox',{name:'Room board',exact:true}).waitFor();
   };
   await page.goto(entry);
+  await page.getByRole('button',{name:'Renovation plan'}).press('Enter');
+  await page.getByText('Plan the work in order').waitFor();
+  await page.keyboard.press('Escape');
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64');
   await page.locator('#setup-form [name=plan]').setInputFiles({name:'floor.png',mimeType:'image/png',buffer:png});
   const image=page.getByAltText('Floor plan for room mapping');

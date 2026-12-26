@@ -232,3 +232,48 @@ test('account sharing routes exact email invitations and request decisions throu
   delete env.EMAIL;
   assert.equal((await call(owner,'resend_view_invitation',{projectId,email})).error.code,'unsupported_tool');
 });
+
+test('renovation plan access follows home membership and write scope on both MCP endpoints',async t=>{
+  const {login,owner,ownerCookie,projectId,request} = await fixture(t);
+  const {tools} = (await (await owner('tools/list')).json()).result;
+  for (const name of ['get_renovation','save_renovation','preview_site_update','record_site_update']) {
+    const tool = tools.find(tool=>tool.name===name);
+    const read = name==='get_renovation' || name==='preview_site_update';
+    assert.deepEqual(tool.securitySchemes[0].scopes,read?['turnkey:read']:['turnkey:read','turnkey:write']);
+    const doc = await call(owner,'get_model_documentation',{projectId,topic:'tool/'+name});
+    assert.deepEqual(doc.inputSchema,tool.inputSchema);
+  }
+  const plan = await call(owner,'save_renovation',{projectId,expectedVersion:0,operationId:'plan',
+    edits:[{id:'rough',title:'Rough inspection',kind:'permit',start:'2028-06-04',days:1}]});
+  assert.equal(plan.version,1);
+  assert.equal(plan.canEdit,true);
+  await call(owner,'invite_home_member',{projectId,email:'ivy@example.com',role:'reviewer'});
+  const cookie = await login('ivy');
+  const member = await connectRpc(request,cookie);
+  const scoped = await connectRpc(request,cookie,'/api/projects/'+projectId+'/mcp');
+  const readOnly = await connectRpc(request,ownerCookie,'/mcp','turnkey:read');
+  const check = {projectId,expectedVersion:1,operationId:'check',edits:[{id:'rough',done:true}]};
+  const site = {projectId,expectedVersion:1,update:{taskId:'rough',completedOn:plan.schedule.today}};
+  for (const rpc of [member,scoped,readOnly]) {
+    const current = await call(rpc,'get_renovation',{projectId});
+    assert.equal(current.canEdit,false);
+    assert.deepEqual(current.schedule,plan.schedule);
+    assert.equal((await invoke(rpc,'save_renovation',check)).status,403);
+    assert.equal((await call(rpc,'preview_site_update',site)).preview,true);
+    assert.equal((await invoke(rpc,'record_site_update',{...site,operationId:'report'})).status,403);
+  }
+  await call(owner,'update_home_member',{projectId,subject:'ivy',role:'admin'});
+  assert.equal((await call(member,'save_renovation',check)).version,2);
+  assert.equal((await call(owner,'get_renovation',{projectId})).schedule.tasks[0].done,true);
+  const sitePlan = await call(owner,'save_renovation',{projectId,expectedVersion:2,operationId:'delivery',
+    edits:[{id:'crate',title:'Fixture shipment',kind:'material',start:site.update.completedOn,days:3}]});
+  const recorded = await call(member,'record_site_update',{projectId,expectedVersion:sitePlan.version,operationId:'report',
+    update:{taskId:'crate',completedOn:site.update.completedOn}});
+  assert.equal(recorded.version,4);
+  const current = await call(owner,'get_renovation',{projectId});
+  assert.equal(current.schedule.tasks[1].done,true);
+  assert.deepEqual(current.latestUpdate,recorded);
+  await call(owner,'remove_home_member',{projectId,subject:'ivy'});
+  assert.equal((await call(member,'get_renovation',{projectId})).error.code,'project_not_found');
+  assert.equal((await invoke(scoped,'get_renovation',{projectId})).status,401);
+});
