@@ -117,3 +117,30 @@ test('a reader can discover a blank project and reopen an editor’s measured, e
   const pinned=await assets(new Request(root+'/assets/'+image.sha256,{headers:{Authorization:'reader'}}));
   assert.deepEqual(Buffer.from(await pinned.arrayBuffer()),png);
 });
+
+test('a choice follows a chair moved directly, with filters for its original review scope',async t=>{
+  const {http,call}=fixture(t);
+  const layout={...structuredClone(state),boards:{}};
+  layout.model.rooms.push({id:'porch',levelId:'ground',name:'Porch',originMm:[3200,0],polygonMm:[[3200,0],[6400,0],[6400,2400],[3200,2400]]});
+  layout.model.walls.push({id:'shared',roomIds:[roomId,'porch'],startMm:[3200,0],endMm:[3200,2400],heightMm:2500,thicknessMm:120});
+  layout.design.instances.push({id:'chair',roomId,assetRevision:'oak',xMm:900,yMm:700,zMm:0,yawDeg:0});
+  const {revisionId}=await http('setup',{state:layout,operationId:'start',branch});
+  await http('branches',{fromRevisionId:revisionId,name:'option',operationId:'option'});
+  layout.design.instances[0].xMm=1100;
+  const edited=await http('commits',{state:layout,branch:'option',expectedHeadRevisionId:revisionId,operationId:'slide'});
+  const plan=await http('merge-plans',{operationId:'plan',sourceBranch:'option',targetBranch:branch,
+    expectedSourceHeadRevisionId:edited.revisionId,expectedTargetHeadRevisionId:revisionId});
+  const merged=await http('merge-plans/'+plan.id+'/commit',{operationId:'save',summary:'Keep the oak chair',
+    choices:[{summary:'Retain the chair for reading',objectIds:['chair']}]});
+  const inPorch=id=>call('get_room_context',{roomId:'porch',revisionId:id},'reader');
+  assert.deepEqual((await inPorch(merged.revisionId)).relatedDecisions,[]);
+  layout.design.instances[0].roomId='porch';
+  const moved=await http('commits',{branch,state:layout,expectedHeadRevisionId:merged.revisionId,operationId:'move'});
+  const {relatedDecisions}=await inPorch(moved.revisionId);
+  assert.deepEqual(relatedDecisions.map(d=>d.id),[merged.decisionId]);
+  const path='decisions?branch=main&outcome=accepted&roomId=workroom&objectId=chair';
+  assert.deepEqual((await http(path,undefined,'reader')).decisions,relatedDecisions);
+  assert.deepEqual((await http('decisions?roomId=porch')).decisions,[]);
+  await http(path,undefined,'outside',401);
+  await http('decisions?outcome=pending',undefined,'reader',400);
+});

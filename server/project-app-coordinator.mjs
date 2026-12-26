@@ -492,7 +492,7 @@ export async function productionDesignRequest(runtime,env,name,input,{subject,me
     let actor=typeof subject==='string' && subject ? {id:subject} : null;
     const {projectId,...args}=input;
     const owner=member===true && Boolean(actor) && actor.id===designOwner(env,projectId);
-    if (owner && designRequestAction(name)==='merge_design_request' && runtime.mainAccess)
+    if (owner && runtime.mainAccess && ['merge_design_request','review_design_request'].includes(designRequestAction(name)))
       actor=await runtime.mainAccess.authorize(actor);
     const value=await runtime.designRequests.execute(name,args,{actor,owner});
     return {status:200,value,owner};

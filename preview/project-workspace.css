@@ -304,7 +304,7 @@ dialog::backdrop { background: #231f1b88; }
 #proposal-history details { padding-block: .55rem; border-top: 1px solid var(--linen); overflow-wrap: anywhere; }
 #proposal-history summary { margin-bottom: .3rem; }
 #proposal-history small, #proposal-discussion small, .proposal-decision p { color: var(--slate); }
-#proposal-history p, #proposal-discussion p { margin: .25rem 0 .6rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+#proposal-history p, #proposal-discussion p, #related-decisions p { margin: .25rem 0 .6rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 #proposal-discussion { margin-top: 1rem; }
 .proposal-decision { display: grid; gap: .6rem; margin-bottom: .75rem; }
 .proposal-decision p { margin: 0; font-size: .85rem; }
@@ -312,3 +312,9 @@ dialog::backdrop { background: #231f1b88; }
 #merge details label { margin-top: .5rem; }
 #plan-title, #plan-description, #plan-summary { overflow-wrap: anywhere; }
 #decision-history a { display: block; margin-block: .35rem; }
+
+#related-decisions { margin-block: 1rem; overflow-wrap: anywhere; font-size: .9rem; }
+#related-decisions > div { border-left: 2px solid var(--linen); padding-left: .7rem; margin-top: .5rem; }
+.decision-choices { margin-block: .4rem; }
+.decision-choices li { margin-block: .25rem; white-space: pre-wrap; }
+.decision-choices p { color: var(--slate); font-size: .85rem; }

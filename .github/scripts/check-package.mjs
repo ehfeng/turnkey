@@ -64,6 +64,13 @@ async function checkMcp(entry, projectId, version) {
   for (const name of ['list_branches','prepare_merge','list_proposals','get_proposal','comment_proposal',
     'accept_proposal','decline_proposal','list_decisions','get_decision']) assert.ok(names.has(name),name);
   assert.equal(names.has('commit_merge'),false);
+  for (const name of ['accept_proposal','decline_proposal']) {
+    const {properties}=tools.find(tool=>tool.name===name).inputSchema;
+    assert.ok(properties.choices.items.properties.objectIds);
+    assert.ok(properties.supersedesDecisionIds && properties.supersedesChoiceIds);
+  }
+  const filters=tools.find(tool=>tool.name==='list_decisions').inputSchema.properties;
+  for (const field of ['roomId','objectId','branch','outcome']) assert.ok(filters[field],field);
   const branches = await rpc('tools/call', { name: 'list_branches', arguments: { projectId } });
   assert.equal(branches.isError, false);
   assert.equal(branches.structuredContent.projectId, projectId);
@@ -157,6 +164,7 @@ async function checkPackage(archive) {
     'docs/keyboard-shortcuts.md', 'hosted/public-policies.mjs',
     'schemas/project-v1.json', 'hosted/worker.mjs', 'hosted/build-worker.mjs',
     'hosted/deploy-worker.mjs', 'hosted/deploy-retained-worker.mjs',
+    'server/decision-history.mjs', 'server/decision-scope.mjs', 'server/proposal-history.mjs',
     'server/design-request-events.mjs', 'server/design-event-delivery.mjs', 'server/design-event-mcp.mjs',
     'server/account-home-tools.mjs', 'server/home-deletion-page.mjs', 'hosted/worker-account-mcp.mjs',
     'hosted/worker-mallorn.mjs', 'server/mallorn-house.mjs', 'hosted/public-model.mjs',

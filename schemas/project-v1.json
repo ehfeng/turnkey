@@ -349,9 +349,52 @@
         "sourceFootprintCount": {"type":"integer","minimum":0}
       }
     },
+    "DecisionScopeIds": {
+      "type":"array", "items":{"$ref":"#/$defs/identifier"}, "uniqueItems":true
+    },
+    "DecisionChoice": {
+      "type":"object",
+      "required":["id","summary","roomIds","objectIds"],
+      "properties":{
+        "id":{"$ref":"#/$defs/identifier"},
+        "summary":{"type":"string","minLength":1,"maxLength":2048},
+        "rationale":{"type":"string","maxLength":2048},
+        "roomIds":{"$ref":"#/$defs/DecisionScopeIds"},
+        "objectIds":{"$ref":"#/$defs/DecisionScopeIds"},
+        "wideRoomIds":{"$ref":"#/$defs/DecisionScopeIds"},
+        "supersedesChoiceIds":{"$ref":"#/$defs/DecisionScopeIds"},
+        "supersededById":{"$ref":"#/$defs/identifier"}
+      }
+    },
+    "ProposalDecision": {
+      "type":"object",
+      "required":["id","projectId","summary","outcome","origin","createdAt"],
+      "properties":{
+        "id":{"$ref":"#/$defs/identifier"},
+        "projectId":{"$ref":"#/$defs/identifier"},
+        "origin":{"enum":["branch","fork"]},
+        "outcome":{"enum":["accepted","declined"]},
+        "summary":{"type":"string","minLength":1,"maxLength":2048},
+        "rationale":{"type":"string","maxLength":2048},
+        "roomIds":{"$ref":"#/$defs/DecisionScopeIds"},
+        "objectIds":{"$ref":"#/$defs/DecisionScopeIds"},
+        "wideRoomIds":{"$ref":"#/$defs/DecisionScopeIds"},
+        "choices":{"type":"array","items":{"$ref":"#/$defs/DecisionChoice"}},
+        "partialChoices":{"type":"boolean","description":"Only the relevant active choices are shown. Read get_decision for the full record."},
+        "supersedesChoiceIds":{"$ref":"#/$defs/DecisionScopeIds"},
+        "supersedesDecisionIds":{"$ref":"#/$defs/DecisionScopeIds"},
+        "supersedesDecisionId":{"$ref":"#/$defs/identifier"},
+        "supersededById":{"$ref":"#/$defs/identifier"}
+      }
+    },
+    "RelatedDecisions": {
+      "description":"Current project decisions relevant to this room or proposal. Historical geometry remains revision-pinned.",
+      "type":"array","items":{"$ref":"#/$defs/ProposalDecision"}
+    },
     "RoomContext": {
       "type": "object",
       "properties": {
+        "relatedDecisions": {"$ref":"#/$defs/RelatedDecisions"},
         "constraints": {"type":"array","items":{"$ref":"#/$defs/ConstraintResult"}},
         "sourceObjectStatus": {"$ref":"#/$defs/SourceObjectStatus"},
         "sourceObjects": {"type":"array","items":{"$ref":"#/$defs/SourceObject"}},
@@ -1629,6 +1672,10 @@
         "conflicts"
       ],
       "properties": {
+        "roomIds":{"$ref":"#/$defs/DecisionScopeIds"},
+        "objectIds":{"$ref":"#/$defs/DecisionScopeIds"},
+        "wideRoomIds":{"$ref":"#/$defs/DecisionScopeIds"},
+        "relatedDecisions":{"$ref":"#/$defs/RelatedDecisions"},
         "id": {
           "type": "string"
         },

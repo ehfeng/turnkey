@@ -485,3 +485,101 @@ test('one empty-account discovery covers a private proposal, decline and later d
   for (const name of ['list_proposals','list_decisions'])
     assert.equal((await call(outside,name,{projectId})).error.code,'project_not_found');
 });
+
+test('one empty-account catalog supports recalling and replacing individual choices across proposals',async t=>{
+  const {request,login,settle,restart}=homeApp(t);
+  const owner=await connectRpc(request,await login('sage'));
+  const tools=new Map((await catalog(owner)).map(tool=>[tool.name,tool]));
+  const invoke=async(name,args={})=>{
+    const schema=tools.get(name)?.inputSchema;
+    assert.ok(schema,name+' missing from initial discovery');
+    for (const key of schema.required) assert.ok(Object.hasOwn(args,key),name+' requires '+key);
+    for (const key of Object.keys(args)) assert.ok(schema.properties[key],name+'.'+key);
+    const result=await call(owner,name,args);
+    assert.ok(!result.error,name+' '+JSON.stringify(result.error));
+    return result;
+  };
+  assert.deepEqual((await invoke('list_homes',{includeArchived:true})).homes,[]);
+  for (const name of ['accept_proposal','decline_proposal']) {
+    const {properties,required}=tools.get(name).inputSchema;
+    const {choices}=properties;
+    assert.ok(!required.includes('choices'));
+    assert.equal(choices.minItems,1);
+    assert.equal(choices.maxItems,50);
+    assert.deepEqual(choices.items.required,['summary']);
+    assert.match(choices.items.properties.rationale.description,/encouraged/i);
+    for (const key of ['summary','rationale','objectIds','roomIds','supersedesChoiceIds'])
+      assert.ok(choices.items.properties[key],name+' choice '+key);
+    for (const key of ['supersedesDecisionIds','supersedesChoiceIds']) assert.equal(properties[key].type,'array');
+  }
+  const {projectId}=await invoke('create_home',{name:'Orchard',slug:'orchard',requestId:'create'});
+  const use=(name,args={})=>invoke(name,{projectId,...args});
+  for (const name of ['list_decisions','accept_proposal','decline_proposal']) {
+    const docs=await use('get_model_documentation',{topic:'tool/'+name});
+    assert.deepEqual(docs.inputSchema,tools.get(name).inputSchema);
+  }
+
+  const roomId='workshop';
+  const {state}=setupArguments(null,{levelId:'loft',roomId});
+  let {revisionId}=await use('initialize_project',{state,branch:'main',operationId:'survey'});
+  const addWindow=(id,wall)=>({type:'add_window',id,wallId:roomId+'-wall-'+wall,offsetMm:400,widthMm:900,heightMm:1200,sillMm:800});
+  const west=addWindow('west',3),east=addWindow('east',1);
+  const propose=async(name,edits)=>{
+    await use('create_branch',{name,fromRevisionId:revisionId,operationId:'branch-'+name});
+    const change=await use('apply_project_edits',{branch:name,baseRevisionId:revisionId,edits,operationId:'edit-'+name});
+    return use('prepare_merge',{sourceBranch:name,targetBranch:'main',expectedTargetHeadRevisionId:revisionId,
+      expectedSourceHeadRevisionId:change.revisionId,operationId:'review-'+name});
+  };
+  const recall=async()=> (await use('get_room_context',{roomId,revisionId})).relatedDecisions;
+  const history=async filters=>(await use('list_decisions',filters)).decisions.map(d=>d.id);
+  const pair=await propose('both',[west,east]);
+  assert.deepEqual(pair.relatedDecisions,[]);
+  const declined=await use('decline_proposal',{planId:pair.id,operationId:'keep-walls',summary:'Keep both walls clear',choices:[
+    {summary:'Keep the west wall clear',objectIds:['west'],rationale:'Space for shelving'},
+    {summary:'Keep the east wall clear',objectIds:['east']},
+  ]});
+  const [shelf,bench]=declined.choices;
+  assert.ok(shelf.id && bench.id && shelf.id!==bench.id);
+  assert.deepEqual((await recall()).map(d=>d.id),[declined.id]);
+  assert.deepEqual(await history({roomId,objectId:'west',branch:'main',outcome:'declined'}),[declined.id]);
+  for (const filter of [{roomId:'other'},{objectId:'other'},{branch:'both'},{outcome:'accepted'}])
+    assert.deepEqual(await history(filter),[]);
+
+  // The agent only needs to reconsider the west wall for this proposal.
+  const single=await propose('one',[west]);
+  const inspected=await use('get_proposal',{planId:single.id});
+  for (const {relatedDecisions} of [single,inspected]) {
+    assert.deepEqual(relatedDecisions.map(d=>d.id),[declined.id]);
+    assert.deepEqual(relatedDecisions[0].choices.map(c=>c.id),[shelf.id]);
+    assert.equal(relatedDecisions[0].partialChoices,true);
+    assert.equal(relatedDecisions[0].choices[0].rationale,'Space for shelving');
+  }
+  const first=await use('accept_proposal',{planId:single.id,operationId:'approve-west',summary:'Add a west window and move the shelves',
+    choices:[{summary:'Add a west window',roomIds:[roomId],objectIds:['west'],supersedesChoiceIds:[shelf.id]}]});
+  revisionId=first.revisionId;
+  const original=await use('get_decision',{decisionId:declined.id});
+  assert.equal(original.supersededById,undefined);
+  assert.equal(original.choices[0].supersededById,first.decisionId);
+  assert.equal(original.choices[1].supersededById,undefined);
+  const remaining=(await recall()).find(d=>d.id===declined.id);
+  assert.deepEqual(remaining.choices.map(c=>c.id),[bench.id]);
+
+  const other=await propose('second',[east]);
+  const second=await use('accept_proposal',{planId:other.id,operationId:'approve-east',summary:'Add daylight over the workbench',
+    supersedesChoiceIds:[bench.id]});
+  revisionId=second.revisionId;
+  assert.deepEqual(await history({outcome:'accepted',objectId:'east'}),[second.decisionId]);
+  const remove=await propose('workshop-storage',[west,east].map(({id})=>({type:'remove_opening',id})));
+  assert.deepEqual(remove.relatedDecisions.map(d=>d.id).sort(),[first.decisionId,second.decisionId].sort());
+  const final=await use('accept_proposal',{planId:remove.id,operationId:'switch',summary:'Keep both walls for storage',
+    supersedesDecisionIds:[first.decisionId,second.decisionId]});
+  revisionId=final.revisionId;
+  await settle();
+  restart(projectId);
+  const active=await recall();
+  assert.deepEqual(active.map(d=>d.id),[final.decisionId]);
+  assert.ok(active[0].roomIds.includes(roomId));
+  for (const id of ['west','east']) assert.ok(active[0].objectIds.includes(id));
+  for (const decisionId of [first.decisionId,second.decisionId])
+    assert.equal((await use('get_decision',{decisionId})).supersededById,final.decisionId);
+});

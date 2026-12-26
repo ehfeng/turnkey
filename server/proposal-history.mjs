@@ -1,3 +1,4 @@
+import {decisionHistory} from './decision-history.mjs';
 import {canonical, projectError, required} from '../shared/project.mjs';
 
 function text(value, field, limit = 2048, optional = false) {
@@ -10,16 +11,14 @@ function text(value, field, limit = 2048, optional = false) {
 // A plan pins an exact candidate. Keep just the review metadata here, so listing
 // proposals never loads the geometry or makes it part of a public fork response.
 // Writes are synchronous inside the caller's project or fork transaction.
-export function proposalHistory({sql, projectId, makeId, now, first, rows, missing, checkWriter}) {
+export function proposalHistory(options) {
+  const {sql, projectId, now, first, rows, missing, checkWriter, getRevision, getMergePlan} = options;
+  const {getDecision,listDecisions,relatedDecisions,record} = decisionHistory(options);
   sql.exec(`CREATE TABLE IF NOT EXISTS project_proposals(
     ordinal INTEGER PRIMARY KEY, project TEXT NOT NULL, plan TEXT NOT NULL, thread TEXT NOT NULL, document TEXT NOT NULL,
     UNIQUE(project,plan))`);
   sql.exec(`CREATE TABLE IF NOT EXISTS project_proposal_comments(
     ordinal INTEGER PRIMARY KEY, project TEXT NOT NULL, thread TEXT NOT NULL, document TEXT NOT NULL)`);
-  sql.exec(`CREATE TABLE IF NOT EXISTS project_decisions(
-    ordinal INTEGER PRIMARY KEY, project TEXT NOT NULL, id TEXT NOT NULL, thread TEXT NOT NULL, supersedes TEXT, document TEXT NOT NULL,
-    UNIQUE(project,id), UNIQUE(project,thread), UNIQUE(project,supersedes))`);
-
   const summaries = `SELECT p.document, d.id AS decisionId,
       json_extract(d.document,'$.outcome') AS outcome,
       s.head AS sourceHead, t.head AS targetHead,
@@ -57,13 +56,13 @@ export function proposalHistory({sql, projectId, makeId, now, first, rows, missi
     const proposal = find(planId);
     const comments = rows('SELECT document FROM project_proposal_comments WHERE project=? AND thread=? ORDER BY ordinal',
       projectId,proposal.proposalId).map(row=>JSON.parse(row.document));
-    return {...proposal,comments};
+    return {...proposal,comments,relatedDecisions:relatedDecisions(proposal)};
   }
   function checkOpen(proposal) {
     if (!['open','stale'].includes(proposal.status))
       throw projectError(409,'proposal_closed','This proposal version has already been decided or superseded.');
   }
-  function submit(plan, op, roomIds) {
+  function submit(plan, op, scope) {
     const {id:planId,sourceBranch,targetBranch,sourceHeadRevisionId,targetHeadRevisionId,
       baseRevisionId,actor,createdAt,previousPlanId} = plan;
     const prior = previousPlanId == null ? null : find(previousPlanId);
@@ -76,7 +75,7 @@ export function proposalHistory({sql, projectId, makeId, now, first, rows, missi
     const description = op.description === undefined ? prior?.description : text(op.description,'description',2048,true);
     const proposal = {projectId,planId,proposalId:prior?.proposalId ?? planId,title,
       ...(description && {description}),sourceBranch,targetBranch,sourceHeadRevisionId,targetHeadRevisionId,
-      baseRevisionId,previousPlanId,actor,createdAt,roomIds};
+      baseRevisionId,previousPlanId,actor,createdAt,...scope};
     sql.exec('INSERT INTO project_proposals VALUES(NULL,?,?,?,?)',projectId,planId,proposal.proposalId,canonical(proposal));
     return proposal;
   }
@@ -88,42 +87,22 @@ export function proposalHistory({sql, projectId, makeId, now, first, rows, missi
     return entry;
   }
 
-  const decisions = `SELECT d.document, newer.id AS supersededById FROM project_decisions d
-    LEFT JOIN project_decisions newer ON newer.project=d.project AND newer.supersedes=d.id
-    WHERE d.project=?`;
-  const read = row => ({...JSON.parse(row.document),...(row.supersededById && {supersededById:row.supersededById})});
-  function getDecision(id) {
-    const row = first(decisions+' AND d.id=?',projectId,required(id,'decision ID'));
-    if (!row) throw missing('Decision');
-    return read(row);
-  }
-  function listDecisions() {
-    return rows(decisions+' ORDER BY d.ordinal DESC',projectId).map(read);
-  }
-  function record(thread, evidence, {actor,outcome,summary,rationale,supersedesDecisionId}, id=makeId()) {
-    if (!['accepted','declined'].includes(outcome)) throw projectError(400,'invalid_proposal','Invalid outcome.');
-    if (supersedesDecisionId !== undefined) {
-      const prior = getDecision(supersedesDecisionId);
-      checkWriter(prior.targetBranch ?? 'main',actor);
-      if (prior.supersededById) throw projectError(409,'decision_superseded','That decision has already been superseded.');
-    }
-    const why = text(rationale,'rationale',2048,true);
-    const decision = {id,projectId,createdAt:now(),actor,outcome,summary:text(summary,'decision summary'),
-      ...(why && {rationale:why}),...(supersedesDecisionId && {supersedesDecisionId}),...evidence};
-    sql.exec('INSERT INTO project_decisions VALUES(NULL,?,?,?,?,?)',projectId,id,thread,supersedesDecisionId ?? null,canonical(decision));
-    return decision;
-  }
   function decide(op,outcome,id,mergedRevisionId) {
     const p = find(op.planId);
     checkOpen(p);
     checkWriter(p.targetBranch,op.actor);
-    const {proposalId,planId,title,sourceBranch,targetBranch,baseRevisionId,sourceHeadRevisionId,targetHeadRevisionId,roomIds}=p;
+    const {proposalId,planId,title,sourceBranch,targetBranch,baseRevisionId,sourceHeadRevisionId,targetHeadRevisionId,roomIds,objectIds=[],wideRoomIds=[]}=p;
     return record('branch:'+proposalId,{origin:'branch',proposalId,planId,title,sourceBranch,targetBranch,
-      baseRevisionId,sourceHeadRevisionId,targetHeadRevisionId,roomIds,...(mergedRevisionId && {mergedRevisionId})},
-      {...op,outcome},id);
+      baseRevisionId,sourceHeadRevisionId,targetHeadRevisionId,...(mergedRevisionId && {mergedRevisionId})},
+      {...op,outcome},{roomIds,objectIds,wideRoomIds},()=>{
+        const plan = getMergePlan(p.planId);
+        const states = [getRevision(targetHeadRevisionId).state, plan.candidate];
+        if (plan.conflicts.length) states.push(getRevision(sourceHeadRevisionId).state,getRevision(baseRevisionId).state);
+        return states;
+      },id);
   }
-  function recordForkDecision({actor,outcome,summary,rationale,...evidence}) {
-    return record('fork:'+evidence.requestId,{origin:'fork',...evidence},{actor,outcome,summary,rationale});
+  function recordForkDecision(evidence,op,scope,states) {
+    return record('fork:'+evidence.requestId,{origin:'fork',...evidence},op,scope,()=>states);
   }
-  return {submit,comment,decide,getProposal,listProposals,getDecision,listDecisions,recordForkDecision};
+  return {submit,comment,decide,getProposal,listProposals,getDecision,listDecisions,relatedDecisions,recordForkDecision};
 }

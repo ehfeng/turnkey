@@ -338,20 +338,28 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       case 'comment_proposal': return store.commentProposal(input);
       case 'accept_proposal': return store.commitMerge(input);
       case 'decline_proposal': return store.declineProposal(input);
-      case 'list_decisions': return {decisions:store.listDecisions()};
+      case 'list_decisions': return {decisions:store.listDecisions(input)};
       case 'get_decision': return store.getDecision(input.decisionId);
       case 'revert_revision': return sourceAuthoring ? sourceAuthoring.restore(input,context) : store.revert(input);
       case 'list_project_events': return store.events(input);
       case 'get_operation_receipt': return store.receipt(input.operationId);
       case 'get_room_context': {
         const revision = store.getRevision(input.revisionId, {includeState:true});
-        if (roomContext) return roomContext({revision,roomId:input.roomId},context);
+        const includeDecisions = room => {
+          if (!store.relatedDecisions) return room;
+          const roomIds = [input.roomId];
+          // A direct edit may have moved an item since its last decision.
+          const objectIds = ['walls','openings','meshes','furniture','finishes','constraints','sourceObjects']
+            .flatMap(key=>Array.isArray(room[key]) ? room[key].map(row=>row.id) : []);
+          return {...room,relatedDecisions:store.relatedDecisions({roomIds,wideRoomIds:roomIds,objectIds})};
+        };
+        if (roomContext) return includeDecisions(await roomContext({revision,roomId:input.roomId},context));
         const {getModelRoomContext} = await import('../shared/project-model.mjs');
         const {roomSourceObjects} = await import('./room-source-objects.mjs');
-        return documented({...getModelRoomContext(revision.state,input.roomId),
+        return documented(includeDecisions({...getModelRoomContext(revision.state,input.roomId),
           ...await roomSourceObjects(revision.state,input.roomId,geometryAssets,{
             revisionId:revision.id,canAuthor:Boolean(sourceAuthoring) && revision.completeness!=='source-only'}),
-          schemaVersion:1,projectId:store.projectId,revisionId:revision.id,roomId:input.roomId},'RoomContext');
+          schemaVersion:1,projectId:store.projectId,revisionId:revision.id,roomId:input.roomId}),'RoomContext');
       }
       case 'render_room': {
         if (descriptor.execute) return descriptor.execute(input,context);

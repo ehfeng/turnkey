@@ -839,7 +839,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     const target=store.getRevision(targetId).state, source=store.getRevision(sourceId).state;
     const method=resolving?'resolveMerge':'prepareMerge';
     if(!hasProjectSource(target) && !hasProjectSource(source)) return store[method](input);
-    return mutate(method,input,ctx,async ()=>{
+    const receipt=await mutate(method,input,ctx,async ()=>{
       const base=store.getRevision(prior?.baseRevisionId??store.commonBase(targetId,sourceId)).state;
       const resolutions={...prior?.resolutions,...input.resolutions};
       const sourceChoice=resolutions['/source/commit'];
@@ -868,9 +868,12 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       return ()=>withApproval(merged.candidate,()=>{
         const plan=store[method](input,{merged,preview});
         if(plan.validation.valid) sql.exec('INSERT OR IGNORE INTO source_merge_builds VALUES(?,?,?)',projectId,plan.id,canonical(plan.candidate));
-        return plan;
+        // Keep the build receipt stable. Review context may change independently.
+        const {relatedDecisions,...pinned}=plan;
+        return pinned;
       });
     });
+    return {...receipt,relatedDecisions:store.relatedDecisions(receipt)};
   }
   function canView(outputId,ctx) {
     if(first("SELECT 1 FROM project_components WHERE project=? AND kind='source' AND json_extract(content,'$.build.outputId')=? LIMIT 1",outputId)) return true;
