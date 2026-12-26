@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash} from 'node:crypto';
 import {SourceCompute} from '../server/source-container.mjs';
+import {computeTiming,withComputeTiming} from '../server/source-compute-timing.mjs';
 
 const runtimeDigest='a'.repeat(64);
 const ready=()=>Response.json({runtimeDigest});
@@ -10,6 +11,7 @@ const job=()=>new Request('http://private-compute/jobs/loom',{method:'POST',body
 function fixture(t,health,serverOutput=new Promise(()=>{})) {
   const state={elapsed:0,probes:0,starts:0,ports:0,commands:[],forwarded:[],waits:[],alarms:[],timeouts:[]};
   t.mock.method(Date,'now',()=>10_000+state.elapsed);
+  t.mock.method(performance,'now',()=>state.elapsed);
   t.mock.method(globalThis,'setTimeout',(callback,delay)=>{
     state.elapsed+=delay;
     state.waits.push(delay);
@@ -60,6 +62,10 @@ test('cold startup can take twelve seconds without reinstalling or replaying que
   const jobs=[job(),job()];
   const results=await Promise.all(jobs.map(input=>actor.fetch(input)));
   assert.deepEqual(await Promise.all(results.map(r=>r.text())),['done','done']);
+  assert.deepEqual(results.map(computeTiming),[
+    {computeState:'cold',computePrewarm:false,computeWaitMs:12000,computeStartupMs:12000},
+    {computeState:'join',computePrewarm:false,computeWaitMs:12000,computeStartupMs:12000}
+  ]);
   assert.equal(state.elapsed,12000);
   assert.equal(state.probes,19);
   assert.equal(canceled,18);
@@ -110,7 +116,9 @@ test('a busy, running compiler gets a longer but bounded first probe',async t=>{
   });
   const repository=createHash('sha256').update(JSON.stringify(['loom','https://example.invalid/loom.git'])).digest('hex');
   container.start({labels:{runtime:runtimeDigest,repository}});
-  assert.equal(await (await actor.fetch(job())).text(),'done');
+  const response=await actor.fetch(job());
+  assert.equal(await response.text(),'done');
+  assert.deepEqual(computeTiming(response),{computeState:'reused',computePrewarm:false,computeWaitMs:0});
   assert.equal(state.probes,1);
   assert.equal(state.forwarded.length,1);
   assert.deepEqual(state.commands,[]);
@@ -293,4 +301,71 @@ test('a persistently wrong runtime on revival gets one clean replacement before 
   assert.deepEqual(state.waits,[250,250]);
   assert.equal(state.forwarded.length,1);
   assert.equal(state.forwardedPort,5);
+});
+
+test('joining a prewarm counts only the remaining wait and does not repeat startup on later jobs',async t=>{
+  const loading=Promise.withResolvers(),resume=Promise.withResolvers();
+  const {actor,state}=fixture(t,async()=>{
+    loading.resolve();
+    await resume.promise;
+    return ready();
+  });
+  const pending=actor.fetch(warm());
+  await loading.promise;
+  state.elapsed+=3000;
+  const first=actor.fetch(job());
+  state.elapsed+=800;
+  resume.resolve();
+  assert.deepEqual(computeTiming(await pending),{});
+  assert.deepEqual(computeTiming(await first),{
+    computeState:'join',computePrewarm:true,computeWaitMs:800,computeStartupMs:3800
+  });
+  assert.deepEqual(computeTiming(await actor.fetch(job())),{
+    computeState:'ready',computePrewarm:false,computeWaitMs:0
+  });
+  assert.equal(state.starts,1);
+});
+
+test('completed prewarm hides startup even if the first job still takes time',async t=>{
+  const {actor,state,container}=fixture(t,({elapsed})=>elapsed<1000?new Response(null,{status:503}):ready());
+  const getPort=container.getTcpPort.bind(container);
+  container.getTcpPort=port=>{
+    const {fetch}=getPort(port);
+    return {async fetch(input,options) {
+      const response=await fetch(input,options);
+      if(input instanceof Request) state.elapsed+=300;
+      return response;
+    }};
+  };
+  await actor.fetch(warm());
+  state.elapsed+=50;
+  const first=await actor.fetch(job());
+  assert.deepEqual(computeTiming(first),{
+    computeState:'ready',computePrewarm:true,computeWaitMs:0,computeStartupMs:1000
+  });
+  assert.equal(await first.text(),'done');
+  assert.equal(state.elapsed,1350);
+  for(const [path,method] of [['git','POST'],['jobs/loom/build','POST'],['jobs/loom','DELETE']]) {
+    const response=await actor.fetch(new Request('http://private-compute/'+path,{method}));
+    assert.deepEqual(computeTiming(response),{});
+  }
+});
+
+test('compute timing is optional and bounded and preserves the job response',()=>{
+  const response=Response.json({id:'sample'},{
+    status:201,headers:{'X-Turnkey-Compute-Timing':'untrusted','Cache-Control':'no-store'}
+  });
+  const timing={computeState:'cold',computePrewarm:false,computeWaitMs:81,computeStartupMs:80};
+  const result=withComputeTiming(response,timing);
+  assert.deepEqual(computeTiming(result),timing);
+  assert.equal(result.status,201);
+  assert.equal(result.headers.get('Cache-Control'),'no-store');
+  assert.equal(result.headers.get('Content-Type'),'application/json');
+  assert.deepEqual(computeTiming(new Response()),{});
+  for(const value of ['untrusted','v2;cold;0;0;0','v1;unknown;1;1','v1;join;2;1','v1;join;0;-1',
+    'v1;join;0;3600001','v1;join;0;3;9999999','v1;ready;0;1;2','v1;cold;0;0','v1;reused;0;1;1',
+    'v1;ready;0;1;extra','v1;ready;0;1,v1;ready;0;1']) {
+    assert.deepEqual(computeTiming(new Response(null,{headers:{'X-Turnkey-Compute-Timing':value}})),{});
+  }
+  return result.json().then(body=>assert.deepEqual(body,{id:'sample'}));
 });

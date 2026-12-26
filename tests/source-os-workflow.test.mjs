@@ -11,7 +11,7 @@ function resolve(name,context,next) {
 }
 const hooks=Module.registerHooks ? Module.registerHooks({resolve})
   : Module.register('data:text/javascript,'+encodeURIComponent('export '+resolve));
-const {default:worker,PrepareSourceOS}=await import('../templates/hosted-source/compute-worker.mjs');
+const {default:worker,PrepareSourceOS,PrewarmSourceRuntime}=await import('../templates/hosted-source/compute-worker.mjs');
 hooks?.deregister();
 const config=JSON.parse(readFileSync(new URL('../templates/hosted-source/compute.wrangler.jsonc',import.meta.url)));
 const step={do:(_name,_opts,task)=>task()};
@@ -47,4 +47,49 @@ test('priming rejects disabled, failed and incomplete seeds',async()=>{
   await assert.rejects(run(envFor(()=>new Response(null,{status:503}))),/preparation failed/);
   for(const receipt of [{snapshot:{},created:true},{snapshot:{id:'ok'}},{snapshot:{id:0},created:true}])
     await assert.rejects(run(envFor(()=>Response.json(receipt))),/Invalid source OS/);
+});
+
+const digest='d'.repeat(64);
+const prewarm=env=>Object.assign(new PrewarmSourceRuntime(),{env}).run({
+  payload:{projectId:'other',runtimeDigest:'a'.repeat(64),url:'https://invalid.test/'}
+},step);
+const runtimeEnv=reply=>({
+  SOURCE_PROJECT_ID:'orchard',SOURCE_RUNTIME_SHA256:digest,
+  SOURCE_COMPUTE:{
+    idFromName(name) {
+      assert.equal(name,JSON.stringify(['orchard',digest]));
+      return 'private-compiler';
+    },
+    get(id) {
+      assert.equal(id,'private-compiler');
+      return {fetch(url,init){
+        assert.equal(url,'http://compute/prewarm');
+        assert.deepEqual(init,{method:'POST'});
+        return reply();
+      }};
+    }
+  }
+});
+
+test('the private runtime workflow warms only the configured compiler, without a public route',async()=>{
+  assert.deepEqual(config.workflows.find(item=>item.class_name===PrewarmSourceRuntime.name),{
+    name:'turnkey-prewarm-source-runtime',binding:'PREWARM_RUNTIME',class_name:'PrewarmSourceRuntime'
+  });
+  assert.equal((await worker.fetch(new Request('https://invalid.test/prewarm',{method:'POST'}))).status,404);
+  // POST /prewarm is served by SourceCompute.fetch in server/source-container.mjs.
+  const receipt={ok:true,runtimeDigest:digest};
+  assert.deepEqual(await prewarm(runtimeEnv(()=>Response.json(receipt))),receipt);
+  assert.deepEqual(await prewarm(runtimeEnv(()=>Response.json({...receipt,extra:'ignored'}))),receipt);
+});
+
+test('runtime prewarm rejects bad pins, failed responses and missing or mismatched evidence',async()=>{
+  for(const override of [{SOURCE_COMPUTE:null},{SOURCE_PROJECT_ID:undefined},{SOURCE_PROJECT_ID:' '},
+      {SOURCE_PROJECT_ID:'orchard\n'},{SOURCE_RUNTIME_SHA256:'abc'},{SOURCE_RUNTIME_SHA256:[digest]}]) {
+    await assert.rejects(prewarm({...runtimeEnv(()=>assert.fail()),...override}),/Configure/);
+  }
+  await assert.rejects(prewarm(runtimeEnv(()=>new Response(null,{status:503}))),/prewarm failed/);
+  for(const receipt of [null,{ok:true},{runtimeDigest:digest},{ok:'true',runtimeDigest:digest},
+      {ok:false,runtimeDigest:digest},{ok:true,runtimeDigest:'a'.repeat(64)}]) {
+    await assert.rejects(prewarm(runtimeEnv(()=>Response.json(receipt))),/Invalid source runtime/);
+  }
 });

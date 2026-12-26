@@ -5,7 +5,8 @@ import {elapsedMs,logPerformance} from './performance-log.mjs';
 import {createArtifactsSourceRepository} from './source-artifacts.mjs';
 import {projectError} from '../shared/project.mjs';
 import {objectSizes} from './project-object-sizes.mjs';
-import {transferBatch,uploadInputs} from './source-transfer.mjs';
+import {prepackInputs,transferBatch,uploadInputs} from './source-transfer.mjs';
+import {computeTiming} from './source-compute-timing.mjs';
 import {sceneFingerprintWithRecords,verifiedInventory} from './source-inventory.mjs';
 import {historicalPreviewStyle,previewStylesResponse} from '../shared/preview-typography.mjs';
 import {retainedRenderer} from './source-render-host.mjs';
@@ -42,7 +43,12 @@ function assetInputs(state) {
   }
   return hashes;
 }
-export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},runtimeDigest,compute,bucket,retained,previewOrigin,previewSecret,roomDrafts=false,draftDetail,prewarmEnabled=true,logSourcePerformance=true}) {
+// Operator hook after importing the trusted project's blobs and state. No
+// editor credential, project URL or compute instance is needed to seed packs.
+export function prepackSourceInputs({retained,state}) {
+  return prepackInputs({retained,inputs:assetInputs(state)});
+}
+export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},runtimeDigest,compute,bucket,retained,previewOrigin,previewSecret,roomDrafts=false,draftDetail,prewarmEnabled=true,assetPacksEnabled=true,logSourcePerformance=true}) {
   const origin=new URL(previewOrigin);
   if(origin.protocol!=='https:' || origin.origin!==previewOrigin || origin.username || origin.password) throw new TypeError('Configure a dedicated HTTPS preview origin.');
   if(!compute?.fetch || !bucket?.put || !retained?.get || typeof previewSecret!=='string' || previewSecret.length<32) throw new TypeError('Configure private compute, preview storage and signing credentials.');
@@ -94,15 +100,18 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     if(await sha256Hex(bytes)!==hash) throw new Error('The registered source migration binding failed verification.');
     return JSON.parse(new TextDecoder().decode(bytes));
   };
-  async function prepareInputs(job,hashes,cacheOwner,cleanBuild,commit) {
+  async function prepareInputs(job,hashes,cacheOwner,cleanBuild,commit,metrics) {
     // The project registry, never a compute cache hit, authorizes a blob.
     // Hosts without metadata support upload every available asset.
     const reusable=cacheOwner && !cleanBuild && typeof retained.info==='function';
     const inputs=reusable ? [...hashes].filter(hash=>retained.info(hash)) : [...hashes];
     const negotiate=reusable && inputs.length>0;
     const offer=cacheOwner && inputs.length>0 && sourceOid(commit) && sha.test(runtimeDigest);
+    const jobStart=performance.now();
     const start=await call('jobs/'+job,{repositoryId:id,...(negotiate?{cacheOwner,retainedAssets:inputs}:{}),
       ...(offer?{cacheOwner,checkoutCommit:commit,runtimeDigest,...(negotiate?{assetBatch:1}:{})}:{})});
+    metrics.jobMs=elapsedMs(jobStart);
+    Object.assign(metrics,computeTiming(start));
     const reply=(negotiate || offer) && start.body ? await start.json() : null;
     if(!negotiate && !offer) await start.body?.cancel();
     let missing;
@@ -116,7 +125,9 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     // separate endpoint unless this job confirmed the exact runtime and pin.
     if(reply?.checkoutCommit!==undefined && (!offer || reply.id!==job || reply.runtimeDigest!==runtimeDigest || reply.checkoutCommit!==commit))
       throw Error('The source builder returned an invalid checkout binding.');
-    const upload=()=>uploadInputs({retained,inputs,missing,
+    metrics.inputAssets=inputs.length;
+    if(missing) metrics.cachedAssets=inputs.length-missing.size;
+    const upload=()=>uploadInputs({retained,inputs,missing,metrics,packs:assetPacksEnabled,
       batch:missing && reply.checkoutCommit!==undefined && reply.assetBatch===1,
       put:async(suffix,body)=>{await (await call('jobs/'+job+'/assets'+suffix,body,'PUT')).body?.cancel();}
     });
@@ -141,6 +152,12 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     try {
       const result=await runBuild(input,metrics,started);
       metrics.outcome=result.status==='ready'?'ready':'failed';
+      if(metrics.computeState || metrics.packetReads) {
+        // Stored profiles describe the original build. The source_preview
+        // event records this request's actual wait even for a replay.
+        const {mode,roomDraft,cleanBuild,includeStill,outcome,...timings}=metrics;
+        result.profile={...result.profile,host:{...result.profile?.host,...timings,elapsedMs:elapsedMs(started)}};
+      }
       return result;
     } finally {
       if(logSourcePerformance) logPerformance('source_build',started,metrics);
@@ -160,7 +177,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       const draftRoomId=roomDrafts && input.draftPreview===true && !input.cleanBuild ? input.view?.roomId : undefined;
       const source={repositoryId:id,remote:info.remote,commit:input.sourceCommit,cacheOwner,cleanBuild:input.cleanBuild===true};
       const {upload,parallel}=await prepareInputs(job,inputsFor(input.state,draftRoomId),
-        cacheOwner,source.cleanBuild,source.commit);
+        cacheOwner,source.cleanBuild,source.commit,metrics);
       metrics.prepareMs=elapsedMs(started);
       metrics.parallel=parallel;
       const post=async(action,fields)=>(await call('jobs/'+job+'/'+action,{...source,...fields})).json();
@@ -333,6 +350,7 @@ export function sourceHostFromBindings({env,projectId,retained}) {
   if(!sha.test(runtimeDigest)) throw new TypeError('Pin SOURCE_RUNTIME_SHA256 on the project and compute Workers.');
   return createCloudflareSourceHost({projectId,artifacts:env.SOURCE_ARTIFACTS,name:env.SOURCE_REPOSITORY_NAME,
     roomDrafts:env.SOURCE_ROOM_DRAFTS===true,draftDetail:env.SOURCE_DRAFT_DETAIL,prewarmEnabled:env.SOURCE_PREWARM===true,
+    assetPacksEnabled:env.SOURCE_ASSET_PACKS===true,
     id:env.SOURCE_REPOSITORY_ID,initialCommit:env.SOURCE_INITIAL_COMMIT,entrypoints:env.SOURCE_ENTRYPOINTS??[],revisionBindings:env.SOURCE_REVISION_BINDINGS??{},
     runtimeDigest,compute:env.SOURCE_COMPUTE.get(env.SOURCE_COMPUTE.idFromName(JSON.stringify([projectId,runtimeDigest]))),
     bucket:env.SOURCE_OUTPUTS,retained,previewOrigin:env.SOURCE_PREVIEW_ORIGIN,previewSecret:env.SOURCE_PREVIEW_SECRET});

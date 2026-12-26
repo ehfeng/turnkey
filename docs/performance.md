@@ -64,6 +64,14 @@ All events carry the emitting package's `version`. It can differ between the pub
 
 For boolean groups append e.g. `{value:'roomDraft',type:'boolean'}` to `groupBys` after the string entries. Compare like workloads, including `cleanBuild`, `includeStill`, `roomDraft`, `repair` or `inherited` where relevant. Check whether their proportions changed too.
 
+### Separate startup from transfer
+
+For `source_build`, group by `version`, `mode`, `outcome` and `computeState`. Use boolean groups for `computePrewarm` and `parallel`. Compare equal input counts and split by cache hits. One slow request on a new deployment cannot establish a compiler regression.
+
+- `cold` starts a container, `reused` reattaches a running container, `join` waits on an in-progress open and `ready` uses an open session. `computePrewarm` indicates a job that joins or first claims a speculative start.
+- `computeWaitMs` measures this request's wait for readiness inside `jobMs`, which is itself inside `prepareMs`. A reported `computeStartupMs` covers the full cold startup, including any earlier speculative work. Do not add it to request duration. Older compute services omit these fields.
+- `inputAssets` counts selected inputs. When negotiated, `cachedAssets` counts existing compute entries. `packedAssets` counts uploads served from verified storage packs. `packetReads` counts attempts including misses, and `packetWrites` counts completed pack writes. Compare these with `uploadMs` and `checkoutMs`. A clean rebuild bypasses asset reuse but can run on an already warm compiler.
+
 ### Interpret the results
 
 - **Slow previews.** A `scene` of `cache` replays a saved result, `join` shares work, `revision` or `draft` reuses verified output, and `build` starts work. A stored compiler profile can describe an earlier request. Check fresh `source_build` counts before attributing a slowdown to compilation. A separate still can add `renderMs`. In parallel builds `checkoutMs` and `uploadMs` overlap. Serial `buildMs` includes checkout. Inspect `prepareMs`, `outputMs` and `cleanupMs` too. An absent phase is unknown.

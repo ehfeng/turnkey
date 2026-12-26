@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
-import {createCloudflareSourceHost} from '../server/source-cloudflare.mjs';
+import {createCloudflareSourceHost,prepackSourceInputs} from '../server/source-cloudflare.mjs';
+import {withComputeTiming} from '../server/source-compute-timing.mjs';
 import {createRetainedProjectBlobs} from '../server/project-coordinator-assets.mjs';
 import {decodeAssetPacket} from '../server/source-asset-packet.mjs';
 import {transferBatch} from '../server/source-transfer.mjs';
@@ -75,13 +76,48 @@ function fixture(t) {
     }
     if(action==='checkout') return Response.json({id,runtimeDigest,commit});
     assert.equal((await req.json()).assetBatch,1);
-    return Response.json({id,checkoutCommit:commit,runtimeDigest,missingAssets:config.missing,assetBatch:config.batch});
+    const start=Response.json({id,checkoutCommit:commit,runtimeDigest,missingAssets:config.missing,assetBatch:config.batch});
+    return config.timing ? withComputeTiming(start,config.timing) : start;
   }};
   const host=createCloudflareSourceHost({projectId,retained,compute,bucket,artifacts:{get:async()=>repo},
     name:'model',id:repositoryId,initialCommit:commit,runtimeDigest,previewSecret:'z'.repeat(40),previewOrigin:'https://preview.invalid'});
-  const build=()=>host.build({projectId,sourceCommit:commit,state:{model:{meshes:hashes.map(assetRevision=>({assetRevision}))}},cacheOwner:'editor'});
-  return {build,seen,config,stored,bucket,events,verify:()=>host.verifyRetainedPreview({outputId,sceneFingerprint})};
+  const state={model:{meshes:hashes.map(assetRevision=>({assetRevision}))}};
+  const build=()=>host.build({projectId,sourceCommit:commit,state,cacheOwner:'editor'});
+  return {build,seen,config,stored,bucket,events,state,retained,sql,verify:()=>host.verifyRetainedPreview({outputId,sceneFingerprint})};
 }
+
+test('private ingest seeds packs across cold builds and exposes bounded timing and transfer counters',async t=>{
+  const logs=[];
+  t.mock.method(console,'info',event=>logs.push(event));
+  const f=fixture(t);
+  const {retained,state,bucket,sql}=f;
+  assert.equal((await prepackSourceInputs({retained,state})).packetWrites,3);
+  const prefix='projects/atrium/source-packets/';
+  const packs=[...f.stored.keys()].filter(key=>key.startsWith(prefix));
+  assert.equal(packs.length,3);
+  const key=packs[0].slice(prefix.length);
+  assert.equal(await retained.get(key),null);
+  const other=createRetainedProjectBlobs({projectId:'neighbor',sql,bucket});
+  assert.equal(await other.getPacket(key),null);
+  await assert.rejects(other.getPacket('../'+key),/Invalid input packet/);
+  f.config.timing={computeState:'ready',computePrewarm:true,computeStartupMs:3890,computeWaitMs:0};
+  const {profile}=await f.build();
+  assert.deepEqual(f.seen,inputs);
+  for(const record of [logs[0],profile.host]) {
+    for(const [field,value] of Object.entries(f.config.timing)) assert.equal(record[field],value);
+    assert.equal(record.inputAssets,34);
+    assert.equal(record.cachedAssets,0);
+    assert.equal(record.packedAssets,33);
+    assert.equal(record.packetReads,3);
+    assert.equal(record.packetWrites,0);
+    assert.ok(record.prepareMs>=0 && record.jobMs>=0);
+    assert.ok(!JSON.stringify(record).includes(key));
+  }
+  f.stored.delete('projects/atrium/blobs/'+hashes[0]);
+  f.seen.clear();
+  await assert.rejects(f.build(),/registered archive object/);
+  assert.equal(logs.at(-1).packetReads,0);
+});
 
 test('only negotiated small inputs travel together, large and legacy inputs stream individually',async t=>{
   for(const batch of [1,undefined]) {
