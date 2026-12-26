@@ -24,17 +24,18 @@ export function isAncestor({getRevision},id,headId) {
 // Both node:sqlite and Durable Object SQLite supply synchronous transactions.
 // The caller authenticates every request. Actors below are trusted server values,
 // never identities taken directly from an HTTP/MCP payload.
-export function createProjectStore({sql,transaction,projectId,validateState,mainOwner,editTypes={},onBranchAdvance,changeRetention=2048,makeId=()=>crypto.randomUUID(),now=()=>new Date().toISOString()}) {
+export function createProjectStore({sql,transaction,projectId,validateState,mainOwner,canWriteMain,editTypes={},onBranchAdvance,changeRetention=2048,makeId=()=>crypto.randomUUID(),now=()=>new Date().toISOString()}) {
   required(projectId,'project ID');
   if (mainOwner !== undefined) required(mainOwner,'main owner');
   // All head changes, including restores and reviewed source publications,
   // pass through this store with the server-authenticated actor.
   function allowsBranchWrite(branch, actor) {
-    return branch !== 'main' || mainOwner === undefined || actor?.id === mainOwner;
+    if (branch !== 'main' || mainOwner === undefined) return true;
+    return canWriteMain ? canWriteMain(actor) === true : actor?.id === mainOwner;
   }
   function checkWriter(branch, actor) {
     if (!allowsBranchWrite(branch,actor))
-      throw projectError(403,'protected_branch','Only the designated homeowner can update main.');
+      throw projectError(403,'protected_branch','Only a project owner can update protected main.');
   }
   const rows=(q,...args)=>Array.from(sql.exec(q,...args));
   const first=(q,...args)=>rows(q,...args)[0];
@@ -165,6 +166,9 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   }
   function operation(kind,input,fn,legacyReceipt,prepared) {
     const op=copy(input); required(op.operationId,'operation ID');
+    // JSON copying drops the request-bound identity used by the owner check.
+    // Preserve it through deferred preparation and the final publication check.
+    if (canWriteMain?.(input.actor) === true) op.actor=input.actor;
     if(op.projectId!==undefined&&op.projectId!==projectId) throw projectError(400,'project_mismatch','Operation project disagrees with the bound store.');
     if(op.actor===undefined||op.actor===null) throw projectError(401,'actor_required','A trusted actor is required for new operations.');
     const request=canonical({kind,input:op});

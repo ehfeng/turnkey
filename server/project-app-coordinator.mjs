@@ -467,9 +467,11 @@ export async function productionDesignRequest(runtime,env,name,input,{subject,me
     return {status:404,error:{code:'unavailable',message:'Design requests are unavailable.'}};
   try {
     validateToolArguments(input,descriptor.inputSchema);
-    const actor=typeof subject==='string' && subject ? {id:subject} : null;
+    let actor=typeof subject==='string' && subject ? {id:subject} : null;
     const {projectId,...args}=input;
     const owner=member===true && Boolean(actor) && actor.id===designOwner(env,projectId);
+    if (owner && name==='merge_design_request' && runtime.mainAccess)
+      actor=await runtime.mainAccess.authorize(actor);
     const value=await runtime.designRequests.execute(name,args,{actor,owner});
     return {status:200,value,owner};
   } catch (error) {

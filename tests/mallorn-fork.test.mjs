@@ -68,6 +68,33 @@ test('only a signed-in same-origin POST can create a copy from the packaged proj
   assert.doesNotMatch(await (await get(setup)).text(),/copy-1/);
 });
 
+test('a second owner can save a browser layout on protected main while editors and reviewers cannot',async t=>{
+  const {request,login,env,directory,settle,restart}=homeApp(t);
+  const home=directory.registerHome({id:'ivy',name:'Ivy House',slug:'ivy',members:[
+    {subject:'primary',role:'owner'},{subject:'second',role:'owner'},
+    {subject:'editor',role:'editor'},{subject:'reader',role:'reviewer'},
+  ]});
+  const coordinator=env.PROJECTS.get(env.PROJECTS.idFromName(home.id));
+  const {revisionId}=await coordinator.provisionMallornProject(home,{subject:'primary',bundle:sampleApartment()});
+  await settle();
+  env.DESIGN_REQUEST_OWNERS={[home.id]:'primary'};
+  restart(home.id);
+  const save=async(subject,alternative='')=>request('/api/projects/ivy/review-layout/save',{
+    method:'POST',headers:{Cookie:await login(subject),Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({branch:'main',revisionId,alternative,operationId:crypto.randomUUID(),imports:[],
+      edits:[{type:'move_furniture',id:'sofa',pose:{xMm:2200}}]}),
+  });
+  assert.equal((await save('reader')).status,403);
+  assert.equal((await save('editor')).status,403);
+  assert.equal((await save('editor','Study')).status,200);
+  const saved=await save('second');
+  await settle();
+  assert.equal(saved.status,200);
+  const result=await saved.json();
+  assert.equal(result.branch,'main');
+  assert.notEqual(result.revisionId,revisionId);
+});
+
 test('account MCP advertises the optional template, creates a private model and edits only that copy',async t=>{
   const {request,login,env,directory,settle} = fixture(t);
   const owner=await login('robin');
