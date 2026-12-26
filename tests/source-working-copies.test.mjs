@@ -1140,6 +1140,8 @@ test('a camera can use the unchanged published scene without attesting a new dra
 });
 
 test('MCP returns a fast draft before strict validation and shares that check with review',async t=>{
+  const events=[];
+  t.mock.method(console,'info',entry=>{if(entry.event==='source_preview') events.push(entry);});
   const tasks=[],builds=[],started=Promise.withResolvers(),finish=Promise.withResolvers();
   const {call,base,store}=await fixture(t,async(id,draftPreview,view,{deferValidation})=>{
     builds.push({draftPreview,deferValidation,view});
@@ -1150,7 +1152,7 @@ test('MCP returns a fast draft before strict validation and shares that check wi
     }
     // Even a provider claiming strict validation cannot promote a fast draft.
     return {strictValidated:true,outputId:deferValidation?'fast':'ordinary'};
-  },undefined,{waitUntil:task=>tasks.push(task),shareUnrenderedPreviews:true});
+  },undefined,{logSourcePerformance:true,waitUntil:task=>tasks.push(task),shareUnrenderedPreviews:true});
   const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
   const version={workingCopyId,draftVersion},view={backgroundValidation:true};
   assert.match((await call('get_model_documentation',{topic:'source_authoring'})).text,/backgroundValidation/);
@@ -1173,6 +1175,9 @@ test('MCP returns a fast draft before strict validation and shares that check wi
   const [report]=await Promise.all([call('review_working_copy',version),...tasks]);
   assert.equal(report.outputId,'strict');
   assert.ok(report.reportId);
+  assert.deepEqual(events.filter(e=>e.mode==='deferred').map(e=>e.scene),['build','cache']);
+  assert.deepEqual(events.filter(e=>e.mode==='background').map(e=>e.scene),['build']);
+  assert.equal(events.filter(e=>e.mode==='review').length,1);
   assert.deepEqual(builds,[
     {draftPreview:true,deferValidation:true,view:{}},
     {draftPreview:false,deferValidation:undefined,view:{}}
@@ -1295,6 +1300,8 @@ test('a retained house camera renders the requested room and angle without anoth
   });
 
 test('house still reuse is opt-in, versioned and separate from partial room details and strict builds',async t=>{
+  const events=[];
+  t.mock.method(console,'info',entry=>{if(entry.event==='source_preview' && entry.includeStill) events.push(entry);});
   const builds=[],renders=[],tasks=[],runtimeDigest='f'.repeat(64),sceneFingerprint='a'.repeat(64);
   const {base,call}=await fixture(t,(_,draftPreview,view,{deferValidation})=>{
     builds.push({draftPreview,view,deferValidation});
@@ -1302,7 +1309,7 @@ test('house still reuse is opt-in, versioned and separate from partial room deta
     return {draftPreview:true,runtimeDigest,sceneFingerprint,...(view.roomId?{draftRoomId:view.roomId}:{}),
       diagnostics:[{message:view.roomId?'Reduced detail':'House only'}],
       ...(view.roomId?{outputId:'b'.repeat(64)}:{})};
-  },runtimeDigest,{shareUnrenderedPreviews:true,roomDrafts:true,draftDetail:{panel:{maxTextureSize:128}},
+  },runtimeDigest,{logSourcePerformance:true,shareUnrenderedPreviews:true,roomDrafts:true,draftDetail:{panel:{maxTextureSize:128}},
     waitUntil:task=>tasks.push(task),verifyRetainedPreview:async()=>true,
     async renderStill(request) {
       renders.push(request);
@@ -1323,6 +1330,8 @@ test('house still reuse is opt-in, versioned and separate from partial room deta
   assert.equal(builds.length,2);
   const [image,duplicate]=await Promise.all([preview(camera),preview(camera)]);
   assert.deepEqual(duplicate,image);
+  assert.equal(events.length,2);
+  assert.deepEqual(events.map(e=>[e.roomDraft,e.scene,e.still]).sort(),[[false,'cache','render'],[false,'join','join']]);
   assert.equal(image.outputId,house.outputId);
   assert.equal(image.viewerUrl,house.viewerUrl+'?scope=room%2Fobservatory&orbitDeg=-45');
   assert.equal(image.draftRoomId,undefined);
@@ -1343,7 +1352,9 @@ test('house still reuse is opt-in, versioned and separate from partial room deta
   assert.equal(partial.draftRoomId,camera.roomId);
   assert.notEqual(partial.outputId,house.outputId);
   assert.deepEqual(partial.diagnostics,[{message:'Reduced detail'}]);
+  assert.equal(events.at(-1).roomDraft,true);
   assert.deepEqual(await preview(camera),image);
+  assert.deepEqual([events.at(-1).roomDraft,events.at(-1).scene,events.at(-1).still],[false,'cache','cache']);
   assert.equal((await preview({...camera,backgroundValidation:false})).draftRoomId,camera.roomId);
   const next=await call('edit_working_files',{workingCopyId,expectedDraftVersion:0,operationId:'edit',
     edits:[{op:'replace',path:'design/vessel.mjs',oldText:'12',newText:'13'}]});

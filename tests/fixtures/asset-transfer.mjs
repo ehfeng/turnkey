@@ -52,7 +52,7 @@ export async function transferFixture(createCloudflareSourceHost,createSourceCom
     runtimeDigest,compute,bucket:{put(){}},retained,previewOrigin:'https://preview.invalid',previewSecret:'z'.repeat(48)};
   async function transfer(hashes,overrides={},hostOptions={}) {
     counts={reads:0,heads:0,uploads:0,bytes:0};
-    const host=createCloudflareSourceHost({...options,...hostOptions});
+    const host=createCloudflareSourceHost({...options,logSourcePerformance:false,...hostOptions});
     const state={model:{meshes:hashes.map((assetRevision,i)=>({id:'piece-'+i,assetRevision,roomId:'atrium'}))}};
     repo.createToken=async()=>{
       counts.ms=performance.now()-started;

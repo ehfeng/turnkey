@@ -125,6 +125,7 @@ async function checkPackage(archive) {
     'hosted/account-deletion-page.mjs', 'hosted/worker-project-members.mjs', 'shared/project-members.mjs',
     'hosted/reviewer-page.mjs', 'server/reviewer-auth.mjs',
     'server/reviewer-home.mjs', 'server/maple-house.mjs', 'shared/reviewer.mjs',
+    'server/performance-log.mjs', 'hosted/browser-performance.mjs', 'hosted/worker-performance.mjs', 'docs/performance.md',
     'server/mcp-event-webhooks.mjs', 'server/mcp-event-stream.mjs', 'server/mcp-usage.mjs',
     'server/source-container-os.mjs', 'server/source-checkout.mjs', 'server/authoring-still.mjs',
     'server/source-preview-reuse.mjs', 'server/source-record-inputs.mjs', 'server/source-three-math.mjs', 'server/project-object-sizes.mjs',
@@ -172,7 +173,7 @@ async function checkPackage(archive) {
     // Exercise the installed account Worker and coordinators with synthetic
     // homes, real OAuth and SQLite, and an in-process webhook receiver.
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
-    const smokeTests=['chatgpt-review.test.mjs','account-connector.test.mjs','mcp-tool-usage.test.mjs','hosted-connector.test.mjs','account-home-management.test.mjs','home-purge.test.mjs',
+    const smokeTests=['chatgpt-review.test.mjs','account-connector.test.mjs','mcp-tool-usage.test.mjs','hosted-connector.test.mjs','account-home-management.test.mjs','home-routing.test.mjs','native-preview.test.mjs','home-purge.test.mjs',
       'account-deletion.test.mjs','account-deletion-page.test.mjs','mallorn-fork.test.mjs','native-review-layout.test.mjs',
       'project-members.test.mjs','project-members-mcp.test.mjs','worktree-cli.test.mjs','incremental-builders.test.mjs',
       'incremental-source.test.mjs','deferred-source-scene.test.mjs','source-working-copies.test.mjs',

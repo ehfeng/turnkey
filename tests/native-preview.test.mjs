@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {nodeDesignStorage} from '../server/design-plugin.mjs';
 import {createProjectAppCoordinator} from '../server/project-app-coordinator.mjs';
 import {modelFile} from '../hosted/worker-storage.mjs';
+import {mcpVersion} from '../server/mcp-catalog.mjs';
 import {createNativePreviews} from '../server/project-native-preview.mjs';
 import {createProjectStore} from '../server/project-store.mjs';
 import {BoxGeometry,Mesh,MeshStandardMaterial} from 'three';
@@ -100,9 +101,39 @@ test('provisioning is bound to the named object and ignores the original public 
   assert.equal(f.app.firstModelStatus('unknown').state,'unavailable');
 });
 
+test('an authorized edit and its inherited preview report distinct work without identifiers',async t=>{
+  const f=fixture(t);
+  f.app.provisionProject(home);
+  const {result:{revisionId}}=await f.setup();
+  await f.wait();
+  const events=[];
+  t.mock.method(console,'info',entry=>events.push(entry));
+  const args={branch:'main',baseRevisionId:revisionId,operationId:'private-op',edits:[{type:'record_decision',
+    record:{id:'private-record',questionId:'private-question',status:'accepted',choice:'private-choice'}}]};
+  await f.call('apply_project_edits',args,'reader');
+  const result=await f.call('apply_project_edits',args);
+  assert.ok(result.revisionId,JSON.stringify(result));
+  await f.wait();
+  const report=event=>events.filter(row=>row.event===event).map(({version,durationMs,...row})=>{
+    assert.equal(version,mcpVersion);
+    assert.ok(Number.isFinite(durationMs) && durationMs>=0);
+    return row;
+  });
+  assert.deepEqual(report('project_edit'),[
+    {event:'project_edit',operation:'apply_project_edits',outcome:'success',editCount:1},
+  ]);
+  assert.deepEqual(report('native_preview'),[
+    {event:'native_preview',outcome:'success',stage:'publish',repair:false,inherited:true,
+      geometryUploads:0,geometryReused:0,sceneBytes:0},
+  ]);
+});
+
 test('render progress lasts only for the live build and a retry targets one immutable revision',async t=>{
   const f=fixture(t);
   f.app.provisionProject({...home,publicBranches:['main']});
+  const events=[];
+  t.mock.method(console,'info',entry=>{if(entry.event==='native_preview') events.push(entry);});
+  const errors=t.mock.method(console,'error',()=>{});
   const outputs=f.env.SOURCE_OUTPUTS, put=outputs.put;
   const hold=Promise.withResolvers();
   outputs.put=async()=>{await hold.promise; throw Error('Storage temporarily unavailable');};
@@ -111,6 +142,12 @@ test('render progress lasts only for the live build and a retry targets one immu
   assert.equal(f.app.browserSelection({}).outputId,null);
   hold.resolve();
   await f.wait();
+  assert.equal(errors.mock.callCount(),0);
+  assert.equal(events.length,1);
+  const {durationMs,sceneBytes,...failure}=events[0];
+  assert.ok(durationMs>=0 && sceneBytes>0);
+  assert.deepEqual(failure,{event:'native_preview',version:mcpVersion,outcome:'error',stage:'scene',
+    repair:false,inherited:false,geometryUploads:0,geometryReused:0});
   f.restart();
   assert.deepEqual(f.app.firstModelStatus(),{state:'failed',revisionId});
   assert.equal((await f.app.retryFirstModel('unknown')).state,'unavailable');
@@ -135,6 +172,8 @@ test('a furniture move reuses stored geometry while a retry rebuilds every file'
   const store=createProjectStore({projectId:'studio',sql,transaction});
   const documents=new Map(['a','b'].map((digit,i)=>[digit.repeat(64),
     JSON.stringify(new Mesh(new BoxGeometry(.4+i,.8,.4),new MeshStandardMaterial()).toJSON())]));
+  const events=[];
+  t.mock.method(console,'info',entry=>events.push(entry));
   const read=t.mock.fn(async hash=>({body:documents.get(hash)}));
   const put=t.mock.fn(async()=>{});
   const previews=createNativePreviews({store,sql,bucket:{put},retained:{get:read}});
@@ -146,6 +185,7 @@ test('a furniture move reuses stored geometry while a retry rebuilds every file'
   const actor={id:'owner'};
   const {revisionId}=store.initializeProject({operationId:'start',actor,state});
   const written=()=>put.mock.calls.map(({arguments:[key]})=>key.split('/').at(-2));
+  await Promise.all([previews.build(revisionId),previews.build(revisionId)]);
   await previews.build(revisionId);
   assert.equal(read.mock.callCount(),2);
   assert.deepEqual(written(),['files','files','files','manifests']);
@@ -164,6 +204,10 @@ test('a furniture move reuses stored geometry while a retry rebuilds every file'
   assert.equal(read.mock.callCount(),2,'a retry can replace a file missing from storage');
   assert.deepEqual(written(),['files','files','files','manifests']);
   assert.equal(previews.output(moved.revisionId),saved);
+  assert.deepEqual(events.map(({repair,geometryUploads,geometryReused})=>[repair,geometryUploads,geometryReused]),[
+    [false,2,0],[false,0,2],[true,2,0],
+  ]);
+  assert.ok(events.every(row=>row.event==='native_preview' && row.outcome==='success' && row.sceneBytes>0));
 });
 
 test('missing historical output and orphan history never report a fresh project',async t=>{

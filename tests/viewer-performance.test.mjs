@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {viewerPerformance} from '../hosted/browser-performance.mjs';
+import {mcpVersion} from '../server/mcp-catalog.mjs';
+
+test('motion reporting skips idle gaps and stops after the first 120 active intervals', t => {
+  const events = [];
+  t.mock.method(globalThis, 'fetch', async (_,request) => events.push(JSON.parse(request.body)));
+  globalThis.window = new EventTarget();
+  globalThis.document = new EventTarget();
+  globalThis.location = new URL('https://example.test/?scope=room/private');
+  t.after(() => { delete globalThis.window; delete globalThis.document; delete globalThis.location; });
+  const options = {member:'true',performanceVersion:mcpVersion};
+  document.hidden = true;
+  assert.equal(viewerPerformance(options),undefined);
+  document.hidden = false;
+  const {onMotionFrame,failed} = viewerPerformance(options);
+  failed();
+  onMotionFrame(0,true);
+  onMotionFrame(50,false);
+  onMotionFrame(10000,true);
+  for (let i=1; i<=118; i++) onMotionFrame(10000+i*16,true);
+  assert.equal(events.length,1);
+  const last = 10000+118*16+51;
+  onMotionFrame(last,true);
+  onMotionFrame(last+500,false);
+  document.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new Event('pagehide'));
+  assert.equal(events.length,2);
+  assert.deepEqual(events[1],{kind:'motion',version:mcpVersion,frames:120,slowFrames:1,maxGapMs:51});
+});

@@ -1,6 +1,7 @@
 // SQLite owns draft visibility and accepted design heads. Write immutable Git
 // objects and render outputs first; recheck each precondition inside the final
 // synchronous transaction after the asynchronous preparation has completed.
+import {elapsedMs,logPerformance} from './performance-log.mjs';
 import { canonical, equal, hasProjectSource, normalizeProjectState, recordsOnly, projectError } from '../shared/project.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
 import { applyModelOperations, modelRelationships, validateProjectRecords } from '../shared/project-model.mjs';
@@ -74,7 +75,7 @@ async function readSourceBatch(repository,commit,paths,limit) {
 }
 
 export function createSourceWorkingCopies({store, sql, transaction, repository, build, renderStill, prewarm, waitUntil, runtimeDigest, retainedSceneFingerprint, retainedSceneWithRecords, verifyRetainedPreview, previewInputScope,
-  shareUnrenderedPreviews=false,roomDrafts=false,draftDetail,makeId=()=>crypto.randomUUID()}) {
+  shareUnrenderedPreviews=false,roomDrafts=false,draftDetail,logSourcePerformance=false,makeId=()=>crypto.randomUUID()}) {
   const projectId=store.projectId;
   if (!repository?.id || !sourceOid(repository.initialCommit) || typeof build !== 'function') throw new TypeError('A project-scoped Git repository and verified build provider are required.');
   sql.exec('CREATE TABLE IF NOT EXISTS source_drafts (project TEXT, id TEXT, owner TEXT, branch TEXT, base TEXT, version INTEGER, PRIMARY KEY(project,id))');
@@ -382,7 +383,9 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   }
   // A renderer can add pixels and timing information, never a validation
   // receipt. A null response asks for the older combined build path.
-  async function renderPreview(scene,{roomId,orbitDeg},cacheOwner,reused) {
+  async function renderPreview(scene,{roomId,orbitDeg},cacheOwner,reused,metrics) {
+    const started=performance.now();
+    metrics.still='render';
     try {
       warmCompute();
       const image=await renderStill({outputId:scene.outputId,roomId,orbitDeg,cacheOwner});
@@ -398,7 +401,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     } catch {
       return {status:'failed',previewId:makeId(),draftVersion:scene.draftVersion,
         diagnostics:[{message:'Could not render the preview image.'}]};
-    }
+    } finally {metrics.renderMs=elapsedMs(started);}
   }
   // Background checks share the strict compile and report with review. Keep
   // only running jobs and a bounded set of failure notices in memory. A lost
@@ -428,7 +431,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       .then(async()=>{
         // An explicit review may have completed while this version waited.
         if(validationStatus(workingCopyId,draftVersion)?.status==='pending')
-          await reviewed({workingCopyId,draftVersion},{actor});
+          await reviewed({workingCopyId,draftVersion},{actor},true);
       })
       .catch(err=>{
         const {code,message,details}=publicError(err).error;
@@ -441,7 +444,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     try {waitUntil?.(task);} catch {} // Review can always resume an interrupted check.
     return {status:'pending'};
   }
-  async function preview(input,ctx,draftPreview=true) {
+  async function preview(input,ctx,draftPreview=true,background=false) {
     const fast=draftPreview && input.view?.backgroundValidation===true;
     if(input.view?.reuseHouseScene!==undefined &&
        (typeof input.view.reuseHouseScene!=='boolean' || (input.view.reuseHouseScene &&
@@ -449,11 +452,27 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       error(400,'invalid_view','House scene reuse requires a room still without a clean build.');
     }
     if(fast && input.view.cleanBuild) error(400,'invalid_view','Choose background validation or a clean build.');
-    const result=await buildPreview(input,ctx,draftPreview,fast);
-    if(!fast || result.status!=='ready') return result;
-    return {...result,draftPreview:true,validation:validateLater(input,ctx)};
+    const started=performance.now();
+    // Measure this request's path. Stored profiles describe the original
+    // build and may be replayed by both cached and concurrent requests.
+    const metrics={mode:draftPreview?(fast?'deferred':'preview'):(background?'background':'review'),
+      cleanBuild:input.view?.cleanBuild===true,roomDraft:false,includeStill:input.view?.includeStill===true,
+      scene:'none',still:'none',outcome:'error'};
+    try {
+      const result=await buildPreview(input,ctx,draftPreview,fast,metrics);
+      // A verified cross-draft hit skips the compile or render callback.
+      if(result.status==='ready') {
+        if(metrics.scene==='none') metrics.scene='draft';
+        if(metrics.includeStill && metrics.still==='none') metrics.still='draft';
+      }
+      const reply=fast && result.status==='ready' ? {...result,draftPreview:true,validation:validateLater(input,ctx)} : result;
+      if(['ready','failed','pending'].includes(result.status)) metrics.outcome=result.status;
+      return reply;
+    } finally {
+      if(logSourcePerformance) logPerformance('source_preview',started,metrics);
+    }
   }
-  async function buildPreview(input,ctx,draftPreview,deferValidation) {
+  async function buildPreview(input,ctx,draftPreview,deferValidation,metrics) {
     const cacheOwner=ownerOf(ctx),row=draft(input.workingCopyId,cacheOwner),v=version(row,input.draftVersion);
     const {cleanBuild=false,backgroundValidation,reuseHouseScene,...requestedView}=input.view??{};
     const buildView=shareUnrenderedPreviews && !requestedView.includeStill ? {} : requestedView;
@@ -469,6 +488,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     // A room draft has a different inventory. Only camera changes can share
     // it, and only within that room. Clean checks always use the full scene.
     const draftRoomId=roomDrafts && draftPreview && !cleanBuild ? roomId : undefined;
+    metrics.roomDraft=!!draftRoomId;
     const previewKey=(options,room=draftRoomId)=>buildViewKey(draftPreview,deferValidation?{...options,backgroundValidation:true}:options,cleanBuild,room);
     const view=previewKey(buildView);
     const keyFor=value=>canonical([row.id,input.draftVersion,value]);
@@ -477,15 +497,21 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       // Concurrent review may join a preview, but only an explicit strict
       // receipt below can save it a build.
       const pending=building.get(keyFor(buildViewKey(true,{})));
-      if(pending) await pending;
+      if(pending) {
+        const started=performance.now();
+        try {await pending;} finally {metrics.previewWaitMs=elapsedMs(started);}
+      }
     }
     // Both the scene and each requested image are private to this draft,
     // version, runtime and inventory. Only completed results persist in SQL.
     async function cachedOrRun(viewKey,run) {
       const prior=cachedBuild(row,input.draftVersion,viewKey);
-      if(prior) return prior;
       const key=keyFor(viewKey);
-      if(building.has(key)) return building.get(key);
+      if(prior || building.has(key)) {
+        metrics.scene=prior?'cache':'join';
+        if(viewKey===view && metrics.includeStill) metrics.still=metrics.scene;
+        return prior || building.get(key);
+      }
       const task=run();
       building.set(key,task);
       try{return await task;} finally{building.delete(key);}
@@ -500,11 +526,12 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       // A concurrent clean build takes precedence even if it finished
       // while checking the retained inventory.
       if (saved && !hasBuildEvidence(row,input.draftVersion)) {
+        metrics.scene='revision';
         const scene={...saved,status:'ready',draftVersion:input.draftVersion,previewId:makeId(),
           profile:{reusedBuildFrom:'revision'},...(draftPreview?{draftPreview:true}:{[inherited]:{...inputs,source:base.source}})};
         if (!requestedView.includeStill) return scopedPreview(scene,requestedView);
         if (renderStill) {
-          const rendered=await renderPreview(scene,requestedView,cacheOwner,false);
+          const rendered=await renderPreview(scene,requestedView,cacheOwner,false,metrics);
           if (rendered) return rendered;
         }
       }
@@ -513,6 +540,8 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       state??=workingState(row,v);
       const share=draftPreview && shareUnrenderedPreviews && !cleanBuild && !draftRoomId;
       const published=share && !options.includeStill && input.draftVersion===0 ? await publishedPreview(row,state,verify) : null;
+      metrics.scene=published?'revision':'build';
+      if(options.includeStill) metrics.still='combined';
       if(!published) warmCompute();
       const {strictValidated,...raw}=published ?? await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,
         ...(deferValidation?{deferValidation:true}:{}),
@@ -553,7 +582,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       : (_,run)=>run();
     if(!separateStill) return reply(await cachedOrRun(view,()=>reuse(view,()=>compile(view,buildView))));
     async function renderAndSave(scene,key,reused) {
-      const result=await renderPreview(scene,requestedView,cacheOwner,reused);
+      const result=await renderPreview(scene,requestedView,cacheOwner,reused,metrics);
       if(result?.status==='ready')
         sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,key,canonical(result));
       return result;
@@ -568,10 +597,17 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
          validationStatus(row.id,input.draftVersion)?.code!=='source_rebuild_mismatch' &&
          await verify(house).catch(()=>false)===true) {
         const camera=canonical({houseScene:house.outputId,view});
+        metrics.scene='cache';
+        metrics.roomDraft=false;
         const rendered=await cachedOrRun(camera,()=>renderAndSave(house,camera,true));
         // A concurrent clean check can invalidate the house while we await
         // verification or capture. Keep that image out of the response.
-        if(rendered!==null && validationStatus(row.id,input.draftVersion)?.code!=='source_rebuild_mismatch') return rendered;
+        if(rendered!==null && validationStatus(row.id,input.draftVersion)?.code!=='source_rebuild_mismatch') {
+          if(metrics.still==='none') metrics.still=metrics.scene;
+          return rendered;
+        }
+        metrics.roomDraft=true;
+        metrics.scene=metrics.still='none';
       }
     }
     return cachedOrRun(view,async()=>{
@@ -586,7 +622,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       return reuse(view,async()=>await renderAndSave(scene,view,!compiled) ?? compile(view,buildView),scene);
     });
   }
-  async function reviewed(input,ctx) {
+  async function reviewed(input,ctx,background=false) {
     const row=draft(input.workingCopyId,ownerOf(ctx)),v=version(row,input.draftVersion);
     const reportForVersion=()=>first('SELECT id,document FROM source_reports WHERE project=? AND draft=? AND version=?',row.id,input.draftVersion);
     const priorForBuild=()=>{
@@ -597,7 +633,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
          report.session===buildRuntime.session) return report;
     };
     if(priorForBuild()?.rebuildMismatch) rejectMismatch();
-    const ready=await preview({workingCopyId:row.id,draftVersion:input.draftVersion,...(input.cleanBuild?{view:{cleanBuild:true}}:{})},ctx,false);
+    const ready=await preview({workingCopyId:row.id,draftVersion:input.draftVersion,...(input.cleanBuild?{view:{cleanBuild:true}}:{})},ctx,false,background);
     if(ready.status!=='ready') error(409,'source_build_incomplete','A successful build is required for review.',{
       status:ready.status,diagnostics:ready.diagnostics??[],...(ready.profile?{profile:ready.profile}:{})
     });
