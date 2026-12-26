@@ -24,6 +24,18 @@ function wallGeometry(wall, model, faces) {
     deductedOpeningIds:cuts.map(o=>o.id),surfaces:faces.map(face=>({face,areaMm2:length*wall.heightMm-cutArea}))};
 }
 
+export function roomFloorMetrics(polygon) {
+  if (!Array.isArray(polygon)||polygon.length<3||!polygon.every(point)) return null;
+  let twiceArea=0,perimeter=0;
+  const [ox,oy]=polygon[0];
+  for (let i=0;i<polygon.length;i++) {
+    const [x,y]=polygon[i], [nextX,nextY]=polygon[(i+1)%polygon.length];
+    twiceArea+=(x-ox)*(nextY-oy)-(nextX-ox)*(y-oy);
+    perimeter+=Math.hypot(nextX-x,nextY-y);
+  }
+  return {perimeter,areaMm2:Math.abs(twiceArea)/2};
+}
+
 function typedGeometry(state,target) {
   const model=state.model, {type,id}=target;
   const row=model?.[groups[type]]?.find(r=>r.id===id);
@@ -33,16 +45,10 @@ function typedGeometry(state,target) {
   if (target.nodeId || target.nodeQuery || target.nodeOffset!==undefined || faces.some(face=>!allowed.includes(face))) return {issue:'Select '+allowed.join(' or ')+' on this object.'};
   if (type==='wall') return wallGeometry(row,model,faces);
   if (type==='room') {
-    const polygon=row.polygonMm;
-    if (!Array.isArray(polygon)||polygon.length<3||!polygon.every(point)) return {issue:'Missing measured room footprint.'};
-    let twiceArea=0,perimeter=0;
-    const [ox,oy]=polygon[0];
-    for (let i=0;i<polygon.length;i++) {
-      const [x,y]=polygon[i], [nextX,nextY]=polygon[(i+1)%polygon.length];
-      twiceArea+=(x-ox)*(nextY-oy)-(nextX-ox)*(y-oy);
-      perimeter+=Math.hypot(nextX-x,nextY-y);
-    }
-    return {dims:{perimeter},basis:'Horizontal area enclosed by the recorded room footprint.',surfaces:[{face:'floor',areaMm2:Math.abs(twiceArea)/2}]};
+    const metrics=roomFloorMetrics(row.polygonMm);
+    if (!metrics) return {issue:'Missing measured room footprint.'};
+    const {perimeter,areaMm2}=metrics;
+    return {dims:{perimeter},basis:'Horizontal area enclosed by the recorded room footprint.',surfaces:[{face:'floor',areaMm2}]};
   }
   if (!positive(row.widthMm)||!positive(row.heightMm)) return {issue:'Missing opening width or height.'};
   return {dims:{width:row.widthMm,height:row.heightMm},wallId:row.wallId,basis:'Rectangular wall cutout using its recorded width and height.',

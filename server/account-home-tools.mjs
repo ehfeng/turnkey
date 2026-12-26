@@ -19,14 +19,14 @@ const listAll = {...listHomes,
 };
 const createHomeTool = {
   name:'create_home', title:'Create home',
-  description:'Create a separate, private, empty project for the signed-in account when the user requests a new home. Returns projectId, name, slug and URL. Refresh tools and read the setup topic with that projectId before initializing its model.',
+  description:'Create a separate, private, empty project for the signed-in account when the user requests a new home. Returns projectId, name, slug and URL. Read get_model_documentation with that projectId and topic setup. Author the geometry and save it with initialize_project.',
   inputSchema:schema({name,slug,requestId:{type:'string',minLength:1,maxLength:128,pattern:'^[A-Za-z0-9_-]+$',
     description:'Fresh identifier such as a UUID. Reuse it only for identical retries.'}}),
   annotations:write,
 };
 const copyHomeTool = {
   ...createHomeTool,
-  description:'Create a private project for the signed-in account. Omit template for an empty project or set template to mallorn-house to copy the public demo with its editable furniture. Refresh tools and use the returned projectId. Only empty homes need initialization.',
+  description:'Create a private project for the signed-in account. Omit template for an empty project or set template to mallorn-house to copy the public demo with its editable furniture. For an empty home use the returned projectId to read the setup topic, author the geometry and call initialize_project. Copies already have a model.',
   inputSchema:schema({...createHomeTool.inputSchema.properties,
     template:{type:'string',enum:['mallorn-house'],description:'Copy Mallorn House only when the user requests it.'},
     layout:{type:'string',enum:['fireside','table-for-eight'],description:'Starting furniture layout for mallorn-house. Defaults to fireside. Omit for empty homes.'},

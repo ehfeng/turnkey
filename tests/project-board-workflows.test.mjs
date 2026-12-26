@@ -5,7 +5,7 @@ import { nodeDesignStorage } from '../server/design-plugin.mjs';
 import { createProjectStore } from '../server/project-store.mjs';
 import { createProjectAssetService, createProjectUploadRegistry } from '../server/project-assets.mjs';
 import { createProjectService, handleProjectRequest } from '../server/project-api.mjs';
-import { projectBoardTools } from '../server/project-board-tools.mjs';
+import { projectBoardTools, setupTools } from '../server/project-board-tools.mjs';
 import { projectBoardSnapshot } from '../shared/project-board.mjs';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==','base64');
@@ -44,6 +44,57 @@ function fixture(t) {
       return result;
     }};
 }
+
+test('account setup descriptors match project tools without executable handlers', () => {
+  const tools=projectBoardTools(null,{uploadProjectImage:assert.fail});
+  assert.deepEqual(setupTools.map(tool=>tool.name).sort(),['initialize_project','upload_project_image']);
+  for (const descriptor of setupTools) {
+    const {execute,mutates,...advertised}=tools.find(tool=>tool.name===descriptor.name);
+    assert.equal(typeof execute,'function');
+    assert.equal(mutates,true);
+    assert.deepEqual(descriptor,advertised);
+  }
+  const {inputSchema}=setupTools.find(tool=>tool.name==='initialize_project');
+  assert.deepEqual(inputSchema.required,['projectId','branch','operationId','state']);
+});
+
+test('initialize directly from supplied geometry, retry and map a verified plan later',async t=>{
+  const f=fixture(t);
+  const studio={id:'loft',levelId:'upper',name:'Loft',polygonMm:[[0,0],[4200,0],[4200,3500],[0,2600]]};
+  const model={schemaVersion:1,levels:[{id:'upper',name:'Upper',elevationMm:3000}],rooms:[studio],openings:[],
+    walls:studio.polygonMm.map((startMm,i)=>({id:'edge-'+i,roomIds:[studio.id],startMm,
+      endMm:studio.polygonMm[(i+1)%4],heightMm:2700,thicknessMm:90}))};
+  const setup={branch,operationId:'measure',state:{model,viewer:{},design:state.design}};
+  async function reject(changes) {
+    await f.call('initialize_project',{...setup,state:{...setup.state,...changes}},'alice',400);
+    assert.deepEqual(f.store.listBranches(),[]);
+  }
+  await reject({...state,model:undefined});
+  await reject({design:undefined});
+  for (const changes of [
+    {levels:[]}, {rooms:[]}, {rooms:[{...studio,polygonMm:null}]}, {rooms:[{...studio,polygonMm:[[0,0],[1,1],[2,2]]}]},
+    {walls:[]}, {walls:[{...model.walls[0],levelId:'upper',roomIds:[]}]},
+    {walls:[{...model.walls[0],heightMm:undefined}]}, {walls:[{...model.walls[0],thicknessMm:undefined}]},
+  ]) await reject({model:{...model,...changes}});
+
+  const uploaded=await f.upload(png);
+  const floorPlan={id:'survey',assetId:uploaded.id,rooms:[{...room,id:studio.id,name:studio.name}]};
+  await reject({boards:{assets:[{...uploaded,storageKey:'forged'}],
+    floorPlans:[{...floorPlan,width:uploaded.width,height:uploaded.height}]}});
+  await f.call('initialize_project',{...setup,floorPlan:{...floorPlan,assetId:'missing'}},'alice',400);
+  await f.call('initialize_project',{...setup,floorPlan:null},'alice',400);
+  assert.deepEqual(f.store.listBranches(),[]);
+
+  const saved=await f.call('initialize_project',setup);
+  assert.deepEqual(await f.call('initialize_project',setup),saved);
+  const initial=f.store.getRevision(saved.revisionId).state;
+  assert.deepEqual(initial.model,model);
+  assert.deepEqual(initial.boards,{schemaVersion:1,assets:[],floorPlans:[],pins:[],memberships:[]});
+  const mapped=await f.call('set_floor_plan',{branch,baseRevisionId:saved.revisionId,operationId:'map',floorPlan});
+  const after=f.store.getRevision(mapped.revisionId).state;
+  assert.deepEqual(after.model,model);
+  assert.equal(after.boards.floorPlans[0].assetId,uploaded.id);
+});
 
 test('initialize with an uploaded plan, save exact photos through HTTP, reopen as two users and retry',async t=>{
   const f=fixture(t);

@@ -39,6 +39,7 @@ export function mergeProjectStates(base, target, source, resolutions = {}, {chec
     // first records independently even when the imported ancestor omitted them.
     if (b===absent && path.length===1 && path[0]==='records' && base.model && object(t) && object(s)) b={};
     if (b===absent && path.length===2 && path[0]==='records' && base.model && idList(t) && idList(s)) b=[];
+    if (b===absent && path.length===2 && path[0]==='model' && path[1]==='constraints' && idList(t) && idList(s)) b=[];
     if (sameJson(t,s)) return t;
     if (sameJson(b,t)) return s;
     if (sameJson(b,s)) return t;

@@ -1,6 +1,6 @@
 // Keep machine-readable field changes alongside summaries for a reviewer.
 // Multiple memberships and shared walls can place one change in several rooms.
-const kinds = {instances:'furniture',rooms:'room',levels:'level',walls:'wall',openings:'opening',pins:'pin',
+const kinds = {constraints:'clearance constraint',instances:'furniture',rooms:'room',levels:'level',walls:'wall',openings:'opening',pins:'pin',
   memberships:'board membership',floorPlans:'floor plan',measurements:'measurement',decisions:'decision',
   finishes:'finish',assets:'asset',evidence:'evidence',permits:'permit'};
 const pointer = parts => '/' + parts.map(key=>key.replaceAll('~','~0').replaceAll('/','~1')).join('/');
@@ -50,6 +50,14 @@ export function projectChangeGroups(before, after, changes) {
         for (const id of (Array.isArray(row?.roomIds) ? row.roomIds : [])) if (typeof id === 'string') roomIds.add(id);
         if (collection==='openings' && row?.wallId) {
           for (const id of byId(state.model?.walls,row.wallId)?.roomIds ?? []) roomIds.add(id);
+        }
+        if (collection==='constraints' || key==='/model/constraints') {
+          for (const rule of (Array.isArray(row)?row:[row])) {
+            for (const id of rule?.instanceIds ?? []) {
+              const roomId=byId(state.design?.instances,id)?.roomId;
+              if (roomId) roomIds.add(roomId);
+            }
+          }
         }
         if (collection==='pins') for (const id of pinRooms.get(objectId) ?? []) roomIds.add(id);
       }

@@ -351,7 +351,7 @@ export function createHomeDirectory(DurableObject) {
         // home. Only a role-aware caller can be given read-only homes.
         const homes = projectRoles === true ? grant.homes : grant.homes.filter(home => home.role !== 'reviewer');
         return {...grant, homes, supportsHomeCreation:true, supportsHomeManagement:true,
-          supportsMallorn:true, supportsProjectMembers:true};
+          supportsMallorn:true, supportsProjectMembers:true, supportsAgentSetup:true};
       } catch (error) {
         if (![401,403].includes(error.status)) throw error;
         return {status:error.status, code:error.code, message:error.message, headers:error.headers};

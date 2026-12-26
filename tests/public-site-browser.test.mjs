@@ -7,8 +7,9 @@ import {sampleApartment} from '../hosted/public-model.mjs';
 import {createAppAssets} from '../hosted/worker-app-assets.mjs';
 import {reviewNavigationStyles} from '../preview/review-navigation-styles.mjs';
 import {keyboardHintStyles} from '../preview/keyboard-hint-styles.mjs';
+import {validateToolArguments} from '../server/project-api.mjs';
 import {brandFonts, checkBrandHeader, checkTypography} from './fixtures/brand.mjs';
-import {homeApp, origin} from './fixtures/home-app.mjs';
+import {connectRpc, homeApp, origin} from './fixtures/home-app.mjs';
 
 const demoPath = '/demo/apartment';
 const projectPath = '/projects/mallorn-house';
@@ -407,9 +408,7 @@ test('the demo, Mallorn House project and MCP guide work without accessing a pri
   assert.deepEqual(errors, []);
 });
 
-test('a visitor keeps the chosen layout through sign-in and can save a chair move in the private copy', {
-  skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000,
-}, async t => {
+async function privateViewer(t) {
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE);
   const assets = appAssets ??= await buildAppAssets();
   const {env, request, login, directory, settle} = homeApp(t);
@@ -428,6 +427,78 @@ test('a visitor keeps the chosen layout through sign-in and can save a chair mov
     await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
   });
   const button=name=>page.getByRole('button',{name,exact:true});
+  return {page,button,errors,request,login,directory,settle};
+}
+
+test('an agent can submit a measured model without a floor plan or tool refresh and open it in 3D', {
+  skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000,
+}, async t => {
+  const {page,button,errors,request,login,directory} = await privateViewer(t);
+  const cookie = await login('musician');
+  const rpc = await connectRpc(request,cookie);
+  assert.equal(directory.homes('musician').length,0);
+  const {result:{tools}} = await (await rpc('tools/list')).json();
+  async function call(name,args) {
+    const tool = tools.find(tool=>tool.name===name);
+    assert.ok(tool, name+' available before creating a home');
+    validateToolArguments(args,tool.inputSchema);
+    const {result} = await (await rpc('tools/call',{name,arguments:args})).json();
+    assert.equal(result.isError,false,JSON.stringify(result.structuredContent.error));
+    return result.structuredContent;
+  }
+  const {projectId} = await call('create_home',{name:'Juniper',slug:'juniper',requestId:'first-home'});
+  // The agent supplies the interior footprint, wall centerlines and doorway.
+  const room = {id:'recital',name:'Music room',levelId:'courtyard',
+    polygonMm:[[0,0],[3657.6,0],[3657.6,4572],[0,4572]]};
+  const corners = [[-75,-75],[3732.6,-75],[3732.6,4647],[-75,4647]];
+  const model = {schemaVersion:1,levels:[{id:'courtyard',name:'Courtyard',elevationMm:0}],rooms:[room],
+    walls:corners.map((startMm,i)=>({id:'studio-wall-'+i,roomIds:[room.id],startMm,
+      endMm:corners[(i+1)%4],heightMm:2800,thicknessMm:150})),
+    openings:[{id:'studio-entry',kind:'door',wallId:'studio-wall-0',offsetMm:340,
+      widthMm:860,heightMm:2100,sillMm:0}]};
+  const state={model,design:{schemaVersion:1,geometryRevision:'studio-survey',instances:[]}};
+  const queries=[{type:'wall_runs',wallId:'studio-wall-0',bottomMm:0,topMm:1200}];
+  const proposed=await call('evaluate_project_edits',{projectId,state,queries});
+  assert.equal(proposed.status,'pass');
+  assert.equal(proposed.results[0].runs.length,2);
+  const {viewerUrl,revisionId} = await call('initialize_project',{projectId,branch:'main',operationId:'first-room',state});
+  const saved=await call('query_geometry',{projectId,revisionId,queries});
+  assert.deepEqual(saved.results,proposed.results);
+  const [name,value] = cookie.split('=');
+  await page.context().addCookies([{url:origin,name,value,secure:true,httpOnly:true}]);
+  await page.goto(viewerUrl);
+  const canvas = page.locator('#review-stage[data-review-view="3d"] > canvas');
+  await canvas.waitFor();
+  await page.locator('#review-status').waitFor({state:'hidden'});
+  assert.equal(await page.locator('body').getAttribute('data-project-revision'),revisionId);
+  // The drawing board is transparent. Check the rendered model fills a useful
+  // part of the frame without running off the edges.
+  const coverage = await canvas.evaluate(source=>{
+    const sample = document.createElement('canvas').getContext('2d');
+    sample.drawImage(source,0,0,80,60);
+    const {data} = sample.getImageData(0,0,80,60);
+    let visible=0, clipped=0;
+    for (let y=0;y<60;y++) for (let x=0;x<80;x++) {
+      if (data[4*(y*80+x)+3]<128) continue;
+      visible++;
+      if (!x||!y||x===79||y===59) clipped++;
+    }
+    return {visible,clipped};
+  });
+  assert.ok(coverage.visible>480,'3D room covers at least 10% of the canvas');
+  assert.equal(coverage.clipped,0);
+  await button('View controls').click();
+  await button('Plan').click();
+  await page.locator('polygon[aria-label="Music room"]').hover();
+  assert.equal(await page.locator('polygon[data-wall="studio-wall-0"]').count(),2,'the doorway splits the wall');
+  assert.equal(await page.locator('.tk-review-reading').innerText(),'3657.6 mm × 4572 mm');
+  assert.deepEqual(errors,[]);
+});
+
+test('a visitor keeps the chosen layout through sign-in and can save a chair move in the private copy', {
+  skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000,
+}, async t => {
+  const {page,button,errors,login,directory,settle} = await privateViewer(t);
   const copy=page.getByRole('link',{name:'Make a copy'});
   await page.goto(origin+projectPath);
   await page.locator('#review-stage canvas').first().waitFor();

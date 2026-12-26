@@ -66,6 +66,25 @@ const imageFile = {type:'object',properties:{
   mime_type:{type:'string'},file_name:{type:'string'},
 },required:['download_url','file_id'],additionalProperties:false};
 
+const uploadImageTool = {
+  name:'upload_project_image',
+  description:'Stage an exact PNG, JPEG or WebP in this project and return its verified id, MIME type, dimensions and SHA-256. Supply one chat attachment (up to 32 MiB) or imageBase64. Use id as assetId in save_pins, attach_pin_image, or for a PNG floor plan.',
+  inputSchema:{...schema({file:imageFile,imageBase64},[]),oneOf:[{required:['file']},{required:['imageBase64']}]},
+  _meta:{'openai/fileParams':['file']},
+  annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:true},
+};
+export const initializeTool = {
+  name:'initialize_project',
+  description:'Create the first revision of an empty project. Read the setup topic for the model format. Supply the geometry in millimeters. Omit floorPlan when working from measurements alone.',
+  inputSchema:schema({branch:str,operationId:str,
+    state:{type:'object',description:'Supply model and design. Without a PNG, include levels, rooms with polygonMm, walls with roomIds, startMm, endMm, heightMm and thicknessMm, and openings (empty if none).'},
+    floorPlan:{...floorPlanSchema,description:'Optional verified PNG asset and normalized room regions.'},
+  },['branch','operationId','state']),
+  annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:true,openWorldHint:false},
+};
+// Account discovery can advertise setup before there is a project to query.
+export const setupTools = [uploadImageTool, initializeTool];
+
 function decodeImageBase64(encoded) {
   let raw;
   try { raw=atob(encoded); }
@@ -124,6 +143,33 @@ function updateFloorPlan(boards, floorPlan, resolveAsset) {
   if (index < 0) boards.floorPlans.push(plan);
   else boards.floorPlans[index] = plan;
   requireProjectFloorPlan(boards);
+}
+
+function requireMeasuredModel({model,design}) {
+  // The store validates polygon topology, dimensions (including height and
+  // thickness on every wall), design and references before writing the revision.
+  const {levels,rooms,walls} = model ?? {};
+  if (!design || !Array.isArray(levels) || !levels.length ||
+      !Array.isArray(rooms) || !rooms.length || rooms.some(room=>!Array.isArray(room?.polygonMm)) ||
+      !Array.isArray(walls) || !walls.some(wall=>Array.isArray(wall?.roomIds) && wall.roomIds.length)) {
+    throw new DesignError(400,'invalid_model',
+      'Without a floor plan, supply a design, levels, measured room polygons and room walls with height and thickness.',
+      {documentationTopic:'setup',path:'/state/model'});
+  }
+}
+
+// Both evaluation and the first save prepare the same native project inputs.
+export function prepareInitialState(state,floorPlan,{initialViewer,resolveAsset}) {
+  if (initialViewer) state.viewer=structuredClone(initialViewer);
+  state.boards??=blank();
+  validateProjectBoards(state.boards);
+  // At setup every referenced asset must already be verified by this project.
+  for (const asset of state.boards.assets??[]) {
+    const uploaded=resolveAsset?.(asset.id);
+    if (!uploaded || canonical(asset)!==canonical(uploaded)) fail('Project setup requires verified uploaded assets.');
+  }
+  if (floorPlan === undefined) requireMeasuredModel(state);
+  else updateFloorPlan(state.boards,floorPlan,resolveAsset);
 }
 
 const additiveWrites = new Set(['save_pins','assign_pin_room','upload_floor_plan']);
@@ -262,11 +308,7 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,in
   }));
   if (uploadProjectImage) {
     tools.push({
-      name:'upload_project_image',
-      description:'Stage an exact PNG, JPEG or WebP in this project and return its verified id, MIME type, dimensions and SHA-256. Supply one chat attachment (up to 32 MiB) or imageBase64. Use id as assetId in save_pins, attach_pin_image, or for a PNG floor plan.',
-      inputSchema:{...schema({file:imageFile,imageBase64},[]),oneOf:[{required:['file']},{required:['imageBase64']}]},
-      _meta:{'openai/fileParams':['file']},
-      mutates:true,annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:true},
+      ...uploadImageTool,mutates:true,
       async execute({file,imageBase64}) {
         if (Boolean(file) === Boolean(imageBase64)) throw new DesignError(400,'invalid_arguments','Supply exactly one file or imageBase64.');
         const bytes=file ? await downloadProjectImage(file,imageFileOrigins) : decodeImageBase64(imageBase64);
@@ -278,21 +320,13 @@ export function projectBoardTools(store, {resolveAsset,roomLink = roomLinkFor,in
     add('upload_floor_plan','Upload a PNG floor plan as base64 and use the returned id as floorPlan.assetId in initialize_project.',
       schema({pngBase64:imageBase64}),true,({pngBase64})=>uploadFloorPlan(decodeImageBase64(pngBase64)));
   }
-  add('initialize_project','Create the first project revision with supplied initial state, a verified PNG floor plan and one or more mapped rooms.',schema({branch:str,operationId:str,state:{type:'object'},floorPlan:floorPlanSchema}),true,input=>{
+  tools.push({...initializeTool,mutates:true,execute(input) {
     const result=store.initializeProject(input,state=>{
-      if (initialViewer) state.viewer=structuredClone(initialViewer);
-      state.boards??=blank();
-      validateProjectBoards(state.boards);
-      // At setup every referenced asset must already be verified by this project.
-      for (const asset of state.boards.assets??[]) {
-        const uploaded=resolveAsset?.(asset.id);
-        if (!uploaded || canonical(asset)!==canonical(uploaded)) fail('Project setup requires verified uploaded assets.');
-      }
-      updateFloorPlan(state.boards,input.floorPlan,resolveAsset);
+      prepareInitialState(state,input.floorPlan,{initialViewer,resolveAsset});
     });
     if (!viewerLink) return result;
     const viewerUrl=viewerLink(result);
     return viewerUrl?.then ? viewerUrl.then(url=>({...result,viewerUrl:url})) : {...result,viewerUrl};
-  });
+  }});
   return tools;
 }

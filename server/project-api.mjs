@@ -1,4 +1,5 @@
 import {logPerformance} from './performance-log.mjs';
+import {evaluateProject,queryRevision} from './spatial-tools.mjs';
 import {hasProjectSource} from '../shared/project.mjs';
 import {isReviewerCopyId,isReviewerSubject} from '../shared/reviewer.mjs';
 import { DesignError } from '../shared/design.mjs';
@@ -141,6 +142,19 @@ export function editorIdentity(actor) {
   return typeof subject === 'string' ? JSON.stringify([actor?.issuer ?? actor?.iss ?? null,subject]) : null;
 }
 
+export function roomPreviewTool(custom = false) {
+  const preview = {...roomContextTool,name:'render_room',description:'Inspect an image of the room at an exact saved revision.'};
+  if (!custom) {
+    const {inputSchema} = preview;
+    preview.inputSchema = {...inputSchema,properties:{...inputSchema.properties,
+      cameraPreset:{...projectSchema.$defs.RoomPreview.properties.cameraPreset,description:'Default floor-plan. Isometric schematics show typed geometry from opposite level-relative directions.'},
+      frameRevisionId:{...inputSchema.properties.revisionId,description:'Fit the camera to this same room at an exact reference revision. Reuse this ID and preset to compare images at the same position and scale.'},
+    }};
+    preview.description += ' Returns a 640 × 480 PNG of the typed model. Choose an isometric preset for a spatial schematic with furniture bounds.';
+  }
+  return preview;
+}
+
 export function createProjectService({ store, authorize, roomContext, renderRoom, geometryAssets, boardTools = {}, workflows, sourceAuthoring, layoutEditor, logEdits = false, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
   const editTypes = store.supportedEditTypes ?? [];
@@ -158,18 +172,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     optional.push(...projectBoardTools(store,{...boardTools,preparePinSave:sourceAuthoring?.preparePinSave}));
   }
   const adapterNames = new Set(adapters.map(tool => tool.name));
-  if (renderRoom || nativeModel) {
-    const preview = {...roomContextTool,name:'render_room',description:'Inspect an image of the room at an exact saved revision.'};
-    if (!renderRoom) {
-      const {inputSchema} = preview;
-      preview.inputSchema = {...inputSchema,properties:{...inputSchema.properties,
-        cameraPreset:{...projectSchema.$defs.RoomPreview.properties.cameraPreset,description:'Default floor-plan. Isometric schematics show typed geometry from opposite level-relative directions.'},
-        frameRevisionId:{...inputSchema.properties.revisionId,description:'Fit the camera to this same room at an exact reference revision. Reuse this ID and preset to compare images at the same position and scale.'},
-      }};
-      preview.description += ' Returns a 640 × 480 PNG of the typed model. Choose an isometric preset for a spatial schematic with furniture bounds.';
-    }
-    optional.push(preview);
-  }
+  if (renderRoom || nativeModel) optional.push(roomPreviewTool(Boolean(renderRoom)));
   const descriptors = [...enabled, ...(roomContext || nativeModel ? [roomContextTool] : []),
     ...optional.filter(tool => !adapterNames.has(tool.name)), ...adapters];
   const names = new Set();
@@ -233,13 +236,24 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     if (args.projectId !== store.projectId) fail(404, 'project_not_found', 'Project was not found.');
     // Check the installed variant before applying any edits. Stores without
     // a declared type list and custom adapters handle their own validation.
-    if (name === 'apply_project_edits' || (name === 'edit_working_model' && !adapterNames.has(name))) {
+    if (name === 'apply_project_edits' || (name === 'evaluate_project_edits' && args.edits) || (name === 'edit_working_model' && !adapterNames.has(name))) {
       const variants = descriptor.inputSchema.properties.edits.items.oneOf;
       if (variants) args.edits.forEach((edit, index) => {
         const path = '/edits/' + index;
         const variant = variants.find(op => op.properties.type.const === edit.type);
         if (!variant) fail(400, 'unsupported_edit', 'Unknown project edit type.', {type:edit.type, path:path+'/type'});
         validateToolArguments(edit, variant, path);
+      });
+    }
+    if (name === 'query_geometry' || name === 'evaluate_project_edits') {
+      const variants = descriptor.inputSchema.properties.queries.items.oneOf;
+      args.queries?.forEach((query,index)=>{
+        const path='/queries/'+index;
+        const schema=variants.find(item=>item.properties.type.const===query.type);
+        if (!schema) fail(400,'invalid_arguments','Unknown spatial query.',{path:path+'/type'});
+        validateToolArguments(query,schema,path);
+        if (query.type==='wall_runs' && query.topMm<=query.bottomMm)
+          fail(400,'invalid_arguments','topMm must exceed bottomMm.',{path});
       });
     }
     const { projectId: _project, ...input } = args;
@@ -292,6 +306,8 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       case 'get_design_checkpoint': return documented(store.getCheckpoint(input.checkpointId),'DesignCheckpoint');
       case 'get_branch_snapshot': return documented({schemaVersion:1,...store.branchSnapshot(input)},'BranchSnapshot');
       case 'get_branch_changes': return documented({schemaVersion:1,...store.branchChanges(input)},'BranchChanges');
+      case 'query_geometry': return queryRevision(store,input);
+      case 'evaluate_project_edits': return evaluateProject(store,input,context.actor,boardTools);
       case 'apply_project_edits': return measureSave(name, input, () => documented({schemaVersion:1,...store.applyEdits(input)},'EditReceipt'));
       case 'compare_revisions': return store.compare(input);
       case 'commit_changes': return store.commit(input);

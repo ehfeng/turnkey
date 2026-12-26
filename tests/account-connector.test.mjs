@@ -184,3 +184,230 @@ test('an original source coordinator receives only the verified account actor an
   assert.equal((await call(agent,'inspect_source',{projectId:'original'})).error.code, 'project_not_found');
   assert.equal(forwarded.length, 2);
 });
+
+const firstProjectTools = ['get_model_documentation','upload_project_image','initialize_project','render_room',
+  'list_branches','get_project_revision','apply_project_edits','query_geometry','evaluate_project_edits',
+  'get_room_context','find_model_objects','measure_geometry','create_branch','compare_revisions',
+  'prepare_merge','get_merge_plan','resolve_merge_conflicts','commit_merge'];
+
+test('the first account catalog supports an agent-authored room, preview and shared edits without a refresh', async t => {
+  const {request,login,settle,directory,restart} = homeApp(t, sub => ({sub,email:sub+'@example.com',email_verified:true}));
+  const cookie = await login('mika');
+  const owner = await connectRpc(request,cookie);
+  assert.deepEqual(await call(owner,'list_homes'),{homes:[]});
+  // The client discovers tools exactly once, while the account has no homes.
+  const tools = new Map((await catalog(owner)).map(tool => [tool.name,tool]));
+  for (const name of firstProjectTools) {
+    assert.ok(tools.get(name)?.inputSchema.required.includes('projectId'),name);
+    assert.equal(tools.get(name).annotations.readOnlyHint,!['upload_project_image','initialize_project','apply_project_edits',
+      'create_branch','prepare_merge','resolve_merge_conflicts','commit_merge'].includes(name));
+  }
+  assert.equal(tools.get('create_home').inputSchema.properties.room,undefined);
+  const initialize = tools.get('initialize_project').inputSchema;
+  assert.ok(initialize.required.includes('state'));
+  assert.ok(initialize.properties.floorPlan && !initialize.required.includes('floorPlan'));
+  const args = {name:'Pine Studio',slug:'pine-studio',requestId:'studio'};
+  const home = await call(owner,'create_home',args);
+  const {projectId} = home;
+  assert.ok(projectId);
+  assert.deepEqual((await call(owner,'list_branches',{projectId})).branches,[]);
+  const docs = await call(owner,'get_model_documentation',{projectId,topic:'tool/initialize_project'});
+  assert.deepEqual(docs.inputSchema,initialize);
+
+  const polygonMm = [[0,0],[5000,0],[5000,2500],[3100,2500],[3100,4100],[0,4100]];
+  const room = {id:'atelier',name:'Atelier',levelId:'loft',polygonMm};
+  const walls = polygonMm.map((startMm,i) => ({
+    id:'studio-wall-'+i,roomIds:[room.id],startMm,endMm:polygonMm[(i+1)%polygonMm.length],heightMm:2750,thicknessMm:110,
+  }));
+  const setup = {projectId,branch:'main',operationId:'survey',state:{
+    model:{schemaVersion:1,levels:[{id:room.levelId,name:'Loft',elevationMm:0}],rooms:[room],walls,openings:[]},
+    design:{schemaVersion:1,geometryRevision:'studio-1',instances:[]},
+  }};
+  const reader = await connectRpc(request,cookie,'/mcp','turnkey:read');
+  assert.equal((await reader('tools/call',{name:'initialize_project',arguments:setup})).status,403);
+  const initial = await call(owner,'initialize_project',setup);
+  const {revisionId,viewerUrl} = initial;
+  assert.ok(revisionId,JSON.stringify(initial));
+  assert.equal(viewerUrl,origin+'/pine-studio?revision='+revisionId);
+  const camera = {projectId,revisionId,roomId:room.id,cameraPreset:'isometric'};
+  const rendered = await owner('tools/call',{name:'render_room',arguments:camera});
+  const {result} = await rendered.json();
+  assert.equal(result.isError,false);
+  assert.equal(result.structuredContent.revisionId,revisionId);
+  assert.equal(result.structuredContent.view,'isometric-schematic');
+  const image = result.content.find(block => block.type === 'image');
+  assert.equal(image.mimeType,'image/png');
+  assert.equal(Buffer.from(image.data,'base64').subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  await settle();
+  const page = await request(viewerUrl,{headers:{Cookie:cookie}});
+  assert.equal(page.headers.get('X-Turnkey-Model'),'ready');
+  const output = (await page.text()).match(/data-output="([^"]+)"/)[1]+'scene.json';
+  const scene = await (await request(output,{headers:{Cookie:cookie}})).json();
+  assert.deepEqual(scene.model.rooms[0].polygonMm,polygonMm);
+  assert.ok(scene.model.walls.length === 6 && scene.model.walls.every(wall => wall.heightMm === 2750));
+  const otherCookie = await login('other');
+  const other = await connectRpc(request,otherCookie);
+  assert.equal((await request(output,{headers:{Cookie:otherCookie}})).status,403);
+  assert.equal((await call(other,'render_room',camera)).error.code,'project_not_found');
+  assert.equal((await call(other,'get_project_revision',{projectId,revisionId})).error.code,'project_not_found');
+
+  // Both agents started from the same survey. Saving one must preserve the other's independent change.
+  await call(owner,'invite_home_member',{projectId,email:'jo@example.com',role:'admin'});
+  const peer = await connectRpc(request,await login('jo'));
+  const base = {projectId,branch:'main',baseRevisionId:revisionId};
+  assert.equal((await call(peer,'get_project_revision',{projectId,revisionId})).id,revisionId);
+  const door = {...base,operationId:'door',edits:[{type:'add_door',id:'entry',wallId:walls[0].id,
+    offsetMm:400,widthMm:900,heightMm:2100,sillMm:0}]};
+  const window = {...base,operationId:'window',edits:[{type:'add_window',id:'light',wallId:walls[1].id,
+    offsetMm:300,widthMm:1000,heightMm:1100,sillMm:820}]};
+  const first = await call(owner,'apply_project_edits',door);
+  const second = await call(peer,'apply_project_edits',window);
+  assert.ok(first.revisionId && second.revisionId,JSON.stringify({first,second}));
+  const updated = await call(owner,'get_project_revision',{projectId,revisionId:second.revisionId});
+  assert.equal(updated.actor.id,'jo');
+  assert.deepEqual(updated.parentRevisionIds,[first.revisionId]);
+  assert.deepEqual(updated.state.model.openings.map(item => item.id).sort(),['entry','light']);
+  await settle();
+  restart(projectId);
+  assert.deepEqual(await call(owner,'create_home',args),home);
+  assert.deepEqual(await call(owner,'initialize_project',setup),initial);
+  assert.deepEqual(await call(owner,'apply_project_edits',door),first);
+  assert.equal(directory.homes('mika').length,1);
+  assert.equal((await call(peer,'list_branches',{projectId})).branches[0].headRevisionId,second.revisionId);
+  assert.deepEqual((await call(owner,'get_project_revision',{projectId,revisionId})).state.model.openings,[]);
+});
+
+test('an empty account discovers setup tools only on a creation-enabled host with a current directory', async t => {
+  const {directory,request,login,env} = homeApp(t);
+  const rpc = await connectRpc(request,await login('quinn'));
+  const list = async () => (await catalog(rpc)).map(tool => tool.name);
+  env.ALLOW_CREATION = false;
+  let names = await list();
+  assert.ok(!names.includes('create_home'));
+  assert.ok(firstProjectTools.every(name => !names.includes(name)));
+  env.ALLOW_CREATION = true;
+  const authorize = directory.authorizeAccount.bind(directory);
+  const old = t.mock.method(directory,'authorizeAccount',async (...input) =>
+    ({...await authorize(...input),supportsAgentSetup:undefined}));
+  names = await list();
+  assert.ok(names.includes('create_home'));
+  assert.ok(firstProjectTools.every(name => !names.includes(name)));
+  old.mock.restore();
+  names = await list();
+  assert.ok(firstProjectTools.every(name => names.includes(name)));
+  const invalid = await call(rpc,'create_home',{name:'Den',slug:'den',requestId:'den1',room:{width:12,depth:15,unit:'ft'}});
+  assert.equal(invalid.error.code,'invalid_arguments');
+  assert.deepEqual(directory.homes('quinn'),[]);
+});
+
+test('the initial catalog matches the native coordinator and its model-only example is runnable',async t=>{
+  const {request,login,settle}=homeApp(t);
+  const rpc=await connectRpc(request,await login('indigo'));
+  const initial=await catalog(rpc);
+  const {projectId}=await call(rpc,'create_home',{name:'Hawthorn',slug:'hawthorn',requestId:'start'});
+  const {modelExample}=await call(rpc,'get_model_documentation',{projectId,topic:'setup'});
+  assert.equal(modelExample.arguments.floorPlan,undefined);
+  assert.equal(modelExample.arguments.projectId,projectId);
+  const {revisionId}=await call(rpc,modelExample.tool,modelExample.arguments);
+  assert.ok(revisionId);
+  await settle();
+  // The order of the store's edit handlers has no effect on JSON Schema oneOf.
+  function ordered(tool) {
+    if (['apply_project_edits','evaluate_project_edits'].includes(tool.name)) tool.inputSchema.properties.edits.items.oneOf.sort(
+      (a,b)=>a.properties.type.const.localeCompare(b.properties.type.const));
+    return tool;
+  }
+  const live=new Map((await catalog(rpc)).map(tool=>[tool.name,ordered(tool)]));
+  for (const tool of initial) assert.deepEqual(ordered(tool),live.get(tool.name),tool.name);
+});
+
+test('one tools/list covers unsaved geometry, clearance checks and a guarded shared revision',async t=>{
+  const {request,login,settle}=homeApp(t);
+  const cookie=await login('isla');
+  const owner=await connectRpc(request,cookie);
+  const listed=new Map((await catalog(owner)).map(tool=>[tool.name,tool]));
+  const {projectId}=await call(owner,'create_home',{name:'Loft',slug:'loft',requestId:'loft'});
+  const invoke=(name,args)=>call(owner,name,{projectId,...args});
+  for (const name of ['query_geometry','evaluate_project_edits']) {
+    const tool=listed.get(name);
+    assert.deepEqual(tool.securitySchemes[0].scopes,['turnkey:read']);
+    assert.deepEqual((await invoke('get_model_documentation',{topic:'tool/'+name})).inputSchema,tool.inputSchema);
+  }
+  const editsSchema=listed.get('evaluate_project_edits').inputSchema.properties.edits;
+  assert.deepEqual(editsSchema,listed.get('apply_project_edits').inputSchema.properties.edits);
+  assert.ok(editsSchema.items.oneOf.some(entry=>entry.properties.type.const==='set_constraint'));
+  const spatial=await invoke('get_model_documentation',{topic:'spatial'});
+  assert.match(spatial.text,/minimum_clearance/);
+  assert.equal((await invoke(spatial.initialExample.tool,spatial.initialExample.arguments)).status,'pass');
+  const room={id:'den',name:'Den',levelId:'entry',polygonMm:[[0,0],[5000,0],[5000,3200],[0,3200]]};
+  const wall={id:'front',roomIds:['den'],startMm:[0,-50],endMm:[5000,-50],heightMm:2800,thicknessMm:100};
+  const model={schemaVersion:1,levels:[{id:'entry',name:'Entry',elevationMm:0}],rooms:[room],walls:[wall],
+    openings:[{id:'door',kind:'door',wallId:'front',offsetMm:500,widthMm:1000,sillMm:0,heightMm:2100}]};
+  const state={model,design:{schemaVersion:1,geometryRevision:'measurements',instances:[]}};
+  const wallQuery={type:'wall_runs',wallId:'front',bottomMm:0,topMm:700};
+  const draft=await invoke('evaluate_project_edits',{state,queries:[wallQuery]});
+  assert.equal(draft.status,'pass',JSON.stringify(draft));
+  assert.deepEqual(draft.results[0].runs.map(r=>r.lengthMm),[500,3500]);
+  assert.deepEqual((await invoke('list_branches')).branches,[]);
+  const branch='main';
+  const {revisionId}=await invoke('initialize_project',{branch,operationId:'seed',state});
+  const asset={type:'add_catalog_asset',id:'seat',name:'Seat',widthMm:600,depthMm:600,heightMm:700};
+  const place=(id,xMm)=>({type:'place_furniture',instance:{id,assetRevision:'seat',roomId:'den',xMm,yMm:1000,zMm:0,yawDeg:0}});
+  const instanceIds=['left','right'],queries=[{type:'clearance',instanceIds}];
+  const constraint={id:'passage',instanceIds,type:'minimum_clearance',priority:'required',source:'Household brief',minimumMm:900};
+  const batch={branch,baseRevisionId:revisionId,edits:[asset,place('left',1000),place('right',3000),{type:'set_constraint',constraint}]};
+  const reader=await connectRpc(request,cookie,'/mcp','turnkey:read');
+  const checked=await call(reader,'evaluate_project_edits',{projectId,...batch,queries});
+  assert.equal(checked.status,'pass',JSON.stringify(checked));
+  assert.equal(checked.constraints[0].measurement.distanceMm,1400);
+  assert.equal((await invoke('list_branches')).branches[0].headRevisionId,revisionId);
+  const saved=await invoke('apply_project_edits',{...batch,operationId:'place'});
+  assert.ok(saved.revisionId,JSON.stringify(saved));
+  const baseRevisionId=saved.revisionId;
+  const read=await invoke('query_geometry',{revisionId:baseRevisionId,queries:[...queries,{type:'relationships',wallId:'front'}]});
+  assert.equal(read.results[0].distanceMm,1400);
+  assert.deepEqual(read.results[1].openingIds,['door']);
+  assert.deepEqual(read.constraints,checked.constraints);
+  const context=await invoke('get_room_context',{revisionId:baseRevisionId,roomId:room.id});
+  assert.deepEqual(context.constraints,checked.constraints);
+  const move=(id,pose)=>({type:'move_furniture',id,pose});
+  const edit={branch,baseRevisionId,edits:[move('left',{xMm:1800})]};
+  const blocked=await invoke('evaluate_project_edits',{...edit,queries});
+  assert.equal(blocked.status,'blocked');
+  assert.equal(blocked.issues[0].kind,'constraint_violation');
+  assert.equal(blocked.results[0].distanceMm,600);
+  assert.equal(blocked.results[0].previousDistanceMm,1400);
+  const resized=await invoke('evaluate_project_edits',{branch,baseRevisionId,edits:[
+    {type:'resize_wall',id:'front',startMm:[0,50],endMm:[5000,50]},
+    {type:'set_room_footprint',id:'den',polygonMm:[[0,100],[5000,100],[5000,3200],[0,3200]]},
+  ]});
+  assert.deepEqual(resized.changedRooms,[{roomId:'den',beforeAreaMm2:16000000,afterAreaMm2:15500000}]);
+  assert.ok(resized.warnings.some(w=>w.kind==='unverified_boundary'));
+  const rejected=await invoke('apply_project_edits',{...edit,operationId:'blocked'});
+  assert.equal(rejected.error.details.kind,'constraint_violation');
+  const advisory=await invoke('evaluate_project_edits',{...edit,edits:[...edit.edits,
+    {type:'set_constraint',constraint:{...constraint,priority:'preferred'}}]});
+  assert.equal(advisory.status,'warning');
+  assert.equal(advisory.warnings[0].constraintId,'passage');
+  const threshold=await invoke('evaluate_project_edits',{branch,baseRevisionId,edits:[move('left',{yMm:300})]});
+  assert.equal(threshold.warnings[0].kind,'blocked_doorway');
+  assert.equal((await invoke('list_branches')).branches[0].headRevisionId,baseRevisionId);
+  assert.equal((await invoke('evaluate_project_edits',batch)).error.code,'branch_conflict');
+  assert.equal((await invoke('evaluate_project_edits',{state,...edit})).error.code,'invalid_arguments');
+  assert.equal((await invoke('query_geometry',{revisionId,queries:[{...wallQuery,topMm:0}]})).error.code,'invalid_arguments');
+  assert.equal((await invoke('query_geometry',{revisionId,queries})).status,'incomplete');
+  assert.equal((await invoke('evaluate_project_edits',{...edit,edits:[{...edit.edits[0],bogus:1}]})).error.code,'invalid_arguments');
+  // Each alternative preserves 900 mm independently. Together the moves
+  // leave only 400 mm. Keep main untouched until the conflict is resolved.
+  await invoke('create_branch',{name:'option',fromRevisionId:baseRevisionId,operationId:'fork'});
+  const left=await invoke('apply_project_edits',{branch,baseRevisionId,operationId:'left',edits:[move('left',{xMm:1500})]});
+  const right=await invoke('apply_project_edits',{branch:'option',baseRevisionId,operationId:'right',edits:[move('right',{xMm:2500})]});
+  const plan=await invoke('prepare_merge',{sourceBranch:'option',targetBranch:branch,
+    expectedSourceHeadRevisionId:right.revisionId,expectedTargetHeadRevisionId:left.revisionId,operationId:'review'});
+  assert.equal(plan.conflicts[0].kind,'constraint_violation');
+  assert.equal(plan.conflicts[0].issues[0].measurement.distanceMm,400);
+  assert.equal((await invoke('commit_merge',{planId:plan.id,operationId:'invalid'})).error.code,'merge_blocked');
+  const other=await connectRpc(request,await login('stranger'));
+  assert.equal((await call(other,'evaluate_project_edits',{projectId,...edit})).error.code,'project_not_found');
+  await settle();
+});

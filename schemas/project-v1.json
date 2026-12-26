@@ -352,6 +352,7 @@
     "RoomContext": {
       "type": "object",
       "properties": {
+        "constraints": {"type":"array","items":{"$ref":"#/$defs/ConstraintResult"}},
         "sourceObjectStatus": {"$ref":"#/$defs/SourceObjectStatus"},
         "sourceObjects": {"type":"array","items":{"$ref":"#/$defs/SourceObject"}},
         "schemaVersion": {
@@ -373,6 +374,39 @@
         "revisionId",
         "roomId"
       ]
+    },
+    "MinimumClearanceConstraint": {
+      "type":"object","additionalProperties":false,
+      "required":["id","type","instanceIds","minimumMm","priority","source"],
+      "properties":{
+        "id":{"$ref":"#/$defs/identifier"},
+        "type":{"const":"minimum_clearance"},
+        "instanceIds":{"type":"array","minItems":2,"maxItems":2,"uniqueItems":true,
+          "items":{"type":"string","minLength":1,"maxLength":256},
+          "description":"Two distinct furniture instance IDs on the same level."},
+        "minimumMm":{"type":"number","exclusiveMinimum":0,"description":"Minimum horizontal gap between measured footprints in millimeters."},
+        "priority":{"enum":["required","preferred"],"description":"Required blocks a save if the gap is too small or unknown. Preferred reports the result without blocking."},
+        "source":{"type":"string","minLength":1,"maxLength":1024,"description":"Where this requirement or preference came from."}
+      }
+    },
+    "ConstraintResult": {
+      "type":"object","required":["id","type","instanceIds","minimumMm","priority","source","measurement","status"],
+      "properties":{
+        "status":{"enum":["pass","fail","unknown"]},
+        "measurement":{"type":"object","required":["status"],"properties":{
+          "status":{"enum":["measured","unknown"]},"distanceMm":{"type":"number"},"reason":{"type":"string"}
+        }}
+      }
+    },
+    "SetConstraint": {
+      "type":"object","additionalProperties":false,"required":["type","constraint"],
+      "description":"Add or replace a minimum clearance rule by its stable ID. Both referenced furniture instances must exist after the batch.",
+      "properties":{"type":{"const":"set_constraint"},"constraint":{"$ref":"#/$defs/MinimumClearanceConstraint"}}
+    },
+    "RemoveConstraint": {
+      "type":"object","additionalProperties":false,"required":["type","id"],
+      "description":"Remove one saved constraint by its stable ID. To remove a referenced furniture instance, remove or replace its constraints in the same batch.",
+      "properties":{"type":{"const":"remove_constraint"},"id":{"$ref":"#/$defs/identifier"}}
     },
     "WallMount": {
       "type":"object","required":["wallId","side"],"additionalProperties":false,
@@ -1407,6 +1441,7 @@
       "required":["schemaVersion","levels","rooms","walls","openings"],
       "properties":{
         "placementValidationVersion":{"const":1,"description":"Require measured placement envelopes for all placed instances. Older projects can opt in incrementally by describing individual assets."},
+        "constraints":{"type":"array","items":{"$ref":"#/$defs/MinimumClearanceConstraint"}},
         "schemaVersion":{"const":1},
         "levels":{"type":"array","items":{"type":"object","required":["id","name","elevationMm"]}},
         "rooms":{"type":"array","items":{"type":"object","required":["id","name","levelId","polygonMm"],"properties":{"outdoor":{"$ref":"#/$defs/OutdoorRoom"}}}},

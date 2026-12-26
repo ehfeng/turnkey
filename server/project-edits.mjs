@@ -1,6 +1,6 @@
 import { normalizeDesignSnapshot, normalizeWallMount } from '../shared/design.mjs';
 import { furnitureDependencies as roomFrame, requirePlacementFrame } from '../shared/project-model.mjs';
-import { copy, equal, normalizeProjectState, projectError, required } from '../shared/project.mjs';
+import { copy, equal, evaluateProjectState, normalizeProjectState, projectError, required } from '../shared/project.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
 
 function fields(object, allowed) {
@@ -85,7 +85,7 @@ export function editConflict(op, currentHeadRevisionId, conflicts, affectedObjec
 // Edit descriptors are trusted, synchronous, deterministic project capabilities. Each
 // applies a single user command. Dependencies identify data read but not necessarily
 // written (e.g. the wall on which an opening is placed). Clients cannot omit checks.
-export function applyTypedBatch(types, observedState, headState, op, currentHeadRevisionId, projectId) {
+function prepareBatch(types, observedState, headState, op, currentHeadRevisionId, projectId) {
   if (!Array.isArray(op.edits) || !op.edits.length || op.edits.length > 100) {
     throw projectError(400, 'invalid_edit', 'Supply a batch of 1–100 typed edits.');
   }
@@ -130,14 +130,25 @@ export function applyTypedBatch(types, observedState, headState, op, currentHead
     }
     observed = next;
   }
+  return {observed,candidate,affectedObjectIds:[...affected]};
+}
+
+// A proposal runs only on its pinned base. It cannot reconcile with a new head.
+export function evaluateTypedBatch(types, base, op, projectId) {
+  const {observed,affectedObjectIds} = prepareBatch(types,base,null,op,op.baseRevisionId,projectId);
+  return {...evaluateProjectState(observed),affectedObjectIds};
+}
+
+export function applyTypedBatch(types, observedState, headState, op, currentHeadRevisionId, projectId) {
+  const {observed,candidate,affectedObjectIds} = prepareBatch(types,observedState,headState,op,currentHeadRevisionId,projectId);
   // The submitted batch must make sense on its observed base in its own right.
   // A draft may temporarily break a relationship between two edits in the batch.
   const authored = normalizeProjectState(observed,{validatedParent:observedState});
-  if (candidate === null || candidate === observed) return {state:authored,affectedObjectIds:[...affected]};
+  if (candidate === null || candidate === observed) return {state:authored,affectedObjectIds};
   try {
-    return {state:normalizeProjectState(candidate,{validatedParent:headState}),affectedObjectIds:[...affected]};
+    return {state:normalizeProjectState(candidate,{validatedParent:headState}),affectedObjectIds};
   } catch (error) {
     if (error.status !== 400) throw error;
-    throw editConflict(op,currentHeadRevisionId,[{kind:'validation',code:error.code,message:error.message,details:error.details}], [...affected]);
+    throw editConflict(op,currentHeadRevisionId,[{kind:'validation',code:error.code,message:error.message,details:error.details}],affectedObjectIds);
   }
 }

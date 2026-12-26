@@ -46,11 +46,12 @@ export function guideContent(origin, policies) {
           <blockquote id="first-prompt">Which homes can I access in Turnkey? Show me their names and links. Don’t make any changes.</blockquote>
           <button type="button" data-copy="first-prompt">Copy prompt</button>
         </div>
-        <p>Your assistant should call <code>list_homes</code>. An empty list can mean you have no homes yet. If one is missing, check your Google account and invitation. Refresh the assistant’s tool list after adding your first home.</p>
+        <p>Your assistant should call <code>list_homes</code>. An empty list can mean you have no homes yet. If one is missing, check your Google account and invitation.</p>
       </section>
       <section id="layouts">
         <h2>Try a layout</h2>
-        <p>For a new home, start with a floor plan or sketch and ask which measurements to take. For a furnished model, replace “Maple House” with your home’s name or link.</p>
+        <p>Give your assistant a floor plan or measurements. Try asking “Build a 3D model from this plan. Flag any missing dimensions, save it in a new Turnkey project and show me a preview.” Saving needs write access.</p>
+        <p>For a furnished model, replace “Maple House” with your home’s name or link.</p>
         <h3>Check the fit</h3>
         <div class="guide-prompt">
           <blockquote id="fit-prompt">In Maple House, would a 90-inch sofa fit beside the living room door? Show the usable wall length, check the door swing and flag any missing measurements. Leave the design unchanged.</blockquote>
@@ -68,10 +69,11 @@ export function guideContent(origin, policies) {
         <p>The account endpoint uses stateless Streamable HTTP and OAuth. Turnkey accepts the ChatGPT and Claude connector callbacks. Read operations require <code>turnkey:read</code>. Edits also require <code>turnkey:write</code> and permission for that home.</p>
         <ol>
           <li>Discover tools with <code>tools/list</code>. Call <code>list_homes</code> with no arguments. Match the home by name or URL and ask the user if several match.</li>
-          <li>When the user asks for a separate home and <code>create_home</code> is available, supply a name, a URL slug and a fresh <code>requestId</code>. Reuse that ID for identical retries. Refresh the tool list and read the <code>setup</code> topic for the new home.</li>
+          <li>When the user asks for a separate home and <code>create_home</code> is available, supply a name, a URL slug and a fresh <code>requestId</code>. Reuse that ID for identical retries. For an empty home, read the <code>setup</code> topic. Author the floor plan and 3D geometry, check the proposed state with <code>evaluate_project_edits</code>, then save it with <code>initialize_project</code> and share <code>viewerUrl</code>. Use <code>render_room</code> for a preview.</li>
           <li>Use <code>list_homes</code> with <code>includeArchived</code> to check ownership and find archived homes. Owners can use <code>update_home</code>, <code>archive_home</code> and <code>restore_home</code>. For permanent deletion, call <code>prepare_delete_home</code>, show the warning and <code>approvalUrl</code>, and wait for the owner to approve in Turnkey before calling <code>delete_home</code>.</li>
           <li>Pass the returned <code>projectId</code> to <code>get_model_documentation</code> and every project tool. Capabilities vary by home.</li>
           <li>Use <code>list_branches</code> and <code>get_project_revision</code> to read the exact design. For a new option, call <code>create_branch</code> with that revision as <code>fromRevisionId</code>.</li>
+          <li>On native models, use <code>query_geometry</code> for wall spans, relationships or furniture gaps. Read the <code>spatial</code> topic for clearance rules. Check proposed edits before saving.</li>
           <li>Supply the branch and <code>baseRevisionId</code> for typed edits. Use a fresh <code>operationId</code> for each change and reuse it for identical retries. Review the saved revision before merging.</li>
         </ol>
         <a href="https://github.com/ehfeng/turnkey/blob/main/docs/project-api.md#connect-a-chat-client">Full MCP and project API reference</a>

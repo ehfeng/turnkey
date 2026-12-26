@@ -38,13 +38,14 @@ test('native and working-copy batches describe each built-in edit with standalon
   const {call, list} = client(store, {sourceAuthoring:{projectId}});
   const tools = await list();
   const schemas = [];
-  for (const name of ['apply_project_edits','edit_working_model']) {
+  for (const name of ['apply_project_edits','evaluate_project_edits','edit_working_model']) {
     const {inputSchema} = tools.find(tool => tool.name === name);
     const doc = await call('get_model_documentation', {topic:'tool/'+name});
     assert.deepEqual(doc.inputSchema, inputSchema);
     assert.doesNotMatch(JSON.stringify(inputSchema), /"\$ref"/);
     const {oneOf} = inputSchema.properties.edits.items;
-    assert.deepEqual(oneOf.map(op => op.properties.type.const).sort(), [...store.supportedEditTypes].sort());
+    const supported=store.supportedEditTypes.filter(type=>name!=='edit_working_model' || !['set_constraint','remove_constraint'].includes(type));
+    assert.deepEqual(oneOf.map(op => op.properties.type.const).sort(), supported.sort());
     for (const op of oneOf) {
       assert.ok(op.description);
       assert.ok(op.required.includes('type'));
@@ -54,6 +55,9 @@ test('native and working-copy batches describe each built-in edit with standalon
     schemas.push(Object.fromEntries(oneOf.map(op => [op.properties.type.const, op])));
   }
   assert.deepEqual(schemas[0], schemas[1]);
+  const {set_constraint,remove_constraint,...shared}=schemas[0];
+  assert.ok(set_constraint && remove_constraint);
+  assert.deepEqual(shared,schemas[2]);
   assert.ok(schemas[0].add_room.required.includes('polygonMm'));
   assert.ok(schemas[0].add_catalog_asset.required.includes('heightMm'));
   for (const topic of ['source_authoring','edits']) {

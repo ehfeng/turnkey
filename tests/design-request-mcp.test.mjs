@@ -67,11 +67,24 @@ test('MCP distinguishes public snapshots and contributor messages from private f
 });
 
 test('account MCP signs in an outsider, selects a subset, requests revisions and accepts exactly what was reviewed',async t=>{
-  const {owner,connect,published,revisionId,settle}=await fixture(t);
+  const {owner,connect,published,revisionId,settle,env}=await fixture(t);
   const visitor=await connect('visitor');
   const catalog=(await (await visitor.rpc('tools/list')).json()).result.tools;
   assert.ok(catalog.some(tool=>tool.name==='fork_design'));
-  assert.ok(!catalog.some(tool=>tool.name==='get_project_revision'));
+  // A visitor can start their own home. Access to a public snapshot does
+  // not let them use those tools on the publisher's private revision.
+  assert.ok(catalog.some(tool=>tool.name==='get_project_revision'));
+  for (const [name,args] of [
+    ['get_project_revision',{revisionId}],
+    ['apply_project_edits',{branch:'main',baseRevisionId:revisionId,operationId:'outsider',edits:[edit]}],
+  ]) {
+    const {result}=await (await visitor.send(name,args)).json();
+    assert.equal(result.structuredContent.error.code,'project_not_found');
+  }
+  env.ALLOW_CREATION=false;
+  const publicOnly=(await (await visitor.rpc('tools/list')).json()).result.tools;
+  assert.ok(!publicOnly.some(tool=>tool.name==='get_project_revision'));
+  env.ALLOW_CREATION=true;
   assert.equal((await visitor.call('get_model_documentation',{topic:'design_requests'})).topic,'design_requests');
   assert.equal((await visitor.call('get_public_design')).headRevisionId,undefined);
   assert.equal(published.url,origin+page);

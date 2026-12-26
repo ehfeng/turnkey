@@ -2,6 +2,12 @@
 
 A clean app checkout builds the Cloudflare Worker, browser and versions workspace. The Worker can serve a fixed project or route multiple homes through one account directory. House geometry, review files and photos are loaded for the selected project revision. Application deployments and project revisions are independent.
 
+## First project on the account connector
+
+Deploy the native home coordinator supporting geometry-only initialization, spatial queries and required clearance checks, then the account directory with `supportsAgentSetup`, then the app Worker. A combined backend updates the first two together. Older directories retain project-based tool discovery.
+
+Verify the published catalog with an empty, creation-enabled test account. Follow [first model setup](project-api.md#save-an-agent-authored-model) without refreshing the tool list, inspect the pinned viewer and verify another authorized editor can read and edit the revision. Check that the first catalog lists `query_geometry`, `evaluate_project_edits` and both constraint edits. Evaluate the initial state, verify the same queries after saving, and test a required clearance against conflicting edits on a disposable home. Check the published connector separately from the Worker. See [plugin rollout](chatgpt-plugin.md).
+
 ## Public homepage and MCP guide
 
 With `homeDirectory` configured and `redirectHome` enabled, signed-out visitors to the identity origin see the homepage at `/`. Returning members still open their selected home. The public setup guide at `/docs/mcp` explains how to connect an assistant to the authenticated account endpoint at `/mcp`. See [Connect a chat client](project-api.md#connect-a-chat-client) for the OAuth flow.

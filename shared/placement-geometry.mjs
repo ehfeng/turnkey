@@ -1,6 +1,6 @@
 // Model coordinates are in millimetres, with positive z up. Version 1 uses
 // measured solid cuboids in asset-local axes and allows 1 mm of contact error.
-const toleranceMm = 1;
+export const toleranceMm = 1;
 const dot = (a,b) => a[0]*b[0]+a[1]*b[1];
 const issueRef = (component,group,id) => ({component,group,id});
 const instanceRef = id => issueRef('design','instances',id);
@@ -35,6 +35,29 @@ export function wallSolids(wall,openings) {
   return solids;
 }
 
+// Room-local furniture poses use the room frame; footprints and wall endpoints are level-local.
+export function roomToLevel(room, x, y) {
+  const angle = (room.yawDeg ?? 0) * Math.PI/180;
+  const [ox,oy] = room.originMm ?? [0,0];
+  return [ox+x*Math.cos(angle)-y*Math.sin(angle),oy+x*Math.sin(angle)+y*Math.cos(angle)];
+}
+
+export function placementBoxes(room,instance,envelope,transform=roomToLevel) {
+  const angle=((room.yawDeg??0)+instance.yawDeg)*Math.PI/180;
+  const axes=[[Math.cos(angle),Math.sin(angle)],[-Math.sin(angle),Math.cos(angle)]];
+  const origin=transform(room,instance.xMm,instance.yMm);
+  return (envelope.solids??[envelope]).map(box=>orientedBox(box,instance,origin,axes));
+}
+
+export function wallBox(wall,{start,end,bottom,top}) {
+  const delta=wall.endMm.map((v,i)=>v-wall.startMm[i]),length=Math.hypot(...delta);
+  const along=delta.map(v=>v/length),normal=[-along[1],along[0]];
+  return {
+    axes:[along,normal],center:wall.startMm.map((v,i)=>v+along[i]*(start+end)/2),
+    half:[(end-start)/2,wall.thicknessMm/2,(top-bottom)/2],bottom,top,
+  };
+}
+
 function orientedBox(box, instance, origin, axes) {
   const mid=box.minMm.map((v,i) => (v+box.maxMm[i])/2);
   const half=box.minMm.map((v,i) => (box.maxMm[i]-v)/2);
@@ -51,7 +74,7 @@ const overlap=(a,b) => Math.min(a[1]-b[0],b[1]-a[0]);
 
 // Index the enclosing level-space box of each placement and each solid
 // section of wall. The exact solid test below still decides contact and depth.
-function worldBounds(boxes) {
+export function worldBounds(boxes) {
   let minX=Infinity,minY=Infinity,bottom=Infinity,maxX=-Infinity,maxY=-Infinity,top=-Infinity;
   for (const {center,half,axes,bottom:lo,top:hi} of boxes) {
     const dx=half[0]*Math.abs(axes[0][0])+half[1]*Math.abs(axes[1][0]);
@@ -80,7 +103,7 @@ function gridCells(minX,minY,maxX,maxY) {
   return keys;
 }
 
-function spatialIndex() {
+export function spatialIndex() {
   const levels=new Map();
   function add(entry) {
     if (!levels.has(entry.levelId)) levels.set(entry.levelId,{all:[],large:[],grid:new Map()});
@@ -112,10 +135,10 @@ function spatialIndex() {
   return {add,candidates};
 }
 
-function penetration(a,b) {
+export function penetration(a,b,projected=false) {
   // The four horizontal face normals and vertical axis form the exact
   // separating-axis test for two upright, yaw-rotated solid cuboids.
-  let depth=overlap([a.bottom,a.top],[b.bottom,b.top]);
+  let depth=projected ? Infinity : overlap([a.bottom,a.top],[b.bottom,b.top]);
   for (const axis of [...a.axes,...b.axes]) depth=Math.min(depth,overlap(range(a,axis),range(b,axis)));
   return depth;
 }
@@ -136,10 +159,8 @@ export function placementRelationships({design,assets,rooms,walls,openings,roomT
       report('missing_placement_geometry','Supply the room floor outline to verify the placement and its support.',{field:'roomId'});
       continue;
     }
-    const angle=((room.yawDeg??0)+instance.yawDeg)*Math.PI/180;
-    const axes=[[Math.cos(angle),Math.sin(angle)],[-Math.sin(angle),Math.cos(angle)]];
-    const origin=roomToLevel(room,instance.xMm,instance.yMm);
-    const boxes=(envelope.solids??[envelope]).map(box=>orientedBox(box,instance,origin,axes));
+    const boxes=placementBoxes(room,instance,envelope,roomToLevel);
+    const {axes}=boxes[0];
     objects.push({id,roomId,levelId:room.levelId,boxes,bounds:worldBounds(boxes),envelope,instance,report});
     if (envelope.support==='floor') {
       if (wallMount) report('invalid_support','This floor-supported asset cannot use a wall mount.',{field:'wallMount'});
@@ -182,15 +203,9 @@ export function placementRelationships({design,assets,rooms,walls,openings,roomT
   if (!objects.length) return problems;
   const structure=spatialIndex(),previous=spatialIndex();
   for (const wall of walls.values()) {
-    const delta=wall.endMm.map((v,i)=>v-wall.startMm[i]),length=Math.hypot(...delta);
-    if (!length) continue;
-    const along=delta.map(v=>v/length),normal=[-along[1],along[0]];
     const levelId=wall.levelId??rooms.get(wall.roomIds[0])?.levelId;
-    for (const {start,end,bottom,top} of wallSolids(wall,openings.get(wall.id)??[])) {
-      const box={
-        axes:[along,normal],center:wall.startMm.map((v,i)=>v+along[i]*(start+end)/2),
-        half:[(end-start)/2,wall.thicknessMm/2,(top-bottom)/2],bottom,top,
-      };
+    for (const part of wallSolids(wall,openings.get(wall.id)??[])) {
+      const box=wallBox(wall,part);
       structure.add({wallId:wall.id,levelId,box,bounds:worldBounds([box])});
     }
   }

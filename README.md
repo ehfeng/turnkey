@@ -8,6 +8,8 @@ The CLI also opens a local renovation project, assembles its Three.js builders a
 
 Explore [Mallorn House](https://turnkey.place/projects/mallorn-house) without signing in. Walk through three levels, measure the floor plan and swap the fireside seating for a table for eight. Choose **Make a copy** to save the selected layout in your account. In your private copy, open the project name and choose **Furniture** to try your own arrangements.
 
+Ask your assistant to build a 3D model from your floor plan or measurements. The assistant authors the geometry and [saves the first revision](docs/project-api.md#save-an-agent-authored-model) in Turnkey. You and your collaborators can [check geometry and save clearance rules](docs/project-api.md#check-geometry-and-save-clearance-rules) on the same design.
+
 [Investigate production performance](docs/performance.md) · [Changelog](CHANGELOG.md)
 
 ## Explore a hosted project

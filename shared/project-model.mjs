@@ -1,6 +1,9 @@
 import { DesignError, normalizeDesignSnapshot, requiredDesignString } from './design.mjs';
 import { validateRoomPolygon } from './project-board.mjs';
-import { placementRelationships, validPlacementEnvelope } from './placement-geometry.mjs';
+import { placementRelationships, roomToLevel, validPlacementEnvelope } from './placement-geometry.mjs';
+import { queryGeometry } from './spatial-queries.mjs';
+
+export {roomToLevel};
 
 const groups = ['levels', 'rooms', 'walls', 'openings', 'finishes', 'meshes', 'calibrations'];
 const recordGroups = ['decisions', 'measurements', 'evidence', 'permits', 'validations'];
@@ -62,13 +65,6 @@ function insideRoom([x,y], polygon, roundingMm = 0) {
     if ((ay>y)!==(by>y) && x < ax + (bx-ax)*(y-ay)/(by-ay)) inside = !inside;
   }
   return inside;
-}
-
-// Room-local furniture poses use the room frame; footprints and wall endpoints are level-local.
-export function roomToLevel(room, x, y) {
-  const angle = (room.yawDeg ?? 0) * Math.PI/180;
-  const [ox,oy] = room.originMm ?? [0,0];
-  return [ox+x*Math.cos(angle)-y*Math.sin(angle),oy+x*Math.sin(angle)+y*Math.cos(angle)];
 }
 
 // Rotate the room into the furniture frame. Besides checking its corners,
@@ -224,6 +220,61 @@ export function validateProjectRecords(model,records) {
   rejectIssues(recordRelationships(model,records));
 }
 
+const constraintFields = ['id','type','instanceIds','minimumMm','priority','source'];
+function checkConstraint(row,path) {
+  if (!record(row) || row.type!=='minimum_clearance' || Object.keys(row).some(key=>!constraintFields.includes(key)))
+    invalid(path,'Supply a minimum_clearance constraint with only supported fields.');
+  requiredDesignString(row.id,'constraint ID',1024);
+  requiredDesignString(row.source,'constraint source',1024);
+  if (!Array.isArray(row.instanceIds) || row.instanceIds.length!==2 || row.instanceIds[0]===row.instanceIds[1])
+    invalid(path+'/instanceIds','Identify two distinct furniture instances.');
+  for (const id of row.instanceIds) requiredDesignString(id,'furniture instance ID');
+  if (!positive(row.minimumMm)) invalid(path+'/minimumMm','Specify a positive clearance in millimeters.');
+  if (!['required','preferred'].includes(row.priority)) invalid(path+'/priority','Choose required or preferred.');
+}
+
+// Measurements are revision-specific. Only the rule belongs in the model.
+export function constraintResults(state) {
+  const rows=state.model?.constraints;
+  if (rows===undefined) return [];
+  const constraints=indexed(rows,'/model/constraints');
+  const results=[];
+  for (const row of constraints.values()) {
+    checkConstraint(row,'/model/constraints/@'+row.id);
+    const instanceIds=[...row.instanceIds];
+    const measurement=queryGeometry(state,{type:'clearance',instanceIds});
+    // Ignore only floating point noise from projecting rotated footprint edges.
+    const epsilon=Math.min(1e-7,row.minimumMm*1e-12);
+    const status=measurement.status!=='measured' || !Number.isFinite(measurement.distanceMm)
+      ? 'unknown' : measurement.distanceMm+epsilon>=row.minimumMm ? 'pass' : 'fail';
+    results.push({...row,instanceIds,measurement,status});
+  }
+  return results;
+}
+
+function checkConstraints(state,add) {
+  if (state.model.constraints===undefined) return;
+  const instances=new Map(state.design.instances.map(item=>[item.id,item]));
+  for (const result of constraintResults(state)) {
+    const {id,instanceIds,priority,minimumMm,measurement,status,source}=result;
+    const entities=[ref('constraints',id),...instanceIds.map(key=>ref('instances',key))];
+    const missing=instanceIds.filter(key=>!instances.has(key));
+    if (missing.length) {
+      add('missing_reference','A clearance constraint references missing furniture.',entities,
+        {field:'instanceIds',constraintId:id,missingInstanceIds:missing});
+    } else if (priority==='required' && status!=='pass') {
+      // Asset geometry and room frames can also move a footprint during a merge.
+      const pair=instanceIds.map(key=>instances.get(key));
+      for (const room of new Set(pair.map(item=>item.roomId))) entities.push(ref('rooms',room));
+      for (const asset of new Set(pair.map(item=>item.assetRevision))) entities.push(ref('assets',asset));
+      const unknown=status==='unknown';
+      add(unknown?'constraint_unknown':'constraint_violation',
+        unknown ? 'The required clearance could not be measured.' : 'The furniture is closer than the required clearance.',
+        entities,{constraintId:id,instanceIds,minimumMm,priority,source,measurement,status});
+    }
+  }
+}
+
 export function modelRelationships(model, records = {}, design = {instances:[]}, catalog) {
   const {tables,add,references,problems}=relationshipTables(model,records);
   const assets = indexed(catalog?.assets ?? [], '/catalog/assets');
@@ -348,6 +399,7 @@ export function modelRelationships(model, records = {}, design = {instances:[]},
   }
   problems.push(...placementRelationships({design,assets,rooms:tables.rooms,walls:tables.walls,openings:byWall,roomToLevel,
     requireEnvelopes:model.placementValidationVersion===1}));
+  checkConstraints({model,design,catalog},add);
   checkRecords(tables,add,references);
   return problems;
 }
@@ -366,7 +418,8 @@ function rejectIssues(issues,draftDiagnostics) {
   const issue = draftDiagnostics ? issues.find(item => !renderablePlacementIssues.has(item.kind)) : issues[0];
   if (issue) {
     const [{component,group,id}] = issue.entities;
-    invalid('/'+component+'/'+group+'/@'+id+(issue.field?'/'+issue.field:''),issue.message,{...issue,documentationTopic:group==='openings'?'wall_openings':'model'});
+    const documentationTopic=group==='openings'?'wall_openings':group==='constraints'?'spatial':'model';
+    invalid('/'+component+'/'+group+'/@'+id+(issue.field?'/'+issue.field:''),issue.message,{...issue,documentationTopic});
   }
   if (draftDiagnostics) draftDiagnostics.push(...issues);
 }
@@ -453,6 +506,27 @@ function appendRecord(group) {
   };
 }
 export const modelEditTypes = {
+  set_constraint: {
+    apply(state,edit) {
+      checkFields(edit,['type','constraint']);
+      checkConstraint(edit.constraint,'/operations/constraint');
+      const rows=requireModel(state).constraints??=[];
+      const row=structuredClone(edit.constraint);
+      const index=rows.findIndex(item=>item.id===row.id);
+      const previous=rows[index];
+      if (previous) rows[index]=row;
+      else rows.push(row);
+      return [...new Set([row.id,...row.instanceIds,...(previous?.instanceIds??[])])];
+    },
+  },
+  remove_constraint: {
+    apply(state,edit) {
+      checkFields(edit,['type','id']);
+      const model=requireModel(state),row=findRecord(model,'constraints',edit.id);
+      model.constraints.splice(model.constraints.indexOf(row),1);
+      return [row.id,...row.instanceIds];
+    },
+  },
   add_room: {
     apply(state,edit) {
       checkFields(edit,['type','id','name','levelId','polygonMm','originMm','yawDeg','finishId','outdoor']);
@@ -657,7 +731,9 @@ export function getModelRoomContext(state,roomId) {
   const wallIds=new Set(walls.map(wall=>wall.id)),openings=model.openings.filter(o=>wallIds.has(o.wallId));
   const meshes=(model.meshes??[]).filter(m=>m.roomId===roomId);
   const furniture=state.design.instances.filter(i=>i.roomId===roomId);
-  const ids=new Set([roomId,...walls.concat(openings,meshes,furniture).map(o=>o.id)]);
+  const placed=new Set(furniture.map(item=>item.id));
+  const constraints=constraintResults(state).filter(rule=>rule.instanceIds.some(id=>placed.has(id)));
+  const ids=new Set([roomId,...walls.concat(openings,meshes,furniture,constraints).map(o=>o.id)]);
   const finishIds=new Set([room.finishId,...walls.map(w=>w.finishId)]);
   const records={};
   const relevant=r=>r.roomId===roomId || r.roomIds?.includes(roomId) || [r.objectId,r.featureId,...(r.objectIds??[]),...(r.affectedObjectIds??[])].some(id=>ids.has(id));
@@ -672,5 +748,5 @@ export function getModelRoomContext(state,roomId) {
   const memberships=(state.boards?.memberships??[]).filter(m=>m.roomId===roomId);
   const pinIds=new Set(memberships.map(m=>m.pinId));
   const pins=(state.boards?.pins??[]).filter(p=>pinIds.has(p.id)||ids.has(p.objectId));
-  return structuredClone({room,level,walls,openings,meshes,finishes:(model.finishes??[]).filter(f=>finishIds.has(f.id)),calibrations:(model.calibrations??[]).filter(c=>c.levelId===room.levelId),furniture,records,importedContext,references:{memberships,pins},units:'millimeters',validation:{valid:modelRelationships(model,state.records,state.design,state.catalog).length===0}});
+  return structuredClone({room,level,walls,openings,meshes,finishes:(model.finishes??[]).filter(f=>finishIds.has(f.id)),calibrations:(model.calibrations??[]).filter(c=>c.levelId===room.levelId),furniture,constraints,records,importedContext,references:{memberships,pins},units:'millimeters',validation:{valid:modelRelationships(model,state.records,state.design,state.catalog).length===0}});
 }

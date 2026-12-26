@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "turnkey",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Plan a renovation in 3D, check room measurements and compare furniture layouts in Turnkey.",
   "keywords": [
     "home design",
@@ -16,7 +16,7 @@
         "displayName": "Turnkey",
         "developerName": "Eric Feng",
         "shortDescription": "Plan your renovation in 3D",
-        "longDescription": "Turn a floor plan and measurements into a 3D model of your home. Check how much flooring you need, see whether a sofa fits or compare two layouts side by side. Save alternatives on separate branches and review them before merging changes.\n\nSign in to Turnkey with Google. Read access covers your current and future homes. With write access, you can also make changes where you have permission. Available tools depend on the home and your access.",
+        "longDescription": "Ask your assistant to model your home from a floor plan or measurements. Save the design in Turnkey so collaborators can review and edit it together. Check how much flooring you need, see whether a sofa fits or compare two layouts side by side. Save alternatives on separate branches and review them before merging changes.\n\nSign in to Turnkey with Google. Read access covers your current and future homes. With write access, you can also make changes where you have permission. Available tools depend on the home and your access.",
         "category": "Creativity",
         "websiteURL": "https://turnkey.place/docs/mcp",
         "supportURL": "https://turnkey.place/docs/mcp#support",
@@ -25,7 +25,7 @@
         "logo": "./assets/turnkey.png",
         "composerIcon": "./assets/turnkey.png",
         "defaultPrompt": [
-          "Which homes can I open in Turnkey? Show me their names and links.",
+          "Build a 3D model from my floor plan or measurements, save it in a new Turnkey project and show me a preview.",
           "How many square meters of flooring do I need for my living room?",
           "Help me try a different furniture layout in a separate version of my home."
         ]
@@ -90,7 +90,7 @@
       },
       "publication": {
         "countries": [],
-        "release_notes": "Initial directory release. Connect a Turnkey account to inspect floor plans, measure rooms and compare saved designs."
+        "release_notes": "Your assistant can check a 3D model from measurements before saving it, measure furniture gaps and preserve clearance requirements across edits."
       }
     }
   }
