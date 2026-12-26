@@ -2,6 +2,8 @@
 
 The project Worker authenticates each API operation with a private membership service. The site service handles the deployment's existing routes. Bind the source factory directly to the existing coordinator when the site already owns its membership, sessions and migration routes. Its source working copies and accepted revisions must share the coordinator's SQLite database.
 
+The project Worker template enables persistent application logs with query redaction. Confirm retention and access for this deployment. Existing coordinators need their own logging configuration. See the [performance guide](../../docs/performance.md) for event definitions and aggregate queries.
+
 1. Create a private Artifacts repository and record the namespace, name, stable repository ID, HTTPS Git remote and initial commit. Keep the published source binding and any captured historical design pins with the project migration.
 2. Create private R2 buckets for immutable outputs and the trusted Turnkey runtime. Keep public R2 access disabled. From a Turnkey checkout with its release lockfile, run `node pack-runtime.mjs /path/to/turnkey runtime.tgz`. Put the archive at `runtime/<printed-sha256>.tgz` in the runtime bucket.
 3. In the compute configuration, set `SOURCE_RUNTIME_SHA256`, `SOURCE_REPOSITORY_ID` and `SOURCE_REPOSITORY_REMOTE`. Deploy the compute Worker with its private Durable Object namespace. The Cloudflare-managed Debian image uses the bundled production dependencies and installs Git if needed. For stills and browser builders, set `SOURCE_BROWSER_RUNTIME` to `chromium`. [Prepare the OS](#compiler-startup) before enabling the project Worker.

@@ -469,3 +469,37 @@ test('automatic presence authenticates members on each project upgrade independe
   assert.equal((await join('a','onlyA')).status,404);
   assert.equal(upgrades.length,4);
 });
+
+test('member pages report only bounded viewer measurements to the signed-in origin', async t => {
+  const {mcpVersion:version} = await import('../server/mcp-catalog.mjs');
+  const {get, post} = await fixture(t);
+  const path = '/api/viewer-performance';
+  assert.ok((await (await get('/design-pier','both')).text()).includes('data-performance-version="'+version+'"'));
+  assert.doesNotMatch(await (await get('/mill')).text(), /data-performance-version/);
+  const events = [];
+  t.mock.method(console, 'info', entry => events.push(entry));
+  const load = {version,kind:'load',view:'3d',outcome:'complete',elapsedMs:97,
+    sceneMs:10,firstViewMs:30,geometryMs:81,toolsMs:96};
+  const motion = {version,kind:'motion',frames:120,slowFrames:2,maxGapMs:73};
+  for (const data of [load,motion,{version,kind:'load',view:'3d',outcome:'failed',elapsedMs:12}]) {
+    const response = await post(path,'both',data);
+    assert.equal(response.status,204);
+    assert.match(response.headers.get('Cache-Control'),/no-store/);
+    const {kind,...fields} = data;
+    assert.deepEqual(events.at(-1),{event:'viewer_'+kind,...fields});
+  }
+  assert.equal((await get(path,'both')).status,405);
+  assert.equal((await post(path,undefined,load)).status,403);
+  assert.equal((await post(path,'both',load,'https://other.example')).status,403);
+  assert.equal((await post(path+'?project=private','both',load)).status,403);
+  assert.equal((await post(path,'both',{extra:'x'.repeat(513)})).status,413);
+  assert.equal((await get(path,'both',{method:'POST',headers:{Origin:origin},body:'{}'})).status,415);
+  for (const body of [null, [], {...load,version:'untrusted'}, {...load,projectId:'private'},
+    {...load,kind:'unknown'}, {...load,view:'private'}, {...load,outcome:'bad'}, {...load,firstViewMs:-1},
+    {...load,geometryMs:undefined}, {...load,geometryMs:12}, {...load,toolsMs:98}, {...load,elapsedMs:600001},
+    {...motion,frames:121}, {...motion,frames:1.5}, {...motion,slowFrames:121},
+    {...motion,slowFrames:0}, {...motion,frames:'120'}, {...motion,revisionId:'private'}]) {
+    assert.equal((await post(path,'both',body)).status,400);
+  }
+  assert.equal(events.length,3);
+});

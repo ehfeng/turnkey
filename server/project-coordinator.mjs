@@ -148,7 +148,7 @@ export function createProjectCoordinator({authorize,validateState,createWorkflow
       const designRequests=mainOwner && createDesignRequests({sql,transaction,store,sourceAuthoring,onActivity:()=>events?.notify()});
       const events=designRequests && env.HOME_DIRECTORY && designEventDelivery({projectId,env,sql,log:designRequests.eventLog,
         schedule:deadline=>this.schedule(deadline),send:sendEventWebhook ?? (request=>fetch(request))});
-      const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools,
+      const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools,logEdits:true,
         layoutEditor:createLayoutEditor({store,sourceAuthoring,retained,native:Boolean(home?.mallorn),transaction}),
         geometryAssets:{retained,sourceRepository:sourceConfig?.repository,readBuildFile(outputId,path,sha256) {
           const key = path === 'manifest.json' ? 'manifests/'+outputId : 'files/'+sha256;

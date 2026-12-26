@@ -1,3 +1,4 @@
+import {recordViewerPerformance} from './worker-performance.mjs';
 import {serveWorkspaceAsset} from './worker-workspace.mjs';
 import {fetchAccountPage} from './worker-account-page.mjs';
 import {accountDeletionPage} from './account-deletion-page.mjs';
@@ -233,6 +234,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       if (resource) return resource;
     }
     if (url.origin !== env.IDENTITY_ORIGIN) return missing();
+    if (pathname === '/api/viewer-performance') return recordViewerPerformance(request, url, user);
     if (pathname === projectMembersRoute) {
       const current = await user();
       return routeProjectMembers(request, directory, current, () => writeCredential(request, env, current));

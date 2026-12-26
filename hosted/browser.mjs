@@ -1,5 +1,6 @@
 import {reviewPanelsChanged} from '../preview/review-location.mjs';
 import {mountHouseReview, reviewLocation} from '../preview/house-review.mjs';
+import {viewerPerformance} from './browser-performance.mjs';
 import {mountFallbackReview} from './browser-fallback.mjs';
 import {createFramingCache} from './browser-framing.mjs';
 import {geometryFetcher, privateViewKey, privateViewOptions, RENDER_VERSION} from './browser-geometry.mjs';
@@ -12,6 +13,7 @@ import {latestMainUrl, newDesignLabel, versionsUrl} from './browser-links.mjs';
 import {clearWalkthroughFragment, readWalkthroughPose} from '../preview/walkthrough-link.mjs';
 
 const settings = document.body.dataset;
+const metrics = viewerPerformance(settings);
 const toolbar = document.querySelector('#review-tools');
 const notice = document.querySelector('#review-status');
 
@@ -136,6 +138,7 @@ async function start() {
     return {};
   });
   const state = await json(new URL('scene.json?render='+RENDER_VERSION, output), privateViewOptions(privateViewKey(output.pathname)));
+  metrics?.sceneReady();
   // The title block uses the selected scene, without waiting for extra review data.
   const counts = document.getElementById('house-counts');
   if (counts && Array.isArray(state.model.rooms) && Array.isArray(state.model.levels)) {
@@ -185,6 +188,7 @@ async function start() {
       else location.reload();
     });
     notice.hidden = true;
+    metrics?.firstView(review.host, stage, navigation, state);
   }
   const review = {
     navigationMenu:menu.navigationMenu,
@@ -194,7 +198,7 @@ async function start() {
     fetchAsset:geometryFetcher(output, projectId, state),
     framingCache:createFramingCache(output, state),
     reviewReady, furnitureService:service, presenceApi:settings.presenceApi, reviewSessions:settings.roomsApi || false, accountName,
-    onFirstView:showView, onLocation:setLocation,
+    onFirstView:showView, onLocation:setLocation, onMotionFrame:metrics?.onMotionFrame,
   };
   let app;
   try {
@@ -225,9 +229,11 @@ async function start() {
   menu.connectTools(review.host);
   // A wall selected during loading may now have a project-specific alias.
   setLocation(app.navigation.getParams(), {replace:true});
+  metrics?.toolsReady();
 }
 
 start().catch(error => {
+  metrics?.failed();
   notice.textContent = 'Unable to open this design. '+error.message;
   notice.hidden = false;
 });

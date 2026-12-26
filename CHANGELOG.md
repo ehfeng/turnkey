@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.52.0
+
+Signed-in project viewers report how long a design takes to open and how often animation frames stall. Hosted coordinators log edit times, geometry reuse, preview waits and build phases. See [production performance](docs/performance.md) for a read-only Cloudflare query and rollout checks.
+
+Update the app Worker for viewer measurements and each project coordinator for edit and build measurements. Enable persistent application logs on the emitting Workers with query redaction. No compute upgrade is needed. These are operational measurements. The design MCP tools and permissions are unchanged.
+
 ## 0.51.0
 
 Open a private draft while Turnkey validates the complete design. Use `turnkey worktree preview --fast` or pass `view.backgroundValidation: true` to `preview_working_copy`. Check `validation.status` with `get_working_copy` and use `review_working_copy` for the full result and required report ID. Existing preview calls keep their placement checks.

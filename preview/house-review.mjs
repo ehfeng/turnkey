@@ -11,7 +11,7 @@ export {reviewLocation};
 /** Mount the review tools on a host-selected, immutable model and its blob directory. */
 export async function mountHouseReview({host, tools, peerHost, navigationMenu, state, assetBase, revisionId, branch, projectId,
   lengthUnit, evidenceUrl, furnitureService, reviewSessions, presenceApi, accountName, assetUrl, fetchAsset, framingCache, reviewReady,
-  onFirstView, onLocation, params = new URLSearchParams(location.search)}) {
+  onFirstView, onLocation, onMotionFrame, params = new URLSearchParams(location.search)}) {
   if (!revisionId) throw Error('Choose an exact house revision.');
   const initial = new URLSearchParams(params);
   if (!initial.has('scope') && initial.get('room')) initial.set('scope','room/'+initial.get('room'));
@@ -22,7 +22,7 @@ export async function mountHouseReview({host, tools, peerHost, navigationMenu, s
   let activeParams = initial;
   const stage = createProjectStage(host, {
     reviewTools:tools,assetBase,assetUrl,fetchAsset,framingCache,authored:true,floorNavigation:true,reviewFixtures:true,
-    trackWalkthroughAddress: Boolean(onLocation),
+    onMotionFrame, trackWalkthroughAddress: Boolean(onLocation),
     walkthroughAddress(url, levelId) {
       url.searchParams.set('revision', revisionId);
       url.searchParams.set('scope', 'level/'+levelId);

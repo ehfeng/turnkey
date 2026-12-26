@@ -1,0 +1,79 @@
+# Investigate production performance
+
+Start with the operation the user waited for. Query [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) over a specific UTC interval. Compare an equal earlier window or two releases with similar workloads. No home access, design edits or scheduled jobs are needed.
+
+## Query from an agent session
+
+Use a read-only Cloudflare token scoped to the target account with **Workers Observability Read**. Set `CLOUDFLARE_API_TOKEN` through the environment. Supply `CLOUDFLARE_ACCOUNT_ID` unless the token can list exactly one account. Export `WORKER` with the deployed script name from the deployment configuration, for example `export WORKER=courtyard-app`. Start with the public app for MCP and the viewer. Use the Worker hosting the project's coordinator for edits and builds. A service binding can cross Worker boundaries.
+
+Run this Node 22+ example as written after setting those variables. It uses the [temporary telemetry query API](https://developers.cloudflare.com/api/observability/telemetry/methods/query/) to return aggregates only. Change the `event`, `key` and `groups` line using the table below. For a narrower question add a filter such as `equals('tool','preview_working_copy')` to `filters`.
+
+```sh
+node --input-type=module <<'NODE'
+const {CLOUDFLARE_API_TOKEN:token, CLOUDFLARE_ACCOUNT_ID:account, WORKER:worker} = process.env;
+if (!token || !worker) throw Error('Set CLOUDFLARE_API_TOKEN and WORKER in the environment.');
+async function api(path, body) {
+  const response = await fetch('https://api.cloudflare.com/client/v4/'+path, {
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    ...(body && {method:'POST',body:JSON.stringify(body)})
+  });
+  const data = await response.json();
+  if (!data.success) throw Error('Cloudflare HTTP '+response.status+' codes '+data.errors?.map(e=>e.code));
+  return data.result;
+}
+const accounts = account ? [{id:account}] : await api('accounts');
+if (accounts.length !== 1) throw Error('Set CLOUDFLARE_ACCOUNT_ID explicitly.');
+const event = 'mcp_tool_call', key = 'durationMs', groups = ['version','tool','outcome'];
+const to = Date.now(), from = to - 24*3600*1000;
+const equals = (key,value) => ({key,value,type:'string',operation:'eq'});
+const result = await api('accounts/'+accounts[0].id+'/workers/observability/telemetry/query', {
+  queryId:crypto.randomUUID(), dry:true, view:'calculations', chartType:'aggregate',
+  ignoreSeries:true, timeframe:{from,to},
+  parameters:{
+    datasets:['cloudflare-workers'], limit:100,
+    filters:[equals('$workers.scriptName',worker),equals('event',event)],
+    groupBys:groups.map(value=>({value,type:'string'})),
+    calculations:[{operator:'count'},...['median','p95','avg','sum'].map(operator=>({operator,key,keyType:'number'}))]
+  }
+});
+console.log(new Date(from).toISOString(),new Date(to).toISOString());
+for (const {calculation,aggregates} of result.calculations) {
+  console.log(calculation,aggregates.length);
+  for (const {groups,value,sampleInterval} of aggregates) {
+    console.log(JSON.stringify({groups,value,sampleInterval}));
+  }
+}
+NODE
+```
+
+Match results by group fields, never by row position. If a calculation reaches 100 groups, narrow the filters and rerun. For the preceding day, use the first run's `from` as the new `to`. For a permission error report the missing access. If there are no rows, check the script, deployed version, retention, sampling and filters before concluding there was no activity. Never print credentials, download raw events or expose project diagnostics through the design MCP.
+
+## Which measurement answers the question?
+
+All events carry the emitting package's `version`. It can differ between the public app and coordinator. Start by including `version` and, except for motion, `outcome` in the string groups.
+
+| Event | Numeric key | Additional groups | What it measures |
+| --- | --- | --- | --- |
+| `mcp_tool_call` | `durationMs` | `tool`, `scope` | One external tool handler per call, through response creation. Excludes client transfer, model thinking and discovery. Forwarding does not count twice. See [outcomes](hosted-worker.md#inspect-mcp-usage). |
+| `project_edit` | `durationMs` | `operation` | Authorized `apply_project_edits` after schema validation or browser `layout_save`. Separate success, conflict, rejected and error. Asynchronous preview work can outlive this call. |
+| `native_preview` | `durationMs` | `stage` | One actual job, including failures. Check `geometryUploads`, `geometryReused`, `sceneBytes` and the last stage reached. Separate repairs from regular saves and inherited output. |
+| `source_preview` | `durationMs` | `mode`, `scene`, `still` | Current wait for a scene or still, excluding review report generation. Separate preview, deferred, background and review work. Strict checks may wait on an existing preview (`previewWaitMs`). |
+| `source_build` | `durationMs` | `mode` | Actual hosted build, including transfer and cleanup. Inspect phase times and `outputFiles`, `writtenFiles` and `writtenBytes`. Counts exclude the manifest. |
+| `viewer_load` | `firstViewMs` | `view` | Navigation to usable shell or sheet. Query `sceneMs`, `geometryMs`, `toolsMs` and `elapsedMs` separately. |
+| `viewer_motion` | `maxGapMs` | none | Longest sampled animation gap. Divide summed `slowFrames` by summed `frames` for the fraction over 50 ms. |
+
+For boolean groups append e.g. `{value:'roomDraft',type:'boolean'}` to `groupBys` after the string entries. Compare like workloads, including `cleanBuild`, `includeStill`, `roomDraft`, `repair` or `inherited` where relevant. Check whether their proportions changed too.
+
+### Interpret the results
+
+- **Slow previews.** A `scene` of `cache` replays a saved result, `join` shares work, `revision` or `draft` reuses verified output, and `build` starts work. A stored compiler profile can describe an earlier request. Check fresh `source_build` counts before attributing a slowdown to compilation. A separate still can add `renderMs`. In parallel builds `checkoutMs` and `uploadMs` overlap. Serial `buildMs` includes checkout. Inspect `prepareMs`, `outputMs` and `cleanupMs` too. An absent phase is unknown.
+- **Slow 3D opens.** Count all outcomes using `elapsedMs` first. Then filter to `view=3d` and `outcome=complete`. Early `firstViewMs` with late `geometryMs` suggests checking retained asset delivery and assembly. Late `toolsMs` can involve review data. These are cumulative times from navigation, capped at 10 minutes. They do not establish GPU completion. Keep sheets, fallback, incomplete, aborted and failed loads distinct. A slow or failed open may never send a summary.
+- **Stutter.** Signed-in members' foreground pages send up to one load and one motion summary. The sample covers up to 120 active frame intervals during scheduled movement such as walking, floor transitions and door animations. It ends on hide or page exit. It cannot establish whole-session FPS or all input latency. Public visitors, standalone previews and initially hidden pages do not participate. Treat browser reports as untrusted, best-effort observations.
+- **Prioritize.** Report counts, outcomes, sample intervals, median and p95 for comparable groups. With few samples, flag uncertainty and avoid ranking by the tail. Use summed durations to find frequent sources of waiting. For regressions estimate excess wait as current count times the difference in matched means. Failures and missing fields can bias latency downward. Avoid adding overlapping measurements, subtracting percentiles or joining events by timestamp. [Worker clocks](https://developers.cloudflare.com/workers/runtime-apis/performance/) advance on I/O, so zero milliseconds does not imply zero CPU cost. Server durations cap at one hour for the new events.
+- **Verify.** State the window, component versions, evidence, competing explanation and next check. Reproduce with a relevant local fixture such as `tests/native-preview.test.mjs`, `tests/source-preview-reuse.test.mjs` or `tests/hosted-browser.test.mjs`. Repeat the same query after release. A faster local test alone does not demonstrate a production gain.
+
+## Rollout and privacy
+
+The [project Worker starter](../templates/hosted-source/project.wrangler.jsonc) includes the logging configuration. Check each script's [observability settings](https://developers.cloudflare.com/api/workers/legacy/scripts/settings/methods/get/) separately. Enable persistent application logs with query redaction, invocation logging off and tracing off. Confirm the retention period and cost with the operator. No additional logging is needed on the compute Worker for these build measurements. Existing deployments must configure their own coordinator. Custom source adapters can opt into preview events with `logSourcePerformance:true`. The Cloudflare source host enables them by default. Local services stay quiet by default.
+
+On a disposable home, check one `list_branches` call, one authorized furniture edit and its native preview. Open the saved revision as a member, walk and leave the page. Verify the app receives the two summaries. On a source-backed fixture preview the same draft twice and compare preview requests with actual builds. Check that no performance payload contains home identifiers, URLs, poses, arguments or error text. Older diagnostics such as `preview_unavailable` can include identifiers. Restrict access to operational logs even when the query selects only aggregates.
