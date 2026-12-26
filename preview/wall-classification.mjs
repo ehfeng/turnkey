@@ -103,18 +103,24 @@ function backsOntoBoundary(frame, center, sign, neighbor) {
   return along >= 0 && along <= neighbor.length && nearFace >= -.01 && nearFace <= .15;
 }
 
-const fullSpan = interior => [{ start: 0, end: 1, interior }];
+// exteriorSide is the sign along the plan frame's normal. Omit it when
+// neither side is established, so cutaways can still work from either side.
+function wallSpan(start, end, interior, exteriorSide) {
+  const span = { start, end, interior };
+  if (!interior && exteriorSide) span.exteriorSide = exteriorSide;
+  return span;
+}
+const fullSpan = (interior, exteriorSide) => [wallSpan(0, 1, interior, exteriorSide)];
 
 function explicitlyClassified(wall) {
   return wall.classification === 'interior' || wall.classification === 'exterior';
 }
 
 function spansFor(wall, frame, rooms, footprints, neighbors) {
-  if (explicitlyClassified(wall)) {
-    return fullSpan(wall.classification === 'interior');
-  }
+  if (wall.classification === 'interior') return fullSpan(true);
+  const explicitExterior = wall.classification === 'exterior';
   const assignedRooms = wall.roomIds.map(id => rooms.get(id));
-  if (!frame.length || assignedRooms.some(room => !room || (!room.outdoor && !room.footprint))) return fullSpan(true);
+  if (!frame.length || assignedRooms.some(room => !room || (!room.outdoor && !room.footprint))) return fullSpan(!explicitExterior);
 
   const contains = point => footprints.some(polygon => insideFootprint(point, polygon));
   const count = Math.min(256, Math.ceil(frame.length / .15));
@@ -126,14 +132,21 @@ function spansFor(wall, frame, rooms, footprints, neighbors) {
   const parallelBoundaries = neighbors.filter(({ frame: other, footprint }) => footprint &&
     other.halfThickness > frame.halfThickness &&
     Math.abs(frame.normal[0] * other.tangent[0] + frame.normal[1] * other.tangent[1]) < .02);
+  let floorLeft = false, floorRight = false;
   const partitions = centers.map(center => {
     const left = hasFloor(frame, center, 1, contains), right = hasFloor(frame, center, -1, contains);
+    floorLeft ||= left;
+    floorRight ||= right;
     if (left === right) return left;
     return assignedFootprints.some(polygon => insideFootprint(center, polygon)) &&
       parallelBoundaries.some(({ frame: other }) => backsOntoBoundary(frame, center, left ? -1 : 1, other));
   });
   const unmapped = !wall.roomIds.length;
-  if (!unmapped && !partitions.some(Boolean)) return fullSpan(false);
+  if (explicitExterior || (!unmapped && !partitions.some(Boolean))) {
+    // The outside faces away from the floor. Gaps at joins give no vote,
+    // and floors on opposing sides make the whole span ambiguous.
+    return fullSpan(false, Number(floorRight) - Number(floorLeft));
+  }
 
   if (unmapped && (!footprints.length || ![frame.start, frame.end].every(point =>
     neighbors.some(({ frame: neighbor }) => joins(point, frame, neighbor))))) return fullSpan(true);
@@ -150,7 +163,8 @@ function spansFor(wall, frame, rooms, footprints, neighbors) {
     // A joined enclosure with consistent exposure gives evidence for a facade
     // at a void or a stair landing, where neither face has a nearby room floor.
     const sides = [1, -1].map(sign => exposed.filter(side => side === sign).length);
-    return fullSpan(partitions.some(Boolean) || Math.max(...sides) <= count / 2 || sides.every(Boolean));
+    if (partitions.some(Boolean) || Math.max(...sides) <= count / 2 || sides.every(Boolean)) return fullSpan(true);
+    return fullSpan(false, sides[0] ? 1 : -1);
   }
 
   // Gaps between traced room outlines are common at wall joins. Only cut away
@@ -158,12 +172,16 @@ function spansFor(wall, frame, rooms, footprints, neighbors) {
   const spans = [];
   const minExterior = Math.min(frame.length / 2, Math.max(.3, 2 * frame.halfThickness));
   for (let start = 0; start < count;) {
-    const exterior = exposed[start] !== 0;
+    let exteriorSide = exposed[start];
+    const exterior = exteriorSide !== 0;
     let end = start + 1;
-    while (end < count && (exposed[end] !== 0) === exterior) end++;
+    while (end < count && (exposed[end] !== 0) === exterior) {
+      if (exposed[end] !== exteriorSide) exteriorSide = 0;
+      end++;
+    }
     const interior = !exterior || (end - start) / count * frame.length < minExterior;
     if (spans.at(-1)?.interior === interior) spans.at(-1).end = end / count;
-    else spans.push({ start: start / count, end: end / count, interior });
+    else spans.push(wallSpan(start / count, end / count, interior, exteriorSide));
     start = end;
   }
   return spans;
@@ -206,7 +224,8 @@ export function modelWallClassifications(model) {
   // A collinear, joined exterior wall identifies the facade at that overlap.
   const fullyExterior = new Set([...classifications].filter(([, { spans }]) => spans.every(span => !span.interior)).map(([id]) => id));
   for (const { wall, frame, levelId } of walls) {
-    if (explicitlyClassified(wall) || wall.roomIds.length || !frame.length || frame.length > 2 * frame.halfThickness) continue;
+    if (explicitlyClassified(wall) || wall.roomIds.length || !frame.length || frame.length > 2 * frame.halfThickness ||
+        fullyExterior.has(wall.id)) continue;
     const continuation = wallsByLevel.get(levelId).some(({ wall: neighbor, frame: other }) =>
       neighbor !== wall && Math.abs(frame.tangent[0] * other.normal[0] + frame.tangent[1] * other.normal[1]) < .01 &&
       [frame.start, frame.end].every(point => joins(point, frame, other) &&

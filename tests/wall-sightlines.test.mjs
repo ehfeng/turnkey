@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
 import { createWallTransparency } from '../preview/wall-transparency.mjs';
+import { modelWallClassifications } from '../preview/wall-classification.mjs';
 import { sampleRoomPoints } from '../preview/wall-sightlines.mjs';
 
 // Compare a full indexed model with small independent cutaways. The exact
@@ -132,4 +133,93 @@ test('raised stair treads provide sightlines within each visible floor', () => {
     object.geometry?.dispose();
     object.material?.dispose();
   });
+});
+
+test('sightlines to projecting neighbors do not cut through the back of a recessed facade', t => {
+  for (const reversed of [false, true]) {
+    const level = new THREE.Group();
+    const levelId = 'garden-level';
+    level.userData.levelId = levelId;
+    level.position.set(3, 2, -5);
+    level.rotation.y = .37;
+    function room(id, south, north, east) {
+      const floor = new THREE.Group();
+      floor.name = id;
+      floor.userData.roomRegion = { min: [0, 0, -north], max: [east, 3, -south] };
+      level.add(floor);
+      return { id, levelId, polygonMm: [[0,south],[east,south],[east,north],[0,north]]
+        .map(point => point.map(m => m * 1000)) };
+    }
+    const rooms = [room('kitchen', -2, 2, 4), room('study', 2, 6, 5.3), room('den', -6, -2, 5.3)];
+    function wall(id, x) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(.12, 3, 4), new THREE.MeshBasicMaterial());
+      mesh.position.set(x, 1.5, 0);
+      mesh.userData.wallId = id;
+      level.add(mesh);
+      const y = reversed ? 2000 : -2000;
+      return { id, levelId, roomIds: ['kitchen'], thicknessMm: 120, startMm: [x*1000, y], endMm: [x*1000, -y] };
+    }
+    const walls = [wall('west', 0), wall('east', 4)];
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(.3, .05, 2), new THREE.MeshBasicMaterial());
+    shelf.position.set(3.8, 1.6, 0);
+    shelf.userData = { wallId: 'east', itemId: 'shelf' };
+    level.add(shelf);
+    const classifications = modelWallClassifications({ rooms, walls });
+    const cutaway = createWallTransparency(level, { wallClassificationFor: id => classifications.get(id) });
+    t.after(() => {
+      cutaway.dispose();
+      level.traverse(object => { object.geometry?.dispose(); object.material?.dispose(); });
+    });
+    const camera = new THREE.PerspectiveCamera(45, 1.8, .01, 100);
+    const target = level.localToWorld(new THREE.Vector3(2, 1.4, 0));
+    function lookFrom(x) {
+      camera.position.copy(level.localToWorld(new THREE.Vector3(x, 1.4, 0)));
+      camera.lookAt(target);
+      cutaway.update({ camera, target });
+      return cutaway.fadedWallIds();
+    }
+    for (const [study, den] of [[false,false], [true,false], [false,true], [true,true]]) {
+      level.getObjectByName('study').visible = study;
+      level.getObjectByName('den').visible = den;
+      assert.deepEqual(lookFrom(-6), ['west'], JSON.stringify({ study, den, reversed }));
+      assert.equal(shelf.material.opacity, 1);
+    }
+    assert.deepEqual(lookFrom(10), ['east']);
+    assert.equal(shelf.material.opacity, .025);
+    assert.deepEqual(lookFrom(3.99), []);
+    assert.equal(shelf.material.opacity, 1);
+  }
+});
+
+test('mixed spans admit opposite entry directions and keep the two-way fallback local', () => {
+  const root = new THREE.Group();
+  root.userData.roomRegion = { min: [-4,0,-2], max: [4,3,2] };
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(8, 3, .12));
+  wall.position.y = 1.5;
+  wall.userData.wallId = 'crosswall';
+  root.add(wall);
+  const classification = {
+    startMm: [-4000,0], endMm: [4000,0],
+    spans: [
+      { start: 0, end: .25, interior: false, exteriorSide: -1 },
+      { start: .25, end: .5, interior: true },
+      { start: .5, end: .75, interior: false, exteriorSide: 1 },
+      { start: .75, end: 1, interior: false },
+    ],
+  };
+  const cutaway = createWallTransparency(root, {
+    wallClassificationFor: id => id === 'crosswall' ? classification : undefined,
+  });
+  const camera = new THREE.PerspectiveCamera(50, 1.8, .01, 100);
+  function fadedSpans(z) {
+    camera.position.set(0, 1.5, z);
+    camera.lookAt(0, 1.5, 0);
+    cutaway.update({ camera });
+    return [-3,-1,1,3].map(x => cutaway.isCutAway(wall, new THREE.Vector3(x, 1.5, 0)));
+  }
+  assert.deepEqual(fadedSpans(8), [true, false, false, true]);
+  assert.deepEqual(fadedSpans(-8), [false, false, true, true]);
+  cutaway.dispose();
+  wall.material.dispose();
+  wall.geometry.dispose();
 });

@@ -7,6 +7,15 @@ import { cutawaySpanMesh, cutawayWallFrame } from './wall-cutaway-spans.mjs';
 const FADED_OPACITY = 0.025;
 const RESPONSE_SECONDS = 0.09;
 const VIEW_MARGIN = 0.08;
+const PLANE_EPSILON = 1e-8;
+
+function crossesWall({ outwardPlane, faces }, camera, sample) {
+  // A ray can exit a recessed room on its way to a neighboring floor.
+  // Only entry crossings occlude the view when the exterior is known.
+  if (outwardPlane) return outwardPlane.distanceToPoint(camera) > PLANE_EPSILON &&
+    outwardPlane.distanceToPoint(sample) < -PLANE_EPSILON;
+  return faces.some(plane => plane.distanceToPoint(camera) * plane.distanceToPoint(sample) < 0);
+}
 
 /** Camera policy belongs here; builders supply only wall IDs, room bounds/floors and ceilings. */
 export function createWallTransparency(model, {
@@ -196,7 +205,7 @@ export function createWallTransparency(model, {
     // raycast still covers the original geometry for point-aware picking.
     const ordered = wall.mixed ? [...spans].sort((a, b) => Number(b.interior) - Number(a.interior)) : spans;
     wall.barriers = ordered.map(span => {
-      const barrier = { ...wall, span, interior: span.interior, factor: 1 };
+      const barrier = { ...wall, span, interior: span.interior, factor: 1, outwardPlane: wall.frame?.outwardPlane(span) };
       if (wall.mixed) barrier.clippingPlanes = wall.frame.clippingPlanes(span);
       barriers.push(barrier);
       return barrier;
@@ -346,7 +355,7 @@ export function createWallTransparency(model, {
             for (const barrier of uncached ?? wallsAlongRay(raycaster.ray, distanceSq)) {
               if (barrier.interior || !barrier.owner.visible || obstructing.has(barrier) || !raycaster.ray.intersectsBox(barrier.box)) continue;
               // Cross the wall's plane as well as its geometry; furniture projecting into the interior is not a wall.
-              if (!barrier.faces.some(plane => plane.distanceToPoint(cameraPosition) * plane.distanceToPoint(sample) < 0)) continue;
+              if (!crossesWall(barrier, cameraPosition, sample)) continue;
               if (raycaster.intersectObjects(barrier.occluders, false).some(hit =>
                 (!barrier.mixed || barrier.frame.contains(hit.point, barrier.span)) &&
                 visible(occluderSources.get(hit.object)))) obstructing.add(barrier);
