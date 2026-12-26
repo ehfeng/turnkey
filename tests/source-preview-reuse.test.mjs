@@ -23,12 +23,12 @@ function fixture(t) {
   const action={build:null,render:null,verify:null};
   let serial=0;
   function connect({projectId='dock',repositoryId='ridge',runtimeDigest=digest('pinned'),draftDetail,
-    verify=true,previewInputScope,inputs=state}={}) {
+    verify=true,previewInputScope,inputs=state,logSourcePerformance=false}={}) {
     const store={projectId,listBranches:()=>[{name:'main',headRevisionId:'base'}],
       getRevision:()=>({id:'base',completeness:'complete',state:inputs})};
     const source=createSourceWorkingCopies({
       store,sql,transaction:fn=>fn(),repository:{id:repositoryId,initialCommit:'a'.repeat(40)},
-      runtimeDigest,shareUnrenderedPreviews:true,roomDrafts:true,draftDetail,previewInputScope,
+      runtimeDigest,logSourcePerformance,shareUnrenderedPreviews:true,roomDrafts:true,draftDetail,previewInputScope,
       ...(verify?{async verifyRetainedPreview(input) {
         calls.verify.push(input);
         if(action.verify) return action.verify(input);
@@ -61,6 +61,34 @@ function fixture(t) {
   }
   return {calls,sql,connect,action,state,outputs};
 }
+
+test('preview telemetry measures current work, including shared work, without replaying profiles',async t=>{
+  const events=[];
+  t.mock.method(console,'info',entry=>events.push(entry));
+  const {connect,action}=fixture(t);
+  const {open,preview}=connect({logSourcePerformance:true});
+  const draft=await open();
+  action.build=(_input,result)=>({...result,profile:{elapsedMs:123456789,private:'private-string'}});
+  const [first,second]=await Promise.all([preview(camera,owner,draft),preview(camera,owner,draft)]);
+  assert.deepEqual(first,second);
+  assert.deepEqual(await preview(camera,owner,draft),first);
+  await preview(camera);
+  await preview({...camera,orbitDeg:90});
+  assert.deepEqual(events.slice(0,2).map(e=>[e.scene,e.still]).sort(),[['build','render'],['join','join']]);
+  assert.deepEqual(events.slice(2).map(e=>[e.scene,e.still]),[['cache','cache'],['draft','draft'],['draft','render']]);
+  for(const e of events) {
+    assert.equal(e.event,'source_preview');
+    assert.equal(e.mode,'preview');
+    assert.equal(e.roomDraft,true);
+    assert.equal(e.outcome,'ready');
+    assert.ok(Number.isSafeInteger(e.durationMs) && e.durationMs>=0 && e.durationMs<=3600000);
+    assert.equal(Object.hasOwn(e,'renderMs'),e.still==='render');
+  }
+  for(const value of ['private-string','123456789',owner.actor,camera.roomId,draft.workingCopyId,first.outputId,first.still.data])
+    assert.ok(!JSON.stringify(events).includes(value));
+  await connect().preview(camera);
+  assert.equal(events.length,5);
+});
 
 test('owner-bound scenes and exact camera images survive a coordinator restart with fresh preview IDs',async t=>{
   const {connect,calls}=fixture(t);

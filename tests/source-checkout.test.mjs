@@ -84,11 +84,16 @@ function fixture(mode) {
   return {build,events,upload,checkout};
 }
 
-test('cold checkout overlaps PUT and releases its read token before inputs finish',async()=>{
+test('cold checkout overlaps PUT and releases its read token before inputs finish',async t=>{
+  const logs=[];
+  t.mock.method(console,'info',entry=>logs.push(entry));
   const {build,events,upload,checkout}=fixture();
   await upload.promise;
   checkout.resolve();
   assert.equal((await build).outputId,outputId);
+  assert.equal(logs.length,1);
+  assert.equal(logs[0].parallel,true);
+  for(const key of ['checkoutMs','uploadMs','buildMs']) assert.ok(Number.isSafeInteger(logs[0][key]));
   assert.deepEqual(events.slice(0,3).sort(),['checkout','mint','upload']);
   assert.deepEqual(events.slice(3),['revoke','uploaded','build','delete']);
 });
@@ -113,7 +118,9 @@ test('negotiating Git cannot authorize any retained input reuse in a clean build
   assert.deepEqual(events,['delete']);
 });
 
-test('upload, Git, receipt or revocation failures drain both operations before cleanup and skip compile',async()=>{
+test('upload, Git, receipt or revocation failures drain both operations before cleanup and skip compile',async t=>{
+  const logs=[];
+  t.mock.method(console,'info',entry=>logs.push(entry));
   for(const mode of ['upload failure','git failure','wrong receipt','revoke failure']) {
     const {build,events,upload,checkout}=fixture(mode);
     await upload.promise;
@@ -121,6 +128,10 @@ test('upload, Git, receipt or revocation failures drain both operations before c
     checkout.resolve();
     if(mode==='git failure') assert.deepEqual(await build,{status:'failed',diagnostics:[mode]});
     else await assert.rejects(build,mode==='wrong receipt'?/did not prepare/:new RegExp(mode));
+    const entry=logs.pop();
+    assert.equal(entry.outcome,mode==='git failure'?'failed':'error');
+    assert.equal(entry.buildMs,undefined);
+    assert.ok(!JSON.stringify(entry).includes(mode));
     assert.deepEqual(events.slice(3),mode==='upload failure'?['revoke','delete']:['revoke','uploaded','delete']);
   }
 });

@@ -106,6 +106,8 @@ test('only current owners and admins reach a native layout, whatever the app alr
 
 test('native layout replies keep their status and message for browsers with an open draft', async t => {
   const {layout,edit,revisionId,settle} = await nativeHome(t);
+  const events = [];
+  t.mock.method(console,'info',entry=>{if(entry.event==='project_edit') events.push(entry);});
   const input = edit();
   const saved = await layout('owner','save',input);
   assert.equal(saved.status,200);
@@ -124,6 +126,12 @@ test('native layout replies keep their status and message for browsers with an o
   const catalog = await layout('owner','catalog',{revisionId});
   assert.deepEqual(Object.keys(catalog.value).sort(),['catalog','design']);
   await settle();
+  assert.deepEqual(events.map(({operation,outcome,editCount})=>[operation,outcome,editCount]),[
+    ['layout_save','success',1],['layout_save','success',1],['layout_save','conflict',1],
+    ['layout_save','success',1],['layout_save','conflict',1],['layout_save','rejected',1],
+    ['layout_save','rejected',null],
+  ]);
+  assert.doesNotMatch(JSON.stringify(events),/Reading corner|someone-else|woodland|sofa/);
 });
 
 test('a source-backed layout saves exactly what its editor reviewed, on main or a new alternative', async t => {
@@ -191,6 +199,7 @@ test('a source coordinator without a directory trusts the app but refuses invali
 test('the project service authorizes each layout action before its editor runs and never lists it as a tool', async t => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
+  const log = t.mock.method(console,'info',()=>{});
   const checks = [], edits = [];
   let actor = null;
   const service = createProjectService({
@@ -211,6 +220,7 @@ test('the project service authorizes each layout action before its editor runs a
   const input = {actor:{id:'grace'}};
   assert.deepEqual(await service.editLayout(request(''),'save',input),{saved:true});
   assert.deepEqual(edits,[['save',input,actor]]);
+  assert.equal(log.mock.callCount(),0,'Local services leave stdout available to the transport.');
   assert.equal(service.listTools().some(tool => tool.name.includes('layout')),false);
   assert.equal((await handleProjectRequest(request('tools/edit_layout'),service)).status,404);
   const {result} = await (await handleProjectMcpRequest(request('mcp'),service)).json();

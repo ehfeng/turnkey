@@ -1,3 +1,4 @@
+import {logPerformance} from './performance-log.mjs';
 import {publicProjection, publicGeometry} from '../hosted/worker-projection.mjs';
 import {projectError,recordsOnly} from '../shared/project.mjs';
 import {sha256Hex as digest} from '../shared/digest.mjs';
@@ -52,16 +53,22 @@ export function createNativePreviews({store,sql,bucket,retained}) {
   function publish(revision,outputId) {
     sql.exec('INSERT OR REPLACE INTO project_native_previews VALUES (?,?,?)',projectId,revision,outputId);
   }
-  async function render({id:revision,state,components,parentRevisionIds},repair) {
+  async function render({id:revision,state,components,parentRevisionIds},repair,metrics) {
     // Records never enter the projection. A fast follow-up may arrive while
     // the parent's files are still being written. Only inherit complete output.
     const [parentId]=parentRevisionIds;
     if (!repair && parentId && recordsOnly(components,store.getRevision(parentId,{includeState:false}).components)) {
       if (active.has(parentId)) await active.get(parentId);
       const inherited=output(parentId);
-      if (inherited) return publish(revision,inherited);
+      if (inherited) {
+        metrics.inherited=true;
+        metrics.stage='publish';
+        return publish(revision,inherited);
+      }
     }
+    metrics.stage='projection';
     const {scene,hashes}=projectScene(state);
+    metrics.stage='geometry';
     const files={};
     for (const hash of [...hashes].sort()) {
       if (repair || !uploaded.has(hash)) {
@@ -70,26 +77,38 @@ export function createNativePreviews({store,sql,bucket,retained}) {
         const bytes=encoder.encode(JSON.stringify(geometry));
         const key=await digest(bytes);
         await bucket.put(prefix+'files/'+key,bytes,{sha256:key});
+        metrics.geometryUploads++;
         if (uploaded.size>=4096) uploaded.delete(uploaded.keys().next().value);
         uploaded.set(hash,key);
-      }
+      } else metrics.geometryReused++;
       files['blobs/'+hash]=uploaded.get(hash);
     }
+    metrics.stage='scene';
     const bytes=encoder.encode(JSON.stringify(scene));
+    metrics.sceneBytes=bytes.byteLength;
     const sceneId=await digest(bytes);
     await bucket.put(prefix+'files/'+sceneId,bytes,{sha256:sceneId});
     files['scene.json']=sceneId;
+    metrics.stage='manifest';
     const outputId=await digest(encoder.encode(JSON.stringify(files)));
     await bucket.put(prefix+'manifests/'+outputId,JSON.stringify({files}));
+    metrics.stage='publish';
     publish(revision,outputId);
   }
   function build(revisionId,{repair=false}={}) {
     if (active.has(revisionId)) return active.get(revisionId);
     const revision=store.getRevision(revisionId);
     if (revision.state.viewer?.renderer!==nativeRenderer || (!repair && output(revisionId))) return;
-    const task=render(revision,repair).catch(error=>{
-      console.error('Native model preview failed',projectId,revisionId,error.message);
-    }).finally(()=>active.delete(revisionId));
+    const started=performance.now();
+    const metrics={outcome:'success',stage:'parent',repair:Boolean(repair),inherited:false,
+      geometryUploads:0,geometryReused:0,sceneBytes:0};
+    const task=render(revision,repair,metrics).catch(()=>{
+      // Storage exceptions can contain private object names or credentials.
+      metrics.outcome='error';
+    }).finally(()=>{
+      active.delete(revisionId);
+      logPerformance('native_preview',started,metrics);
+    });
     active.set(revisionId,task);
     return task;
   }

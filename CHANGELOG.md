@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.52.0
+
+Signed-in project viewers report how long a design takes to open and how often animation frames stall. Hosted coordinators log edit times, geometry reuse, preview waits and build phases. See [production performance](docs/performance.md) for a read-only Cloudflare query and rollout checks.
+
+Update the app Worker for viewer measurements and each project coordinator for edit and build measurements. Enable persistent application logs on the emitting Workers with query redaction. No compute upgrade is needed. These are operational measurements. The design MCP tools and permissions are unchanged.
+
 ## 0.51.2
 
 In dollhouse view, zooming or orbiting past a recessed room keeps its far wall and attached fixtures visible. Walls with a known exterior side fade only when viewed from outside. This viewer-only fix leaves project files and MCP tools unchanged.

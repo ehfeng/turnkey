@@ -29,7 +29,9 @@ test('bindings explicitly opt into private prewarm and send no project data or c
   assert.equal(requests[0].headers.has('authorization'),false);
 });
 
-test('private source preview binds a retained inventory to an authorized actor, output and isolated origin',async()=>{
+test('private source preview binds a retained inventory to an authorized actor, output and isolated origin',async t=>{
+  const events=[];
+  t.mock.method(console,'info',entry=>events.push(entry));
   const secret='p'.repeat(48);
   const storage=new Map();
   const bucket={
@@ -100,6 +102,25 @@ test('private source preview binds a retained inventory to an authorized actor, 
   await assert.rejects(configured.build(roomRequest),/requested draft scope/);
   runningRelease=digest('previous release');
   await assert.rejects(host.build({projectId:'atelier',sourceCommit:'c'.repeat(40),state:{}}),/configured Turnkey release/);
+  assert.equal(host.logSourcePerformance,true);
+  assert.deepEqual(events.map(e=>[e.mode,e.roomDraft,e.cleanBuild,e.outcome]),[
+    ['strict',false,false,'ready'],['strict',false,true,'ready'],['strict',false,false,'ready'],
+    ['deferred',true,false,'ready'],['preview',false,true,'ready'],['preview',true,false,'error'],['strict',false,false,'error']
+  ]);
+  assert.equal(events[0].outputFiles,4);
+  assert.equal(events[0].writtenFiles,4);
+  assert.equal(events[0].writtenBytes,Object.values(files).join('').length);
+  assert.equal(events[1].writtenFiles,0);
+  assert.equal(events[1].writtenBytes,0);
+  for(const event of events) {
+    assert.equal(event.event,'source_build');
+    assert.equal(event.parallel,false);
+    assert.equal(event.checkoutMs,undefined);
+    for(const key of ['durationMs','prepareMs','uploadMs','buildMs','cleanupMs',...(event.outcome==='ready'?['outputMs']:[])])
+      assert.ok(Number.isSafeInteger(event[key]) && event[key]>=0);
+  }
+  for(const value of [secret,outputId,'incremental','ephemeral','atelier','invited','loft',runtimeDigest,'example.invalid',renderWarnings[0].message])
+    assert.ok(!JSON.stringify(events).includes(value));
   const start=new Request('https://app.invalid'+result.viewerUrl);
   const auth={canView:(id,actor)=>id===outputId && actor==='invited'};
   assert.equal((await host.previewRoute(start,auth,'other')).status,404);

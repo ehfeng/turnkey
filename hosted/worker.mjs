@@ -1,6 +1,7 @@
 import {renderView} from './worker-render.mjs';
 import {serveProjectRenderMcp} from './worker-render-mcp.mjs';
 import {readJsonRequest} from '../server/project-api.mjs';
+import {mcpVersion} from '../server/mcp-catalog.mjs';
 import {observeMcpToolCall} from '../server/mcp-usage.mjs';
 import {routeConnector} from './worker-connector.mjs';
 import {signInPath} from '../shared/project-links.mjs';
@@ -394,6 +395,7 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
       layoutApi:!canEdit || selected.native && !selected.nativeLayout ? '' : scoped+'review-layout/',
       nativeLayout:canEdit && selected.nativeLayout,
       membersUrl:directory && canManageProjectMembers(viewer?.role) ? projectMembersPath(id) : undefined,
+      performanceVersion:directory ? mcpVersion : undefined,
       presenceApi:context.presenceApi,
       roomsApi:rooms ? scoped+'rooms' : ''});
   } catch (error) {

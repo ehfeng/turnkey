@@ -1,6 +1,7 @@
 // Runs in the authenticated application Worker. RPC/HTTP to compute uses a
 // private Worker service or container binding; none of these calls are exposed
 // by the project HTTP API.
+import {elapsedMs,logPerformance} from './performance-log.mjs';
 import {createArtifactsSourceRepository} from './source-artifacts.mjs';
 import {projectError} from '../shared/project.mjs';
 import {objectSizes} from './project-object-sizes.mjs';
@@ -41,7 +42,7 @@ function assetInputs(state) {
   }
   return hashes;
 }
-export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},runtimeDigest,compute,bucket,retained,previewOrigin,previewSecret,roomDrafts=false,draftDetail,prewarmEnabled=true}) {
+export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},runtimeDigest,compute,bucket,retained,previewOrigin,previewSecret,roomDrafts=false,draftDetail,prewarmEnabled=true,logSourcePerformance=true}) {
   const origin=new URL(previewOrigin);
   if(origin.protocol!=='https:' || origin.origin!==previewOrigin || origin.username || origin.password) throw new TypeError('Configure a dedicated HTTPS preview origin.');
   if(!compute?.fetch || !bucket?.put || !retained?.get || typeof previewSecret!=='string' || previewSecret.length<32) throw new TypeError('Configure private compute, preview storage and signing credentials.');
@@ -132,6 +133,25 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     return registered;
   }
   async function build(input) {
+    const started=performance.now();
+    const draft=input.draftPreview===true;
+    const metrics={mode:!draft?'strict':input.deferValidation===true && !input.cleanBuild?'deferred':'preview',
+      cleanBuild:input.cleanBuild===true,roomDraft:!!(roomDrafts && draft && !input.cleanBuild && input.view?.roomId),
+      includeStill:input.view?.includeStill===true,outcome:'error'};
+    try {
+      const result=await runBuild(input,metrics,started);
+      metrics.outcome=result.status==='ready'?'ready':'failed';
+      return result;
+    } finally {
+      if(logSourcePerformance) logPerformance('source_build',started,metrics);
+    }
+  }
+  async function runBuild(input,metrics,started) {
+    async function timed(key,run) {
+      const start=performance.now();
+      try {return await run();}
+      finally {metrics[key]=elapsedMs(start);}
+    }
     const job=crypto.randomUUID();
     const repo=await artifacts.get(name);
     try {
@@ -141,6 +161,8 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       const source={repositoryId:id,remote:info.remote,commit:input.sourceCommit,cacheOwner,cleanBuild:input.cleanBuild===true};
       const {upload,parallel}=await prepareInputs(job,inputsFor(input.state,draftRoomId),
         cacheOwner,source.cleanBuild,source.commit);
+      metrics.prepareMs=elapsedMs(started);
+      metrics.parallel=parallel;
       const post=async(action,fields)=>(await call('jobs/'+job+'/'+action,{...source,...fields})).json();
       async function withReadToken(action,fields) {
         const credential=await repo.createToken('read',300);
@@ -154,25 +176,30 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       if(parallel) {
         // Drain both operations (including revocation) before DELETE, even if
         // one fails. Only compilation may consume the prepared directory.
-        const [files,checkout]=await Promise.allSettled([upload(),withReadToken('checkout',{runtimeDigest})]);
+        const [files,checkout]=await Promise.allSettled([
+          timed('uploadMs',upload),timed('checkoutMs',()=>withReadToken('checkout',{runtimeDigest}))
+        ]);
         if(files.status==='rejected') throw files.reason;
         if(checkout.status==='rejected') throw checkout.reason;
         const receipt=checkout.value;
         if(receipt.status==='failed') return receipt;
         if(receipt.id!==job || receipt.runtimeDigest!==runtimeDigest || receipt.commit!==source.commit)
           throw Error('The builder did not prepare the requested source commit.');
-        result=await post('build',{...buildInput,prepared:true});
+        result=await timed('buildMs',()=>post('build',{...buildInput,prepared:true}));
       } else {
-        await upload();
-        result=await withReadToken('build',buildInput);
+        await timed('uploadMs',upload);
+        result=await timed('buildMs',()=>withReadToken('build',buildInput));
       }
       if(result.status==='failed') return result;
       if(runtimeDigest && result.runtimeDigest!==runtimeDigest) throw projectError(503,'source_runtime_mismatch','The source builder did not run the configured Turnkey release.');
       if(result.draftRoomId!==draftRoomId || (draftRoomId && (!result.draftPreview || result.strictValidated)))
         throw Error('The build did not match the requested draft scope.');
+      const outputStarted=performance.now();
       const entries=await verifiedInventory(result.outputId,result.manifest?.files);
       // Multiple logical paths may identify the same immutable output.
       const outputs=new Map(entries.map(([name,hash])=>[hash,name]));
+      metrics.outputFiles=outputs.size;
+      metrics.writtenFiles=metrics.writtenBytes=0;
       const sizes=await objectSizes(bucket,prefix+'files/',outputs.keys());
       await transferBatch(outputs,async ([hash,name])=>{
         const key=prefix+'files/'+hash;
@@ -182,8 +209,11 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
         if(!Number.isSafeInteger(length)||length<=0) throw new Error('The output must have a known length.');
         // R2 independently checks the digest on the streamed write.
         await bucket.put(key,file.body,{sha256:hash});
+        metrics.writtenFiles++;
+        metrics.writtenBytes=Math.min(Number.MAX_SAFE_INTEGER,metrics.writtenBytes+length);
       });
       await bucket.put(prefix+'manifests/'+result.outputId,JSON.stringify({files:Object.fromEntries(entries)}));
+      metrics.outputMs=elapsedMs(outputStarted);
       return {status:'ready',...(result.strictValidated===true ? {strictValidated:true} : {}),
         ...(result.renderWarnings?.length?{renderWarnings:result.renderWarnings}:{}),
         ...(draftRoomId?{draftRoomId}:{}),
@@ -192,8 +222,10 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
         sceneFingerprint:result.manifest.files['scene.json'],roomFingerprints:result.roomFingerprints,sharedFingerprint:result.sharedFingerprint,
         ...(sha.test(result.runtimeDigest)?{runtimeDigest:result.runtimeDigest}:{}),...(result.profile?{profile:result.profile}:{})};
     } finally {
+      const cleanupStarted=performance.now();
       repo[Symbol.dispose]?.();
       await call('jobs/'+job,null,'DELETE').catch(()=>{});
+      metrics.cleanupMs=elapsedMs(cleanupStarted);
     }
   }
   async function previewRoute(request,authoring,identity) {
@@ -245,7 +277,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const response=await call('prewarm');
     await response.body?.cancel();
   }
-  return {repository,build,renderStill,...(prewarmEnabled?{prewarm}:{}),runtimeDigest,previewRoute,retainedSceneFingerprint,retainedSceneWithRecords,verifyRetainedPreview,previewInputScope,shareUnrenderedPreviews:true,roomDrafts,draftDetail};
+  return {repository,build,logSourcePerformance,renderStill,...(prewarmEnabled?{prewarm}:{}),runtimeDigest,previewRoute,retainedSceneFingerprint,retainedSceneWithRecords,verifyRetainedPreview,previewInputScope,shareUnrenderedPreviews:true,roomDrafts,draftDetail};
 }
 
 export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin,previewTypography}) {

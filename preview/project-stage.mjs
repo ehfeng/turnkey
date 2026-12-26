@@ -205,7 +205,9 @@ export function createProjectStage(container, options = {}) {
     const walking = walkView?.step(time);
     const doorMoving = doors.step(time);
     render(time);
-    if (walking || doorMoving || floorFocus?.transitioning) animation.request();
+    const moving = walking || doorMoving || floorFocus?.transitioning;
+    if (moving) animation.request();
+    options.onMotionFrame?.(time, moving && container.dataset.reviewView === '3d');
   } });
   const fixtures = options.reviewFixtures ? createReviewFixtures({
     canvas, panel: options.reviewTools ?? container, getRoot: () => model.root, getCamera: () => camera,
