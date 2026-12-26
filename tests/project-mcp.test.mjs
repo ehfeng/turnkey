@@ -50,7 +50,7 @@ test('real stateless MCP handshake, notifications, tool discovery and documentat
   const documentationTool = list.result.tools.find(tool=>tool.name==='get_model_documentation');
   const discoveredProject = documentationTool.inputSchema.properties.projectId.const;
   assert.equal(discoveredProject,'cabin');
-  for (const name of ['get_model_documentation', 'list_branches', 'get_project_revision', 'prepare_merge', 'resolve_merge_conflicts', 'commit_merge', 'revert_revision']) assert.ok(names.includes(name));
+  for (const name of ['get_model_documentation', 'list_branches', 'get_project_revision', 'prepare_merge', 'resolve_merge_conflicts', 'accept_proposal', 'revert_revision']) assert.ok(names.includes(name));
   assert.ok(!names.includes('import_history'));
   assert.ok(!names.includes('add_window'));
   const callDocs = async topic => (await (await handleProjectMcpRequest(rpc('tools/call', {
@@ -59,7 +59,7 @@ test('real stateless MCP handshake, notifications, tool discovery and documentat
   const index = await callDocs();
   assert.equal(index.coordinatorVersion,pkg.version);
   assert.match(index.discovery,/refresh/);
-  for (const name of ['jobs','webhooks','source_authoring','design_requests']) assert.ok(!index.topics.includes(name));
+  for (const name of ['jobs','webhooks','source_authoring','fork_proposals','design_requests']) assert.ok(!index.topics.includes(name));
   assert.equal((await callDocs('tool/add_window')).error.code,'unknown_topic');
   assert.deepEqual((await callDocs('wall_openings')).tools,[]);
   const documentation = await (await handleProjectMcpRequest(rpc('tools/call', { name: 'get_model_documentation', arguments: { projectId: discoveredProject, topic: 'coordinates' } }), service)).json();
@@ -154,8 +154,8 @@ test('agent discovers, branches, edits, resolves a real SQLite merge and retries
     assert.equal(plan.conflicts.length, 1);
     const resolved = await call('resolve_merge_conflicts', { planId: plan.id, resolutions: { [plan.conflicts[0].id]: { choice: 'source' } }, operationId: 'resolve' });
     assert.equal(resolved.validation.valid, true);
-    const merged = await call('commit_merge', { planId: resolved.id, operationId: 'merge' });
-    assert.deepEqual(await call('commit_merge', { planId: resolved.id, operationId: 'merge' }), merged);
+    const merged = await call('accept_proposal', { planId: resolved.id, operationId: 'merge', summary: 'Accept the revised option' });
+    assert.deepEqual(await call('accept_proposal', { planId: resolved.id, operationId: 'merge', summary: 'Accept the revised option' }), merged);
     assert.deepEqual(await call('get_operation_receipt', { operationId: 'merge' }), merged);
     const revision = await call('get_project_revision', { revisionId: merged.headRevisionId });
     assert.deepEqual(revision.parentRevisionIds, [target.headRevisionId, source.headRevisionId]);

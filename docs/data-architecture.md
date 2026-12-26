@@ -2,14 +2,14 @@
 
 **Decision** — Keep one shared SQLite directory per hosted Turnkey installation and one SQLite coordinator per project. Keep raw SQL, private object storage and optional Git-backed builders. Focus the next work on fewer directory calls, reliable migrations and recovery, and safe routing to customer builds.
 
-**Scope** — Version 0.58.1 includes project validation, history and backup checks, and [versioned project extensions](project-extensions.md). Directory optimizations, SQL migration tracking and deployment routing remain planned. There is no scheduled move to D1, Postgres or Drizzle. Leave the accepted-history Git export, mirror and publication experiment out of the release.
+**Scope** — Version 0.59.0 includes project validation, history and backup checks, and [versioned project extensions](project-extensions.md). Directory optimizations, SQL migration tracking and deployment routing remain planned. There is no scheduled move to D1, Postgres or Drizzle. Leave the accepted-history Git export, mirror and publication experiment out of the release.
 
 ## Who owns each record
 
 | Owner | Authoritative data |
 | --- | --- |
 | Shared [HomeDirectory](../server/home-directory.mjs) on SQLite | Accounts and sessions, project IDs, names, slugs and lifecycle, memberships and roles, invitations, access requests, shared views and project preferences. Add the project's deployment assignment here. |
-| One [ProjectCoordinator](../server/project-coordinator.mjs) on SQLite per hosted project | Typed model, placements, catalog, boards, evidence references, decisions, optional extensions, immutable revisions, branch heads, checkpoints, drafts, reviews, operation receipts and branch changes. The [renovation schedule](../server/project-renovation.mjs) has its own project-wide versions. Restoring a design leaves the schedule alone. |
+| One [ProjectCoordinator](../server/project-coordinator.mjs) on SQLite per hosted project | Typed model, placements, catalog, boards, evidence references, decisions, optional extensions, immutable revisions, proposal decisions, branch heads, checkpoints, drafts, reviews, operation receipts and branch changes. The [renovation schedule](../server/project-renovation.mjs) has its own project-wide versions. Restoring a design leaves the schedule alone. |
 | Private R2 storage | Image, mesh, evidence, preview and retained viewer bytes. The project records their references and digests. Local projects use files alongside `project.sqlite`. |
 | Git | Application source and customer code branches. For [source-backed projects](hosted-authoring.md), a separate repository holds editable builders. Accepted revisions pin exact source commits and verified outputs. Native projects need no builder repository. |
 

@@ -1,3 +1,4 @@
+import { decisionFields, readDecision } from './proposal-decision.mjs';
 import { createAuthoredStage, sourcePreviewUrl } from './authored-stage.mjs';
 import { addDialogShortcut, createShowHintsButton } from './keyboard-hints.mjs';
 import { sourceEditReview } from './source-edit-review.mjs';
@@ -481,11 +482,142 @@ async function refreshRestore() {
   button.disabled = false;
 }
 el('restore').elements.target.onchange = () => void refreshRestore().catch(error => notice(error.message));
+function textElement(tag, text) {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  return element;
+}
+function decisionDate(value) {
+  return new Date(value).toLocaleDateString(undefined, {month:'short',day:'numeric',year:'numeric'});
+}
+function actorName(actor) {
+  return typeof actor === 'string' ? actor : actor?.displayName ?? actor?.name ?? actor?.id;
+}
+function showComments(container, comments) {
+  container.replaceChildren(...comments.map(({actor, createdAt, message}) => {
+    const item = document.createElement('div');
+    item.append(textElement('small', [actorName(actor), decisionDate(createdAt)].filter(Boolean).join(' · ')),
+      textElement('p',message));
+    return item;
+  }));
+  if (!comments.length) container.append(textElement('p','No comments yet.'));
+}
+
+function attachDiscussion(entry,planId) {
+  const thread = document.createElement('div');
+  entry.append(thread);
+  entry.addEventListener('toggle',async()=>{
+    if (!entry.open) return;
+    thread.textContent = 'Loading discussion…';
+    try {
+      const result = await request('/proposals/'+enc(planId));
+      showComments(thread, result.comments);
+    } catch (error) { thread.textContent = error.message; }
+  });
+}
+
+let reviewTicket = 0;
+async function refreshReviews() {
+  const ticket = ++reviewTicket;
+  const [history, proposals] = await Promise.all([request('/decisions'), request('/proposals')]);
+  if (ticket !== reviewTicket) return;
+  const open = proposals.proposals.filter(item=>['open','stale'].includes(item.status) && item.planId !== plan?.id);
+  const decisions = history.decisions;
+  el('proposal-history').hidden = !open.length && !decisions.length;
+  el('open-proposals').replaceChildren(...open.map(item => {
+    const entry = document.createElement('details');
+    const route = item.sourceBranch+' → '+item.targetBranch;
+    const title = item.title !== item.sourceBranch+' into '+item.targetBranch ? item.title : route;
+    const stale = item.status === 'stale';
+    entry.append(textElement('summary', (stale ? 'Outdated · ' : 'Open · ')+title));
+    if (title !== route) entry.append(textElement('small',route));
+    if (item.description) entry.append(textElement('p',item.description));
+    if (stale) entry.append(textElement('p','A branch changed. Prepare a new proposal to review the latest design.'));
+    attachDiscussion(entry,item.planId);
+    if (!stale && !historical && auth.canEdit) {
+      if (item.targetBranch === branch) {
+        const review = textElement('button','Review proposal');
+        review.onclick = async () => {
+          try {
+            if (dirty || pending.length) throw new Error('Save or discard pending edits first.');
+            const proposal = await request('/merge-plans/'+enc(item.planId));
+            if (revision.id !== proposal.targetHeadRevisionId) throw new Error('This branch has changed. Prepare a new proposal.');
+            await showPlan(proposal);
+            el('cancel-plan').focus();
+          } catch (error) { notice(error.message); }
+        };
+        entry.append(review);
+      } else {
+        const link = textElement('a','Open '+item.targetBranch+' to review');
+        link.href = href({branch:item.targetBranch,pane:'versions'});
+        entry.append(link);
+      }
+    }
+    return entry;
+  }));
+  el('decision-history').replaceChildren(...decisions.map(item => {
+    const entry = document.createElement('details');
+    const outcome = item.outcome === 'accepted' ? 'Accepted' : 'Declined';
+    entry.append(textElement('summary',outcome+' · '+item.summary));
+    entry.append(textElement('small',[item.title,actorName(item.actor),decisionDate(item.createdAt)].filter(Boolean).join(' · ')));
+    if (item.supersededById) entry.append(textElement('p','Replaced by a later decision.'));
+    if (item.rationale) entry.append(textElement('p',item.rationale));
+    if (item.origin === 'branch') attachDiscussion(entry,item.planId);
+    const revisionId = item.mergedRevisionId ?? item.sourceHeadRevisionId;
+    if (revisionId) {
+      const link = textElement('a',item.mergedRevisionId ? 'View accepted revision' : 'View source revision');
+      link.href = href({revision:revisionId, pane:'versions'});
+      entry.append(link);
+    }
+    return entry;
+  }));
+}
+
+async function loadDiscussion(selected) {
+  const thread = el('proposal-discussion');
+  thread.replaceChildren(textElement('h3','Discussion'));
+  try {
+    const {comments} = await request('/proposals/'+enc(selected.id));
+    if (plan !== selected) return;
+    const list = document.createElement('div');
+    showComments(list, comments);
+    const form = document.createElement('form');
+    const label = textElement('label','Project comment');
+    const input = document.createElement('textarea');
+    input.required = true;
+    input.maxLength = 2048;
+    label.append(input);
+    const post = textElement('button','Post comment');
+    form.append(label,post);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!input.value.trim()) { input.focus(); return; }
+      post.disabled = true;
+      try {
+        await write('/merge-plans/'+enc(selected.id)+'/comments',{message:input.value.trim()});
+        if (plan !== selected) return;
+        await loadDiscussion(selected);
+        thread.querySelector('textarea')?.focus();
+      } catch (error) { notice(error.message); }
+      finally { post.disabled = false; }
+    };
+    thread.append(list,form);
+  } catch (error) {
+    if (plan === selected) thread.append(textElement('p',error.message));
+  }
+}
+
 async function showPlan(next) {
+  if (!plan || next.previousPlanId !== plan.id) el('decision-notes').replaceChildren(decisionFields());
   plan = next;
   walkthrough?.refresh();
   refreshButtons();
   el('plan').hidden = false;
+  void loadDiscussion(next);
+  void refreshReviews().catch(error => notice(error.message));
+  el('plan-title').textContent = next.title;
+  el('plan-description').textContent = next.description ?? '';
+  el('plan-description').hidden = !next.description;
   el('plan-summary').textContent =
     'Comparing ' +
     next.sourceBranch +
@@ -793,14 +925,19 @@ action(
   async (form) => {
     const source = branches.find((b) => b.name === form.elements.source.value);
     if (!source) throw new Error('Select an alternative to merge.');
+    const title = form.elements.title.value.trim();
+    const description = form.elements.description.value.trim();
     await showPlan(
       await write('/merge-plans', {
+        ...(title && {title}), ...(description && {description}),
         targetBranch: branch,
         sourceBranch: source.name,
         expectedSourceHeadRevisionId: source.headRevisionId,
         expectedTargetHeadRevisionId: revision.id,
       }),
     );
+    form.reset();
+    el('cancel-plan').focus();
   },
   'submit',
 );
@@ -812,15 +949,27 @@ action('resolve', async () => {
   }
   await showPlan(await write('/merge-plans/' + enc(plan.id) + '/resolutions', { resolutions }));
 });
-action('cancel-plan', async () => {
+async function closePlan() {
   plan = null;
   modelDraft = null;
   el('plan').hidden = true;
   displayRevision(session.state());
-});
+  await refreshReviews();
+  el('merge').elements.source.focus();
+}
+action('cancel-plan', closePlan);
 action('publish', async () => {
-  await write('/merge-plans/' + enc(plan.id) + '/commit', readChangeNotes(el('merge-notes')));
-  location.assign(href({ branch }));
+  const notes = readDecision(el('decision-notes'));
+  if (!notes) return;
+  await write('/merge-plans/' + enc(plan.id) + '/commit', {...notes,...readChangeNotes(el('merge-notes'))});
+  location.assign(href({ branch, pane:'versions' }));
+});
+action('decline', async () => {
+  const notes = readDecision(el('decision-notes'));
+  if (!notes || !confirm('Decline this proposal? Both branches will stay unchanged.')) return;
+  await write('/merge-plans/' + enc(plan.id) + '/decline', notes);
+  await closePlan();
+  notice('Proposal declined. Both branches are unchanged.');
 });
 action(
   'setup-form',
@@ -1186,7 +1335,7 @@ for (const tab of document.querySelectorAll('[data-pane]')) {
       other.setAttribute('aria-pressed', String(active));
       el(other.dataset.pane).hidden = !active;
     }
-    if (tab.dataset.pane === 'version-pane') void Promise.all([refreshLists(), readHistory(), refreshTree()]).catch(e => notice(e.message));
+    if (tab.dataset.pane === 'version-pane') void Promise.all([refreshLists(), readHistory(), refreshTree(), refreshReviews()]).catch(e => notice(e.message));
     presence?.refresh();
   };
 }

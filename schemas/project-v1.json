@@ -1429,6 +1429,9 @@
         "projectId": {
           "$ref": "#/$defs/identifier"
         },
+        "decisionId": {
+          "$ref": "#/$defs/identifier"
+        },
         "parentRevisionIds": {
           "type": "array",
           "items": {
@@ -1628,6 +1631,21 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "proposalId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "previousPlanId": {
+          "type": ["string", "null"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2048
         },
         "sourceBranch": {
           "type": "string"

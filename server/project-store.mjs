@@ -1,3 +1,4 @@
+import {proposalHistory} from './proposal-history.mjs';
 import {checkProjectExtensions,extensionComponents} from '../shared/project-extensions.mjs';
 import {createExtensionRegistry} from './project-extensions.mjs';
 import { PROJECT_SCHEMA_VERSION, canonical, sameJson, copy, equal, evaluateProjectState, hasProjectSource, normalizeProjectState, projectError, required } from '../shared/project.mjs';
@@ -29,7 +30,7 @@ function readRevisionDocument(row) {
 
 // Import resolved component values into this store's own component namespace.
 // Preserve the provenance written by publish(), including historical plan IDs.
-const provenanceFields = ['source','sourceReview','mergePlanId','resolutions','restoredRevisionId',
+const provenanceFields = ['source','sourceReview','mergePlanId','decisionId','resolutions','restoredRevisionId',
   'reconstruction','jobId','roomId','originEventId','sourceBranch','sourceRevisionId'];
 
 // An edit's base is usually at or just behind the head, so load one revision at
@@ -74,6 +75,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   const head=name=>first('SELECT head FROM project_branches WHERE project=? AND name=?',projectId,name)?.head;
   const prepareOutsideTransaction = Symbol();
   sql.exec('CREATE TABLE IF NOT EXISTS project_checkpoints (project TEXT NOT NULL,id TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(project,id))');
+  const proposals = proposalHistory({sql,projectId,makeId,now,first,rows,missing,checkWriter});
   const extensions=createExtensionRegistry(projectExtensions,editTypes);
   // A room workflow can propose model changes but never manage private extensions.
   const proposalHandlers=new Map(Object.entries({...modelEditTypes,...furnitureEditTypes,...editTypes}));
@@ -648,6 +650,11 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const plan={schemaVersion:PROJECT_SCHEMA_VERSION,id:makeId(),projectId,createdAt:now(),actor:op.actor,operationId:op.operationId,previousPlanId,...details,
       resolutions,...merged,validation,diff:diffProjectStates(target.state,merged.candidate),preview:sourcePreparation?.preview ?? {status:'not-generated',revisionIds:[target.id,source.id]}};
     plan.groups = projectChangeGroups(target.state,merged.candidate,plan.diff);
+    const {roomIds} = reviewDesignChanges(target.state,merged.candidate,plan.diff);
+    const proposal = proposals.submit(plan,op,roomIds);
+    plan.proposalId=proposal.proposalId;
+    plan.title=proposal.title;
+    if(proposal.description) plan.description=proposal.description;
     sql.exec('INSERT INTO project_merge_plans VALUES(?,?,?)',projectId,plan.id,canonical(plan));
     return plan;
   }
@@ -655,7 +662,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     if(op.sourceBranch===op.targetBranch) throw projectError(400,'same_branch','Choose two different branches.');
     checkHead(op.sourceBranch,op.expectedSourceHeadRevisionId);checkHead(op.targetBranch,op.expectedTargetHeadRevisionId);
     return savePlan(op,{sourceBranch:op.sourceBranch,targetBranch:op.targetBranch,sourceHeadRevisionId:op.expectedSourceHeadRevisionId,targetHeadRevisionId:op.expectedTargetHeadRevisionId,
-      baseRevisionId:commonBase(op.expectedSourceHeadRevisionId,op.expectedTargetHeadRevisionId)},{},null,sourcePreparation);
+      baseRevisionId:commonBase(op.expectedSourceHeadRevisionId,op.expectedTargetHeadRevisionId)},{},op.previousPlanId ?? null,sourcePreparation);
   });}
   function resolveMerge(input,sourcePreparation=null) {return operation('resolve_merge',input,op=>{
     const plan=getMergePlan(op.planId);
@@ -668,8 +675,18 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const plan=getMergePlan(op.planId);
     checkHead(plan.sourceBranch,plan.sourceHeadRevisionId);checkHead(plan.targetBranch,plan.targetHeadRevisionId);
     if(plan.conflicts.length||!plan.validation.valid) throw projectError(409,'merge_blocked','Resolve conflicts and validation failures before publishing.',{planId:plan.id,conflicts:plan.conflicts,validation:plan.validation});
-    return publish({...op,branch:plan.targetBranch},plan.candidate,[plan.targetHeadRevisionId,plan.sourceHeadRevisionId],
-      {type:'project.merged',extra:{mergePlanId:plan.id,resolutions:plan.resolutions}});
+    const decisionId=makeId();
+    const result=publish({...op,branch:plan.targetBranch,message:op.message ?? op.summary},plan.candidate,
+      [plan.targetHeadRevisionId,plan.sourceHeadRevisionId],{type:'project.merged',
+        extra:{mergePlanId:plan.id,resolutions:plan.resolutions,decisionId},eventDetails:{decisionId}});
+    proposals.decide(op,'accepted',decisionId,result.revisionId);
+    return {...result,decisionId};
+  });}
+  function declineProposal(input) {return operation('decline_proposal',input,op=>{
+    return proposals.decide(op,'declined');
+  });}
+  function commentProposal(input) {return operation('comment_proposal',input,op=>{
+    return proposals.comment(op);
   });}
   function revert(input,verifiedState=null) {return operation('revert',input,op=>{
     checkHead(op.branch,op.expectedHeadRevisionId);const desired=getRevision(op.revisionId);assertComplete(desired);
@@ -783,5 +800,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   }
   const renovation = createProjectRenovation({sql,projectId,operation,emit,now});
   return {projectId,...renovation,commonBase,allowsBranchWrite,validateCommitCandidate,extensionDefinitions:extensions.definitions,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,evaluateInitialState,evaluateEdits,applyEdits,createProposal,updateBoards,
+    listProposals:proposals.listProposals,getProposal:proposals.getProposal,commentProposal,declineProposal,
+    listDecisions:proposals.listDecisions,getDecision:proposals.getDecision,recordForkDecision:proposals.recordForkDecision,
     branchChanges:sync.branchChanges,branchSnapshot:sync.branchSnapshot,getRevision,listBranches,defaultBranch,createBranch,deleteBranch,revisionNeighbors,branchTree,commit,history,compare,prepareMerge,getMergePlan,resolveMerge,commitMerge,revert,events,importHistory,receipt,hydrate};
 }

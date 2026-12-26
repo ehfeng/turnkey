@@ -1,12 +1,20 @@
 # Changelog
 
-## 0.58.1
+## 0.59.0
 
 Native projects can store [versioned extensions](docs/project-extensions.md) in the existing SQLite history. Install trusted definitions per project to enable extension edits. In MCP, read the `extensions` topic with `get_model_documentation`, then use `evaluate_project_edits` and `apply_project_edits`. Refresh discovery after updating project and account Workers. The merge dialog and MCP accept whole source or target entries for extension conflicts.
 
 Full-state writes preserve omitted extensions and legacy components. New top-level project components require core support. Builds without a compatible handler block changes to an extension and its declared dependencies. Upgrade every writer before enabling extensions. Source-backed projects retain the data through edits. Builders and public viewers omit the payload.
 
 This release also checks revision versions, preserves imported provenance, validates furniture fields and room associations, and strengthens patch and backup verification. Rehearse upgrades on a restored copy. Project routing and membership are unchanged.
+
+## 0.58.0
+
+Branch reviews and public design requests are now [proposals](docs/project-api.md#private-proposals-and-decisions). Acceptance records a project decision alongside the merge. Declining records a decision and leaves the model unchanged. Both require a short summary. Include a rationale whenever you know the reason. It is optional. Ordinary edits, including direct saves to main, work as before.
+
+Agents can discover the review tools on a new creation-enabled account, discuss a proposal, revise it and read the project's decision history. Use `accept_proposal` in place of `commit_merge`. The old merge names also require a summary. Existing fork links and event names still work. Prepare older branch plans again before deciding. Past revisions stay intact and receive no inferred decisions.
+
+Upgrade project coordinators before the account connector and viewer. Refresh clients that cached an older tool catalog. Project decision history is separate from room records saved by `record_decision`.
 
 ## 0.57.0
 

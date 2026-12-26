@@ -44,7 +44,7 @@ export function serveAccountMcp(request, env, directory, render = renderView, ct
     publicDesignEnabled:id=>env.DESIGN_REQUEST_PROJECTS?.includes(id),
     publicDesign:env.DESIGN_REQUEST_PROJECTS?.length ? async (name,args,identity)=>{
       if (!env.DESIGN_REQUEST_PROJECTS.includes(args.projectId) || !await directory.projectById(args.projectId))
-        return {status:404,error:{code:'unavailable',message:'Design requests are unavailable.'}};
+        return {status:404,error:{code:'unavailable',message:'Fork proposals are unavailable.'}};
       const {coordinator}=projectStorage(env,args.projectId);
       return coordinator.productionDesignRequest(name,args,identity);
     } : undefined,

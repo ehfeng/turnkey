@@ -60,7 +60,9 @@ async function checkMcp(entry, projectId, version) {
   const result = await rpc('tools/call', { name: docs.name, arguments: { projectId, topic: 'coordinates' } });
   assert.equal(result.isError, false);
   assert.match(result.structuredContent.text, /millimeters/);
-  assert.ok(tools.some(tool => tool.name === 'list_branches'));
+  for (const name of ['list_branches','prepare_merge','list_proposals','get_proposal','comment_proposal',
+    'accept_proposal','decline_proposal','list_decisions','get_decision']) assert.ok(names.has(name),name);
+  assert.equal(names.has('commit_merge'),false);
   const branches = await rpc('tools/call', { name: 'list_branches', arguments: { projectId } });
   assert.equal(branches.isError, false);
   assert.equal(branches.structuredContent.projectId, projectId);

@@ -116,7 +116,7 @@ test('installed editor serves an independent house database, immutable files and
     expectedTargetHeadRevisionId: first.revisionId,
     operationId: 'plan',
   });
-  const merged = await call('/merge-plans/' + opts.id + '/commit', { operationId: 'merge' });
+  const merged = await call('/merge-plans/' + opts.id + '/commit', { operationId: 'merge', summary: 'Adopt the reviewed design' });
   const revision = await call('/revisions/' + merged.revisionId);
   assert.deepEqual(revision.parentRevisionIds, [first.revisionId, saved.revisionId]);
   assert.equal(revision.state.model.openings[0].id, 'window');

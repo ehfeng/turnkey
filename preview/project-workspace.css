@@ -214,7 +214,7 @@ dialog::backdrop { background: #231f1b88; }
 @media (min-width: 761px) {
   aside { max-height: calc(100dvh - 6.625rem); overflow: auto; }
   .tabs { position: sticky; top: 0; z-index: 1; }
-  aside :focus-visible { scroll-margin-top: 4.25rem; }
+  aside :focus-visible, #plan, #cancel-plan { scroll-margin-top: 4.25rem; }
   .drawing { position: sticky; top: 0; }
 }
 @media (min-width: 761px) and (max-width: 1000px) {
@@ -300,3 +300,15 @@ dialog::backdrop { background: #231f1b88; }
 #editing.source-design > #wall-edit { display: none; }
 .placement-section form > button,
 .placement-section form > details { margin-top: .4rem; }
+
+#proposal-history details { padding-block: .55rem; border-top: 1px solid var(--linen); overflow-wrap: anywhere; }
+#proposal-history summary { margin-bottom: .3rem; }
+#proposal-history small, #proposal-discussion small, .proposal-decision p { color: var(--slate); }
+#proposal-history p, #proposal-discussion p { margin: .25rem 0 .6rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+#proposal-discussion { margin-top: 1rem; }
+.proposal-decision { display: grid; gap: .6rem; margin-bottom: .75rem; }
+.proposal-decision p { margin: 0; font-size: .85rem; }
+#decline { color: #9b342e; }
+#merge details label { margin-top: .5rem; }
+#plan-title, #plan-description, #plan-summary { overflow-wrap: anywhere; }
+#decision-history a { display: block; margin-block: .35rem; }

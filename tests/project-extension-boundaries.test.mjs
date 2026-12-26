@@ -167,7 +167,7 @@ test('a public design fork sees no extensions and its accepted changes preserve 
     title:'Widen pier',description:'Allow for the new landing.'},visitor);
   const input={requestId:request.requestId,expectedRequestVersion:request.version};
   const {reviewId,headRevisionId}=await call('prepare_design_merge',input,owner);
-  const accepted=await call('merge_design_request',{...input,reviewId,expectedHeadRevisionId:headRevisionId},owner);
+  const accepted=await call('merge_design_request',{...input,reviewId,summary:'Accept the edited layout',expectedHeadRevisionId:headRevisionId},owner);
   const {state}=store.getRevision(accepted.mergedRevisionId);
   assert.deepEqual(state.model.rooms[0].polygonMm,polygonMm);
   assert.deepEqual(state.extensions,extensions);

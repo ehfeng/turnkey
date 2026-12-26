@@ -176,9 +176,11 @@ test('merge publication checks registry and dependencies again after a change of
   assert.equal(plan(main,target).validation.errors[0].code,'unsupported_extension');
   const ready=plan(fork,target);
   assert.equal(ready.validation.valid,true);
-  const publish={actor,operationId:'publish',planId:ready.id};
+  const publish={actor,operationId:'publish',summary:'Accept the lighting plan',planId:ready.id};
   assert.throws(()=>main.commitMerge(publish),failure('unsupported_extension'));
+  assert.equal(main.listDecisions().length,0);
   const merged=fork.commitMerge(publish);
+  assert.equal(main.getRevision(merged.revisionId).decisionId,merged.decisionId);
   assert.deepEqual(main.getRevision(merged.revisionId).state.extensions[namespace],extension);
 });
 

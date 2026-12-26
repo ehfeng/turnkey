@@ -41,7 +41,7 @@ test('routes invoke shared services with exact path IDs and trusted actors', asy
     ['commits', { branch: 'main', expectedHeadRevisionId: 'r1', operationId: 'op2', state: { boards: {} } }, 'commit'],
     ['merge-plans', { sourceBranch: 'alternative', targetBranch: 'main', expectedSourceHeadRevisionId: 'r2', expectedTargetHeadRevisionId: 'r1', operationId: 'op3' }, 'prepareMerge'],
     ['merge-plans/p1/resolutions', { operationId: 'op4', resolutions: { conflict1: { choice: 'value', value: null } } }, 'resolveMerge'],
-    ['merge-plans/p2/commit', { operationId: 'op5' }, 'commitMerge'],
+    ['merge-plans/p2/commit', { operationId: 'op5', summary: 'Accept the alternative' }, 'commitMerge'],
     ['reverts', { branch: 'main', expectedHeadRevisionId: 'r3', revisionId: 'r1', operationId: 'op6' }, 'revert'],
   ];
   for (const [path, body, method] of operations) {

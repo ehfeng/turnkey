@@ -67,6 +67,16 @@ test('project documentation preserves the tool list and routes each exact revisi
   assert.ok(!workflow(index,'find_home'));
   assert.ok(!index.tools.some(tool => tool.name === 'add_window' || tool.name === 'commit_changes'));
   checkWorkflowTools(index);
+  const proposalTools = workflow(index,'merge_alternatives').tools;
+  assert.deepEqual(proposalTools, ['list_branches','prepare_merge','get_merge_plan','resolve_merge_conflicts',
+    'list_proposals','get_proposal','comment_proposal','accept_proposal','decline_proposal']);
+  assert.deepEqual(workflow(index,'decision_history').tools,['list_decisions','get_decision']);
+  assert.ok(index.topics.includes('proposals') && index.topics.includes('decisions'));
+  const proposals = await docs(fetch,{topic:'proposals'});
+  for (const name of proposalTools) assert.ok(proposals.text.includes(name),name);
+  assert.doesNotMatch(proposals.text,/commit_merge|submit_fork_proposal/);
+  const decisions = await docs(fetch,{topic:'decisions'});
+  assert.match(decisions.text,/supersedesDecisionId/);
   const grouped = new Set(index.workflows.flatMap(group => group.tools));
   assert.deepEqual(index.tools.filter(tool => !grouped.has(tool.name)),[]);
 
@@ -114,18 +124,28 @@ test('account documentation uses the selected home and scopes shared design work
   const home = await docs(fetch);
   assert.deepEqual(workflow(home,'find_home').tools,['list_homes']);
   assert.ok(workflow(home,'edit_model') && !workflow(home,'edit_source'));
-  assert.ok(!workflow(home,'contribute_to_shared_design') && !workflow(home,'review_design_requests'));
+  assert.ok(!workflow(home,'contribute_to_shared_design') && !workflow(home,'review_fork_proposals'));
   checkWorkflowTools(home);
 
-  const member = await docs(fetch,{projectId:'solarium',topic:'design_requests'});
+  const member = await docs(fetch,{projectId:'solarium',topic:'fork_proposals'});
   assert.deepEqual(workflow(member,'publish_design').tools,['get_public_design','publish_design','unpublish_design']);
-  assert.deepEqual(workflow(member,'merge_design_request').tools,['get_design_request','prepare_design_merge','merge_design_request']);
+  assert.deepEqual(workflow(member,'accept_fork_proposal').tools,['get_fork_proposal','prepare_fork_merge','accept_fork_proposal']);
+  assert.ok(!member.tools.some(tool => tool.name==='list_decisions' || tool.name==='get_proposal'));
+  assert.match(member.text,/private summary/);
   checkWorkflowTools(member);
 
   const shared = await docs(fetch,{projectId:'shared-orchard'});
-  assert.deepEqual(shared.workflows.map(group => group.id),['contribute_to_shared_design','review_design_requests']);
+  assert.deepEqual(shared.workflows.map(group => group.id),['contribute_to_shared_design','review_fork_proposals']);
   assert.ok(shared.tools.some(tool => tool.name === 'publish_design'));
+  assert.deepEqual(shared.tools.map(tool=>tool.name),designRequestTools.map(tool=>tool.name));
+  assert.doesNotMatch(shared.text,/list_proposals|list_decisions|accept_proposal/);
+  assert.deepEqual(workflow(shared,'review_fork_proposals').tools,['list_fork_proposals','get_fork_proposal','review_fork_proposal']);
   checkWorkflowTools(shared);
+  for (const topic of ['proposals','decisions','tool/get_decision','tool/list_proposals']) {
+    const response = await fetch(request('tools/call',{name:'get_model_documentation',arguments:{projectId:'shared-orchard',topic}}));
+    const {result} = await response.json();
+    assert.equal(result.structuredContent.error.code,'project_not_found',topic);
+  }
 });
 
 test('the hosted project overlay adds the saved 3D view to the inspection workflow', async () => {

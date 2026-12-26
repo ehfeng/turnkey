@@ -78,7 +78,7 @@ ${linkHome ? '<a href="/">Home</a>' : ''}
 }
 
 export function designRequestsPage(request, {projectId,owner,signedIn,signInUrl,homeUrl}) {
-  return page(request,{title:'Design requests',script:'/app/design-requests.js',style:'/app/design-requests.css',
+  return page(request,{title:'Proposals',script:'/app/design-requests.js',style:'/app/design-requests.css',
     attrs:{'project-id':projectId,'signed-in':signedIn,owner,'sign-in':signInUrl},
     content:`<main id="design-requests"${signedIn ? '' : ' data-brand-logo="/app/brand/lockup.svg"'}${homeUrl ? ' data-home-url="'+escape(homeUrl)+'"' : ''}></main>`});
 }
@@ -124,7 +124,7 @@ export function reviewPage(request, {
   const signedIn = Boolean(member || homes || signOutUrl);
   const switcher = projectTitle({title,projectId,homes,canCreate,linkHome:signedIn && !signOutUrl,switchOnly:true});
   const brand = signedIn ? '' : '<a class="home-brand" href="/"><img src="/app/brand/mark.svg" width="32" height="32" alt="turnkey"></a>';
-  const requestsLink = designRequests ? `<a href="/design-requests?projectId=${encodeURIComponent(projectId)}">${member?'Design requests':'Fork design'}</a>` : '';
+  const requestsLink = designRequests ? `<a href="/design-requests?projectId=${encodeURIComponent(projectId)}">${member?'Proposals':'Fork design'}</a>` : '';
   const membersLink = membersUrl ? `<a href="${escape(localPath(membersUrl, base))}">Project members</a>` : '';
   // Abbreviate UUIDs and digests for display only. Keep readable project IDs intact.
   const revision = String(revisionId).replace(/^(?:sha256:)?([a-f0-9]{8})[a-f0-9-]{24,}$/i, '$1');

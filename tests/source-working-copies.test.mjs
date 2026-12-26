@@ -833,9 +833,13 @@ test('independent sources merge and reconcile with actual checked heads; stale a
   assert.equal(plan.validation.valid,true);
   assert.equal(plan.preview.status,'ready');
   const impact=reviewDesignChanges(store.getRevision(a.revisionId).state,plan.candidate);
-  const accepted=await call('commit_merge',{planId:plan.id,operationId:'accept-merge',intent:'Accept both design changes',
+  const accepted=await call('accept_proposal',{planId:plan.id,summary:'Adopt both changes',operationId:'accept-merge',intent:'Accept both design changes',
     summaries:[...impact.roomIds,...impact.shared?[null]:[]].map(roomId=>({roomId,text:'Accepted merged source.'}))});
   assert.deepEqual(store.getRevision(accepted.revisionId).parentRevisionIds,[a.revisionId,b.revisionId]);
+  const decision=store.getDecision(accepted.decisionId);
+  assert.equal(decision.mergedRevisionId,accepted.revisionId);
+  assert.equal(decision.outcome,'accepted');
+  assert.equal(decision.rationale,undefined);
 });
 
 test('only operator-registered historical bindings can adopt a legacy revision',async t=>{

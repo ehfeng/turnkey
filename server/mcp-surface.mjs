@@ -1,5 +1,5 @@
 import {DesignError} from '../shared/design.mjs';
-import {legacyEditNames} from './project-docs.mjs';
+import {isForkProposalTopic,legacyEditNames} from './project-docs.mjs';
 
 // The viewer and HTTP API share the project service with MCP. Keep their
 // synchronization, diagnostics and whole-state writes off the agent transport.
@@ -96,28 +96,34 @@ const workflows = [
     requires:['request_room_model_update','get_project_job'],
   },
   {
-    id:'merge_alternatives', title:'Review and merge alternatives',
-    guide:'Check branch permissions and pin both heads. Inspect the prepared plan, resolve any conflicts, and commit the reviewed plan only after validation passes.',
-    tools:['list_branches','prepare_merge','get_merge_plan','resolve_merge_conflicts','commit_merge'],
-    requires:['list_branches','prepare_merge','get_merge_plan','commit_merge'],
+    id:'merge_alternatives', title:'Review a private branch proposal',
+    guide:'Check branch permissions. Prepare a proposal at both exact heads. Discuss the changes and inspect validation. Resolving conflicts creates a new proposal version. Accept or decline the reviewed version with a summary and the reason whenever known.',
+    tools:['list_branches','prepare_merge','get_merge_plan','resolve_merge_conflicts','list_proposals','get_proposal','comment_proposal','accept_proposal','decline_proposal'],
+    requires:['list_branches','prepare_merge','get_merge_plan','accept_proposal'],
+  },
+  {
+    id:'decision_history', title:'Review past decisions',
+    guide:'Check the project’s private decision history for the outcome of a branch or fork proposal and the reason for the choice.',
+    tools:['list_decisions','get_decision'],
+    requires:['list_decisions','get_decision'],
   },
   {
     id:'contribute_to_shared_design', title:'Propose changes to a shared design',
     guide:'Use the projectId from the shared link. Open the public snapshot and fork its publication into a private draft. Preview the selected change IDs and submit them at the same fork version.',
-    tools:['get_public_design','fork_design','list_design_forks','get_design_fork','edit_design_fork','preview_design_request','submit_design_request'],
-    requires:['get_public_design','fork_design','get_design_fork','edit_design_fork','preview_design_request','submit_design_request'],
+    tools:['get_public_design','fork_design','list_design_forks','get_design_fork','edit_design_fork','preview_fork_proposal','submit_fork_proposal'],
+    requires:['get_public_design','fork_design','get_design_fork','edit_design_fork','preview_fork_proposal','submit_fork_proposal'],
   },
   {
-    id:'review_design_requests', title:'Review shared design requests',
-    guide:'Read the proposal and its changes before discussing it. The designated owner can request changes or close the proposal.',
-    tools:['list_design_requests','get_design_request','review_design_request'],
-    requires:['list_design_requests','get_design_request'],
+    id:'review_fork_proposals', title:'Review public fork proposals',
+    guide:'Read the proposal and its changes before discussing it. The designated owner can request changes or decline with a private summary. Include an optional rationale when known.',
+    tools:['list_fork_proposals','get_fork_proposal','review_fork_proposal'],
+    requires:['list_fork_proposals','get_fork_proposal'],
   },
   {
-    id:'merge_design_request', title:'Accept a shared design request', ownerOnly:true,
-    guide:'The designated owner prepares a comparison against main and reviews the exact request version. Merge using the review ID while the proposal and main head still match.',
-    tools:['get_design_request','prepare_design_merge','merge_design_request'],
-    requires:['get_design_request','prepare_design_merge','merge_design_request'],
+    id:'accept_fork_proposal', title:'Accept a public fork proposal', ownerOnly:true,
+    guide:'The designated owner prepares a comparison against main and reviews the exact request version. Accept with the review ID and a private decision summary while the proposal and main head still match. Include the rationale whenever known.',
+    tools:['get_fork_proposal','prepare_fork_merge','accept_fork_proposal'],
+    requires:['get_fork_proposal','prepare_fork_merge','accept_fork_proposal'],
   },
   {
     id:'publish_design', title:'Publish or withdraw a shared design', ownerOnly:true,
@@ -146,7 +152,7 @@ const workflows = [
 ];
 
 export function withMcpWorkflows(doc) {
-  if (!Array.isArray(doc.tools) || (doc.topic && doc.topic !== 'design_requests')) return doc;
+  if (!Array.isArray(doc.tools) || (doc.topic && !isForkProposalTopic(doc.topic))) return doc;
   const names = new Set([...doc.tools,...(doc.accountTools ?? [])].map(tool => tool.name));
   const available = workflows.flatMap(({requires = [], editPath, ownerOnly, tools: entries, ...workflow}) => {
     if (ownerOnly && doc.capabilities?.designOwner === false) return [];

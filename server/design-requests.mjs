@@ -2,6 +2,7 @@ import {applyDesignSelection, designChanges, editDesign, publicDesign, selectDes
 import {mergeProjectStates} from '../shared/project-merge.mjs';
 import {canonical, equal, hasProjectSource, projectError} from '../shared/project.mjs';
 import {createDesignEventLog} from './design-request-events.mjs';
+import {designRequestAction} from './design-request-tools.mjs';
 
 const fail = (status, code, message, details) => {throw projectError(status, code, message, details);};
 const missing = what => fail(404, 'design_request_not_found', `${what} is unavailable.`);
@@ -11,10 +12,18 @@ const dailyContributorLimits = new Map([
 ]);
 
 function text(value, max, label) {
-  if (typeof value !== 'string' || !value.trim() || value.length > max) {
+  if (typeof value !== 'string' || !value.trim() || value.length > max || value.includes('\0')) {
     fail(400, 'invalid_design_request', `${label} must be between 1 and ${max} characters.`);
   }
   return value.trim();
+}
+
+function decisionNotes({summary, rationale = ''}) {
+  const decision = {summary:text(summary, 2048, 'Decision summary')};
+  if (typeof rationale !== 'string' || rationale.length > 2048 || rationale.includes('\0'))
+    fail(400, 'invalid_design_request', 'Provide up to 2048 characters of rationale.');
+  if (rationale.trim()) decision.rationale = rationale.trim();
+  return decision;
 }
 
 function expectVersion(actual, expected) {
@@ -23,7 +32,7 @@ function expectVersion(actual, expected) {
 
 function expectEditable(request) {
   if (!['open', 'changes_requested'].includes(request.status)) {
-    conflict('design_request_closed', 'This design request is no longer open.');
+    conflict('design_request_closed', 'This proposal is no longer open.');
   }
 }
 
@@ -74,6 +83,8 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     project TEXT, id TEXT, author TEXT NOT NULL, publication TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL, PRIMARY KEY(project,id))`);
   sql.exec(`CREATE TABLE IF NOT EXISTS design_requests (
     project TEXT, id TEXT, author TEXT NOT NULL, publication TEXT NOT NULL, document TEXT NOT NULL, PRIMARY KEY(project,id))`);
+  sql.exec(`CREATE TABLE IF NOT EXISTS design_request_submissions (
+    project TEXT, request TEXT, version INTEGER, document TEXT NOT NULL, PRIMARY KEY(project,request,version))`);
   sql.exec(`CREATE TABLE IF NOT EXISTS design_request_reviews (
     project TEXT, id TEXT, document TEXT NOT NULL, PRIMARY KEY(project,id))`);
   sql.exec(`CREATE TABLE IF NOT EXISTS design_request_receipts (
@@ -120,7 +131,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
 
   function requestRow(id, actorId, owner) {
     const row = first('SELECT * FROM design_requests WHERE project=? AND id=? AND (author=? OR ?=1)', id, actorId, Number(owner));
-    if (!row) missing('Design request');
+    if (!row) missing('Proposal');
     return {...row, request:JSON.parse(row.document)};
   }
 
@@ -128,6 +139,33 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     const {state, changeIds, ...request} = row.request;
     const base = JSON.parse(publication(row.publication).state);
     return {...request, base, state, changes:designChanges(base, state)};
+  }
+
+  // Keep the selected changes, never the unsubmitted fork or private main.
+  // A legacy submission has no reliable date. Archive it when it is replaced.
+  function submission({version, title, description, createdAt = null, changes}) {
+    return {version, title, description, createdAt, changes};
+  }
+  function requestDetail(row, owner) {
+    const view = requestView(row);
+    if (!owner) delete view.mergedRevisionId;
+    const submissions = rows(`SELECT document FROM design_request_submissions
+      WHERE project=? AND request=? ORDER BY version`, row.id).map(item => JSON.parse(item.document));
+    if (submissions.at(-1)?.version !== view.version) submissions.push(submission(view));
+    return {...view, submissions};
+  }
+  function archiveSubmission(view) {
+    sql.exec('INSERT INTO design_request_submissions VALUES(?,?,?,?)',
+      project, view.requestId, view.version, canonical(submission(view)));
+  }
+
+  function recordDecision(row, actorId, outcome, notes, evidence = {}) {
+    const {requestId, version, title, changeIds} = row.request;
+    const {createdAt} = store.recordForkDecision({requestId, version, title, changeIds,
+      baseRevisionId:publication(row.publication).revision, actor:{id:actorId}, outcome, ...notes, ...evidence});
+    // Only the outcome is shared. The ledger ID, actor, rationale and
+    // unpublished revisions belong to the private project.
+    return {outcome, version, createdAt:Date.parse(createdAt)};
   }
 
   function saveRequest(row, request, operation) {
@@ -161,7 +199,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
         // This transaction also covers source-backed merges. Receipt replays
         // never reach save, even when a retry arrives during a build.
         if (name === 'submit_design_request') append(args.requestId === undefined ? 'submit' : 'resubmit', result);
-        if (name === 'review_design_request') append(args.action, result);
+        if (name === 'review_design_request') append(args.action === 'decline' ? 'close' : args.action, result);
         if (name === 'merge_design_request') append('merge', result);
         return result;
       },
@@ -183,7 +221,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     const fork = forkView(forkRow(args.forkId, actorId));
     expectVersion(fork.version, args.expectedVersion);
     const {state} = selectedChanges(fork.base, fork.state, args.changeIds);
-    const fields = {forkId:fork.forkId, state, changeIds:args.changeIds,
+    const fields = {forkId:fork.forkId, state, changeIds:args.changeIds, createdAt:now(),
       title:text(args.title, 120, 'Title'), description:text(args.description, 2048, 'Description'), status:'open'};
     if (args.requestId !== undefined) {
       const row = requestRow(args.requestId, actorId, false);
@@ -191,30 +229,39 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
       if (prior.forkId !== fork.forkId) fail(400, 'design_fork_mismatch', 'Submit the new version from the original fork.');
       expectVersion(prior.version, args.expectedRequestVersion);
       expectEditable(prior);
-      return saveRequest(row, {...prior, ...fields, version:prior.version + 1}, operation);
+      if (prior.createdAt === undefined) archiveSubmission(requestView(row));
+      const result = saveRequest(row, {...prior, ...fields, version:prior.version + 1}, operation);
+      archiveSubmission(result);
+      return result;
     }
     if (args.expectedRequestVersion !== undefined) fail(400, 'invalid_design_request', 'Include a request ID to submit a new version.');
     const request = {...fields, requestId:makeId(), version:1, comments:[]};
     sql.exec('INSERT INTO design_requests VALUES(?,?,?,?,?)', project, request.requestId, actorId, fork.publicationId, canonical(request));
-    return operation.save(requestView({publication:fork.publicationId, request}), fork.publicationId);
+    const result = requestView({publication:fork.publicationId, request});
+    archiveSubmission(result);
+    return operation.save(result, fork.publicationId);
   }
 
   function review(args, actorId, owner, operation) {
-    if (!['comment', 'request_changes', 'close'].includes(args.action)) fail(400, 'invalid_design_review', 'Choose a review action.');
+    if (!['comment', 'request_changes', 'decline', 'close'].includes(args.action)) fail(400, 'invalid_design_review', 'Choose a review action.');
     const row = requestRow(args.requestId, actorId, owner), {request} = row;
     expectVersion(request.version, args.expectedRequestVersion);
     expectEditable(request);
-    const status = {request_changes:'changes_requested', close:'closed'}[args.action] ?? request.status;
-    const blankClose = args.action === 'close' && typeof args.message === 'string' && !args.message.trim() && args.message.length <= 2048;
-    const message = blankClose ? '' : text(args.message, 2048, 'Message');
-    const comments = message ? [...request.comments, {message, author:owner ? 'Owner' : 'Contributor'}] : request.comments;
-    return saveRequest(row, {...request, status, comments}, operation);
+    const decline = args.action === 'close' || args.action === 'decline';
+    const status = decline ? 'closed' : args.action === 'request_changes' ? 'changes_requested' : request.status;
+    const blank = args.message === undefined || (typeof args.message === 'string' && !args.message.trim() && args.message.length <= 2048);
+    const message = decline && blank ? '' : text(args.message, 2048, 'Message');
+    const comments = message ? [...request.comments, {message, author:owner ? 'Owner' : 'Contributor',
+      version:request.version, createdAt:now()}] : request.comments;
+    const result = {...request, status, comments};
+    if (decline) result.decision = recordDecision(row, actorId, 'declined', decisionNotes(args));
+    return saveRequest(row, result, operation);
   }
 
   function openRequest(args, actorId) {
     const row = requestRow(args.requestId, actorId, true);
     expectVersion(row.request.version, args.expectedRequestVersion);
-    if (row.request.status !== 'open') conflict('design_request_not_open', 'This design request needs an open submission before it can be merged.');
+    if (row.request.status !== 'open') conflict('design_request_not_open', 'This proposal needs an open submission before it can be merged.');
     return row;
   }
 
@@ -264,6 +311,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     const operation = createOperation('merge_design_request', args, context.actor.id);
     const replay = operation.read();
     if (replay) return replay;
+    const notes = decisionNotes(args);
     const retained = first('SELECT document FROM design_request_reviews WHERE project=? AND id=?', args.reviewId);
     const plan = retained && JSON.parse(retained.document);
     if (!plan || plan.actor !== context.actor.id || plan.requestId !== args.requestId ||
@@ -279,7 +327,10 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
     }
     function finish(receipt) {
       const row = requestRow(args.requestId, context.actor.id, true);
-      return saveRequest(row, {...row.request, status:'merged', mergedRevisionId:receipt.revisionId}, operation);
+      const decision = recordDecision(row, context.actor.id, 'accepted', notes, {
+        mergedRevisionId:receipt.revisionId, targetHeadRevisionId:plan.headRevisionId, reviewId:args.reviewId,
+      });
+      return saveRequest(row, {...row.request, status:'merged', mergedRevisionId:receipt.revisionId, decision}, operation);
     }
     const operationId = `design-request.merge:${args.operationId}`;
     if (plan.source) {
@@ -304,7 +355,7 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
   async function apply(name, args, context = {}) {
     const actorId = context.actor?.id, owner = Boolean(actorId && context.owner === true);
     if (name === 'get_public_design') return publicationView(activePublication(), owner);
-    if (typeof actorId !== 'string' || !actorId) fail(401, 'design_sign_in_required', 'Sign in to work on a design request.');
+    if (typeof actorId !== 'string' || !actorId) fail(401, 'design_sign_in_required', 'Sign in to work on a proposal.');
     if (['publish_design', 'unpublish_design', 'prepare_design_merge', 'merge_design_request'].includes(name) && !owner) {
       fail(403, 'design_owner_required', 'Only the project owner can publish or merge designs.');
     }
@@ -322,9 +373,13 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
         expectVersion(version, args.expectedVersion);
         return {base, ...selectedChanges(base, state, args.changeIds, true)};
       }
-      case 'list_design_requests': return {requests:rows(`SELECT json_remove(document,'$.state','$.changeIds') AS summary FROM design_requests
-        WHERE project=? AND (author=? OR ?=1) ORDER BY rowid DESC`, actorId, Number(owner)).map(row => JSON.parse(row.summary))};
-      case 'get_design_request': return requestView(requestRow(args.requestId, actorId, owner));
+      case 'list_design_requests': {
+        const requests = rows(`SELECT json_remove(document,'$.state','$.changeIds') AS summary FROM design_requests
+          WHERE project=? AND (author=? OR ?=1) ORDER BY rowid DESC`, actorId, Number(owner)).map(row => JSON.parse(row.summary));
+        if (!owner) for (const request of requests) delete request.mergedRevisionId;
+        return {requests};
+      }
+      case 'get_design_request': return requestDetail(requestRow(args.requestId, actorId, owner), owner);
       case 'prepare_design_merge': return prepareMerge(args, context);
       case 'merge_design_request': return merge(args, context);
     }
@@ -370,12 +425,13 @@ export function createDesignRequests({sql, transaction, store, sourceAuthoring, 
         }
         case 'submit_design_request': return submit(args, actorId, operation);
         case 'review_design_request': return review(args, actorId, owner, operation);
-        default: fail(404, 'unknown_design_request_action', 'This design request action is unavailable.');
+        default: fail(404, 'unknown_design_request_action', 'This proposal action is unavailable.');
       }
     });
   }
 
   async function execute(name, args, context) {
+    name = designRequestAction(name);
     const result = await apply(name, args, context);
     // Wake readers after commit. A receipt replay can repair an interrupted
     // alarm schedule without appending another occurrence.

@@ -61,11 +61,11 @@ test('exact-state and resolved merge publication enforce boundary provenance acr
   assert.equal(unreconciled.validation.valid,false);
   assert.throws(()=>store.commitMerge({actor,operationId:'publish-detached',planId:unreconciled.id}),e=>e.code==='merge_blocked');
   delete badRows.find(row=>row.id==='partition').boundaryAttachments;
-  const omitted=store.resolveMerge({actor,operationId:'strip-metadata',planId:plan.id,resolutions:{[conflict.id]:{choice:'value',value:badRows}}});
+  const omitted=store.resolveMerge({actor,operationId:'strip-metadata',planId:unreconciled.id,resolutions:{[conflict.id]:{choice:'value',value:badRows}}});
   assert.equal(omitted.validation.errors[0].code,'boundary_attachment_update_required');
-  const fixed=store.resolveMerge({actor,operationId:'keep-wall-room-pair',planId:plan.id,resolutions:{[conflict.id]:{choice:'source'}}});
+  const fixed=store.resolveMerge({actor,operationId:'keep-wall-room-pair',planId:omitted.id,resolutions:{[conflict.id]:{choice:'source'}}});
   assert.equal(fixed.validation.valid,true);
-  const result=store.commitMerge({actor,operationId:'merge',planId:fixed.id});
+  const result=store.commitMerge({actor,operationId:'merge',planId:fixed.id,summary:'Keep wall and room together'});
   assert.deepEqual(store.getRevision(result.revisionId).parentRevisionIds,[target,source]);
   assert.deepEqual(store.getRevision(base).state,state);
   invalid.model.walls[0].boundaryAttachments=[];
