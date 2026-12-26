@@ -71,7 +71,8 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
     ...['mark','icon-light','icon-dark','lockup'].map(name=>['/app/brand/'+name+'.svg','preview/brand/'+name+'.svg']),
     ['/app/house.css','hosted/browser.css'], ['/app/onboarding.js','hosted/onboarding.mjs'],
     ['/app/browser-homes.mjs','hosted/browser-homes.mjs'], ['/shared/project-slug.mjs','shared/project-slug.mjs'],
-    ...['preview/renovation','preview/renovation-styles','shared/renovation','shared/renovation-calendar','shared/design']
+    ...['preview/renovation','preview/renovation-styles','shared/renovation','shared/renovation-calendar','shared/design',
+        'shared/renovation-impact','shared/finish-ranges','shared/finish-range-data','shared/renovation-ranges']
       .map(path=>['/'+path+'.mjs',path+'.mjs']),
     ['/preview/keyboard-hint-styles.mjs','preview/keyboard-hint-styles.mjs'],
     ['/preview/keyboard-hints.mjs','preview/keyboard-hints.mjs'],
