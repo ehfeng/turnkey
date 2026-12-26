@@ -44,6 +44,9 @@ async function checkMcp(entry, projectId, version) {
   assert.ok(overview.structuredContent.workflows.every(group => group.tools.every(tool => names.has(tool))));
   const batch = tools.find(tool => tool.name === 'apply_project_edits');
   const operations = batch.inputSchema.properties.edits.items.oneOf;
+  const extensions = await rpc('tools/call', { name: docs.name, arguments: { projectId, topic: 'extensions' } });
+  assert.deepEqual(extensions.structuredContent.definitions, []);
+  assert.ok(!operations.some(op => op.properties.type.const === 'set_extension'));
   assert.ok(operations.find(op => op.properties.type.const === 'add_door')?.properties.faceSide);
   assert.deepEqual(operations.find(op => op.properties.type.const === 'resize_wall')?.properties.classification.enum, ['interior','exterior','auto']);
   assert.equal(operations.find(op => op.properties.type.const === 'add_room')?.properties.outdoor.type, 'boolean');
@@ -112,6 +115,7 @@ async function checkPackage(archive) {
     asset: [],
   };
   const requiredFiles = [
+    'docs/project-extensions.md', 'shared/project-extensions.mjs', 'server/project-extensions.mjs',
     'docs/project-data.md', 'index.html', 'design.html', 'preview/viewer.mjs', 'preview/project-workspace.mjs',
     'hosted/worker-presence.mjs', 'hosted/project-presence.mjs',
     'preview/camera-presence.mjs', 'preview/collaboration-transport.mjs', 'preview/review-session.mjs',
@@ -176,11 +180,13 @@ async function checkPackage(archive) {
     // homes, real OAuth and SQLite, and an in-process webhook receiver.
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
     const smokeTests=['agent-batch-schema.test.mjs','project-model-integrity.test.mjs','project-merge-integrity.test.mjs',
+      'project-extensions.test.mjs','project-extension-api.test.mjs','project-extension-boundaries.test.mjs',
+      'project-extension-host.test.mjs','project-extension-merge.test.mjs',
       'project-store.test.mjs','project-backup.test.mjs','chatgpt-review.test.mjs','account-connector.test.mjs','mcp-tool-usage.test.mjs','hosted-connector.test.mjs','account-home-management.test.mjs','home-routing.test.mjs','native-preview.test.mjs','home-purge.test.mjs',
       'account-deletion.test.mjs','account-deletion-page.test.mjs','mallorn-fork.test.mjs','native-review-layout.test.mjs',
       'project-members.test.mjs','project-members-mcp.test.mjs','share-directory.test.mjs','sharing.test.mjs','worktree-cli.test.mjs','incremental-builders.test.mjs',
       'incremental-source.test.mjs','deferred-source-scene.test.mjs','source-working-copies.test.mjs',
-      'source-transfer.test.mjs','source-prepack.test.mjs','source-container-readiness.test.mjs','source-cloudflare.test.mjs',
+      'source-transfer.test.mjs','source-prepack.test.mjs','source-container-readiness.test.mjs','source-cloudflare.test.mjs','source-record-inputs.test.mjs',
       'reviewer-home.test.mjs','reviewer-auth.test.mjs','reviewer-mcp.test.mjs','reviewer-copy.test.mjs',
       'archived-home-revocation.test.mjs','design-request-mcp.test.mjs','source-os-workflow.test.mjs','source-container-snapshots.test.mjs'];
     for (const path of [...smokeTests,'fixtures/maple-house.mjs','fixtures/native-home.mjs','fixtures/home-app.mjs','fixtures/asset-transfer.mjs']) {

@@ -1,3 +1,4 @@
+import { checkProjectExtensions } from './project-extensions.mjs';
 import { DesignError, checkDesignFields, normalizeDesignSnapshot, requiredDesignString } from './design.mjs';
 import { modelRelationships, validateProjectModel, validateProjectRecords } from './project-model.mjs';
 export { DesignError as ProjectError };
@@ -91,7 +92,9 @@ function normalizeComponents(value, completeness) {
       }
     } else if (v && typeof v === 'object') for (const [key, child] of Object.entries(v)) ids(child, path + '/' + key);
   }
-  ids(state, '');
+  if (Object.hasOwn(state,'extensions')) checkProjectExtensions(state.extensions);
+  const {extensions,...core}=state;
+  ids(core, '');
   return state;
 }
 

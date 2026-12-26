@@ -71,6 +71,7 @@ export function createProjectResourceMetadata({ resource, authorizationServers, 
 export const projectErrorHeaders = error => [401,403].includes(error?.status) && typeof error.headers?.['WWW-Authenticate'] === 'string' ? { 'WWW-Authenticate': error.headers['WWW-Authenticate'] } : {};
 
 function topicForError(code) {
+  if (code.includes('extension')) return 'extensions';
   if (code.includes('renovation')) return 'renovation';
   if (code === 'branch_conflict' || code === 'operation_reused') return 'branches';
   if (code === 'source_build_required') return 'source_authoring';
@@ -268,7 +269,8 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
         return {projectId:store.projectId,editorId:editorIdentity(actor),canEdit:Boolean(writeIdentity)};
       }
       case 'get_model_documentation': {
-        const result = getProjectDocumentation({ projectId: store.projectId, topic: args.topic, capabilities:{...capabilities,editTypes,sourceAuthoring:Boolean(sourceAuthoring)}, tools: publicTools() });
+        const result = getProjectDocumentation({ projectId: store.projectId, topic: args.topic, tools: publicTools(),
+          capabilities:{...capabilities,editTypes,extensionDefinitions:store.extensionDefinitions ?? [],sourceAuthoring:Boolean(sourceAuthoring)} });
         if (!result) fail(404, 'unknown_topic', 'Read get_model_documentation without a topic for this project’s available topics and tools.');
         if (input.revisionId !== undefined) {
           const revision = store.getRevision(input.revisionId,{includeState:true});

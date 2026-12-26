@@ -2,14 +2,14 @@
 
 **Decision** — Keep one shared SQLite directory per hosted Turnkey installation and one SQLite coordinator per project. Keep raw SQL, private object storage and optional Git-backed builders. Focus the next work on fewer directory calls, reliable migrations and recovery, and safe routing to customer builds.
 
-**Scope** — This plan describes the 0.57.0 baseline and proposed changes. The rollout below is pending. There is no scheduled move to D1, Postgres or Drizzle. Leave the accepted-history Git export, mirror and publication experiment out of the release. Review the independent model validation and recovery fixes separately.
+**Scope** — Version 0.58.1 includes project validation, history and backup checks, and [versioned project extensions](project-extensions.md). Directory optimizations, SQL migration tracking and deployment routing remain planned. There is no scheduled move to D1, Postgres or Drizzle. Leave the accepted-history Git export, mirror and publication experiment out of the release.
 
 ## Who owns each record
 
 | Owner | Authoritative data |
 | --- | --- |
 | Shared [HomeDirectory](../server/home-directory.mjs) on SQLite | Accounts and sessions, project IDs, names, slugs and lifecycle, memberships and roles, invitations, access requests, shared views and project preferences. Add the project's deployment assignment here. |
-| One [ProjectCoordinator](../server/project-coordinator.mjs) on SQLite per hosted project | Typed model, placements, catalog, boards, evidence references, decisions, immutable revisions, branch heads, checkpoints, drafts, reviews, operation receipts and branch changes. The [renovation schedule](../server/project-renovation.mjs) has its own project-wide versions. Restoring a design leaves the schedule alone. |
+| One [ProjectCoordinator](../server/project-coordinator.mjs) on SQLite per hosted project | Typed model, placements, catalog, boards, evidence references, decisions, optional extensions, immutable revisions, branch heads, checkpoints, drafts, reviews, operation receipts and branch changes. The [renovation schedule](../server/project-renovation.mjs) has its own project-wide versions. Restoring a design leaves the schedule alone. |
 | Private R2 storage | Image, mesh, evidence, preview and retained viewer bytes. The project records their references and digests. Local projects use files alongside `project.sqlite`. |
 | Git | Application source and customer code branches. For [source-backed projects](hosted-authoring.md), a separate repository holds editable builders. Accepted revisions pin exact source commits and verified outputs. Native projects need no builder repository. |
 
@@ -50,7 +50,7 @@ Add `deployment_id` to the directory's `homes` table with a default of `main`. R
 
 Keep the same project ID **and coordinator namespace** across application deployments. Today [routing](../hosted/worker-homes.mjs) distinguishes the original project and native homes. General build selection and [source repository provisioning](../server/source-cloudflare.mjs) need explicit implementation.
 
-Keep account credentials, database bindings, storage credentials and migration privileges in trusted services. Restrict fork access to authorized projects assigned to that deployment. Check the assignment on the server. A hostname or client-supplied project ID cannot grant access. Start with forks that use the existing project contract. A fork that needs new persistent fields first needs a supported format and migration.
+Keep account credentials, database bindings, storage credentials and migration privileges in trusted services. Restrict fork access to authorized projects assigned to that deployment. Check the assignment on the server. A hostname or client-supplied project ID cannot grant access. Start with forks that use the existing project contract. A fork can store extra data in a registered namespace. Keep core schema changes on one reviewed upgrade path. Install the same definition in main to edit those entries, or translate them explicitly when the core gains equivalent fields.
 
 Before moving a project to main, rehearse against a restored copy. Verify current and historical reads, a new edit, shared links, role changes and collaboration. At cutover, drain old writes, verify the final head, switch the assignment and invalidate old sessions for that build. Reject stale clients. Keep the previous build available for rollback while the data remains compatible. A code merge alone changes no project routing.
 

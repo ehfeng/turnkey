@@ -1,4 +1,5 @@
 import { projectError } from '../shared/project.mjs';
+import { withoutProjectExtensions } from '../shared/project-extensions.mjs';
 import {sourceOid,sourcePath} from './source-paths.mjs';
 
 // The operator maps project IDs to private repos. No caller-controlled repo URL,
@@ -49,7 +50,7 @@ export function createArtifactsSourceRepository({artifacts, name, id, initialCom
     merge:(base,target,tip)=>run('merge',{base,target,tip},'write'),
     async recordsIndependent(state,previousRecords) {
       const base=state.source.commit;
-      const result=await run('inspectRecords',{base,state,previousRecords},'read');
+      const result=await run('inspectRecords',{base,state:withoutProjectExtensions(state),previousRecords},'read');
       return result?.commit===base && result.independent===true;
     },
     changes:(base,tip)=>run('changes',{base,tip},'read')

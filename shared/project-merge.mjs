@@ -4,6 +4,7 @@ const absent = Symbol('absent');
 const object = v => v && v !== absent && typeof v === 'object' && !Array.isArray(v);
 const idList = v => Array.isArray(v) && v.every(x => object(x) && typeof x.id === 'string');
 const pointer = parts => '/' + parts.map(x => x.replaceAll('~','~0').replaceAll('/','~1')).join('/');
+const extensionEntry = path => path.length===2 && path[0]==='extensions';
 
 // With the same relative order on shared survivors, the ordering graph is
 // just two chains with shared anchors. Between anchors the existing FIFO
@@ -48,13 +49,27 @@ export function mergeProjectStates(base, target, source, resolutions = {}, {chec
     if (sameJson(t,s)) return t;
     if (sameJson(b,t)) return s;
     if (sameJson(b,s)) return t;
+    // Only the namespace has an identity. Never merge a version or dependency
+    // declaration separately from its payload, even for ID-shaped arrays.
+    if (extensionEntry(path)) return conflict(b,t,s,path);
+    // Omitting the map deletes its existing entries, but must not conflict
+    // with adding a different namespace on the other side.
+    const extensionMap = path.length===1 && component==='extensions';
+    // Typed removal omits the map after the last entry. Match that replay
+    // when two peers delete different entries, unless a side explicitly kept {}.
+    const preserveEmpty = extensionMap && (sameJson(t,{}) || sameJson(s,{}));
+    if (extensionMap) {
+      if (b===absent) b={};
+      if (t===absent) t={};
+      if (s===absent) s={};
+    }
     if (object(b) && object(t) && object(s)) {
       const result = {};
       for (const key of [...new Set([...Object.keys(b),...Object.keys(t),...Object.keys(s)])].sort()) {
         const child = merge(Object.hasOwn(b,key)?b[key]:absent,Object.hasOwn(t,key)?t[key]:absent,Object.hasOwn(s,key)?s[key]:absent,[...path,key]);
         if (child !== absent) result[key] = child;
       }
-      return result;
+      return extensionMap && !preserveEmpty && !Object.keys(result).length ? absent : result;
     }
     if (idList(b) && idList(t) && idList(s)) {
       const maps = [b,t,s].map(rows => new Map(rows.map(row => [row.id,row])));
@@ -93,11 +108,15 @@ export function mergeProjectStates(base, target, source, resolutions = {}, {chec
   }
   function conflict(b,t,s,path,kind) {
     const id = pointer(path), resolution = Object.hasOwn(resolutions,id) ? resolutions[id] : null;
+    const extension = extensionEntry(path);
+    const choices = extension ? ['target','source'] : ['base','target','source','value','delete'];
     if (resolution) {
       used.add(id);
-      if (resolution.choice === 'base') return b;
+      if (extension && (!choices.includes(resolution.choice) || Object.keys(resolution).some(key=>key!=='choice')))
+        throw projectError(400,'invalid_resolution','Choose the entire target or source extension.',{path:id});
       if (resolution.choice === 'target') return t;
       if (resolution.choice === 'source') return s;
+      if (resolution.choice === 'base') return b;
       if (resolution.choice === 'value' && Object.hasOwn(resolution,'value')) return copy(resolution.value);
       if (resolution.choice === 'delete') return absent;
       throw projectError(400,'invalid_resolution','Choose base, target, source, value, or delete.',{path:id});
@@ -105,7 +124,7 @@ export function mergeProjectStates(base, target, source, resolutions = {}, {chec
     conflicts.push({id,path:id,entityId:[...path].reverse().find(x=>x.startsWith('@'))?.slice(1)??null,
       kind:kind??(b===absent?'add/add':t===absent||s===absent?'edit/delete':'value'),
       base:b===absent?null:copy(b),target:t===absent?null:copy(t),source:s===absent?null:copy(s),
-      present:{base:b!==absent,target:t!==absent,source:s!==absent},choices:['base','target','source','value','delete']});
+      present:{base:b!==absent,target:t!==absent,source:s!==absent},choices});
     return t;
   }
   // A structural merge may combine individually valid branches into a broken
@@ -160,15 +179,25 @@ export function mergeProjectStates(base, target, source, resolutions = {}, {chec
 export function diffProjectStates(before,after) {
   const changes = [];
   if (equal(before,after)) return changes;
+  function record(a,b,path) {
+    changes.push({path:pointer(path),before:a===absent?null:copy(a),after:b===absent?null:copy(b),present:{before:a!==absent,after:b!==absent}});
+  }
   function visit(a,b,path) {
     if (sameJson(a,b)) return;
+    if (extensionEntry(path)) return record(a,b,path);
+    // Emit an empty container change before additions or after removals.
+    // Patches preserve {} vs omission while reviews see each namespace.
+    if (path.length===1 && path[0]==='extensions') {
+      if (a===absent) { record(absent,{},path); a={}; }
+      if (b===absent) { visit(a,{},path); return record({},absent,path); }
+    }
     if (object(a)&&object(b)) {
       for(const key of [...new Set([...Object.keys(a),...Object.keys(b)])].sort()) visit(Object.hasOwn(a,key)?a[key]:absent,Object.hasOwn(b,key)?b[key]:absent,[...path,key]);
     } else if (idList(a)&&idList(b)) {
       if(!sameJson(a.map(x=>x.id),b.map(x=>x.id))) changes.push({path:pointer([...path,'$order']),before:a.map(x=>x.id),after:b.map(x=>x.id),present:{before:true,after:true}});
       const am=new Map(a.map(x=>[x.id,x])),bm=new Map(b.map(x=>[x.id,x]));
       for(const id of [...new Set([...am.keys(),...bm.keys()])].sort()) visit(am.has(id)?am.get(id):absent,bm.has(id)?bm.get(id):absent,[...path,'@'+id]);
-    } else changes.push({path:pointer(path),before:a===absent?null:copy(a),after:b===absent?null:copy(b),present:{before:a!==absent,after:b!==absent}});
+    } else record(a,b,path);
   }
   visit(before,after,[]); return changes;
 }

@@ -28,6 +28,14 @@ export function projectChangeGroups(before, after, changes) {
   }
   for (const change of changes) {
     const parts = change.path.slice(1).split('/').map(key=>key.replaceAll('~1','/').replaceAll('~0','~'));
+    if (parts[0]==='extensions') {
+      // The empty-map marker is only useful to a reviewer on its own.
+      if (parts.length===1 && changes.some(item=>item.path.startsWith('/extensions/'))) continue;
+      const action = !change.present.before ? 'Added' : !change.present.after ? 'Removed' : 'Updated';
+      const label = parts.length===1 ? 'extensions' : 'extension '+parts[1];
+      groups.set(change.path,{path:change.path,objectId:null,kind:'extension',roomIds:[],summary:action+' '+label,changes:[change]});
+      continue;
+    }
     // An addition or deletion also emits an order diff. Surface a separate
     // collection summary only when the surviving records actually changed order.
     if (parts.at(-1)==='$order' && Array.isArray(change.before) && Array.isArray(change.after)) {

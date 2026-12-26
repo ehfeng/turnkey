@@ -12,7 +12,7 @@ import {DesignError} from '../shared/design.mjs';
 
 // The directory verifies the bearer token. Only the resulting subject and
 // scope cross the private binding to a coordinator, never a cookie or token.
-export function serveAccountMcp(request, env, directory, render = renderView, ctx) {
+export function serveAccountMcp(request, env, directory, render = renderView, ctx, homeToolGroup) {
   let reviewer = false;
   const options = {
     async authenticate(req, action) {
@@ -38,9 +38,9 @@ export function serveAccountMcp(request, env, directory, render = renderView, ct
       {authorization:req.headers.get('Authorization')}),
     sharing:(subject, action, input, req) => directory.sharing(subject, action, input,
       {authorization:req.headers.get('Authorization')}),
-    // The original home may have source authoring tools. All other homes run
-    // the same self-service coordinator, so only one catalog is needed for them.
-    toolGroup:id => id === env.PROJECT_ID ? 'original' : 'homes',
+    // Keep the original source catalog separate. Hosts with different sets
+    // of native operations can group homes using trusted deployment code.
+    toolGroup:id => id === env.PROJECT_ID ? 'original' : 'homes:'+(homeToolGroup?.(id) ?? ''),
     publicDesignEnabled:id=>env.DESIGN_REQUEST_PROJECTS?.includes(id),
     publicDesign:env.DESIGN_REQUEST_PROJECTS?.length ? async (name,args,identity)=>{
       if (!env.DESIGN_REQUEST_PROJECTS.includes(args.projectId) || !await directory.projectById(args.projectId))

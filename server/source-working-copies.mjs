@@ -4,6 +4,7 @@
 import {elapsedMs,logPerformance} from './performance-log.mjs';
 import { checkDesignFields } from '../shared/design.mjs';
 import { canonical, equal, hasProjectSource, normalizeProjectState, recordsOnly, projectError } from '../shared/project.mjs';
+import { withoutProjectExtensions } from '../shared/project-extensions.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
 import { applyModelOperations, modelRelationships, validateProjectRecords } from '../shared/project-model.mjs';
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
@@ -47,7 +48,7 @@ function verifyEnvelopeRender(before,after,diff) {
   // Review supplies missing legacy defaults. Neither those defaults nor
   // accompanying records establish an intentional change to a rendered mesh.
   const edits=(diff??diffProjectStates(before,after)).filter(({path})=>{
-    if (/^\/(records|source\/build)(?:\/|$)/.test(path)) return false;
+    if (/^\/(records|extensions|source\/build)(?:\/|$)/.test(path)) return false;
     if (path==='/model/placementValidationVersion' && before.model?.placementValidationVersion===undefined) return false;
     if (path==='/source/entrypoints' && !before.source.entrypoints?.length) return false;
     return true;
@@ -75,10 +76,11 @@ async function readSourceBatch(repository,commit,paths,limit) {
   return files;
 }
 
-export function createSourceWorkingCopies({store, sql, transaction, repository, build, renderStill, prewarm, waitUntil, runtimeDigest, retainedSceneFingerprint, retainedSceneWithRecords, verifyRetainedPreview, previewInputScope,
+export function createSourceWorkingCopies({store, sql, transaction, repository, build:compileSource, renderStill, prewarm, waitUntil, runtimeDigest, retainedSceneFingerprint, retainedSceneWithRecords, verifyRetainedPreview, previewInputScope,
   shareUnrenderedPreviews=false,roomDrafts=false,draftDetail,logSourcePerformance=false,makeId=()=>crypto.randomUUID()}) {
   const projectId=store.projectId;
-  if (!repository?.id || !sourceOid(repository.initialCommit) || typeof build !== 'function') throw new TypeError('A project-scoped Git repository and verified build provider are required.');
+  if (!repository?.id || !sourceOid(repository.initialCommit) || typeof compileSource !== 'function') throw new TypeError('A project-scoped Git repository and verified build provider are required.');
+  const build=input=>compileSource({...input,state:withoutProjectExtensions(input.state)});
   sql.exec('CREATE TABLE IF NOT EXISTS source_drafts (project TEXT, id TEXT, owner TEXT, branch TEXT, base TEXT, version INTEGER, PRIMARY KEY(project,id))');
   sql.exec('CREATE TABLE IF NOT EXISTS source_versions (project TEXT, draft TEXT, version INTEGER, document TEXT NOT NULL, PRIMARY KEY(project,draft,version))');
   sql.exec('CREATE TABLE IF NOT EXISTS source_receipts (project TEXT, operation TEXT, request TEXT, result TEXT, PRIMARY KEY(project,operation))');
@@ -349,7 +351,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       // Draft versions pin both inputs and the base revision. Cache only
       // the dependency decision, never the presence of the retained files.
       if (!capturedOnly && !independentVersions.has(versionKey)) {
-        if (await repository.recordsIndependent?.(state,base.records)!==true) return;
+        if (await repository.recordsIndependent?.(withoutProjectExtensions(state),base.records)!==true) return;
         if (versionKey) {
           independentVersions.add(versionKey);
           if (independentVersions.size>128) independentVersions.delete(independentVersions.values().next().value);
@@ -596,7 +598,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     const separateStill=previewOnly && typeof renderStill==='function' && requestedView.includeStill===true;
     const reuse=previewOnly && reuseDraft && (!requestedView.includeStill||separateStill)
       ? reuseDraft({owner:cacheOwner,draft:row.id,version:input.draftVersion,commit:v.commit,draftRoomId,verify,
-          state:()=>state??=workingState(row,v)})
+          state:()=>withoutProjectExtensions(state??=workingState(row,v))})
       : (_,run)=>run();
     if(!separateStill) return reply(await cachedOrRun(view,()=>reuse(view,()=>compile(view,buildView))));
     async function renderAndSave(scene,key,reused) {

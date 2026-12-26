@@ -87,7 +87,7 @@ Following affects your view alone. **Take control** still presents to the room. 
 
 ## Work on a database-backed project
 
-See the [data architecture and rollout plan](docs/data-architecture.md) for storage ownership, recovery and customer deployments.
+See the [data architecture and rollout plan](docs/data-architecture.md) for storage ownership, recovery and customer deployments. Application forks can save [versioned project extensions](docs/project-extensions.md) without changing the core format.
 
 Use Node 22.12 or newer. For a new local project, create its directory and run the editor. A restored project uses the same command with its existing project ID.
 

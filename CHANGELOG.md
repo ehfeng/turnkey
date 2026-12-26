@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.58.1
+
+Native projects can store [versioned extensions](docs/project-extensions.md) in the existing SQLite history. Install trusted definitions per project to enable extension edits. In MCP, read the `extensions` topic with `get_model_documentation`, then use `evaluate_project_edits` and `apply_project_edits`. Refresh discovery after updating project and account Workers. The merge dialog and MCP accept whole source or target entries for extension conflicts.
+
+Full-state writes preserve omitted extensions and legacy components. New top-level project components require core support. Builds without a compatible handler block changes to an extension and its declared dependencies. Upgrade every writer before enabling extensions. Source-backed projects retain the data through edits. Builders and public viewers omit the payload.
+
+This release also checks revision versions, preserves imported provenance, validates furniture fields and room associations, and strengthens patch and backup verification. Rehearse upgrades on a restored copy. Project routing and membership are unchanged.
+
 ## 0.57.0
 
 Plan renovation work, permits and deliveries in the shared project. Ask a connected assistant to preview or record a site report and explain what changes for move-in. Select a task in chat or **Renovation plan** to inspect the measurements, dependencies and distribution behind the forecast. The read-only `show_finish_ranges` tool shows the current plan without logging a report.

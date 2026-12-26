@@ -97,10 +97,12 @@ test('hosted inspection binds a read-only proof to the pinned commit and compile
       const {operation,args}=await req.json();
       assert.equal(operation,'inspectRecords');
       assert.equal(args.base,commit);
+      assert.deepEqual(args.state,{source:{commit},records});
       assert.deepEqual(args.previousRecords,previousRecords);
       return Response.json(response);
     }}});
-  const inspect=()=>host.repository.recordsIndependent({source:{commit},records},previousRecords);
+  const extensions={'studio.lights':{schemaVersion:1,dependsOn:[],data:{note:'private'}}};
+  const inspect=()=>host.repository.recordsIndependent({source:{commit},records,extensions},previousRecords);
   assert.equal(await inspect(),true);
   response={...response,commit:'e'.repeat(40)};
   assert.equal(await inspect(),false);

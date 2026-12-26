@@ -197,10 +197,10 @@ const tools = [
   ['get_branch_snapshot', 'Read the branch head, complete revision and its opaque sync cursor at one committed point.', input({branch}), false],
   ['get_branch_changes', 'Catch up from a cursor issued for this project and branch. Fetch each exact resulting revision, and take a new snapshot on cursor_expired.', input({branch,cursor:standalone(schema.$defs.BranchSnapshot.properties.cursor),limit:pagination.limit,includePatch:{type:'boolean',description:'Include field changes and immutable revision metadata for each change.'}},['branch','cursor']), false],
   ['compare_revisions', 'Compare two project states using stable entity IDs. Returns a semantic diff; does not write.', input({ from: revisionId, to: revisionId }), false],
-  ['commit_changes', 'Save a complete supported project state against the explicit branch head. Preserve untouched components. Repository geometry changes require the project adapter and validation.', input({ branch, expectedHeadRevisionId, operationId, message, ...summaryFields, state: { type: 'object', description: 'Complete resolved state returned by get_project_revision, with supported edits applied.' } }, ['branch', 'expectedHeadRevisionId', 'operationId', 'state']), true],
+  ['commit_changes', 'Save a complete supported project state against the explicit branch head. Preserve untouched components and all extensions. Repository geometry changes require the project adapter and validation.', input({ branch, expectedHeadRevisionId, operationId, message, ...summaryFields, state: { type: 'object', description: 'Complete resolved state returned by get_project_revision, with supported edits applied.' } }, ['branch', 'expectedHeadRevisionId', 'operationId', 'state']), true],
   ['prepare_merge', 'Prepare a three-way merge pinned to both heads. Returns conflicts and validation without publishing the candidate.', input({ sourceBranch: branch, targetBranch: branch, expectedSourceHeadRevisionId: revisionId, expectedTargetHeadRevisionId: revisionId, operationId }), true],
   ['get_merge_plan', 'Inspect an immutable merge plan, candidate, conflicts and validation before accepting it.', input({ planId: id('Immutable merge plan ID.') }), false],
-  ['resolve_merge_conflicts', 'Create a new immutable plan version with explicit resolutions. Inspect its validation and use its new ID to commit.', input({ planId: id('Plan being resolved.'), resolutions: { type: 'object', description: 'Map each conflict ID to {choice: base|target|source|value|delete, value?: JSON}. JSON null differs from delete.', additionalProperties: { type: 'object', required: ['choice'], properties: { choice: { type: 'string', enum: ['base', 'target', 'source', 'value', 'delete'] }, value: {} }, additionalProperties: false } }, operationId }), true],
+  ['resolve_merge_conflicts', 'Create a new immutable plan version with explicit resolutions. Inspect its validation and use its new ID to commit.', input({ planId: id('Plan being resolved.'), resolutions: { type: 'object', description: 'Map each conflict ID to {choice, value?} using its listed choices. For /extensions/<namespace> choose only source or target and omit value. JSON null differs from delete.', additionalProperties: { type: 'object', required: ['choice'], properties: { choice: { type: 'string', enum: ['base', 'target', 'source', 'value', 'delete'] }, value: {} }, additionalProperties: false } }, operationId }), true],
   ['commit_merge', 'Publish a reviewed plan only if all conflicts are resolved, validation passes and both branch heads still match. This changes the target branch.', input({ planId: id('Exact reviewed plan version.'), operationId, message, ...summaryFields }, ['planId', 'operationId']), true],
   ['revert_revision', 'Restore an exact saved state through a new child of the expected head. Later frozen permits remain readable in preceding revisions and their immutable files remain available.', input({ branch, expectedHeadRevisionId, revisionId, operationId, message, ...summaryFields }, ['branch', 'expectedHeadRevisionId', 'revisionId', 'operationId']), true],
   ['list_project_events', 'Read committed durable project events. Delivery may be repeated; deduplicate by event ID.', input({ cursor: { type: 'integer', minimum: 0 }, limit: pagination.limit }, []), false],
@@ -238,7 +238,14 @@ const operationSchemas = new Map(nativeEdits.map(([definition, description]) => 
   return [operation.properties.type.const, operation];
 }));
 
-// Working copies share the original operations. Clearance rules are native only.
+// Account catalogs combine operations by type across homes. Keep the wire
+// schema stable and discover registered namespaces on the selected project.
+const extensionSchemas = new Map(['SetExtension','RemoveExtension','UpgradeExtension'].map(definition => {
+  const operation = standalone(schema.$defs[definition]);
+  return [operation.properties.type.const, operation];
+}));
+
+// Working copies share the original operations. Constraints and extensions are native only.
 export const workingEditSchema = {
   type:'object', required:['type'], oneOf:batchEdits.map(([key])=>operationSchemas.get(schema.$defs[key].properties.type.const)),
 };
@@ -251,7 +258,7 @@ export function projectToolsForEditTypes(editTypes) {
   return tools.map(([name, description, inputSchema, mutates, outputSchema]) => {
     if (['apply_project_edits','evaluate_project_edits'].includes(name) && editTypes?.length) {
       const {properties} = inputSchema;
-      const oneOf = Array.from(new Set(editTypes), type => operationSchemas.get(type) ?? {
+      const oneOf = Array.from(new Set(editTypes), type => operationSchemas.get(type) ?? extensionSchemas.get(type) ?? {
         type:'object', required:['type'], properties:{type:{const:type}},
       });
       const edits = {...properties.edits, items:{...properties.edits.items, oneOf}};
@@ -312,6 +319,10 @@ export function workflowTools(workflows) {
 }
 
 const topics = {
+  extensions: [
+    'Read state.extensions with get_project_revision. Each dotted namespace has its own schemaVersion, dependsOn list and data object. The complete map can contain up to 32 entries and 256 KiB of UTF-8 JSON.',
+    'The host registers versions, dependencies and validators. Keep legacy fields unchanged and use registered namespaces for new custom data. Preserve unfamiliar entries and their dependencies unchanged. Without a compatible validator, changes to those core components are blocked. Resolve namespace conflicts by choosing the entire source or target entry.',
+  ].join(' '),
   jobs: 'When a model runner is configured, request_room_model_update accepts a branch, its expected head, room ID, instruction and retry ID. Read get_project_job for progress. A completed job links the proposal revision and its pinned preview. A stale result leaves the current branch alone. Use the ordinary merge workflow to apply a proposal.',
   webhooks: 'A configured subscription delivers a filtered committed event over HTTPS with an HMAC signature, timestamp and event ID. Receivers deduplicate event IDs. Provider completions use their own signature verifier and completion IDs. Only an explicit room.model_update_requested event can start a runner job. Read get_event_deliveries for retry status.',
   setup: 'Author the floor plan and 3D model in state.model and supply state.design. Use stable IDs, millimeters and level-local coordinates (y up). Confirm scale and distinguish clear spans from wall centerlines. For inside measurements put the wall centerlines half a wall thickness outside the footprint. Supply wall heights and thicknesses. Confirm missing measurements or document assumptions. Replace all example values with the actual design. '+
@@ -404,6 +415,14 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
       .map(({name,description})=>({name,description})),
   };
   if (topic === 'renovation' && !installed.has('get_renovation')) return null;
+  if (topic === 'extensions') {
+    const editTypes = (capabilities.editTypes ?? []).filter(type => extensionSchemas.has(type));
+    const guide = editTypes.length
+      ? ' For a native revision with editPath typed, check edits with evaluate_project_edits before saving with apply_project_edits. Use set_extension with the registered schemaVersion and complete data, or remove_extension with that version. For older data, use upgrade_extension with the observed fromVersion. The host must supply every migration step.'
+      : ' This host offers no extension edits.';
+    return {schemaVersion:PROJECT_SCHEMA_VERSION,topic,text:topics.extensions+guide,editTypes,
+      definitions:capabilities.extensionDefinitions ?? [],extensionsSchema:standalone(schema.$defs.ProjectExtensions)};
+  }
   if (topic === 'ownership') return {
     schemaVersion:PROJECT_SCHEMA_VERSION, topic, text:topics.ownership, schemaUrl:base+'/schemas/project-v1.json',
     designSchema:standalone(schema.$defs.DesignSnapshot),
@@ -446,7 +465,7 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
   return { schemaVersion: 1, schemaUrl: `${base}/schemas/project-v1.json`, ...(topic ? { topic, text: topics[topic] } : {
     coordinatorVersion:mcpVersion,
     introduction: 'Call list_branches with includeAccess. For an empty project read topic setup. Otherwise use the exact branch head. '+editGuide,
-    discovery:'Use topic tool/<name> for an installed input schema. If a listed tool or argument is missing from your client, refresh its tools or reconnect to this endpoint and compare tools/list. Check the selected project and deployment versions before retrying.',
+    discovery:'Use topic tool/<name> for an installed input schema. See topic extensions for registered namespaces and compatibility rules. If a listed tool or argument is missing from your client, refresh its tools or reconnect to this endpoint and compare tools/list. Check the selected project and deployment versions before retrying.',
     supportedSchemaVersions: [PROJECT_SCHEMA_VERSION], topics: [...Object.keys(topics).filter(key=>!topicTools[key] || installed.has(topicTools[key])), 'examples', ...(requests?['design_requests']:[])], capabilities,
     tools: tools.map(({ name, description }) => ({ name, description })),
   }) };

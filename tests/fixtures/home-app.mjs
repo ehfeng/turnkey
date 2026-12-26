@@ -31,7 +31,7 @@ function bucket() {
 
 // Run the deployed request path against SQLite. Only Google and the platform
 // bindings (object names, lifetime, storage and background work) are simulated.
-export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEventWebhook,createSourceAuthoring} = {}) {
+export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEventWebhook,createSourceAuthoring,createProjectExtensions} = {}) {
   const tasks = [], projects = new Map(), contexts = new Map();
   const env = {PROJECT_ID:'original', HOME_OBJECT:'homes', ALLOW_CREATION:true, REDIRECT_HOME:true,
     GOOGLE_CLIENT_ID:'example', GOOGLE_CLIENT_SECRET:'fixture', IDENTITY_ORIGIN:origin,
@@ -62,7 +62,7 @@ export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEven
     assert.equal(url, 'https://openidconnect.googleapis.com/v1/userinfo');
     return Response.json(googleProfile(init.headers.Authorization.slice(7)));
   });
-  const Coordinator = createProjectAppCoordinator(class {}, {authorize:authorizeHomeAgent, sendEventWebhook, createSourceAuthoring});
+  const Coordinator = createProjectAppCoordinator(class {}, {authorize:authorizeHomeAgent, sendEventWebhook, createSourceAuthoring, createProjectExtensions});
   env.PROJECTS = {idFromName, get(id) {
     if (!contexts.has(id.name)) contexts.set(id.name, context(id));
     if (!projects.has(id.name)) projects.set(id.name, new Coordinator(contexts.get(id.name), env));

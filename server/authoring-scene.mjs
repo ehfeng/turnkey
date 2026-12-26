@@ -3,6 +3,7 @@ import { measurePlacementEnvelope, verifyPlacementEnvelope } from './placement-e
 import { parseFurniture } from '../lib/furniture.mjs';
 import { viewAssetRevisions } from '../lib/house-model.mjs';
 import { validateProjectModel } from '../shared/project-model.mjs';
+import { withoutProjectExtensions } from '../shared/project-extensions.mjs';
 import { sourcePath } from './source-paths.mjs';
 import { runSourceBuilders } from './authoring-runtime.mjs';
 import { measuredProceduralPlacements, validateProceduralPlacements } from './authored-placements.mjs';
@@ -233,6 +234,8 @@ export async function sourceEntries({state,read,changedPathsSince,graphs}) {
 
 export async function compileSourceScene({state,read,readAsset,changedPathsSince,draftPreview=false,deferValidation=false,draftRoomId,draftDetail={},onStage=()=>{},onProfile=()=>{},deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
   incrementalPolicy,runtimeDigest,partCache}) {
+  // This entry point is also called directly, outside a working copy.
+  state=withoutProjectExtensions(state);
   onStage('Validate model and find source builders');
   if (!state.model) throw Error('A native room and level model is required for a source-backed preview.');
   const preview = structuredClone({model:state.model,design:state.design,catalog:state.catalog ?? {assets:[]},records:state.records ?? {}});

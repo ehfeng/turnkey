@@ -1,4 +1,6 @@
-import { PROJECT_SCHEMA_VERSION, canonical, copy, equal, evaluateProjectState, hasProjectSource, normalizeProjectState, projectError, required } from '../shared/project.mjs';
+import {checkProjectExtensions,extensionComponents} from '../shared/project-extensions.mjs';
+import {createExtensionRegistry} from './project-extensions.mjs';
+import { PROJECT_SCHEMA_VERSION, canonical, sameJson, copy, equal, evaluateProjectState, hasProjectSource, normalizeProjectState, projectError, required } from '../shared/project.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
 
 import { modelEditTypes } from '../shared/project-model.mjs';
@@ -47,7 +49,7 @@ export function isAncestor({getRevision},id,headId) {
 // Both node:sqlite and Durable Object SQLite supply synchronous transactions.
 // The caller authenticates every request. Actors below are trusted server values,
 // never identities taken directly from an HTTP/MCP payload.
-export function createProjectStore({sql,transaction,projectId,validateState,mainOwner,canWriteMain,editTypes={},onBranchAdvance,changeRetention=2048,makeId=()=>crypto.randomUUID(),now=()=>new Date().toISOString()}) {
+export function createProjectStore({sql,transaction,projectId,validateState,mainOwner,canWriteMain,editTypes={},projectExtensions,onBranchAdvance,changeRetention=2048,makeId=()=>crypto.randomUUID(),now=()=>new Date().toISOString()}) {
   required(projectId,'project ID');
   if (mainOwner !== undefined) required(mainOwner,'main owner');
   // All head changes, including restores and reviewed source publications,
@@ -72,7 +74,10 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   const head=name=>first('SELECT head FROM project_branches WHERE project=? AND name=?',projectId,name)?.head;
   const prepareOutsideTransaction = Symbol();
   sql.exec('CREATE TABLE IF NOT EXISTS project_checkpoints (project TEXT NOT NULL,id TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(project,id))');
-  const handlers = new Map(Object.entries({...modelEditTypes,...furnitureEditTypes,...editTypes}));
+  const extensions=createExtensionRegistry(projectExtensions,editTypes);
+  // A room workflow can propose model changes but never manage private extensions.
+  const proposalHandlers=new Map(Object.entries({...modelEditTypes,...furnitureEditTypes,...editTypes}));
+  const handlers=new Map([...proposalHandlers,...Object.entries(extensions.editTypes)]);
   const sync = projectBranchSync({sql, rows, first, projectId, head, getRevision, getPatch, transaction, retention:changeRetention});
   // A caller can name the component kinds it needs, such as only the boards.
   function getRevision(id,{includeState=true,kinds}={}) {
@@ -90,6 +95,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       const component = first('SELECT content FROM project_components WHERE project=? AND id=? AND kind=?',projectId,id,kind);
       if (!component) throw projectError(500,'missing_component','A retained revision references a missing component.',{revisionId:revision.id,componentId:id});
       state[kind] = JSON.parse(component.content);
+      if (kind==='extensions') checkProjectExtensions(copy({extensions:state[kind]}).extensions);
     }
     return state;
   }
@@ -116,7 +122,15 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const current=head(branch);
     if(current!==expected) throw projectError(409,'branch_conflict','The branch moved or is unavailable.',{branch,currentHeadRevisionId:current??null,expectedHeadRevisionId:expected});
   }
-  function validate(state,parent,context={},mergeSource) {
+  function validate(state,parent,context={},mergeSource,edits) {
+    if (context.kind!=='project.source_imported') {
+      for (const key of new Set([...Object.keys(state),...Object.keys(parent??{})])) {
+        if (key!=='extensions' && !extensionComponents.includes(key) && !sameJson(state[key],parent?.[key])) {
+          throw projectError(409,'unsupported_component','Preserve historical components and use a registered extension for new project data.',{component:key,documentationTopic:'extensions'});
+        }
+      }
+      extensions.validate(state,parent,context.kind,mergeSource,edits);
+    }
     if (state.model?.constraints?.length && hasProjectSource(state)) {
       throw projectError(409,'source_constraints_unsupported','Clearance constraints require a native model.',{documentationTopic:'spatial'});
     }
@@ -240,12 +254,12 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   }
   // An edit made directly on the head supplies normalizedParent, the revision it
   // already loaded and normalized the candidate against.
-  function publish(input,state,parents,{type='project.revision_committed',extra={},allowIncompleteParent=false,eventDetails={},normalizedParent}={}) {
+  function publish(input,state,parents,{type='project.revision_committed',extra={},allowIncompleteParent=false,eventDetails={},normalizedParent,edits}={}) {
     checkWriter(input.branch,input.actor);
     const parent=normalizedParent ?? getRevision(parents[0]); if(!allowIncompleteParent) assertComplete(parent);
     if(!normalizedParent) state=normalizeProjectState(state,{validatedParent:parent.completeness==='complete' ? parent.state : undefined});
     const mergeSource=parents[1] ? getRevision(parents[1]).state : undefined;
-    validate(state,parent.state,{...extra,kind:type,parentRevisionIds:parents},mergeSource);
+    validate(state,parent.state,{...extra,kind:type,parentRevisionIds:parents},mergeSource,edits);
     const id=makeId();
     const fields = revisionFields(input);
     const diff = diffProjectStates(parent.state,state);
@@ -353,15 +367,25 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       return {projectId,branch:op.name,headRevisionId:op.fromRevisionId};
     });
   }
+  // Clients may not have read legacy components or optional extensions.
+  // Omission on a full-state commit preserves them.
+  function preserveComponents(state,parent) {
+    if (!state || typeof state!=='object' || Array.isArray(state)) return state;
+    const retained=Object.entries(parent).filter(([key])=>!extensionComponents.includes(key) && !Object.hasOwn(state,key));
+    return retained.length ? {...state,...Object.fromEntries(retained)} : state;
+  }
   function validateCommitCandidate({branch,expectedHeadRevisionId,state}) {
     checkHead(branch,expectedHeadRevisionId);
     const parent=getRevision(expectedHeadRevisionId);
     assertComplete(parent);
-    validate(normalizeProjectState(state,{validatedParent:parent.state}),parent.state,{kind:'project.revision_committed',parentRevisionIds:[parent.id]});
+    validate(normalizeProjectState(preserveComponents(state,parent.state),{validatedParent:parent.state}),parent.state,{kind:'project.revision_committed',parentRevisionIds:[parent.id]});
   }
   function commit(input) {return operation('commit',input,op=>{
     checkHead(op.branch,op.expectedHeadRevisionId);
-    return publish(op,op.state,[op.expectedHeadRevisionId]);
+    const parent=getRevision(op.expectedHeadRevisionId);
+    assertComplete(parent);
+    const state=normalizeProjectState(preserveComponents(op.state,parent.state),{validatedParent:parent.state});
+    return publish(op,state,[parent.id],{normalizedParent:parent});
   });}
   function assertEmpty() {
     if (first('SELECT id FROM project_revisions WHERE project=? LIMIT 1',projectId)) {
@@ -453,11 +477,11 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   }
   // Use the same publication checks on a structurally valid candidate without
   // entering operation() or publish(). A read never needs a writer's grant.
-  function validateEvaluation(result, parent) {
+  function validateEvaluation(result, parent, edits) {
     const {state,issues} = result;
     if (issues.length || (parent && equal(state,parent.state))) return result;
     try {
-      if (parent) validate(state,parent.state,{kind:'project.revision_committed',parentRevisionIds:[parent.id]});
+      if (parent) validate(state,parent.state,{kind:'project.revision_committed',parentRevisionIds:[parent.id]},undefined,edits);
       else validate(state,null,{kind:'project.initialized',parentRevisionIds:[]});
     } catch (error) {
       if (![400,404,409,422].includes(error.status) || !error.code) throw error;
@@ -477,7 +501,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     requireNative(base.state);
     const result = evaluateTypedBatch(handlers,base.state,{branch,baseRevisionId,edits:copy(edits??null),actor},projectId);
     requireNative(result.state);
-    return {...validateEvaluation(result,base),baseState:base.state};
+    return {...validateEvaluation(result,base,edits),baseState:base.state};
   }
   function applyEdits(input) {
     return operation('apply_edits',input,op=>{
@@ -488,7 +512,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       // that base. Validate it again here before it replaces the head.
       const normalizedParent = observed === live.state ? live : undefined;
       const receipt = equal(state,live.state) ? currentResult(op,live.id) :
-        publish({...op,affectedObjectIds},state,[live.id],{normalizedParent});
+        publish({...op,affectedObjectIds},state,[live.id],{normalizedParent,edits:op.edits});
       return {...receipt,affectedObjectIds};
     });
   }
@@ -503,7 +527,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       const source = getRevision(op.expectedHeadRevisionId);
       assertComplete(source);
       const edit = {...op,branch,baseRevisionId:source.id};
-      const {state,affectedObjectIds} = applyTypedBatch(handlers,source.state,source.state,edit,source.id,projectId);
+      const {state,affectedObjectIds} = applyTypedBatch(proposalHandlers,source.state,source.state,edit,source.id,projectId);
       const origin = {jobId,roomId,originEventId,sourceBranch:op.branch,sourceRevisionId:source.id};
       sql.exec('INSERT INTO project_branches VALUES(?,?,?)',projectId,branch,source.id);
       emit('branch.created',op.operationId,op.actor,branch,null,source.id,origin);
@@ -758,6 +782,6 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     if(!row) throw missing('Operation receipt'); return JSON.parse(row.result);
   }
   const renovation = createProjectRenovation({sql,projectId,operation,emit,now});
-  return {projectId,...renovation,commonBase,allowsBranchWrite,validateCommitCandidate,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,evaluateInitialState,evaluateEdits,applyEdits,createProposal,updateBoards,
+  return {projectId,...renovation,commonBase,allowsBranchWrite,validateCommitCandidate,extensionDefinitions:extensions.definitions,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,evaluateInitialState,evaluateEdits,applyEdits,createProposal,updateBoards,
     branchChanges:sync.branchChanges,branchSnapshot:sync.branchSnapshot,getRevision,listBranches,defaultBranch,createBranch,deleteBranch,revisionNeighbors,branchTree,commit,history,compare,prepareMerge,getMergePlan,resolveMerge,commitMerge,revert,events,importHistory,receipt,hydrate};
 }

@@ -9,6 +9,8 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {sourcePath} from './source-paths.mjs';
 import {collectionRoots,directoryCollectionStore,transferCollections} from './project-collections.mjs';
+import {copy} from '../shared/project.mjs';
+import {checkProjectExtensions} from '../shared/project-extensions.mjs';
 import {fileURLToPath} from 'node:url';
 
 const execute=promisify(execFile);
@@ -142,6 +144,8 @@ function inventory(db, pruneStaging) {
     for(const row of db.prepare('SELECT DISTINCT project,sha256 FROM project_source_entries WHERE sha256 IS NOT NULL').all()) requireBlob(row.project,row.sha256);
   }
   function checkComponent(project,kind,data) {
+    // Verify even unknown namespaces without requiring the originating fork.
+    if (kind==='extensions') return checkProjectExtensions(copy({extensions:data}).extensions);
     if (!data) return;
     if (kind==='source') {
       sourceCommit(data.commit);
@@ -184,8 +188,13 @@ function inventory(db, pruneStaging) {
   }
   if(hasTable('project_merge_plans')) {
     for(const row of db.prepare('SELECT project,document FROM project_merge_plans').iterate()) {
-      const candidate=JSON.parse(row.document).candidate??{};
-      for(const [kind,content] of Object.entries(candidate)) checkComponent(row.project,kind,content);
+      const {candidate,validation}=JSON.parse(row.document);
+      for(const [kind,content] of Object.entries(candidate??{})) {
+        // A blocked merge can exceed aggregate extension limits even though
+        // both accepted revisions are valid. Preserve it as a rejected plan.
+        if (kind==='extensions' && validation?.valid===false) continue;
+        checkComponent(row.project,kind,content);
+      }
     }
   }
   // Keep the v1 manifest's accepted/draft commit list stable. Verify all
