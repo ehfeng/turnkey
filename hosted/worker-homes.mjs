@@ -21,10 +21,10 @@ export function legacyDirectory(env) {
   return env.SESSION_DIRECTORY.get(env.SESSION_DIRECTORY.idFromName(env.SESSION_OBJECT));
 }
 
-async function account(request, env, directory) {
+async function account(request, env, directory, options) {
   if (directory) {
     const hash = await accountSessionDigest(request);
-    const current = hash && await directory.getAccountSession(hash);
+    const current = hash && await directory.getAccountSession(hash, options);
     if (current) return current;
   }
   if (!env.SESSION_DIRECTORY) return null;
@@ -208,8 +208,8 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
   const originalId = env.PROJECT_ID;
   const legacyConnector = env.ORIGINAL_CONNECTOR === 'legacy';
   const directory = env.HOME_DIRECTORY?.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
-  let session, membership;
-  const user = () => session ??= account(request, env, directory);
+  let session, membership, viewerHomes, verifiedSessionDigest;
+  const user = options => session ??= account(request, env, directory, options);
   const signInUrl = signInPath(pathname + search);
   const legacySignOut = env.IDENTITY_ORIGIN ? url.origin === env.IDENTITY_ORIGIN : Boolean(fetchLegacy);
   function signOutPath(current) {
@@ -229,6 +229,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
   const canCreate = env.ALLOW_CREATION === true;
   let project = {id:originalId, name:env.PROJECT_TITLE || originalId};
   const root = pathname === '/' || pathname === '/index.html';
+  const shell = pathname === '/design' || pathname === '/design.html';
   let viewerPage = root;
   if (directory) {
     const publicSite = env.REDIRECT_HOME === true;
@@ -270,7 +271,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
             searchParams.getAll('template').length !== 1 || searchParams.getAll('layout').length > 1 ||
             !['fireside','table-for-eight'].includes(copyLayout)) return missing();
       }
-      const current = await user();
+      const current = await user({includeDefaultHome:landing});
       if (!current) {
         // A first login may claim a home. Resolve that membership before showing the creation form.
         if (landing) return landingPage(request,env.PUBLIC_POLICIES);
@@ -281,7 +282,8 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       if (legacyConnector && current.legacyEditor && !await directory.membership(current.subject,originalId))
         return redirect(signInUrl);
       if (root) {
-        const preferred = await directory.defaultHome(current.subject);
+        const preferred = !current.legacyEditor && Object.hasOwn(current,'defaultHome')
+          ? current.defaultHome : await directory.defaultHome(current.subject);
         if (preferred) return redirect(homePath(preferred));
         if (legacyConnector && current.legacyEditor) return redirect(signInPath('/'));
       }
@@ -304,30 +306,48 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
     // Workspace bundles are application code shared by all authenticated homes.
     if (pathname.startsWith('/app/workspace/')) return serveWorkspaceAsset(request, user, assets);
     const api = /^\/api\/(?:projects|public)\/([\w-]+)(?:\/|$)/.exec(pathname);
-    const workspace = ['/design','/design.html'].includes(pathname) || pathname.startsWith('/read-only/');
+    const workspace = shell || pathname.startsWith('/read-only/');
     const staticFile = /^\/[A-Za-z0-9_.-]+\.[A-Za-z0-9]+$/.test(pathname);
     const slug = !root && !workspace && !staticFile && /^\/([^/]+)\/?$/.exec(pathname)?.[1];
     viewerPage = root || Boolean(slug);
     const queryId = searchParams.get('projectId');
     const id = api?.[1] ?? ((root || workspace) ? queryId : null) ?? originalId;
-    if (viewerPage) user().catch(() => {});
-    // Keep the separate, later membership checks for evidence, sockets and writes.
-    // Scoped MCP always authenticates its bearer token independently of cookies.
-    const readApi = pathname.startsWith('/api/projects/'+id+'/') &&
-      !pathname.startsWith('/api/projects/'+id+'/review/') && pathname !== '/api/projects/'+id+'/mcp';
-    const sessionDigest = canRead(request) && !request.headers.has('Upgrade') &&
-      (readApi || pathname.startsWith('/api/review-model/')) && await accountSessionDigest(request);
-    const includePlacement = viewerPage || pathname === '/api/projects/'+id+'/presence' ||
-      pathname === '/api/projects/'+id+'/review-layout/save';
+    const prefix = '/api/projects/'+id+'/';
+    const upgrade = request.headers.get('Upgrade');
+    // Evidence still checks membership after public selection. Scoped MCP
+    // authenticates its bearer token independently of browser cookies.
+    const readApi = pathname.startsWith(prefix) &&
+      !pathname.startsWith(prefix+'review/') && pathname !== prefix+'mcp';
+    const read = canRead(request) && upgrade === null &&
+      (viewerPage || shell || readApi || pathname.startsWith('/api/review-model/'));
+    // Only combine the initial check on routes that also reauthorize after
+    // the upload or revision selection. Never reuse a grant across requests.
+    const layout = (api ? prefix : '/api/')+'review-layout/';
+    const save = pathname === layout+'save';
+    const presence = pathname === prefix+'presence';
+    const recheck = request.headers.get('Origin') === url.origin && (
+      (request.method === 'POST' && upgrade === null && (save || pathname === layout+'review')) ||
+      (request.method === 'GET' && presence && upgrade?.toLowerCase() === 'websocket'));
+    const sessionDigest = (read || recheck) && await accountSessionDigest(request);
+    const includePlacement = viewerPage || presence || save;
     const options = includePlacement || sessionDigest
-      ? {...(includePlacement && {includePlacement}), ...(sessionDigest && {sessionDigest})} : undefined;
+      ? {...(includePlacement && {includePlacement}), ...(sessionDigest && {sessionDigest}),
+         ...(sessionDigest && viewerPage && {includeViewer:true})} : undefined;
     project = slug ? await directory.projectBySlug(slug,options) : await directory.projectById(id,options);
-    // Older directories ignore the optional digest. Legacy editor sessions
-    // also use the ordinary account and membership path below.
-    if (sessionDigest && project && Object.hasOwn(project,'member')) {
-      const {member,...details} = project;
-      membership = Promise.resolve(member && {...member, role:projectMemberRole(member.role)});
+    if (sessionDigest && project) {
+      const {viewer,member,...details} = project;
       project = details;
+      // Older directories can return just a member for a viewer page. In
+      // that case resolve both identity and role again, as for legacy cookies.
+      if (viewerPage && viewer) {
+        session = Promise.resolve(viewer.session);
+        viewerHomes = viewer.homes;
+        membership = Promise.resolve(viewer.role && {...viewer.session, role:projectMemberRole(viewer.role)});
+      } else if (!viewerPage && member !== undefined) {
+        membership = Promise.resolve(member && {...member, role:projectMemberRole(member.role)});
+        if (shell && member) session = Promise.resolve(member);
+        if (recheck && member) verifiedSessionDigest = sessionDigest;
+      }
     }
     if (!project || (queryId !== null && project.id !== queryId) || searchParams.getAll('projectId').length > 1)
       return viewerPage || workspace ? missingPage() : missing();
@@ -344,7 +364,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
   const original = project.id === originalId;
   // A previously invited editor may first arrive via the original editor sign-in.
   // Let Google prove their email for the new directory before opening the original home.
-  if (directory && legacyConnector && original && (viewerPage || ['/design','/design.html'].includes(pathname)) &&
+  if (directory && legacyConnector && original && (viewerPage || shell) &&
       (await user())?.legacyEditor && !await member()) return redirect(signInUrl);
   const {namespace, coordinator} = projectStorage(env, project.id);
   function fetchOriginal() {
@@ -361,6 +381,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
     return fetchLegacy(new Request(target, {method:request.method}));
   }
   const context = {project, namespace, coordinator, member, directory, viewerPage, missingPage, canCreate, original,
+    verifiedSessionDigest,
     storage:{PROJECT_ID:project.id, PROJECT_ASSETS:env.PROJECT_ASSETS, SOURCE_OUTPUTS:env.SOURCE_OUTPUTS},
     mcpPath:'/mcp',
     compatibility:original && fetchLegacy ? fetchOriginal : undefined,
@@ -368,9 +389,11 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
 
   if (viewerPage) {
     const current = await user();
-    // The page also needs the member's role. Look it up alongside the project list.
-    if (directory && current) member().catch(() => {});
-    if (directory) context.homes = current ? await directory.homes(current.subject) : null;
+    if (directory && current && !viewerHomes) {
+      member().catch(() => {});
+      viewerHomes = await directory.homes(current.subject);
+    }
+    if (directory) context.homes = viewerHomes ?? null;
     Object.assign(context, await accountOptions(current));
   }
   return context;

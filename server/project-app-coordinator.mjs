@@ -1,4 +1,5 @@
 import {projectCalendar} from './renovation-calendar.mjs';
+import {recheckBrowserMember} from './browser-membership.mjs';
 import {isReviewerCopyId,isReviewerHomeId,isReviewerSubject} from '../shared/reviewer.mjs';
 import {mallornHouseState} from './mallorn-house.mjs';
 import {reviewerCopyLifetime} from './reviewer-copy-lifetime.mjs';
@@ -441,14 +442,14 @@ export function createProjectAppCoordinator(DurableObject, options) {
     }
     // The app verifies the subject. Resolve its current role here, then let the
     // project service enforce the grant exactly as it does for MCP writes.
-    async productionLayout(subject,action,input) {
+    async productionLayout(subject,action,input,sessionDigest) {
       const runtime=this.#runtime(), projectId=this.#id();
       if (!runtime) return {status:404,value:{error:'Project unavailable.'}};
       let denied;
-      if (this.#env.HOME_DIRECTORY) {
-        const namespace = this.#env.HOME_DIRECTORY;
-        const directory = namespace.get(namespace.idFromName(this.#env.HOME_OBJECT));
-        const member = await directory.membership(subject, projectId);
+      const namespace = this.#env.HOME_DIRECTORY;
+      if (namespace || sessionDigest !== undefined) {
+        const directory = namespace?.get(namespace.idFromName(this.#env.HOME_OBJECT));
+        const member = directory && await recheckBrowserMember(directory, subject, projectId, sessionDigest);
         if (!canEditProject(member?.role)) denied='Only an owner, admin or contributor can edit this layout.';
       }
       if (!isLayoutSubject(subject)) denied??='Sign in with a project editor account.';

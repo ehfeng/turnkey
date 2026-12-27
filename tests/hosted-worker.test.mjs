@@ -440,6 +440,7 @@ test('editing requires membership, a same-origin request and the coordinator edi
   options.headers.Origin='https://other.example';
   assert.equal((await get('/api/review-layout/review',options)).status,403);
   options.headers.Origin=site;
+  assert.equal((await get('/api/review-layout/save',{...options,headers:{...options.headers,Upgrade:'websocket'}})).status,405);
   assert.deepEqual(await (await get('/api/review-layout/review',options)).json(),{subject:'editor-1',action:'review',revisionId:'first'});
   options.headers.Cookie+='; __Host-turnkey-editor='+testToken;
   assert.equal((await get('/api/review-layout/review',options)).status,401);

@@ -1,4 +1,5 @@
 import {createProjectPresence} from './project-presence.mjs';
+import {recheckBrowserMember} from '../server/browser-membership.mjs';
 import {loadAccountProfile} from './worker-homes.mjs';
 import {digest, missing} from './worker-storage.mjs';
 
@@ -7,7 +8,7 @@ const roomName = projectId => 'turnkey:presence:v1:'+projectId;
 
 // Authorization and identity come from the viewer's cookie on each upgrade.
 // Never forward arbitrary browser headers, display names or invitation tokens.
-export async function routeProjectPresence(request, namespace, {member,project,coordinator,directory}) {
+export async function routeProjectPresence(request, namespace, {member,project,coordinator,directory,verifiedSessionDigest}) {
   const url = new URL(request.url);
   if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' ||
       request.headers.get('Origin') !== url.origin) return missing();
@@ -21,8 +22,7 @@ export async function routeProjectPresence(request, namespace, {member,project,c
   if (!selected?.outputId || selected.revisionId !== revision) return missing();
   const {displayName, icon} = await loadAccountProfile(directory,viewer);
   const account = await digest(new TextEncoder().encode(JSON.stringify([project.id, viewer.subject])));
-  // The project may have been archived or membership revoked during selection.
-  if (directory && !await directory.membership(viewer.subject,project.id)) return missing();
+  if (directory && !await recheckBrowserMember(directory,viewer.subject,project.id,verifiedSessionDigest)) return missing();
   const id = namespace.idFromName(roomName(project.id));
   return namespace.get(id).fetch(new Request(internal, {headers:{
     Upgrade:'websocket',

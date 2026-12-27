@@ -23,10 +23,10 @@ async function layoutBody(request) {
   return input;
 }
 
-export async function routeLayoutRequest(request,coordinator,resolveMember,api='/api/') {
+export async function routeLayoutRequest(request,coordinator,resolveMember,api='/api/',sessionDigest) {
   const url=new URL(request.url),action=url.pathname.slice((api+'review-layout/').length);
   if(!['catalog','review','save'].includes(action))return answer(404,'Unknown layout action.');
-  if(request.method!==(action==='catalog'?'GET':'POST'))return answer(405,'Unsupported method.');
+  if(request.method!==(action==='catalog'?'GET':'POST') || request.headers.has('Upgrade'))return answer(405,'Unsupported method.');
   if(action!=='catalog'){
     if(request.headers.get('Origin')!==url.origin)return answer(403,'Open the design on its own site.');
     const type=(request.headers.get('Content-Type')??'').split(';',1)[0].trim().toLowerCase();
@@ -38,7 +38,7 @@ export async function routeLayoutRequest(request,coordinator,resolveMember,api='
     // Coordinators deploy separately, and older ones rely on this check.
     if(!canEditProject(member.role))return answer(403,'Only an owner, admin or contributor can edit this layout.');
     const input=action==='catalog'?{revisionId:url.searchParams.get('revision')}:await layoutBody(request);
-    const response=await coordinator.productionLayout(member.subject,action,input);
+    const response=await coordinator.productionLayout(member.subject,action,input,sessionDigest);
     return Response.json(response.value,{status:response.status,headers});
   }catch(error){return answer(error.status??503,error.status?error.message:'The layout service is unavailable. Your draft is still in this browser.');}
 }

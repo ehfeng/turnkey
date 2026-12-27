@@ -175,7 +175,7 @@ async function dispatch(request, env, fetchLegacy, assets, ctx, url = new URL(re
   if ((path===api+'rooms' || path===api+'rooms/ws') && env.REVIEW_ROOMS)
     return rooms ? routeReviewRoom(request, rooms, coordinator, member, {api, directory, id, original}) : missing();
   if (path.startsWith(api+'review-layout/')) {
-    const response = await routeLayoutRequest(request, coordinator, member, api);
+    const response = await routeLayoutRequest(request, coordinator, member, api, context.verifiedSessionDigest);
     return path === api+'review-layout/save' ? measured('layout_save',response) : response;
   }
   if (path===prefix+'renovation') {

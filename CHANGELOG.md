@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.66.1
+
+Opening a home or the workspace now takes one shared directory call for a signed-in account. Layout saves and live joins take two. Turnkey checks the session and project access again after reading the upload or selecting the revision, so signing out during either step stops it.
+
+This change is limited to browser requests. MCP tools and arguments are unchanged. [Upgrade the directory and project coordinators before the app](docs/hosted-worker.md#browser-access-checks).
+
 ## 0.66.0
 
 New hosted projects and private copies use the chosen home region first, then the current browser's estimate, then the first region available at successful Google sign-in. With no estimate, Turnkey requests Western North America (`wnam`) as the US West fallback. Account MCP skips the browser estimate and ignores the assistant's network. Existing homes and pending creation requests keep their original placement.

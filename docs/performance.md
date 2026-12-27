@@ -65,6 +65,21 @@ All events carry the emitting package's `version`. It can differ between the pub
 
 For boolean groups append e.g. `{value:'roomDraft',type:'boolean'}` to `groupBys` after the string entries. Compare like workloads, including `cleanBuild`, `includeStill`, `roomDraft`, `repair` or `inherited` where relevant. Check whether their proportions changed too.
 
+### Count shared directory calls
+
+For a signed-in browser with a current account session, count calls across the `HOME_DIRECTORY` binding, including calls from the project coordinator. A single call can run several SQLite queries inside the directory.
+
+| Request | 0.66.0 | 0.66.1 |
+| --- | ---: | ---: |
+| Redirect to an existing default home | 2 | 1 |
+| Open a home by slug or project ID | 4 | 1 |
+| Open the workspace shell | 3 | 1 |
+| Read a private scene | 1 | 1 |
+| Save a layout | 4 | 2 |
+| Join live presence | 4 | 2 |
+
+Each row covers one request. The old viewer opened with two pairs of parallel calls. Saves and joins keep a separate authorization check after the upload or revision selection. Run `node --test tests/home-routing.test.mjs tests/browser-directory-access.test.mjs` to check the counts and revocation behavior. Use live timings for latency comparisons because parallel calls, network distances and rendering all affect the wait.
+
 ### Compare regional placement
 
 On the account app, query `project_access` by `version`, `operation`, `placement` and `outcome`. Compare counts, median and p95 for `selected` (explicit choice), `automatic` (current browser estimate), `signup` (saved sign-in estimate) and `fallback` (Western North America). Older homes created without a hint can still report `default`. Homes without a placement record produce no sample. The labels describe the creation request. They cannot confirm where Cloudflare placed the database.

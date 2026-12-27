@@ -89,7 +89,21 @@ async function fixture(t) {
   const post = (path, account, data, from = origin) => get(path, account, {
     method:'POST', headers:{Origin:from, 'Content-Type':'application/json'}, body:JSON.stringify(data),
   });
-  return {a, b, directory, env, get, post, objects, layouts, sockets};
+  return {a, b, directory, env, get, post, objects, layouts, sockets, sessions};
+}
+
+// Count calls across the binding, excluding lookups within the directory.
+function trackDirectory(env, directory, overrides = {}) {
+  const calls = [];
+  env.HOME_DIRECTORY.get = () => new Proxy(directory, {
+    get(target, name) {
+      return (...args) => {
+        calls.push(name);
+        return overrides[name] ? overrides[name](...args) : target[name](...args);
+      };
+    },
+  });
+  return calls;
 }
 
 test('only explicit switches and creations change the selected home across devices', async t => {
@@ -243,21 +257,93 @@ test('shared branch and revision names retain separate assets, workspace reads a
   assert.equal(layouts.length,1);
 });
 
+test('the landing redirect checks the current default home with the session', async t => {
+  const {directory, env, get} = await fixture(t);
+  const calls = trackDirectory(env, directory);
+  assert.equal((await get('/', 'both')).headers.get('Location'), '/mill');
+  assert.deepEqual(calls.splice(0), ['getAccountSession']);
+  directory.revoke('both','a');
+  assert.equal((await get('/', 'both')).headers.get('Location'), '/design-pier');
+  assert.deepEqual(calls.splice(0), ['getAccountSession']);
+  const old = trackDirectory(env, directory, {getAccountSession:hash => directory.getAccountSession(hash)});
+  assert.equal((await get('/', 'both')).headers.get('Location'), '/design-pier');
+  assert.deepEqual(old, ['getAccountSession','defaultHome']);
+});
+
+test('signed-in viewer and workspace pages each make one fresh directory lookup', async t => {
+  const {directory, env, get, post} = await fixture(t);
+  assert.equal((await post('/api/account/profile','both',{displayName:'Finch',icon:'owl'})).status, 200);
+  const calls = trackDirectory(env, directory);
+  const shell = '/design.html?projectId=b&branch=main';
+  const paths = ['/design-pier','/?projectId=b',shell];
+  for (const path of paths) {
+    for (const method of ['GET','HEAD']) {
+      const page = await get(path,'both',{method});
+      assert.equal(page.status, 200, path);
+      assert.deepEqual(calls.splice(0), [path === '/design-pier' ? 'projectBySlug' : 'projectById'], path);
+      const html = await page.text();
+      if (method === 'HEAD') assert.equal(html, '');
+      else if (path === shell) assert.equal(html, 'workspace');
+      else {
+        assert.match(html, /Project members/);
+        assert.match(html, /data-home="a">Mill/);
+        assert.match(html, /data-home="b" aria-current="page">Pier House/);
+        assert.match(html, /value="Finch"/);
+        assert.match(html, /value="owl"[^>]* checked/);
+      }
+    }
+  }
+  directory.revoke('both','b');
+  for (const path of paths) assert.equal((await get(path,'both')).status, 404, path);
+});
+
+test('viewer pages prefer a signed-in nonmember over a legacy editor with access', async t => {
+  const {env, get, sessions} = await fixture(t);
+  const token = 'e'.repeat(64), legacy = '__Host-turnkey-editor='+token;
+  env.SESSION_DIRECTORY = {idFromName:id => id, get:() => ({
+    getEditorSession:digest => digest === hash(token) ? {subject:'both'} : null,
+  })};
+  const visit = (path, Cookie) => get(path, undefined, {headers:{Cookie}});
+  assert.equal((await visit('/design-pier',legacy)).status, 200);
+  for (const path of ['/design-pier','/?projectId=b']) {
+    const denied = await visit(path, sessions.onlyA+'; '+legacy);
+    assert.equal(denied.status, 404, path);
+    assert.match(await denied.text(), /data-sign-out="\/auth\/sign-out"/);
+  }
+});
+
+test('older directories fall back to a fresh account and membership lookup for viewer pages', async t => {
+  const {directory, env, get} = await fixture(t);
+  let revoke = false;
+  trackDirectory(env, directory, {
+    projectBySlug:slug => directory.projectBySlug(slug),
+    // 0.66.0 returns a member by ID but no viewer snapshot.
+    projectById(id, {sessionDigest}) {
+      const result = directory.projectById(id,{sessionDigest});
+      assert.equal(result.member?.subject, 'both');
+      if (revoke) directory.revoke('both',id);
+      return result;
+    },
+  });
+  for (const path of ['/design-pier','/?projectId=b']) {
+    const page = await get(path,'both');
+    assert.equal(page.status, 200, path);
+    assert.match(await page.text(), /data-home="a">Mill/);
+  }
+  revoke = true;
+  assert.equal((await get('/?projectId=b','both')).status, 404);
+});
+
 test('signed-in API reads resolve fresh membership in one directory trip and support older directories', async t => {
   const {b, directory, env, get, post} = await fixture(t);
   const profile = {displayName:'Finch',icon:'owl'};
   assert.equal((await post('/api/account/profile','both',profile)).status, 200);
-  const calls = [];
   let legacy = false, member;
-  env.HOME_DIRECTORY.get = () => new Proxy(directory, {
-    get(target, name) {
-      return (...args) => {
-        calls.push(name);
-        if (legacy && name === 'projectById') return target.projectById(args[0]);
-        const result = target[name](...args);
-        if (name === 'projectById') member = result?.member;
-        return result;
-      };
+  const calls = trackDirectory(env, directory, {
+    projectById(id, options) {
+      const result = directory.projectById(id, legacy ? undefined : options);
+      member = result?.member;
+      return result;
     },
   });
   const paths = ['/api/projects/b/branches', '/api/projects/b/review-model/shared/'+b.output+'/scene.json'];

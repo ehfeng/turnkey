@@ -18,6 +18,14 @@ For a rollback to 0.64, roll the app back first. Leave the directory tables and 
 
 Check a disposable project and a private copy on a test installation. Retry an interrupted request with the original region choice. The directory reuses the reserved ID and the first automatic hint even if the browser has changed networks. Compare [project access timings](performance.md#compare-regional-placement) before considering a separate migration. Existing projects have no in-place relocation path.
 
+## Browser access checks
+
+For 0.66.1, upgrade `HomeDirectory`, then every project coordinator, including the original project, then the account app. No new bindings, data migration or browser refresh are required. On rollback, revert the app first.
+
+The directory reads the session and current membership together. A viewer page also gets that account's profile and home menu. The result lasts for one request. A signed-in nonmember cannot gain access through a second editor cookie. Older directories that omit viewer information use separate session, membership and menu lookups.
+
+For account sessions, the app passes the verified session digest separately from layout data to the coordinator. The coordinator rechecks the session, project and edit role after upload. The app rechecks the session and membership after revision selection before joining presence. Older coordinators only recheck membership on saves. Upgrade them before relying on sign-out to stop pending saves. Legacy editor sessions retain their existing authorization path.
+
 ## First project on the account connector
 
 Deploy the native home coordinator supporting geometry-only initialization, spatial queries and required clearance checks, then the account directory with `supportsAgentSetup`, then the app Worker. A combined backend updates the first two together. Older directories retain project-based tool discovery.

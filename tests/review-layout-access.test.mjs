@@ -74,7 +74,7 @@ async function sourceHome(t, roles, mainOwner) {
   const layout = (subject, action, input) => coordinator.productionLayout(subject, action, input);
   const edit = (changes = {}) => ({revisionId,branch:'main',alternative:'',operationId:uuid(),imports:[],
     edits:[{type:'move_furniture',id:'seat',pose:{xMm:1500}}],...changes});
-  return {store,revisionId,layout,edit};
+  return {store,revisionId,layout,edit,coordinator};
 }
 
 test('only current project editors reach a native layout, whatever the app already checked', async t => {
@@ -102,6 +102,26 @@ test('only current project editors reach a native layout, whatever the app alrea
   roles.colleague = undefined;
   assert.deepEqual(await layout('colleague','save',next),editorsOnly);
   await settle();
+});
+
+test('a session-bound layout grant must still identify the same project and editor', async t => {
+  const {env,coordinator,edit,history} = await nativeHome(t);
+  const digest = '9'.repeat(64);
+  const before = await history();
+  const member = {subject:'owner',role:'owner'};
+  for (const project of [null, {id:'woodland'}, {id:'woodland',member:null},
+    {id:'woodland',member:{...member,subject:'other'}}, {id:'other',member}]) {
+    env.HOME_DIRECTORY.get = () => ({
+      projectById(id,options) {
+        assert.equal(id,'woodland');
+        assert.deepEqual(options,{sessionDigest:digest});
+        return project;
+      },
+      membership:() => assert.fail('A rejected session must not fall back to the subject.'),
+    });
+    assert.deepEqual(await coordinator.productionLayout('owner','save',edit(),digest),editorsOnly);
+  }
+  assert.deepEqual(await history(),before);
 });
 
 test('native layout replies keep their status and message for browsers with an open draft', async t => {
@@ -191,6 +211,7 @@ test('a source coordinator without a directory trusts the app but refuses invali
   for (const subject of ['',undefined,'turnkey:reviewer:one'])
     assert.deepEqual(await fixed.layout(subject,'review',fixed.edit()),signIn);
   assert.equal((await fixed.layout('ada','review',fixed.edit())).status,200);
+  assert.deepEqual(await fixed.coordinator.productionLayout('ada','review',fixed.edit(),'9'.repeat(64)),editorsOnly);
   const shared = await sourceHome(t,{ada:'admin',guest:'reviewer'});
   for (const action of ['catalog','review','save'])
     assert.deepEqual(await shared.layout('guest',action,shared.edit()),editorsOnly);

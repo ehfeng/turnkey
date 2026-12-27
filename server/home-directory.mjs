@@ -88,9 +88,10 @@ export function createHomeDirectory(DurableObject) {
       return editor.isCurrent() ? {reviewer:true,subject:editor.subject,project} : null;
     }
 
-    getAccountSession(hash) {
+    getAccountSession(hash, {includeDefaultHome} = {}) {
       const session = this.#accounts.getAccountSession(hash);
-      return session && {...session, ...this.accountProfile(session.subject),supportsSharing:true};
+      return session && {...session, ...this.accountProfile(session.subject), supportsSharing:true,
+        ...(includeDefaultHome && {defaultHome:this.defaultHome(session.subject)})};
     }
     accountDisplayName(subject) {
       const [row] = this.#storage.sql.exec('SELECT display_name FROM account_profiles WHERE subject=?', subject);
@@ -183,17 +184,22 @@ export function createHomeDirectory(DurableObject) {
       }
       return project;
     }
-    // Signed-in browser reads can resolve the project and its current membership
-    // in one private RPC. A valid session without access returns an explicit null.
-    projectById(id, {sessionDigest, includePlacement} = {}) {
-      const project = this.#withPlacement(this.#directory.projectById(id), includePlacement);
+    // Read one account's project, role and optional viewer menu synchronously.
+    // A valid session without access is distinct from an unknown cookie.
+    #browserProject(home, {sessionDigest, includePlacement, includeViewer} = {}) {
+      const project = this.#withPlacement(home, includePlacement);
       const session = project && sessionDigest && this.getAccountSession(sessionDigest);
       if (!session) return project;
-      const access = this.membership(session.subject, id);
+      const access = this.membership(session.subject, project.id);
+      if (includeViewer)
+        return {...project, viewer:{session, role:access?.role ?? null, homes:this.homes(session.subject)}};
       return {...project, member:access && {...session, role:access.role}};
     }
-    projectBySlug(slug, {includePlacement} = {}) {
-      return this.#withPlacement(this.#directory.projectBySlug(slug), includePlacement);
+    projectById(id, options) {
+      return this.#browserProject(this.#directory.projectById(id), options);
+    }
+    projectBySlug(slug, options) {
+      return this.#browserProject(this.#directory.projectBySlug(slug), options);
     }
     homes(subject, {forCreation, credential} = {}) {
       const homes = isReviewerSubject(subject) ? [] : this.#directory.homes(subject);
