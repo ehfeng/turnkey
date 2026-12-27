@@ -10,8 +10,9 @@ const actor={id:'owner'};
 function fixture(options={}, onQuery) {
   const db=new DatabaseSync(':memory:'); let sequence=0;
   const sql={exec(query,...args) {
-    onQuery?.(query);
-    return db.prepare(query).all(...args);
+    const result=db.prepare(query).all(...args);
+    onQuery?.(query,result.length);
+    return result;
   }};
   const store=createProjectStore({projectId:'synthetic',sql,transaction(fn){db.exec('BEGIN IMMEDIATE');try {const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}},makeId:()=>`generated-${++sequence}`,now:()=> '2026-01-01T00:00:00Z',...options});
   store.importHistory({operationId:'seed',actor,revisions:[{id:'root',parentRevisionIds:[],createdAt:'2025-12-01T00:00:00Z',actor:null,message:'Imported',state:baseState(),completeness:'complete',source:{legacyDesignId:'old'}}],branches:[{name:'main',headRevisionId:'root'}]});
@@ -55,6 +56,30 @@ test('immutable components, exact retries and actor/payload reuse checks',()=>{
   assert.throws(()=>store.commit({...input,actor:{id:'intruder'}}),e=>e.code==='operation_reused');
   input.state.design.instances[0].xMm=200;assert.throws(()=>store.commit(input),e=>e.code==='operation_reused');
   assert.equal(store.events().events.filter(x=>x.type==='project.revision_committed').length,1);
+});
+test('revision reads batch requested components and edits only look up changed values', t=>{
+  const reads=[];
+  const {store,db}=fixture({},(query,count)=>{
+    if (/SELECT.*project_components/s.test(query)) reads.push(count);
+  });
+  t.after(()=>db.close());
+  // The SQL adapter can return the batched rows in any order.
+  db.exec('PRAGMA reverse_unordered_selects=ON');
+  reads.length=0;
+  assert.deepEqual(store.getRevision('root').state,baseState());
+  assert.deepEqual(store.getRevision('root',{kinds:['viewer','boards']}).state,{viewer:baseState().viewer,boards:baseState().boards});
+  assert.deepEqual(store.getRevision('root',{kinds:[]}).state,{});
+  assert.deepEqual(reads,[4,2]);
+
+  reads.length=0;
+  const {revisionId}=store.applyEdits({actor,operationId:'move',branch:'main',baseRevisionId:'root',
+    edits:[{type:'move_furniture',id:'chair',pose:{xMm:100}}]});
+  assert.deepEqual(reads,[4,0]); // parent state and a single new design
+  reads.length=0;
+  const comparison=store.compare({from:'root',to:revisionId});
+  assert.deepEqual(reads,[4,1]);
+  assert.deepEqual(comparison.changes.map(c=>c.path),['/design/instances/@chair/xMm']);
+  assert.deepEqual(comparison.groups[0].roomIds,['studio']);
 });
 test('stale CAS and validator failures roll back every publication row',()=>{
   const {store,db}=fixture({validateState(state){if(state.design.instances[0].xMm<0)throw Error('Outside room');}});
@@ -191,9 +216,9 @@ test('criss-cross ancestry requires an explicit supported base; no arbitrary win
   assert.throws(()=>store.prepareMerge({sourceBranch:'cross-a',targetBranch:'cross-b',expectedSourceHeadRevisionId:'ab',expectedTargetHeadRevisionId:'ba',operationId:'plan-cross',actor}),e=>e.code==='ambiguous_merge_base'&&e.details.baseRevisionIds.length===2);
 });
 test('merge planning reads a long shared history a bounded number of times', t=>{
-  let revisionReads=0;
-  const {store,db}=fixture({}, query=>{
-    if (query.startsWith('SELECT document FROM project_revisions WHERE project=? AND id=?')) revisionReads++;
+  let revisionReads=0,readRows=0;
+  const {store,db}=fixture({}, (query,count)=>{
+    if (query.includes('FROM project_revisions')) {revisionReads++;readRows+=count;}
   });
   t.after(()=>db.close());
   const archiveLength=200;
@@ -216,10 +241,33 @@ test('merge planning reads a long shared history a bounded number of times', t=>
   revisionReads=0;
   assert.throws(()=>move('late-move','east-tip',60),e=>e.code==='edit_conflict');
   assert.ok(revisionReads<10,`${revisionReads} revision reads for an edit one revision behind`);
-  revisionReads=0;
+  revisionReads=readRows=0;
   const page=store.history({head:'east-tip',limit:5});
   assert.deepEqual(page.revisions.map(row=>row.id),['east-tip',...[199,198,197,196].map(i=>'archive-'+i)]);
-  assert.equal(revisionReads,5);
+  assert.equal(revisionReads,1);
+  assert.equal(readRows,6); // one lookahead for nextCursor
+});
+test('history pages follow insertion order across merges without repeats or unrelated tips', t=>{
+  const {store,db}=fixture();t.after(()=>db.close());
+  const revision=(id,...parentRevisionIds)=>({id,parentRevisionIds,createdAt:'2020-01-01',actor:null,state:baseState(),completeness:'complete'});
+  store.importHistory({operationId:'options',actor,branches:[],revisions:[
+    revision('east','root'),revision('west','root'),revision('a','east'),revision('b','east'),
+    revision('first','a','west'),revision('unrelated','west'),revision('second','b','first')
+  ]});
+  const head='second',ids=[];
+  let cursor=null;
+  do {
+    const page=store.history({head,limit:2,cursor});
+    ids.push(...page.revisions.map(r=>r.id));
+    cursor=page.nextCursor;
+  } while (cursor);
+  assert.deepEqual(ids,['second','first','b','a','west','east','root']);
+  assert.deepEqual(store.revisionNeighbors({revisionId:'west'}).children.map(r=>r.id),['unrelated','first']);
+  assert.deepEqual(store.revisionNeighbors({revisionId:'second'}).children,[]);
+  assert.throws(()=>store.history({head:'missing'}),{code:'not_found'});
+  assert.deepEqual(store.history({head,cursor:JSON.stringify({head,offset:99})}).revisions,[]);
+  db.exec("UPDATE project_revisions SET document=json_set(document,'$.parentRevisionIds[0]','missing') WHERE id='second'");
+  assert.throws(()=>store.history({head}),{code:'not_found'});
 });
 test('historical reads and caller mutation cannot rewrite retained state',()=>{
   const {store}=fixture();const read=store.getRevision('root');read.state.design.instances[0].xMm=9999;
@@ -398,6 +446,8 @@ test('component IDs are bound to their kind, including on partial reads', t=>{
   const {store,db}=fixture(); t.after(()=>db.close());
   db.prepare("UPDATE project_revisions SET document=json_set(document,'$.components.boards',json_extract(document,'$.components.viewer')) WHERE id='root'").run();
   assert.throws(()=>store.getRevision('root',{kinds:['boards']}),{code:'missing_component'});
+  assert.throws(()=>store.getRevision('root'),{code:'missing_component'});
+  assert.deepEqual(store.getRevision('root',{kinds:['viewer','design']}).state.viewer,baseState().viewer);
 });
 
 test('unsupported furniture fields cannot silently disappear on save or history import', t=>{

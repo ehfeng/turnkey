@@ -116,7 +116,7 @@ export async function mapMcpDocumentation(response, transform) {
     result.structuredContent = transform(result.structuredContent);
     result.content = [{type:'text',text:JSON.stringify(result.structuredContent)}];
   }
-  return jsonResponse(rpc);
+  return rpcReply(rpc);
 }
 
 // Each stream belongs to one authenticated POST. There is no session or GET stream.
@@ -196,7 +196,10 @@ export async function handleProjectMcpRequest(request, service) {
         try {
           checkMcpCall(params.name, params.arguments);
           let result = await service.execute(params.name, params.arguments ?? {}, request, grant, id);
-          if (params.name === 'get_model_documentation') result = await mapMcpDocumentation(result, mcpDocumentation);
+          // Account services already filter the document while applying their
+          // project-specific schemas. Avoid decoding the same forwarded RPC again.
+          if (params.name === 'get_model_documentation' && service.catalogScope !== 'account')
+            result = await mapMcpDocumentation(result, mcpDocumentation);
           // A remote project coordinator has already encoded its MCP result,
           // including images, errors and any scope challenge.
           if (result instanceof Response) return await respond(result);

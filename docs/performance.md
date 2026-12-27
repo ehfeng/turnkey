@@ -71,6 +71,7 @@ For `source_build`, group by `version`, `mode`, `outcome` and `computeState`. Us
 - `cold` starts a container, `reused` reattaches a running container, `join` waits on an in-progress open and `ready` uses an open session. `computePrewarm` indicates a job that joins or first claims a speculative start.
 - `computeWaitMs` measures this request's wait for readiness inside `jobMs`, which is itself inside `prepareMs`. A reported `computeStartupMs` covers the full cold startup, including any earlier speculative work. Do not add it to request duration. Older compute services omit these fields.
 - `inputAssets` counts selected inputs. When negotiated, `cachedAssets` counts existing compute entries. `packedAssets` counts uploads served from verified storage packs. `packetReads` counts attempts including misses, and `packetWrites` counts completed pack writes. Compare these with `uploadMs` and `checkoutMs`. A clean rebuild bypasses asset reuse but can run on an already warm compiler.
+- From 0.60.1, storage checks for large inventories start during job setup. Only the remaining wait for these checks contributes to `uploadMs`. A clean build can batch freshly read inputs for transport. These uploads leave `packedAssets` and `cachedAssets` at zero.
 
 ### Interpret the results
 

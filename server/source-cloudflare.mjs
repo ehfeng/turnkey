@@ -104,21 +104,32 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
   async function prepareInputs(job,hashes,cacheOwner,cleanBuild,commit,metrics) {
     // The project registry, never a compute cache hit, authorizes a blob.
     // Hosts without metadata support upload every available asset.
-    const reusable=cacheOwner && !cleanBuild && typeof retained.info==='function';
-    const inputs=reusable ? [...hashes].filter(hash=>retained.info(hash)) : [...hashes];
-    const negotiate=reusable && inputs.length>0;
+    const registered=cacheOwner && typeof retained.info==='function';
+    const sizes=registered && retained.registeredSizes?.(hashes);
+    const inputs=registered ? [...hashes].filter(hash=>sizes ? sizes.has(hash) : retained.info(hash)) : [...hashes];
+    const negotiate=registered && !cleanBuild && inputs.length>0;
     const offer=cacheOwner && inputs.length>0 && sourceOid(commit) && sha.test(runtimeDigest);
+    const fresh=offer && registered && cleanBuild && inputs.length>1;
     const jobStart=performance.now();
-    const start=await call('jobs/'+job,{repositoryId:id,...(negotiate?{cacheOwner,retainedAssets:inputs}:{}),
-      ...(offer?{cacheOwner,checkoutCommit:commit,runtimeDigest,...(negotiate?{assetBatch:1}:{})}:{})});
-    metrics.jobMs=elapsedMs(jobStart);
+    // A large job restores its private input files while the coordinator
+    // checks the same inventory in storage. Never carry checks between jobs.
+    const startJob=call('jobs/'+job,{repositoryId:id,...(negotiate?{cacheOwner,retainedAssets:inputs}:{}),
+      ...(fresh?{freshAssets:inputs}:{}),
+      ...(offer?{cacheOwner,checkoutCommit:commit,runtimeDigest,...(negotiate||fresh?{assetBatch:1}:{})}:{})})
+      .finally(()=>{metrics.jobMs=elapsedMs(jobStart);});
+    const verification=negotiate && inputs.length>=12 && retained.verifiedHeads
+      ? Promise.resolve().then(()=>retained.verifiedHeads(inputs)).catch(()=>undefined)
+      : undefined;
+    const start=await startJob;
     Object.assign(metrics,computeTiming(start));
     const reply=(negotiate || offer) && start.body ? await start.json() : null;
     if(!negotiate && !offer) await start.body?.cancel();
     let missing;
     if(reply?.missingAssets!==undefined) {
       const requested=new Set(inputs);
-      if(!negotiate || reply.id!==job || !Array.isArray(reply.missingAssets) || reply.missingAssets.some(hash=>!requested.delete(hash)))
+      if(!(negotiate || fresh) || reply.id!==job || !Array.isArray(reply.missingAssets) ||
+          reply.missingAssets.some(hash=>!requested.delete(hash)) ||
+          (fresh && (requested.size || reply.assetBatch!==1 || !reply.checkoutCommit)))
         throw Error('The source builder returned an invalid input inventory.');
       missing=new Set(reply.missingAssets);
     }
@@ -128,7 +139,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       throw Error('The source builder returned an invalid checkout binding.');
     metrics.inputAssets=inputs.length;
     if(missing) metrics.cachedAssets=inputs.length-missing.size;
-    const upload=()=>uploadInputs({retained,inputs,missing,metrics,packs:assetPacksEnabled,
+    const upload=async()=>uploadInputs({retained,inputs,missing,metrics,verifiedHeads:await verification,packs:assetPacksEnabled && !cleanBuild,
       batch:missing && reply.checkoutCommit!==undefined && reply.assetBatch===1,
       put:async(suffix,body)=>{await (await call('jobs/'+job+'/assets'+suffix,body,'PUT')).body?.cancel();}
     });
@@ -138,9 +149,15 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
   function previewInputScope({state,draftRoomId}) {
     if(typeof retained.info!=='function') return null;
     const registered=[];
-    for(const hash of inputsFor(state,draftRoomId)) {
-      const record=retained.info(hash);
-      if(record) registered.push([hash,record.byteLength]);
+    const hashes=inputsFor(state,draftRoomId);
+    const sizes=retained.registeredSizes?.(hashes);
+    for(const hash of hashes) {
+      if(sizes) {
+        if(sizes.has(hash)) registered.push([hash,sizes.get(hash)]);
+      } else {
+        const record=retained.info(hash);
+        if(record) registered.push([hash,record.byteLength]);
+      }
     }
     return registered;
   }

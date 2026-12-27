@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Transform} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
+import {transferBatch} from './source-transfer.mjs';
 
 const maxAssetBytes=128*1024*1024;
 
@@ -68,16 +69,12 @@ export function createInputAssetCache({maxBytes=256*1024*1024,maxEntries=512,par
     },
     async restore(scope,hashes,directory) {
       if (!entries.size) return new Set(hashes);
-      const missing=new Set();
-      // Bound open file descriptors and buffers even for a large room inventory.
-      for(let i=0;i<hashes.length;i+=4) {
-        const batch=hashes.slice(i,i+4);
-        const results=await Promise.allSettled(batch.map(sha=>this.attach(scope,sha,join(directory,sha))));
-        for(const [index,result] of results.entries()) {
-          if(result.status==='rejected') throw result.reason;
-          if(!result.value) missing.add(batch[index]);
-        }
-      }
+      const missing=new Set(hashes);
+      // Keep four copies in flight even when a large mesh shares a batch
+      // with small files. Deleting hits preserves the offered inventory order.
+      await transferBatch(hashes,async sha=>{
+        if(await this.attach(scope,sha,join(directory,sha))) missing.delete(sha);
+      });
       return missing;
     },
     close() {

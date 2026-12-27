@@ -54,13 +54,20 @@ export async function searchSourceFiles(repository, commit, {workingCopyId, draf
   if (typeof query !== 'string' || !query.trim() || query.length > 256 || /[\u0000-\u001f\u007f]/.test(query) ||
       !Number.isInteger(limit) || limit < 1 || limit > 100) throw projectError(400, 'invalid_search', 'Provide a single-line literal query and a result limit from 1 to 100.');
   const scope = [workingCopyId, draftVersion, query, root];
-  let {directory, offsets, line} = resume(cursor, scope);
+  const position = resume(cursor, scope);
+  const search = reader => searchPage(reader, commit, scope, position, limit);
+  return typeof repository.withReader==='function' ? repository.withReader(search) : search(repository);
+}
+
+async function searchPage(repository, commit, scope, position, limit) {
+  const [, draftVersion, query] = scope;
+  let {directory, offsets, line} = position;
   const matches = [], skipped = {oversized:0, binary:0, unsupported:0};
   const page = nextCursor => ({sourceCommit:commit, draftVersion, matches, skipped, nextCursor});
   const more = () => page(JSON.stringify([scope, directory, offsets, line]));
   const lists = new Map();
-  // A hosted directory read resolves its path from the root. Charge for each
-  // ancestor lookup as well as the repository handle, identity and commit.
+  // Keep page boundaries stable, budgeting for uncached ancestor and identity
+  // lookups even when a repository can reuse them within this request.
   let operations = 48, bytesRead = 0, entriesLeft = 256;
   while (offsets.length) {
     let entries = lists.get(directory);

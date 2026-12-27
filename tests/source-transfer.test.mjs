@@ -26,7 +26,11 @@ const outputId=digest(JSON.stringify(files));
 function fixture(t) {
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
-  const sql={exec:(query,...args)=>db.prepare(query).all(...args)};
+  let reads=0;
+  const sql={exec(query,...args) {
+    if(query.startsWith('SELECT')) reads++;
+    return db.prepare(query).all(...args);
+  }};
   const events=[],stored=new Map();
   const bucket={
     async list({prefix,limit,cursor}) {
@@ -75,16 +79,61 @@ function fixture(t) {
       return new Response(data,{headers:{'Content-Length':String(data.length)}});
     }
     if(action==='checkout') return Response.json({id,runtimeDigest,commit});
-    assert.equal((await req.json()).assetBatch,1);
+    const job=await req.json();
+    assert.equal(job.assetBatch,1);
+    if(config.start) await config.start(job);
     const start=Response.json({id,checkoutCommit:commit,runtimeDigest,missingAssets:config.missing,assetBatch:config.batch});
     return config.timing ? withComputeTiming(start,config.timing) : start;
   }};
   const host=createCloudflareSourceHost({projectId,retained,compute,bucket,artifacts:{get:async()=>repo},
     name:'model',id:repositoryId,initialCommit:commit,runtimeDigest,previewSecret:'z'.repeat(40),previewOrigin:'https://preview.invalid'});
   const state={model:{meshes:hashes.map(assetRevision=>({assetRevision}))}};
-  const build=()=>host.build({projectId,sourceCommit:commit,state,cacheOwner:'editor'});
-  return {build,seen,config,stored,bucket,events,state,retained,sql,verify:()=>host.verifyRetainedPreview({outputId,sceneFingerprint})};
+  const build=(cleanBuild=false)=>host.build({projectId,sourceCommit:commit,state,cacheOwner:'editor',cleanBuild});
+  return {build,seen,config,stored,bucket,events,state,retained,sql,reads:()=>reads,scope:()=>host.previewInputScope({state}),
+    verify:()=>host.verifyRetainedPreview({outputId,sceneFingerprint})};
 }
+
+test('input registration and storage verification are batched and overlap private job setup',async t=>{
+  const f=fixture(t),listed=Promise.withResolvers();
+  f.config.missing=[];
+  const list=f.bucket.list;
+  f.bucket.list=options=>{
+    if(options.prefix.includes('/blobs/')) listed.resolve();
+    return list(options);
+  };
+  f.config.start=()=>listed.promise;
+  assert.deepEqual(f.scope(),[...inputs].map(([hash,data])=>[hash,data.length]));
+  assert.equal(f.reads(),1);
+  assert.equal((await f.build()).outputId,outputId);
+  assert.equal(f.reads(),3);
+  assert.equal(f.events.filter(e=>e==='head').length,0);
+  f.sql.exec('DELETE FROM project_retained_blobs WHERE sha256=?',hashes[0]);
+  assert.ok(!f.scope().some(([hash])=>hash===hashes[0]));
+});
+
+test('clean jobs batch fresh reads, reject reuse and fall back for old compute',async t=>{
+  const f=fixture(t);
+  f.config.start=job=>{
+    assert.deepEqual(job.freshAssets,hashes);
+    assert.equal(job.retainedAssets,undefined);
+  };
+  await prepackSourceInputs(f);
+  f.config.missing=hashes.slice(1);
+  await assert.rejects(f.build(true),/invalid input inventory/);
+  assert.equal(f.seen.size,0);
+  f.config.missing=hashes;
+  const reads=f.reads();
+  await f.build(true);
+  assert.deepEqual(f.seen,inputs);
+  assert.equal(f.reads()-reads,1+hashes.length); // registrations and every original
+  assert.equal(f.events.filter(e=>e==='batch').length,3);
+  f.config.batch=f.config.missing=undefined;
+  f.seen.clear();
+  f.events.length=0;
+  await f.build(true);
+  assert.equal(f.events.filter(e=>e==='single').length,hashes.length);
+  assert.deepEqual(f.seen,inputs);
+});
 
 test('private ingest seeds packs across cold builds and exposes bounded timing and transfer counters',async t=>{
   const logs=[];

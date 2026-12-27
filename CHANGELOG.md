@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.60.1
+
+Project history now fetches one page and one extra revision to check for a next page. Branches, nearby revisions, comparisons and revision-specific documentation read less data. Built-in edit batches on the current head copy each affected component once before final validation. The account app checks home roles together and processes forwarded MCP documentation in one pass.
+
+Working copies use fewer repository requests for edits, searches and file batches. The preview service overlaps input checks with job setup and avoids writing a second copy of unchanged output meshes. Clean builds can send small originals together while still reading and verifying every input independently.
+
+HTTP and MCP arguments are unchanged. Upgrade the private compute runtime and the project coordinators with matching runtime digests, then the home directory and account app. Older compute services keep separate Git comparisons and individual clean uploads. The first project open adds a partial SQLite index on initialization events. History checks more distant ancestry as the client pages through it.
+
 ## 0.60.0
 
 Agents see [relevant decisions](docs/project-api.md#recording-and-revisiting-choices) when they inspect a room or review a proposal. Both accepted and declined choices appear. Each choice can have its own summary, optional rationale and affected rooms or objects. Without explicit choices, Turnkey derives the decision's scope from the changes. Replace a specific choice or several decisions together. Filter history by room, object, target branch and outcome.

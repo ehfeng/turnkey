@@ -226,11 +226,13 @@ async function checkPackage(archive) {
     const smokeTests=['agent-batch-schema.test.mjs','project-model-integrity.test.mjs','project-merge-integrity.test.mjs',
       'project-extensions.test.mjs','project-extension-api.test.mjs','project-extension-boundaries.test.mjs',
       'project-extension-host.test.mjs','project-extension-merge.test.mjs',
-      'project-store.test.mjs','project-backup.test.mjs','chatgpt-review.test.mjs','account-connector.test.mjs','mcp-tool-usage.test.mjs','hosted-connector.test.mjs','account-home-management.test.mjs','home-routing.test.mjs','native-preview.test.mjs','home-purge.test.mjs',
+      'project-store.test.mjs','project-collaboration-store.test.mjs','project-backup.test.mjs','project-mcp.test.mjs','render-view-mcp.test.mjs',
+      'chatgpt-review.test.mjs','account-connector.test.mjs','mcp-tool-usage.test.mjs','hosted-connector.test.mjs','account-home-management.test.mjs','home-routing.test.mjs','native-preview.test.mjs','home-purge.test.mjs',
       'account-deletion.test.mjs','account-deletion-page.test.mjs','mallorn-fork.test.mjs','native-review-layout.test.mjs',
       'project-members.test.mjs','project-members-mcp.test.mjs','share-directory.test.mjs','sharing.test.mjs','worktree-cli.test.mjs','incremental-builders.test.mjs',
       'incremental-source.test.mjs','deferred-source-scene.test.mjs','source-working-copies.test.mjs',
-      'source-transfer.test.mjs','source-prepack.test.mjs','source-container-readiness.test.mjs','source-cloudflare.test.mjs','source-record-inputs.test.mjs',
+      'source-transfer.test.mjs','source-asset-packet.test.mjs','source-asset-reuse.test.mjs','source-checkout.test.mjs','source-search.test.mjs',
+      'source-prepack.test.mjs','source-container-readiness.test.mjs','source-cloudflare.test.mjs','source-record-inputs.test.mjs',
       'reviewer-home.test.mjs','reviewer-auth.test.mjs','reviewer-mcp.test.mjs','reviewer-copy.test.mjs',
       'archived-home-revocation.test.mjs','design-request-mcp.test.mjs','source-os-workflow.test.mjs','source-container-snapshots.test.mjs'];
     for (const path of [...smokeTests,'fixtures/maple-house.mjs','fixtures/native-home.mjs','fixtures/home-app.mjs','fixtures/asset-transfer.mjs']) {

@@ -35,15 +35,16 @@ async function readSmall(body,size) {
 // Packets are a project-local read optimization. They cannot establish either
 // ownership or availability of an original. Only plan a packet when the
 // registry and storage listing still account for every requested blob.
-async function packetPlan(retained,inputs) {
+async function packetPlan(retained,inputs,verifiedHeads) {
   if(typeof retained.getPacket!=='function' || typeof retained.verifiedHeads!=='function' ||
     typeof retained.info!=='function' || inputs.length<2 || new Set(inputs).size!==inputs.length) return;
   try {
-    const verified=await retained.verifiedHeads(inputs);
+    const verified=verifiedHeads ?? await retained.verifiedHeads(inputs);
     if(!inputs.every(hash=>verified?.has(hash))) return;
+    const registered=retained.registeredSizes?.(inputs);
     const sizes=new Map(),large=[];
     for(const hash of inputs) {
-      const size=(await retained.info(hash))?.byteLength;
+      const size=registered ? registered.get(hash) : (await retained.info(hash))?.byteLength;
       if(!Number.isSafeInteger(size) || size<0) return;
       if(size>0 && size<=smallAssetLimit) sizes.set(hash,size);
       else large.push(hash);
@@ -124,10 +125,10 @@ export async function prepackInputs({retained,inputs,metrics={}}) {
   return metrics;
 }
 
-export async function uploadInputs({retained,inputs,missing,batch,put,packs=true,metrics={}}) {
+export async function uploadInputs({retained,inputs,missing,batch,put,packs=true,metrics={},verifiedHeads}) {
   resetCounts(metrics);
   if(packs && batch && missing?.size===inputs.length && inputs.every(hash=>missing.has(hash))) {
-    const plan=await packetPlan(retained,inputs);
+    const plan=await packetPlan(retained,inputs,verifiedHeads);
     if(plan) {
       await transferBatch([...plan.groups,...plan.large],async item=>{
         if(Array.isArray(item)) await put('',await packetFor(retained,item,plan.sizes,metrics));
@@ -141,7 +142,7 @@ export async function uploadInputs({retained,inputs,missing,batch,put,packs=true
     }
   }
   const hits=missing ? inputs.filter(hash=>!missing.has(hash)) : [];
-  const verified=hits.length && await retained.verifiedHeads?.(hits);
+  const verified=hits.length && (verifiedHeads ?? await retained.verifiedHeads?.(hits));
   // At most one partially filled packet plus one per active transfer. Large
   // inputs keep streaming end-to-end and never enter a packet.
   let packet=[];

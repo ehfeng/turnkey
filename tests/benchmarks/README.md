@@ -1,4 +1,41 @@
-# Geometry benchmark
+# Benchmarks
+
+## Project API, MCP and hosted builds
+
+Compare with Turnkey 0.60.0 from a checkout with dependencies installed. The hosted fixture also needs Git and a POSIX shell.
+
+```sh
+git worktree add --detach ../turnkey-060 ae75a6f
+npm ci --prefix ../turnkey-060
+node tests/benchmarks/project-calls.mjs ../turnkey-060
+node tests/benchmarks/hosted-builds.mjs ../turnkey-060 5 0
+node tests/benchmarks/hosted-builds.mjs ../turnkey-060 5 2
+```
+
+Both scripts alternate the order of the checkouts. The following medians are from a local run on macOS with Node 26.4.0 and no simulated delay. They measure the fixture on this machine. Network traffic, production geometry and service load can change the results.
+
+| Call | 0.60.0 (ms) | 0.60.1 (ms) | SQL statements before → after |
+| --- | ---: | ---: | ---: |
+| MCP list branches with access | 1.266 | 0.079 | 3 → 3 |
+| MCP coordinate documentation at a revision | 0.662 | 0.089 | 7 → 2 |
+| HTTP history, newest 50 revisions | 3.009 | 0.197 | 51 → 1 |
+| HTTP revision neighbors at the head | 1.153 | 0.131 | 3 → 3 |
+| MCP evaluate 12 wall edits | 9.382 | 1.920 | 8 → 3 |
+| MCP apply one wall edit | 5.263 | 2.477 | 22 → 12 |
+| MCP apply 12 wall edits | 11.438 | 2.604 | 22 → 12 |
+| HTTP compare revisions | 1.989 | 0.649 | 14 → 4 |
+
+The project script runs five warmups and 31 measured pairs per call. It times the handler through response creation with a fixed authorized actor and in-memory SQLite. Each project starts with 2,001 imported revisions, 2,001 checkpoints, 1,000 measurements and 1,000 board pins. The script compares parsed responses and the final branch snapshots. It excludes downstream preview work. The first history page returns 51 rows from SQLite including the lookahead, down from 2,051.
+
+| Hosted build | 0.60.0 (ms) | 0.60.1 (ms) | Input uploads before → after |
+| --- | ---: | ---: | ---: |
+| Warm preview with deferred validation | 588 | 476 | 0 → 0 |
+| Warm strict review | 653 | 513 | 0 → 0 |
+| Clean review | 545 | 451 | 481 → 94 |
+
+The hosted script runs the coordinator, private compute handler, local Git and compiler with in-memory storage. The last two arguments set the number of pairs per mode and the simulated delay in milliseconds per upload or inventory check. After one strict seed build per checkout, it compares output IDs and checks work counts across runs. The fixture uses 480 unchanged mesh documents plus one unused input that must stay private. It isolates file transfers and output handling, with no edited builders or browser rendering. Both versions read all 481 originals on every clean build. The new version eliminated 480 duplicate output files in all three modes.
+
+## Geometry benchmark
 
 From the Turnkey checkout with dependencies installed, run `node tests/benchmarks/geometry.mjs` to measure the current code. Pass a second checkout with its own installed dependencies to compare the two revisions on the same inputs. For example, to compare with Turnkey 0.21.3, run these commands in the checkout containing the benchmark.
 

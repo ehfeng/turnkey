@@ -72,6 +72,9 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   sql.exec('CREATE TABLE IF NOT EXISTS project_operations (project TEXT NOT NULL,id TEXT NOT NULL,request TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(project,id))');
   sql.exec('CREATE TABLE IF NOT EXISTS project_merge_plans (project TEXT NOT NULL,id TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(project,id))');
   sql.exec('CREATE TABLE IF NOT EXISTS project_events (ordinal INTEGER PRIMARY KEY,project TEXT NOT NULL,id TEXT NOT NULL,document TEXT NOT NULL,UNIQUE(project,id))');
+  // Imported projects may have no initialization event. Keep that absence
+  // cheap to check even when the project has years of edits.
+  sql.exec("CREATE INDEX IF NOT EXISTS project_initialization ON project_events(project,ordinal) WHERE json_extract(document,'$.type')='project.initialized'");
   const missing=what=>projectError(404,'not_found',what+' was not found.');
   const head=name=>first('SELECT head FROM project_branches WHERE project=? AND name=?',projectId,name)?.head;
   const prepareOutsideTransaction = Symbol();
@@ -93,9 +96,16 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   }
   function readComponents(revision, includes = () => true) {
     const state = {};
-    for (const [kind,id] of Object.entries(revision.components)) {
-      if (!includes(kind,id)) continue;
-      const component = first('SELECT content FROM project_components WHERE project=? AND id=? AND kind=?',projectId,id,kind);
+    const entries = Object.entries(revision.components).filter(([kind,id])=>includes(kind,id));
+    if (!entries.length) return state;
+    // Keep one primary key lookup per requested component, but cross the SQL
+    // boundary only once. A dangling or mismatched reference must still fail.
+    const batch = entries.length>1 && new Map(rows(`SELECT c.kind,c.content
+      FROM json_each(?) ref CROSS JOIN project_components c
+      WHERE c.project=? AND c.id=ref.value AND c.kind=ref.key`,JSON.stringify(Object.fromEntries(entries)),projectId)
+      .map(row=>[row.kind,row]));
+    for (const [kind,id] of entries) {
+      const component = batch ? batch.get(kind) : first('SELECT content FROM project_components WHERE project=? AND id=? AND kind=?',projectId,id,kind);
       if (!component) throw projectError(500,'missing_component','A retained revision references a missing component.',{revisionId:revision.id,componentId:id});
       state[kind] = JSON.parse(component.content);
       if (kind==='extensions') checkProjectExtensions(copy({extensions:state[kind]}).extensions);
@@ -108,6 +118,18 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const before = previous ? readComponents(previous,(kind,id) => id !== revision.components[kind]) : {};
     const after = readComponents(revision,(kind,id) => id !== previous?.components[kind]);
     return {revision,changes:diffProjectStates(before,after)};
+  }
+  // Compare normalized components once. Keep the complete states for
+  // validation and room attribution, and diff only the changed values.
+  function componentDiff(parent,state) {
+    const before={...parent.state}, after={...state}, reused={};
+    for (const [kind,id] of Object.entries(parent.components)) {
+      if (!sameJson(before[kind],after[kind])) continue;
+      reused[kind]=id;
+      delete before[kind];
+      delete after[kind];
+    }
+    return {changes:diffProjectStates(before,after),reused,after};
   }
   function storeComponents(state) {
     return Object.fromEntries(Object.entries(state).map(([kind,value])=>{
@@ -265,7 +287,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     validate(state,parent.state,{...extra,kind:type,parentRevisionIds:parents},mergeSource,edits);
     const id=makeId();
     const fields = revisionFields(input);
-    const diff = diffProjectStates(parent.state,state);
+    const {changes:diff,reused,after} = componentDiff(parent,state);
     const annotated = state.source || parent.state.source || input.intent !== undefined || input.summaries !== undefined;
     const impact = annotated ? reviewDesignChanges(parent.state,state,diff) : null;
     if (impact) Object.assign(fields,validateRevisionAnnotation(input,impact));
@@ -274,7 +296,8 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     const groups = impact?.changes ?? projectChangeGroups(parent.state,state,diff);
     fields.affectedObjectIds = [...new Set([...fields.affectedObjectIds,...groups.map(group=>group.objectId).filter(Boolean)])];
     const roomIds = [...new Set([...(eventDetails.roomIds ?? []),...(impact?.roomIds ?? groups.flatMap(group=>group.roomIds))])].sort();
-    const rev={schemaVersion:PROJECT_SCHEMA_VERSION,id,projectId,parentRevisionIds:parents,createdAt:now(),actor:input.actor,...fields,operationId:input.operationId,completeness:'complete',components:storeComponents(state),...extra};
+    const components={...reused,...storeComponents(after)};
+    const rev={schemaVersion:PROJECT_SCHEMA_VERSION,id,projectId,parentRevisionIds:parents,createdAt:now(),actor:input.actor,...fields,operationId:input.operationId,completeness:'complete',components,...extra};
     sql.exec('INSERT INTO project_revisions(project,id,document) VALUES(?,?,?)',projectId,id,canonical(rev));
     sql.exec('UPDATE project_branches SET head=? WHERE project=? AND name=? AND head=?',id,projectId,input.branch,parents[0]);
     sync.append(input.branch,parents[0],id,input.operationId,rev.affectedObjectIds,roomIds);
@@ -355,9 +378,11 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   function revisionNeighbors({revisionId}) {
     const selected = getRevision(revisionId, {includeState:false});
     const parents = selected.parentRevisionIds.map(id => getRevision(id, {includeState:false}));
-    const children = rows(`SELECT document FROM project_revisions WHERE project=? AND EXISTS
-      (SELECT 1 FROM json_each(project_revisions.document, '$.parentRevisionIds') WHERE value=?)
-      ORDER BY ordinal DESC`, projectId, revisionId).map(readRevisionDocument);
+    // Earlier revisions cannot be children, so skip parsing their documents.
+    const children = rows(`SELECT document FROM project_revisions WHERE project=?
+      AND ordinal>(SELECT ordinal FROM project_revisions WHERE project=? AND id=?)
+      AND EXISTS (SELECT 1 FROM json_each(project_revisions.document, '$.parentRevisionIds') WHERE value=?)
+      ORDER BY ordinal DESC`, projectId, projectId, revisionId, revisionId).map(readRevisionDocument);
     return {projectId, revisionId, parents, children};
   }
   function createBranch(input) {
@@ -482,7 +507,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   // entering operation() or publish(). A read never needs a writer's grant.
   function validateEvaluation(result, parent, edits) {
     const {state,issues} = result;
-    if (issues.length || (parent && equal(state,parent.state))) return result;
+    if (issues.length || (parent && sameJson(state,parent.state))) return result;
     try {
       if (parent) validate(state,parent.state,{kind:'project.revision_committed',parentRevisionIds:[parent.id]},undefined,edits);
       else validate(state,null,{kind:'project.initialized',parentRevisionIds:[]});
@@ -514,7 +539,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       // A batch replayed from an older base may only have been checked against
       // that base. Validate it again here before it replaces the head.
       const normalizedParent = observed === live.state ? live : undefined;
-      const receipt = equal(state,live.state) ? currentResult(op,live.id) :
+      const receipt = sameJson(state,live.state) ? currentResult(op,live.id) :
         publish({...op,affectedObjectIds},state,[live.id],{normalizedParent,edits:op.edits});
       return {...receipt,affectedObjectIds};
     });
@@ -625,9 +650,13 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     return bases[0];
   }
   function compare({from,to}) {
-    const before=getRevision(from).state, after=getRevision(to).state;
-    const changes=diffProjectStates(before,after);
-    return {fromRevisionId:from,toRevisionId:to,changes,groups:projectChangeGroups(before,after,changes)};
+    const parent=getRevision(from), revision=getRevision(to,{includeState:false});
+    const state=readComponents(revision,(kind,id)=>id!==parent.components[kind]);
+    for (const [kind,id] of Object.entries(revision.components)) {
+      if (id===parent.components[kind]) state[kind]=parent.state[kind];
+    }
+    const {changes}=componentDiff(parent,state);
+    return {fromRevisionId:from,toRevisionId:to,changes,groups:projectChangeGroups(parent.state,state,changes)};
   }
   function getMergePlan(id) {
     const row=first('SELECT document FROM project_merge_plans WHERE project=? AND id=?',projectId,required(id,'merge plan ID'));
@@ -742,9 +771,23 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
       try {const c=JSON.parse(cursor);if(c.head!==revisionId||!Number.isSafeInteger(c.offset)||c.offset<0) throw Error();offset=c.offset;}
       catch {throw projectError(400,'invalid_cursor','Cursor must belong to this history head.');}
     }
-    const parentsOf=revisionParents(),reachable=ancestors(revisionId,parentsOf);
-    const ordered=[...parentsOf.keys()].filter(id=>reachable.has(id));
-    return {headRevisionId:revisionId,revisions:ordered.slice(offset,offset+limit).map(id=>getRevision(id,{includeState:false})),nextCursor:offset+limit<ordered.length?JSON.stringify({head:revisionId,offset:offset+limit}):null};
+    // Parents are inserted before their children, including during imports.
+    // Visit the newest pending ordinal first so we can stop after a page
+    // and one lookahead. UNION visits shared ancestors only once.
+    const page=rows(`WITH RECURSIVE recent(ordinal) AS (
+        SELECT ordinal FROM project_revisions WHERE project=? AND id=?
+        UNION
+        SELECT parent.ordinal FROM recent
+          JOIN project_revisions r ON r.ordinal=recent.ordinal
+          JOIN json_each(r.document,'$.parentRevisionIds') ref
+          LEFT JOIN project_revisions parent ON parent.project=r.project AND parent.id=ref.value
+        ORDER BY 1 DESC LIMIT ? OFFSET ?
+      )
+      SELECT r.document FROM recent LEFT JOIN project_revisions r ON r.ordinal=recent.ordinal
+      ORDER BY recent.ordinal DESC`,projectId,revisionId,limit+1,offset);
+    if (!page.length && !first('SELECT id FROM project_revisions WHERE project=? AND id=?',projectId,revisionId)) throw missing('Project revision');
+    if (page.some(row=>!row.document)) throw missing('Project revision');
+    return {headRevisionId:revisionId,revisions:page.slice(0,limit).map(readRevisionDocument),nextCursor:page.length>limit?JSON.stringify({head:revisionId,offset:offset+limit}):null};
   }
   function events({cursor=0,limit=100}={}) {
     if(!Number.isSafeInteger(cursor)||cursor<0||!Number.isSafeInteger(limit)||limit<1||limit>200) throw projectError(400,'invalid_cursor','Invalid event cursor or limit.');

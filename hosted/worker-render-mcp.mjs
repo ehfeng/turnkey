@@ -38,23 +38,27 @@ const guide = 'Use render_view with projectId and a saved revisionId. Resolve th
 // Keep coordinator-specific topics and capabilities, including on older hosts.
 export function viewDocumentation(response, topic, projectId) {
   return mapMcpDocumentation(response, doc => {
-    doc.appVersion = mcpVersion;
-    if (topic === 'tool/'+name) {
-      const {inputSchema} = projectId ? projectTool(projectId) : tool;
-      Object.assign(doc,{topic,name,description,inputSchema,text:guide});
-    } else if (topic === name) {
-      doc.topic = name;
-      doc.text = guide;
-    } else if (topic === 'rooms') {
-      doc.text += ' '+guide;
-    } else if (!topic && Array.isArray(doc.tools) && Array.isArray(doc.topics)) {
-      doc.tools = [...doc.tools.filter(t => t.name !== name), {name,description}];
-      if (!doc.topics.includes(name)) doc.topics.push(name);
-      doc.capabilities = {...doc.capabilities,renderView:true};
-      return withMcpWorkflows(doc);
-    }
-    return doc;
+    addViewDocumentation(doc,topic,projectId);
+    return !topic && Array.isArray(doc.tools) && Array.isArray(doc.topics) ? withMcpWorkflows(doc) : doc;
   });
+}
+
+export function addViewDocumentation(doc, topic, projectId) {
+  doc.appVersion = mcpVersion;
+  if (topic === 'tool/'+name) {
+    const {inputSchema} = projectId ? projectTool(projectId) : tool;
+    Object.assign(doc,{topic,name,description,inputSchema,text:guide});
+  } else if (topic === name) {
+    doc.topic = name;
+    doc.text = guide;
+  } else if (topic === 'rooms') {
+    doc.text += ' '+guide;
+  } else if (!topic && Array.isArray(doc.tools) && Array.isArray(doc.topics)) {
+    doc.tools = [...doc.tools.filter(t => t.name !== name), {name,description}];
+    if (!doc.topics.includes(name)) doc.topics.push(name);
+    doc.capabilities = {...doc.capabilities,renderView:true};
+  }
+  return doc;
 }
 
 async function capture(args, render) {

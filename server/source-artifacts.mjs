@@ -1,6 +1,7 @@
 import { projectError } from '../shared/project.mjs';
 import { withoutProjectExtensions } from '../shared/project-extensions.mjs';
 import {sourceOid,sourcePath} from './source-paths.mjs';
+import {transferBatch} from './source-transfer.mjs';
 
 // The operator maps project IDs to private repos. No caller-controlled repo URL,
 // Artifacts handle, or Git credential crosses the project API.
@@ -22,31 +23,71 @@ export function createArtifactsSourceRepository({artifacts, name, id, initialCom
     });
   }
   const missing=()=>{throw projectError(404,'source_not_found','The source path or revision is unavailable.');};
-  const read=(ref,path,maxBytes=Infinity)=>use(async repo=>{
+  async function readBlob(repo,ref,path) {
+    const file=await repo.readFile({ref,path:sourcePath(path)});
+    if (!file) missing();
+    return file;
+  }
+  async function readLimited(repo,ref,path,maxBytes=Infinity) {
     let file;
-    try { file=await repo.readFile({ref,path:sourcePath(path)}); }
+    try {file=await readBlob(repo,ref,path);}
     catch (error) {
       if (Number.isFinite(maxBytes) && error.code==='MEMORY_LIMIT') return null;
       throw error;
     }
-    if (!file) missing();
     return file.size>maxBytes ? null : new Uint8Array(await file.arrayBuffer());
-  });
-  return {
-    id,initialCommit,entrypoints,read,readLimited:read,
-    list:(ref,path)=>use(async repo=>{
-      const commit=await repo.readCommit(ref);
-      if (!commit) missing();
-      let rows=await repo.readTree(commit.treeHash);
-      for (const part of sourcePath(path,true).split('/').filter(Boolean)) {
-        const directory=rows?.find(e=>e.type==='tree' && e.name===part);
-        if (!directory) missing();
-        rows=await repo.readTree(directory.hash);
+  }
+  // Keep one verified handle per search page. Only immutable tree entries
+  // are reused, and the session ends before any cursor leaves the service.
+  const withReader=fn=>use(repo=>{
+    const commits=new Map(),trees=new Map();
+    async function tree(hash) {
+      if(!trees.has(hash)) {
+        const rows=await repo.readTree(hash);
+        if(!rows) missing();
+        trees.set(hash,rows.map(({name,hash,mode,type})=>({name,oid:hash,mode,type})));
       }
-      if (!rows) missing();
-      return rows.map(({name,hash,mode,type})=>({name,oid:hash,mode,type}));
+      return trees.get(hash);
+    }
+    async function list(ref,path) {
+      if(!commits.has(ref)) commits.set(ref,await repo.readCommit(ref));
+      const commit=commits.get(ref);
+      if (!commit) missing();
+      let rows=await tree(commit.treeHash);
+      for (const part of sourcePath(path,true).split('/').filter(Boolean)) {
+        const directory=rows.find(e=>e.type==='tree' && e.name===part);
+        if (!directory) missing();
+        rows=await tree(directory.oid);
+      }
+      return rows;
+    }
+    return fn({list,readLimited:(...args)=>readLimited(repo,...args)});
+  });
+  const read=(...args)=>use(repo=>readLimited(repo,...args));
+  return {
+    id,initialCommit,entrypoints,read,readLimited:read,withReader,
+    list:(ref,path)=>withReader(reader=>reader.list(ref,path)),
+    readFiles:(ref,paths,limit=Infinity)=>use(async repo=>{
+      const files=[];
+      await transferBatch(paths.entries(),async ([index,path])=>{
+        const file=await readBlob(repo,ref,path);
+        if(Number.isSafeInteger(file.size) && file.size>limit) files[index]={byteLength:file.size};
+        else {
+          const bytes=new Uint8Array(await file.arrayBuffer());
+          files[index]={byteLength:bytes.byteLength,bytes};
+        }
+      });
+      return files;
     }),
     edit:(base,edits)=>run('edit',{base,edits},'write'),
+    async editWithChanges(base,edits,changesFrom) {
+      const result=await run('edit',{base,edits,changesFrom},'write');
+      // An older Git worker ignores changesFrom and returns only the commit.
+      if(sourceOid(result)) return {commit:result};
+      if(!sourceOid(result?.commit) || !Array.isArray(result.changedPaths) ||
+        !result.changedPaths.every(path=>typeof path==='string')) throw Error('Invalid source edit result.');
+      return result;
+    },
     merge:(base,target,tip)=>run('merge',{base,target,tip},'write'),
     async recordsIndependent(state,previousRecords) {
       const base=state.source.commit;
