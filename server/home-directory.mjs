@@ -168,6 +168,7 @@ export function createHomeDirectory(DurableObject) {
     homes(subject) { return isReviewerSubject(subject) ? [] : this.#directory.homes(subject); }
     defaultHome(subject) { return isReviewerSubject(subject) ? null : this.#directory.defaultHome(subject); }
     membership(subject, id) { return isReviewerSubject(subject) ? null : this.#directory.membership(subject, id); }
+    workHistory(projectId, action, input) { return this.#directory.workHistory(projectId, action, input); }
     registerHome(input) {
       if (Array.isArray(input?.members) && input.members.some(member=>isReviewerSubject(member?.subject)))
         throw Error('Reserved account identifier.');

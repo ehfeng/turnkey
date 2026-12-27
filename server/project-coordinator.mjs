@@ -2,6 +2,7 @@
 import { createProjectService, handleProjectRequest, jsonResponse, matchesEntity, privateCacheHeaders, projectError, projectErrorHeaders } from './project-api.mjs';
 import {createSourceWorkingCopies,guardSourcePublication} from './source-working-copies.mjs';
 import { createProjectStore } from './project-store.mjs';
+import {createProjectWorkHistory} from './project-work-history.mjs';
 import {createDesignRequests} from './design-requests.mjs';
 import {designEventDelivery} from './design-event-delivery.mjs';
 import {designRequestEventActions} from './design-request-events.mjs';
@@ -171,7 +172,8 @@ export function createProjectCoordinator({authorize,validateState,createProjectE
       const designRequests=mainOwner && createDesignRequests({sql,transaction,store,sourceAuthoring,onActivity:()=>events?.notify()});
       const events=designRequests && env.HOME_DIRECTORY && designEventDelivery({projectId,env,sql,log:designRequests.eventLog,
         schedule:deadline=>this.schedule(deadline),send:sendEventWebhook ?? (request=>fetch(request))});
-      const service=createProjectService({store,authorize:auth,workflows,sourceAuthoring,boardTools,logEdits:true,
+      const workHistory=createProjectWorkHistory({store,env,schedule:deadline=>this.schedule(deadline)});
+      const service=createProjectService({store,authorize:auth,workflows,workHistory,sourceAuthoring,boardTools,logEdits:true,
         layoutEditor:createLayoutEditor({store,sourceAuthoring,retained,native:Boolean(home?.mallorn),transaction}),
         geometryAssets:{retained,sourceRepository:sourceConfig?.repository,readBuildFile(outputId,path,sha256) {
           const key = path === 'manifest.json' ? 'manifests/'+outputId : 'files/'+sha256;
@@ -198,7 +200,7 @@ export function createProjectCoordinator({authorize,validateState,createProjectE
       // project selection, never the user credential presented to a socket.
       sql.exec('CREATE TABLE IF NOT EXISTS project_coordinator_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), project TEXT NOT NULL)');
       sql.exec('INSERT OR IGNORE INTO project_coordinator_identity VALUES(1,?)',projectId);
-      this.runtime={store,mainAccess,service,previews,assets,retained,uploads,hub,workflows,viewer,sourceAuthoring,designRequests,events,sourcePreview:sourceConfig?.previewRoute};
+      this.runtime={store,mainAccess,service,previews,assets,retained,uploads,hub,workflows,viewer,sourceAuthoring,designRequests,events,workHistory,sourcePreview:sourceConfig?.previewRoute};
       return this.runtime;
     }
 
@@ -253,7 +255,7 @@ export function createProjectCoordinator({authorize,validateState,createProjectE
       const {sql}=this.ctx.storage;
       const row=Array.from(sql.exec('SELECT project FROM project_coordinator_identity WHERE singleton=1'))[0];
       if (!row) return;
-      const {uploads,workflows,events}=this.open(row.project);
+      const {uploads,workflows,events,workHistory}=this.open(row.project);
       try {
         await events?.webhooks.dispatch();
         await uploads.sweep();
@@ -266,6 +268,7 @@ export function createProjectCoordinator({authorize,validateState,createProjectE
         const expiry=uploads.nextExpiry();
         if (expiry!==null) await this.schedule(Math.max(Date.now()+1000,expiry));
         if (workflows?.subscriptionsEnabled || workflows?.runnerEnabled) await this.schedule(Date.now()+workflowIntervalMs);
+        await workHistory?.dispatch();
       }
     }
   };

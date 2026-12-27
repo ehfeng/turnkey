@@ -69,6 +69,61 @@ On permit tasks `openings` lists possible start dates in ascending order. Includ
 
 The account and project MCP endpoints advertise the [inline comparison](https://developers.openai.com/plugins/build/chatgpt-ui) on both site tools. The versioned resource contains no project data and cannot edit the plan. Hosts pass the tool result to the view. Text clients receive a concise explanation with up to ten task rows and the complete comparison in `structuredContent`.
 
+## Permit history and review times
+
+Use `get_model_documentation` with topic `permit_history`. Call `get_permit_history` with `projectId` to list cases, then add `caseId` to read the full history. Each case spans design branches and has its own version. Project members can read notes and earlier corrections. An editor can record up to 100 events per case, including corrections.
+
+For example, a county accepts a residential alteration on May 2. Record the confirmed intake with `record_permit_event`.
+
+```json
+{
+  "projectId": "courtyard",
+  "caseId": "alteration-1",
+  "expectedVersion": 0,
+  "operationId": "permit-accept-1",
+  "permit": {"jurisdiction":"us-wa-example-county","permitType":"residential-alteration","pathway":"standard"},
+  "event": {"kind":"intake_accepted","occurredOn":"2025-05-02","source":"agency"}
+}
+```
+
+Use stable public slugs for all three categories. Avoid addresses, application numbers and names. On creation only, `permit` can link a saved `revisionId` or an existing permit `taskId`. Start with `submitted` if that is all you know. Only accepted intake starts the review clock.
+
+If the owner confirms on May 16 that no response has arrived, call the same tool again.
+
+```json
+{
+  "projectId": "courtyard",
+  "caseId": "alteration-1",
+  "expectedVersion": 1,
+  "operationId": "permit-wait-1",
+  "event": {"kind":"still_waiting","occurredOn":"2025-05-16","source":"owner"}
+}
+```
+
+This returns `firstResponse: {days:14, observed:false}`. The first `corrections_requested`, `approved` or `issued` ends the interval. A later `resubmitted` starts another round without changing that measurement. A withdrawal before a response contributes a confirmed wait. Record actual dates in order. To correct a report, send a full replacement event with `corrects` set to its current event ID. Prior versions remain visible with `supersededBy`. Retry an identical request with its original operation ID. After a version conflict, reread the case before applying a new observation.
+
+### Estimate the remaining wait
+
+On hosted projects, read topic `work_history`. For the pending case above, call `estimate_duration` with `{"projectId":"courtyard","caseId":"alteration-1"}`. The project uses the 14 confirmed days, even if the report is older. It sends only the three public categories and elapsed days to the directory. Request a fresh observation if the owner is still waiting.
+
+For a hypothetical or a new project, specify the category fields directly. Omit `elapsedDays` or use zero for a new application. Any member can query a group without contributing or creating a case.
+
+```json
+{
+  "projectId": "courtyard",
+  "jurisdiction": "us-wa-example-county",
+  "permitType": "residential-alteration",
+  "pathway": "standard",
+  "elapsedDays": 14
+}
+```
+
+Use `remainingDays.p50` as the median additional calendar days and `p10` to `p90` as a range. Give the sample size, completed and pending counts, and `asOf` date. A null percentile means follow-up is too short. `insufficient_data` means fewer than five distinct participating homes have a completed first response in that exact group after the specified wait. In that case, leave the estimate unknown. These observations estimate the first reply only. Ask separately before changing the schedule. No permit tool files an application or updates a task.
+
+### Share review timing
+
+Sharing starts off. Only on the owner's explicit request, read `get_work_history_sharing` and call `set_work_history_sharing` with `projectId`, `enabled`, the current `expectedVersion` and a fresh `operationId`. Enabling includes past and future eligible cases. Background delivery can take time. Disabling removes this home's contributions from future queries immediately. Replaying a request returns its original receipt. Read the setting again for current consent. See [storage and aggregation](data-architecture.md#permit-review-history).
+
 ## Private proposals and decisions
 
 Read `get_room_context({projectId,revisionId,roomId})` before suggesting changes. Its `relatedDecisions` includes the current accepted and declined choices for the room across the project. Read the outcome before interpreting a choice. A declined option can explain what the owner already considered. If a proposal would reverse a choice, explain that tradeoff to the user.

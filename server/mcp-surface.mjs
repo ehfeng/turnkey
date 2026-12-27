@@ -72,6 +72,18 @@ const workflows = [
     requires:['get_renovation'],
   },
   {
+    id:'permit_history', title:'Track permit milestones',
+    guide:'Read topic permit_history. Find the application and version with get_permit_history. Record dated, sourced observations only. Update renovation tasks separately.',
+    tools:['get_permit_history','record_permit_event'],
+    requires:['get_permit_history'],
+  },
+  {
+    id:'work_history', title:'Estimate the first permit response',
+    guide:'Read topic work_history. Match the jurisdiction, permit type and review pathway. Explain remaining days and the sample behind the estimate. Only change sharing at the owner’s explicit request.',
+    tools:['estimate_duration','get_work_history_sharing','set_work_history_sharing'],
+    requires:['estimate_duration'],
+  },
+  {
     id:'references', title:'Collect room references',
     guide:'Find the board and existing pins at the exact revision. Use a verified upload ID to attach an exact image, and keep its original source URL. Board changes use the observed branch head.',
     tools:['list_boards','search_pins','get_pin','upload_project_image','save_pins','attach_pin_image','set_pin_status',

@@ -165,6 +165,8 @@ async function checkPackage(archive) {
     'schemas/project-v1.json', 'hosted/worker.mjs', 'hosted/build-worker.mjs',
     'hosted/deploy-worker.mjs', 'hosted/deploy-retained-worker.mjs',
     'server/decision-history.mjs', 'server/decision-scope.mjs', 'server/proposal-history.mjs',
+    'shared/permit-history.mjs', 'server/permit-tools.mjs', 'server/project-permits.mjs',
+    'server/project-work-history.mjs', 'server/work-history.mjs',
     'server/design-request-events.mjs', 'server/design-event-delivery.mjs', 'server/design-event-mcp.mjs',
     'server/account-home-tools.mjs', 'server/home-deletion-page.mjs', 'hosted/worker-account-mcp.mjs',
     'hosted/worker-mallorn.mjs', 'server/mallorn-house.mjs', 'hosted/public-model.mjs',
@@ -224,6 +226,7 @@ async function checkPackage(archive) {
     // homes, real OAuth and SQLite, and an in-process webhook receiver.
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
     const smokeTests=['agent-batch-schema.test.mjs','project-model-integrity.test.mjs','project-merge-integrity.test.mjs',
+      'permit-estimate.test.mjs','project-permits.test.mjs','work-history.test.mjs','permit-mcp.test.mjs','permit-hosted.test.mjs',
       'project-extensions.test.mjs','project-extension-api.test.mjs','project-extension-boundaries.test.mjs',
       'project-extension-host.test.mjs','project-extension-merge.test.mjs',
       'project-store.test.mjs','project-backup.test.mjs','chatgpt-review.test.mjs','account-connector.test.mjs','mcp-tool-usage.test.mjs','hosted-connector.test.mjs','account-home-management.test.mjs','home-routing.test.mjs','native-preview.test.mjs','home-purge.test.mjs',

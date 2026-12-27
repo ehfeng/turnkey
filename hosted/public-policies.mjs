@@ -53,6 +53,7 @@ export function policyContent(kind, settings, {draft = false} = {}) {
     ]],
     ['designs','Your plans and designs', [
       'Turnkey stores the material you add to a home, including floor plans, photos, measurements, reference links, design files, notes and saved versions. It uses this information to build previews, calculate dimensions, compare changes and let you work with others.',
+      'Members of a home can see its permit reports, notes and corrections. An owner can choose to contribute past and future review times to shared estimates. This is off by default. Turnkey uses the jurisdiction, permit type, review pathway, elapsed days and whether a response arrived. Keep identifying details out of the categories. Turnkey keeps a private link to the home so it can remove contributions. Other homes see aggregate estimates only. An owner can stop sharing at any time and remove these contributions from future estimates.',
       'A floor plan can reveal private details about where you live. Remove addresses, access codes and other identifying details before uploading a file. Earlier versions can contain information that you remove from the latest design.',
     ]],
     ['access','Who can see your data', [

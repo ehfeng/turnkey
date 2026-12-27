@@ -1,3 +1,4 @@
+import {createWorkHistory} from './work-history.mjs';
 import {createShareDirectory} from './share-directory.mjs';
 import {suggestSlug, validSlug} from '../shared/project-slug.mjs';
 import {sha256Hex} from '../shared/digest.mjs';
@@ -75,6 +76,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     run('CREATE TABLE IF NOT EXISTS deleted_home_claims (digest TEXT PRIMARY KEY)');
   });
 
+  const history = createWorkHistory({run,first,transaction,now,membership});
   const shares = createShareDirectory({run,first,transaction,now,fail,inviteAddress,projectById,
     membership,projectMembers,addMember,env,storage});
 
@@ -121,7 +123,10 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       fail(404, 'unavailable', 'Project unavailable.');
     if (role !== 'owner') {
       run('DELETE FROM home_deletion_requests WHERE home=? AND subject=?', id, subject);
-      if (membership(subject,id)?.role === 'owner') shares.forgetMember(subject,id);
+      if (membership(subject,id)?.role === 'owner') {
+        history.forgetMember(subject,id);
+        shares.forgetMember(subject,id);
+      }
     }
     run('INSERT INTO home_members(subject,home,role) VALUES (?,?,?) ON CONFLICT(subject,home) DO UPDATE SET role=excluded.role', subject, id, role);
   }
@@ -157,6 +162,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
   }
 
   function removeMember(subject, id) {
+    history.forgetMember(subject,id);
     shares.forgetMember(subject,id);
     run('DELETE FROM home_members WHERE subject=? AND home=?', subject, id);
     run('DELETE FROM home_preferences WHERE subject=? AND home=?', subject, id);
@@ -398,6 +404,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
   function forgetAccount(subject, legacyProjectId) {
     const impact = accountImpact(subject, legacyProjectId);
     if (impact.blockers.length) return impact;
+    history.forgetAccount(subject);
     shares.forgetAccount(subject);
     run('INSERT OR IGNORE INTO managed_homes SELECT home FROM home_claims WHERE subject=?', subject);
     for (const table of ['home_members','home_preferences','home_deletion_requests','home_claims','home_invitation_contacts'])
@@ -445,6 +452,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     return transaction(() => {
       const row = owned(subject, id);
       if (row.ready !== ready) {
+        if (ready === archived) history.archive(id);
         run('UPDATE homes SET ready=? WHERE id=?', ready, id);
         run('DELETE FROM home_deletion_requests WHERE home=?', id);
       }
@@ -492,6 +500,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       if (!first(`SELECT 1 FROM home_deletion_requests
         WHERE home=? AND subject=? AND token=? AND approved=1 AND expires>?`, projectId, subject, confirmationToken ?? null, now()))
         fail(409, 'confirmation_required', 'The owner must approve this request in Turnkey before it expires.');
+      history.forgetHome(projectId);
       run('UPDATE homes SET ready=? WHERE id=?', deleting, projectId);
     });
     try {
@@ -517,5 +526,5 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
   return {projectById, archivedProjectById, projectBySlug, membership, homes, defaultHome, selectHome,
     ownerHomes, updateHome, archiveHome, restoreHome, prepareHomeDeletion, reviewHomeDeletion, deleteHome,
     registerHome, hasPendingInvitations, claimInvitations, addMember, revoke, createHome, accountImpact, forgetAccount,
-    projectMembers, changeProjectMember, shares};
+    projectMembers, changeProjectMember, shares, workHistory:history.workHistory};
 }

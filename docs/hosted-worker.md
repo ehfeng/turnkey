@@ -8,6 +8,12 @@ Deploy the native home coordinator supporting geometry-only initialization, spat
 
 Verify the published catalog with an empty, creation-enabled test account. Follow [first model setup](project-api.md#save-an-agent-authored-model) without refreshing the tool list, inspect the pinned viewer and verify another authorized editor can read and edit the revision. Check that the first catalog lists `query_geometry`, `evaluate_project_edits` and both constraint edits. Evaluate the initial state, verify the same queries after saving, and test a required clearance against conflicting edits on a disposable home. Check the published connector separately from the Worker. See [plugin rollout](chatgpt-plugin.md).
 
+## Permit history
+
+For 0.61.0, upgrade the existing `HomeDirectory` first, then all project coordinators and the account app. The shared directory and projects initialize additive SQLite tables on open. Use the existing `HOME_DIRECTORY` and `HOME_OBJECT` bindings and project alarm. No extra Durable Object, queue service or preview build is required. A custom service without the optional `workHistory` adapter supports private cases only.
+
+Refresh the client catalog. Check [permit history](project-api.md#permit-history-and-review-times) through both project and account MCP. Verify the five tools, the two documentation topics, a private report on a disposable home, a read-only session, and the default disabled sharing setting. Use an isolated test directory for aggregate and removal checks. Keep synthetic observations out of real benchmarks.
+
 ## Renovation planner
 
 Deploy the 0.57.0 project coordinators first, including the original project backend and the self-service backend where separate. These supply project tools, SQLite plan storage and the private `productionRenovation` and `productionCalendar` bindings. The account app supplies the combined tool catalog, browser routes and viewer. Deploy it next. Use the existing role-aware home directory for editor-managed calendar subscriptions. The preview compiler needs no changes. Saving a task does not build a scene.

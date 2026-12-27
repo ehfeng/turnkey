@@ -2,18 +2,25 @@
 
 **Decision** — Keep one shared SQLite directory per hosted Turnkey installation and one SQLite coordinator per project. Keep raw SQL, private object storage and optional Git-backed builders. Focus the next work on fewer directory calls, reliable migrations and recovery, and safe routing to customer builds.
 
-**Scope** — Version 0.59.0 includes project validation, history and backup checks, and [versioned project extensions](project-extensions.md). Directory optimizations, SQL migration tracking and deployment routing remain planned. There is no scheduled move to D1, Postgres or Drizzle. Leave the accepted-history Git export, mirror and publication experiment out of the release.
+**Scope** — Version 0.61.0 adds opt-in permit review history to the existing storage model. Directory optimizations, SQL migration tracking and deployment routing remain planned. There is no scheduled move to D1, Postgres or Drizzle. Leave the accepted-history Git export, mirror and publication experiment out of the release.
 
 ## Who owns each record
 
 | Owner | Authoritative data |
 | --- | --- |
-| Shared [HomeDirectory](../server/home-directory.mjs) on SQLite | Accounts and sessions, project IDs, names, slugs and lifecycle, memberships and roles, invitations, access requests, shared views and project preferences. Add the project's deployment assignment here. |
-| One [ProjectCoordinator](../server/project-coordinator.mjs) on SQLite per hosted project | Typed model, placements, catalog, boards, evidence references, decisions, optional extensions, immutable revisions, proposal decisions, branch heads, checkpoints, drafts, reviews, operation receipts and branch changes. The [renovation schedule](../server/project-renovation.mjs) has its own project-wide versions. Restoring a design leaves the schedule alone. |
+| Shared [HomeDirectory](../server/home-directory.mjs) on SQLite | Accounts and sessions, project IDs, names, slugs and lifecycle, memberships and roles, invitations, access requests, shared views, project preferences, work history consent, contributed review durations and aggregate counts. Add the project's deployment assignment here. |
+| One [ProjectCoordinator](../server/project-coordinator.mjs) on SQLite per hosted project | Typed model, placements, catalog, boards, evidence references, decisions, optional extensions, immutable revisions, proposal decisions, branch heads, checkpoints, drafts, reviews, operation receipts and branch changes. The [renovation schedule](../server/project-renovation.mjs) has its own project-wide versions. Permit applications have independent case histories. Restoring a design leaves the schedule and permits alone. |
 | Private R2 storage | Image, mesh, evidence, preview and retained viewer bytes. The project records their references and digests. Local projects use files alongside `project.sqlite`. |
 | Git | Application source and customer code branches. For [source-backed projects](hosted-authoring.md), a separate repository holds editable builders. Accepted revisions pin exact source commits and verified outputs. Native projects need no builder repository. |
 
-The directory derives a user's project list from membership. Accepting an invitation updates access there. A design restore cannot restore a revoked invitation or grant access. Project data stays out of the directory.
+The directory derives a user's project list from membership. Accepting an invitation updates access there. A design restore cannot restore a revoked invitation or grant access. Design revisions and private event logs stay in the project.
+
+## Permit review history
+
+1. The [project store](../server/project-permits.mjs) commits the case, dated event, operation receipt and any pending contribution together. The existing coordinator alarm delivers up to ten changes per batch. Retries use the same opaque contribution ID and case version. A late acknowledgement cannot clear a newer change.
+2. The [directory](../server/work-history.mjs) owns consent. It checks the active home and consent version on every publication. A separate private mapping ties a random source to the home for removal. `work_history` stores an opaque source and contribution ID, version, public jurisdiction, permit type, pathway, elapsed days and response flag. A retracted observation leaves a version marker to reject stale deliveries.
+3. For each group the most recently published eligible case per home contributes to `permit_benchmarks` and `permit_duration_bins`. Backfill sends cases in creation order. Consent withdrawal, loss of the granting owner, archival or deletion removes that source and adjusts the totals. A new grant starts a new version. Restoring a home leaves sharing off.
+4. [Estimates](../shared/permit-history.mjs) read grouped counts within this installation. Kaplan–Meier treats incomplete reviews as right-censored at the last confirmed wait. Positive elapsed-day queries condition on still waiting through that day. Each query requires five comparable completed responses from distinct homes. The threshold limits sparse results but cannot guarantee anonymity or statistical accuracy. Agents receive aggregate results only.
 
 ## How a save works
 
