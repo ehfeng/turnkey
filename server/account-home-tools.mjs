@@ -1,6 +1,7 @@
 import {DesignError} from '../shared/design.mjs';
 import {homeDeletionPath,homePath,projectInvitationPath} from '../shared/project-links.mjs';
 import {validateToolArguments} from './project-api.mjs';
+import {homesSchema} from './public-schemas.mjs';
 
 export const projectId = {type:'string', minLength:1, description:'Exact projectId of the intended home returned by the account connector.'};
 const name = {type:'string',minLength:1,maxLength:128,description:'Display name of the home.'};
@@ -9,6 +10,7 @@ const schema = (properties, required = Object.keys(properties)) => ({type:'objec
 const write = {readOnlyHint:false, destructiveHint:false, idempotentHint:true, openWorldHint:false};
 const listHomes = {
   name:'list_homes', title:'List homes',
+  outputSchema:homesSchema,
   description:'List the homes this account can access. Use the selected home’s projectId for project tools.',
   inputSchema:{type:'object', properties:{}, additionalProperties:false},
   annotations:{...write, readOnlyHint:true},

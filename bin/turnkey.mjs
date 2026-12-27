@@ -4,6 +4,17 @@ import { stat } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 
 async function main() {
+  if (['login','logout','api'].includes(process.argv[2])) {
+    const {accountCommand}=await import('./api.mjs');
+    try {
+      const result=await accountCommand(process.argv[2],process.argv.slice(3));
+      if(result!==undefined) console.log(JSON.stringify(result,null,2));
+    } catch(error) {
+      console.error(JSON.stringify({error:{code:'cli_error',message:error.message}}));
+      process.exitCode=1;
+    }
+    return;
+  }
   if (process.argv[2]==='collections') {
     const {collections}=await import('./collections.mjs');
     console.log(JSON.stringify(await collections(process.argv.slice(3)),null,2));
@@ -22,7 +33,7 @@ async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     project: { type: 'string', default: '.' }, 'project-id': {type:'string'}, output: {type:'string'}, port: { type: 'string' }, host: { type: 'string' }, help: { type:'boolean', short:'h' }
   }});
-  const usage = 'Usage: turnkey <dev|build|serve-build|validate|project|worktree|prepare-source|collections|backup|verify-backup|restore> [--project PATH] [--host HOST] [--port PORT] [--project-id ID] [--output PATH]';
+  const usage = 'Usage: turnkey <dev|build|serve-build|validate|project|login|logout|api|worktree|prepare-source|collections|backup|verify-backup|restore> [--project PATH] [--host HOST] [--port PORT] [--project-id ID] [--output PATH]';
   if (values.help) { console.log(usage); return; }
   if (positionals.length !== 1 || !['dev','build','serve-build','validate','project','backup','verify-backup','restore'].includes(positionals[0])) throw new Error(usage);
   const root = resolve(values.project);

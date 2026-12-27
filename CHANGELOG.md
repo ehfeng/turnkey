@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.62.0
+
+The [hosted design API](docs/public-api.md) supports authenticated JSON requests and per-home OpenAPI discovery. [Sign in from the CLI](docs/cli-api.md) with read access by default. Saved logins refresh automatically for API and account worktree commands.
+
+Use `evaluate_layouts` through HTTP or MCP to measure 50 independent alternatives on one native revision and preview up to three with a shared camera. The [agent skill](skills/turnkey-design/SKILL.md) includes a runnable comparison. Setting `expectedHeadRevisionId` on `apply_project_edits` now prevents intervening changes from altering a reviewed choice. Existing callers can omit the guard.
+
+[Upgrade the coordinators and account app](docs/hosted-worker.md#script-access-in-062) and refresh discovery for the new operation, optional argument and shared output schemas. CLI sign-in needs a fixed localhost callback on the OAuth directory. The viewer and source review requirements are unchanged.
+
 ## 0.61.0
 
 Agents can [record permit milestones and correct reports](docs/project-api.md#permit-history-and-review-times) in the project’s private history. Hosted projects can estimate the remaining time to a first agency response from comparable reviews in the same installation. Owners can opt into sharing historical and future review timing. Sharing starts off. At least five homes with completed responses must qualify for an estimate.

@@ -424,7 +424,7 @@ export function createHostedWorker(compatibilityFetch, appAssets, {homeToolGroup
       const url = new URL(request.url);
       const env = appAssets ? {...bindings,APP_ASSETS:appAssets} : bindings;
       const assets = env.APP_ASSETS;
-      if (url.pathname === '/mcp' || url.pathname === '/.well-known/oauth-protected-resource/mcp' || url.pathname.startsWith('/oauth/') ||
+      if (url.pathname.startsWith('/api/v1/') || url.pathname === '/mcp' || url.pathname === '/.well-known/oauth-protected-resource/mcp' || url.pathname.startsWith('/oauth/') ||
           url.pathname === '/.well-known/oauth-authorization-server/oauth/account')
         return routeConnector(request, url, env, req => dispatch(req, env, fetchLegacy, assets, ctx), ctx, homeToolGroup);
       const response = dispatch(request, env, fetchLegacy, assets, ctx, url);

@@ -1,5 +1,7 @@
 # Project HTTP and MCP interfaces
 
+For account-based automation, start with the [hosted v1 API and OpenAPI discovery](public-api.md). The generic HTTP routes below describe the embeddable project service. The hosted account app exposes a selected set under `/api/v1/`.
+
 ## Renovation planning
 
 Use `get_model_documentation` with topic `renovation`. Call `get_renovation` with `projectId` to get `version`, `canEdit` and `schedule`. Read the schedule before changing anything. A user with write access can call `save_renovation` with a batch like this on an empty project.
@@ -317,6 +319,8 @@ Use `find_model_objects` and `get_room_context` at one exact revision. Send `que
 | `{"type":"clearance","instanceIds":["seat","island"]}` | Shortest horizontal distance between projected measured solids on the same level. Height is ignored. Touching or overlapping projections give zero. |
 | `{"type":"wall_runs","wallId":"south","bottomMm":0,"topMm":700}` | Continuous wall intervals from the wall start, excluding openings within that height band. A cabinet below a window sill may fit. Check furniture and the cabinet depth separately. |
 | `{"type":"relationships","wallId":"south"}` | IDs of adjoining rooms, openings, recorded attachments and wall-mounted furniture. Adjacency alone does not bind a room edge. |
+
+For multiple independent furniture arrangements on one native revision, use [evaluate_layouts](public-api.md#compare-50-layouts). It supports up to 50 alternatives or up to three same-camera previews. To save one, pass its exact edits and set the optional `expectedHeadRevisionId` on `apply_project_edits` to the evaluated base. An intervening change then requires a fresh evaluation.
 
 To test a native change, send `evaluate_project_edits` a batch like this example. Replace the IDs and use the actual clearance requested by the user.
 

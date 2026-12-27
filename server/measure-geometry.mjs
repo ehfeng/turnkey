@@ -1,5 +1,6 @@
 import {DesignError} from '../shared/design.mjs';
 import {measurementGeometryAssets, axisFaces} from './measure-mesh.mjs';
+import {measurementSchema} from './public-schemas.mjs';
 
 const identifier={type:'string',minLength:1,maxLength:1024};
 const unitMm={mm:1,cm:10,m:1000,in:25.4,ft:304.8};
@@ -66,6 +67,7 @@ function catalogDimensions(state,target) {
 export function measureGeometryTool(store, geometryAssets) {
   return {
     name:'measure_geometry',mutates:false,
+    outputSchema:measurementSchema,
     description:'Measure selected surfaces and dimensions at a saved revision. Use IDs and types from find_model_objects. Walls default to one full face net of openings (left/right relative to start→end), rooms to floor, and doors/windows to cutout. For cabinet or furniture geometry, omit nodeId to list static mesh parts, optionally filtered by nodeQuery. Then pass a nodeId and explicit mesh-local axis faces. Returns the area of counted surfaces, units and missing data.',
     annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
     inputSchema:{type:'object',properties:{

@@ -1,6 +1,8 @@
 import {forkProposalToolName} from './design-request-tools.mjs';
 import {logPerformance} from './performance-log.mjs';
 import {evaluateProject,queryRevision} from './spatial-tools.mjs';
+import {evaluateLayouts} from './layout-tools.mjs';
+import {roomContextSchema,renderSchema} from './public-schemas.mjs';
 import {validPermitGroup} from '../shared/permit-history.mjs';
 import {finishRangeSnapshot} from '../shared/finish-range-data.mjs';
 import {hasProjectSource} from '../shared/project.mjs';
@@ -154,6 +156,7 @@ export function editorIdentity(actor) {
 export function roomPreviewTool(custom = false) {
   const preview = {...roomContextTool,name:'render_room',description:'Inspect an image of the room at an exact saved revision.'};
   if (!custom) {
+    preview.outputSchema = renderSchema;
     const {inputSchema} = preview;
     preview.inputSchema = {...inputSchema,properties:{...inputSchema.properties,
       cameraPreset:{...projectSchema.$defs.RoomPreview.properties.cameraPreset,description:'Default floor-plan. Isometric schematics show typed geometry from opposite level-relative directions.'},
@@ -185,7 +188,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
   }
   const adapterNames = new Set(adapters.map(tool => tool.name));
   if (renderRoom || nativeModel) optional.push(roomPreviewTool(Boolean(renderRoom)));
-  const descriptors = [...enabled, ...(roomContext || nativeModel ? [roomContextTool] : []),
+  const descriptors = [...enabled, ...(roomContext || nativeModel ? [{...roomContextTool,...(!roomContext && {outputSchema:roomContextSchema})}] : []),
     ...optional.filter(tool => !adapterNames.has(tool.name)), ...adapters];
   const names = new Set();
   for (const descriptor of descriptors) {
@@ -251,16 +254,22 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     if (args.projectId !== store.projectId) fail(404, 'project_not_found', 'Project was not found.');
     // Check the installed variant before applying any edits. Stores without
     // a declared type list and custom adapters handle their own validation.
-    if (name === 'apply_project_edits' || (name === 'evaluate_project_edits' && args.edits) || (name === 'edit_working_model' && !adapterNames.has(name))) {
-      const variants = descriptor.inputSchema.properties.edits.items.oneOf;
-      if (variants) args.edits.forEach((edit, index) => {
-        const path = '/edits/' + index;
+    function validateEdits(edits,variants,prefix) {
+      if (variants) edits.forEach((edit, index) => {
+        const path = prefix + '/edits/' + index;
         const variant = variants.find(op => op.properties.type.const === edit.type);
         if (!variant) fail(400, 'unsupported_edit', 'Unknown project edit type.', {type:edit.type, path:path+'/type'});
         validateToolArguments(edit, variant, path);
       });
     }
-    if (name === 'query_geometry' || name === 'evaluate_project_edits') {
+    if (name === 'apply_project_edits' || (name === 'evaluate_project_edits' && args.edits) || (name === 'edit_working_model' && !adapterNames.has(name))) {
+      validateEdits(args.edits,descriptor.inputSchema.properties.edits.items.oneOf,'');
+    }
+    if (name === 'evaluate_layouts') {
+      const variants = descriptor.inputSchema.properties.candidates.items.properties.edits.items.oneOf;
+      args.candidates.forEach(({edits}, index) => validateEdits(edits,variants,'/candidates/'+index));
+    }
+    if (name === 'query_geometry' || name === 'evaluate_project_edits' || name === 'evaluate_layouts') {
       const variants = descriptor.inputSchema.properties.queries.items.oneOf;
       args.queries?.forEach((query,index)=>{
         const path='/queries/'+index;
@@ -366,6 +375,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       case 'get_branch_changes': return documented({schemaVersion:1,...store.branchChanges(input)},'BranchChanges');
       case 'query_geometry': return queryRevision(store,input);
       case 'evaluate_project_edits': return evaluateProject(store,input,context.actor,boardTools);
+      case 'evaluate_layouts': return evaluateLayouts(store,input,context.actor);
       case 'apply_project_edits': return measureSave(name, input, () => documented({schemaVersion:1,...store.applyEdits(input)},'EditReceipt'));
       case 'compare_revisions': return store.compare(input);
       case 'commit_changes': return store.commit(input);

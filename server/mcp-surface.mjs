@@ -54,8 +54,8 @@ const workflows = [
   },
   {
     id:'edit_model', title:'Edit a native model', editPath:'typed',
-    guide:'Use this path when documentation for the exact revision reports editPath typed. Pass the selected branch and observed base revision. Check the batch with evaluate_project_edits when available. Save geometry and clearance constraints together.',
-    tools:['evaluate_project_edits','apply_project_edits'],
+    guide:'Use this path when documentation for the exact revision reports editPath typed. Pass the selected branch and observed base revision. Compare furniture alternatives with evaluate_layouts when available. Check an edit batch with evaluate_project_edits. Save geometry and clearance constraints together.',
+    tools:['evaluate_layouts','evaluate_project_edits','apply_project_edits'],
   },
   {
     id:'edit_source', title:'Edit a source-backed model', editPath:'working_copy',

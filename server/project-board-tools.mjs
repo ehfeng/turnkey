@@ -2,6 +2,7 @@ import { DesignError } from '../shared/design.mjs';
 import { canonical } from '../shared/project.mjs';
 import { firstRoomRank, requireProjectFloorPlan, validateProjectBoards } from '../shared/project-board.mjs';
 import { downloadProjectImage } from './project-image-input.mjs';
+import {initializeSchema} from './public-schemas.mjs';
 
 const str = {type:'string', minLength:1, maxLength:1024};
 const read = {revisionId:{...str, description:'Exact project revision to read.'}};
@@ -75,6 +76,7 @@ const uploadImageTool = {
 };
 export const initializeTool = {
   name:'initialize_project',
+  outputSchema:initializeSchema,
   description:'Create the first revision of an empty project. Read the setup topic for the model format. Supply the geometry in millimeters. Omit floorPlan when working from measurements alone.',
   inputSchema:schema({branch:str,operationId:str,
     state:{type:'object',description:'Supply model and design. Without a PNG, include levels, rooms with polygonMm, walls with roomIds, startMm, endMm, heightMm and thicknessMm, and openings (empty if none).'},

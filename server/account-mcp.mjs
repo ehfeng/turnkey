@@ -1,3 +1,4 @@
+import {roomContextSchema} from './public-schemas.mjs';
 import {mcpVersion} from './mcp-catalog.mjs';
 import {editVariants, mcpTools} from './mcp-surface.mjs';
 import {mapMcpDocumentation} from './project-mcp.mjs';
@@ -32,12 +33,17 @@ function accountTool(tool) {
 // when a backend doesn't enumerate its operations.
 function combinedBatchInput(first, next) {
   const a = editVariants(first), b = editVariants(next);
-  if (!a || !b) return (!a ? first : next).inputSchema;
-  const types = new Map([...a,...b].map(op => [op.properties.type.const,op]));
-  const schema = first.inputSchema;
-  const {edits} = schema.properties;
-  return {...schema, properties:{...schema.properties,
-    edits:{...edits,items:{...edits.items,oneOf:[...types.values()]}}}};
+  const schema = (a && !b ? next : first).inputSchema;
+  const properties = {...schema.properties};
+  // During upgrades the newer coordinator may be discovered second.
+  const guard = first.inputSchema.properties.expectedHeadRevisionId ?? next.inputSchema.properties.expectedHeadRevisionId;
+  if (guard) properties.expectedHeadRevisionId = guard;
+  if (a && b) {
+    const types = new Map([...a,...b].map(op => [op.properties.type.const,op]));
+    const {edits} = properties;
+    properties.edits = {...edits,items:{...edits.items,oneOf:[...types.values()]}};
+  }
+  return {...schema,properties};
 }
 
 // The transport passes a fresh grant down the call stack. No selected home,
@@ -80,12 +86,12 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     // selected project's current membership and permissions on every call.
     if (!grant.homes.length && grant.supportsAgentSetup === true && tools.has('create_home')) {
       const names = ['get_model_documentation','list_branches','get_project_revision','apply_project_edits',
-        'query_geometry','evaluate_project_edits','create_branch','compare_revisions',
+        'query_geometry','evaluate_project_edits','evaluate_layouts','create_branch','compare_revisions',
         'get_permit_history','record_permit_event','estimate_duration','get_work_history_sharing','set_work_history_sharing',
         'prepare_merge','get_merge_plan','resolve_merge_conflicts',
         'list_proposals','get_proposal','comment_proposal','accept_proposal','decline_proposal','list_decisions','get_decision'];
       const native = projectToolsForEditTypes(Object.keys({...modelEditTypes,...furnitureEditTypes})).filter(tool => names.includes(tool.name));
-      for (const {mutates,execute,...tool} of [...native,...setupTools,roomPreviewTool(),roomContextTool,findModelObjectsTool(),measureGeometryTool()])
+      for (const {mutates,execute,...tool} of [...native,...setupTools,roomPreviewTool(),{...roomContextTool,outputSchema:roomContextSchema},findModelObjectsTool(),measureGeometryTool()])
         tools.set(tool.name,accountTool(tool));
     }
     if (publicDesign) {

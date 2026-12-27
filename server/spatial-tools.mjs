@@ -10,7 +10,7 @@ function invalid(message) {
 
 // Constrain each list independently. Issues can contain several related entities.
 // Summaries always use the full counts, including failures outside the page.
-function report(state,queries,issues,before) {
+export function spatialReport(state,queries,issues,before) {
   const results=queries.map(query=>{
     const result={query,...queryGeometry(state,query)};
     if (before && query.type==='clearance') {
@@ -45,7 +45,7 @@ export function queryRevision(store,{revisionId,queries}) {
   const {state,completeness}=store.getRevision(revisionId,{includeState:true});
   if (state && hasProjectSource(state)) throw projectError(409,'source_build_required','Spatial queries require a native model.');
   if (!state?.model || !state.design || (completeness && completeness!=='complete')) throw projectError(409,'editable_model_required','Select a complete native model.');
-  return {projectId:store.projectId,revisionId,...report(state,queries,[])};
+  return {projectId:store.projectId,revisionId,...spatialReport(state,queries,[])};
 }
 
 // A room ID on a wall expresses adjacency only. An unattached room polygon
@@ -71,7 +71,7 @@ export function evaluateProject(store,input,actor,boardTools) {
     const draft=copy(input.state);
     prepareInitialState(draft,floorPlan,boardTools);
     const {state,issues}=store.evaluateInitialState(draft);
-    return {projectId:store.projectId,baseRevisionId:null,...report(state,queries,issues)};
+    return {projectId:store.projectId,baseRevisionId:null,...spatialReport(state,queries,issues)};
   }
   if (!branch || !baseRevisionId || !edits || floorPlan!==undefined)
     invalid('Supply branch, baseRevisionId and edits, or the state for an empty project.');
@@ -86,5 +86,5 @@ export function evaluateProject(store,input,actor,boardTools) {
     }
   }
   return {projectId:store.projectId,branch,baseRevisionId,affectedObjectIds,changedRooms,
-    ...report(state,queries,issues,baseState)};
+    ...spatialReport(state,queries,issues,baseState)};
 }

@@ -13,6 +13,12 @@ import {DesignError} from '../shared/design.mjs';
 // The directory verifies the bearer token. Only the resulting subject and
 // scope cross the private binding to a coordinator, never a cookie or token.
 export function serveAccountMcp(request, env, directory, render = renderView, ctx, homeToolGroup) {
+  const service = hostedAccountService(request, env, directory, render, homeToolGroup);
+  return observeMcpToolCall(request, () => handleProjectMcpRequest(request, service),
+    {scope:'account',ctx,isReviewer:()=>service.isReviewer()});
+}
+
+export function hostedAccountService(request, env, directory, render = renderView, homeToolGroup) {
   let reviewer = false;
   const options = {
     async authenticate(req, action) {
@@ -108,6 +114,6 @@ export function serveAccountMcp(request, env, directory, render = renderView, ct
       invoke:input=>projectStorage(env,input.params.arguments.projectId).coordinator.productionDesignEvent(input),
     });
   }
-  return observeMcpToolCall(request, () => handleProjectMcpRequest(request, service),
-    {scope:'account',ctx,isReviewer:()=>reviewer});
+  service.isReviewer = () => reviewer;
+  return service;
 }
