@@ -171,13 +171,14 @@ async function changeHome(request, env, directory, user) {
       return answer({error:'Could not retry this preview. Check its status and try again.'}, 503);
     }
   }
-  const creating = pathname === '/api/homes';
+  const regional = pathname === '/api/homes/regional';
+  const creating = regional || pathname === '/api/homes';
   if (creating && env.ALLOW_CREATION !== true) return unavailable();
   if (!creating && (pathname !== '/api/homes/select' || typeof input.id !== 'string')) return unavailable();
   const credential = await writeCredential(request, env, user);
   const result = creating
     ? await createAccountHome(env, directory, user.subject, input, credential, {
-        automaticRegion:input.region === undefined ? browserRegion(request.cf) : undefined,
+        regional, automaticRegion:regional && input.region === undefined ? browserRegion(request.cf) : undefined,
       })
     : await directory.changeHome(user.subject, 'select', input, credential);
   if (result.error) return answer({error:result.error, suggestion:result.suggestion}, result.status);
@@ -319,8 +320,10 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
         }
       }
       // An older directory returns just the array and ignores new fields.
-      const list = await directory.homes(current.subject, {forCreation:true});
+      const list = await directory.homes(current.subject, {forCreation:true,
+        credential:copyLayout ? undefined : await writeCredential(request, env, current)});
       return onboardingPage(request, {state:'create', canCreate, copyLayout, pending, ...await accountOptions(current),
+        pendingHomes:list.pendingHomes, morePending:list.morePending,
         homes:Array.isArray(list) ? list : list.homes, supportsHomeRegion:list.supportsHomeRegion === true});
     }
     // Workspace bundles are application code shared by all authenticated homes.

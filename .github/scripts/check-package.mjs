@@ -236,7 +236,8 @@ async function checkPackage(archive) {
     // homes, real OAuth and SQLite, and an in-process webhook receiver.
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
     const smokeTests=['agent-batch-schema.test.mjs','project-model-integrity.test.mjs','project-merge-integrity.test.mjs',
-      'home-region.test.mjs','home-onboarding.test.mjs','project-directory.test.mjs',
+      'home-region.test.mjs','home-region-cleanup.test.mjs','home-region-resilience.test.mjs',
+      'home-recovery.test.mjs','home-onboarding.test.mjs','project-directory.test.mjs',
       'public-api.test.mjs','cli-api.test.mjs','layout-tools.test.mjs','openapi.test.mjs',
       'permit-estimate.test.mjs','project-permits.test.mjs','work-history.test.mjs','permit-mcp.test.mjs','permit-hosted.test.mjs',
       'project-extensions.test.mjs','project-extension-api.test.mjs','project-extension-boundaries.test.mjs',

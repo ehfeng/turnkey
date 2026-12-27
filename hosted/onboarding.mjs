@@ -2,6 +2,12 @@ import {suggestSlug} from '../shared/project-slug.mjs';
 import {prepareAccountMenu, prepareSwitcher, rememberInvitation, submitHomeAction} from './browser-homes.mjs';
 
 function prepareCreation(form) {
+  for (const button of document.querySelectorAll('[data-resume-home]')) {
+    button.addEventListener('click', () => {
+      const claim = JSON.parse(button.dataset.resumeHome);
+      submitHomeAction('/regional', claim, button, document.querySelector('.unfinished-homes [role=alert]'));
+    });
+  }
   const {copyLayout:layout, copyRequest} = form.dataset;
   const name = form.elements.namedItem('name'), slug = form.elements.namedItem('slug');
   const region = form.elements.namedItem('region');
@@ -28,7 +34,7 @@ function prepareCreation(form) {
     if (region) region.disabled = true;
     const label = submit.textContent;
     if (layout) submit.textContent = 'Copying…';
-    const suggestion = await submitHomeAction('', attempt, submit, error);
+    const suggestion = await submitHomeAction(region ? '/regional' : '', attempt, submit, error);
     submit.textContent = label;
     name.readOnly = slug.readOnly = !!copyRequest;
     if (region) region.disabled = !!copyRequest;
@@ -98,7 +104,7 @@ document.querySelector('#open-renovation')?.addEventListener('click',async()=>{
 });
 const login = document.querySelector('#google-login');
 if (login) rememberInvitation(login);
-if (data.onboarding === 'create') prepareCreation(document.querySelector('#create-home'));
+if (['create','create-regional'].includes(data.onboarding)) prepareCreation(document.querySelector('#create-home'));
 const copySetup = document.querySelector('#copy-setup');
 if (copySetup) prepareCopy(copySetup);
 if (['building','empty'].includes(data.onboarding)) watchModel(data.onboarding, error);

@@ -1,4 +1,4 @@
-import {createProjectDirectory} from './project-directory.mjs';
+import {createProjectDirectory, regionalStarter} from './project-directory.mjs';
 import {deletionPage} from './home-deletion-page.mjs';
 import {accountSessionDigest, createGoogleAccounts} from './account-google.mjs';
 import {createReviewerAuth} from './reviewer-auth.mjs';
@@ -27,7 +27,10 @@ export function createHomeDirectory(DurableObject) {
       this.#env = env;
       this.#storage = {sql:ctx.storage.sql, transaction:fn => ctx.storage.transactionSync(fn)};
       this.#directory = createProjectDirectory({...this.#storage,env,storage:ctx.storage,
-        provision:(project, region) => this.#coordinator(project.id, {region}).provisionProject(project),
+        provision:async (project, region) => {
+          const receipt = await this.#coordinator(project.id, {region}).provisionProject(project);
+          if (receipt?.id !== project.id) throw Error('Incomplete project registration.');
+        },
         purge:async id => {
           const receipt = await this.#coordinator(id).purgeHome(id);
           if (receipt?.projectId !== id || receipt.deleted !== true) throw Error('Incomplete project deletion.');
@@ -168,9 +171,12 @@ export function createHomeDirectory(DurableObject) {
     }
     // Only the kind of hint is needed for aggregate request timings.
     #withPlacement(project, includePlacement) {
-      if (project && includePlacement) {
+      if (!project || !includePlacement) return project;
+      try {
         const [row] = this.#storage.sql.exec('SELECT placement FROM home_regions WHERE home=?', project.id);
         if (row) return {...project, placement:row.placement};
+      } catch {
+        // Skip the measurement. Project lookup and authorization still have to succeed.
       }
       return project;
     }
@@ -186,9 +192,13 @@ export function createHomeDirectory(DurableObject) {
     projectBySlug(slug, {includePlacement} = {}) {
       return this.#withPlacement(this.#directory.projectBySlug(slug), includePlacement);
     }
-    homes(subject, {forCreation} = {}) {
+    homes(subject, {forCreation, credential} = {}) {
       const homes = isReviewerSubject(subject) ? [] : this.#directory.homes(subject);
-      return forCreation ? {homes, supportsHomeRegion:true} : homes;
+      if (!forCreation) return homes;
+      const setup = {homes, supportsHomeRegion:true};
+      if (credential === undefined || !this.#browserAccess(subject, credential)) return setup;
+      const pending = this.#pendingClaims(subject, null, 11);
+      return {...setup, pendingHomes:pending.slice(0,10), morePending:pending.length > 10};
     }
     defaultHome(subject) { return isReviewerSubject(subject) ? null : this.#directory.defaultHome(subject); }
     membership(subject, id) { return isReviewerSubject(subject) ? null : this.#directory.membership(subject, id); }
@@ -200,19 +210,22 @@ export function createHomeDirectory(DurableObject) {
     }
     revoke(subject, id) { return this.#directory.revoke(subject, id); }
 
-    // A failed copy has no membership yet. Recover its original form only
-    // for the account and layout that reserved the project URL.
+    // One unfinished project may have several retry IDs. Recover its first
+    // claim for this account and starter. Never return a network-derived hint.
+    #pendingClaims(subject, starter, limit) {
+      const rows = this.#storage.sql.exec(`SELECT h.name, h.slug, c.request AS requestId, r.region
+        FROM home_claims c JOIN homes h ON h.id=c.home LEFT JOIN home_starters s ON s.home=c.home
+        LEFT JOIN home_regions r ON r.home=c.home AND r.placement='selected'
+        WHERE c.subject=? AND h.ready=0 AND (s.starter IS ? OR s.starter=?)
+          AND c.rowid=(SELECT MIN(rowid) FROM home_claims WHERE subject=c.subject AND home=c.home)
+        ORDER BY c.rowid LIMIT ?`, subject, starter, regionalStarter(starter), limit);
+      return [...rows].map(({region, ...fields}) => region ? {...fields, region} : fields);
+    }
+
     pendingMallorn(subject, layout, credential) {
       if (credential === undefined || !this.#browserAccess(subject, credential) ||
           !['fireside','table-for-eight'].includes(layout)) return null;
-      const [claim] = this.#storage.sql.exec(`SELECT h.name, h.slug, c.request AS requestId, r.region
-        FROM home_claims c JOIN homes h ON h.id=c.home JOIN home_starters s ON s.home=c.home
-        LEFT JOIN home_regions r ON r.home=c.home AND r.placement='selected'
-        WHERE c.subject=? AND h.ready=0 AND s.starter=? ORDER BY c.rowid LIMIT 1`,
-        subject, 'mallorn-house/' + layout);
-      if (!claim) return null;
-      const {region, ...fields} = claim;
-      return region ? {...fields, region} : fields;
+      return this.#pendingClaims(subject, 'mallorn-house/' + layout, 1)[0] ?? null;
     }
 
     async changeHome(subject, action, input, credential) {
@@ -221,11 +234,13 @@ export function createHomeDirectory(DurableObject) {
         if (action === 'select' && !this.#browserAccess(subject, credential))
           return {status:403, code:'access_denied', error:'Sign in to continue.'};
         if (action === 'select') return {project:this.#directory.selectHome(subject, input.id)};
+        const regional = ['regional:create','regional:createFromMcp','regional:forkMallorn','regional:forkMallornFromMcp'].includes(action);
+        if (regional) action = action.slice('regional:'.length);
         const fork = action === 'forkMallorn' || action === 'forkMallornFromMcp';
         if (action === 'create' || action === 'createFromMcp' || fork) {
           const browser = action === 'create' || action === 'forkMallorn';
-          // Only the original creation RPC predates bound write credentials.
-          if (fork && credential === undefined)
+          // Only the original, unhinted creation RPC predates bound write credentials.
+          if (credential === undefined && (fork || regional || input?.region !== undefined || input?.automaticRegion !== undefined))
             return {status:403, code:'access_denied', error:'Sign in to continue.'};
           let stillAuthorized;
           if (browser) stillAuthorized = () => this.#browserAccess(subject, credential);

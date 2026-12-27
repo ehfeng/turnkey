@@ -162,7 +162,7 @@ test('pending, archived, deleting and last-owner homes block account deletion, i
   let finish, started;
   const waiting = new Promise(resolve => { started = resolve; });
   const provision = new Promise(resolve => { finish = resolve; });
-  env.PROJECTS.get = () => ({provisionProject:() => { started(); return provision; }});
+  env.PROJECTS.get = () => ({provisionProject:async ({id}) => { started(); await provision; return {id}; }});
   const creation = directory.changeHome('owner','create',claim,hash);
   await waiting;
   const blocked = directory.accountDeletion(hash,initial);

@@ -5,7 +5,7 @@ import {sampleApartment} from '../hosted/public-model.mjs';
 import {mcpVersion} from '../server/mcp-catalog.mjs';
 import {createHomeDirectory} from '../server/home-directory.mjs';
 import {accountSessionDigest} from '../server/account-google.mjs';
-import {homeApp, origin} from './fixtures/home-app.mjs';
+import {connectRpc, homeApp, origin} from './fixtures/home-app.mjs';
 
 const claim = {name:'Fir house', slug:'fir', requestId:'first'};
 async function browser(t) {
@@ -14,7 +14,7 @@ async function browser(t) {
   // Cloudflare supplies cf on the incoming Request, separately from the body.
   // https://developers.cloudflare.com/workers/runtime-apis/request/#incomingrequestcfproperties
   const create = (input, cf) => {
-    const request = new Request(origin+'/api/homes', {method:'POST', body:JSON.stringify(input),
+    const request = new Request(origin+'/api/homes/regional', {method:'POST', body:JSON.stringify(input),
       headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'}});
     if (cf) Object.defineProperty(request, 'cf', {value:cf});
     return fetchProject(request,app.env);
@@ -71,6 +71,54 @@ test('explicit selection wins, rejects invalid values before claiming, and stays
   assert.equal((await create(claim,cf)).status,409);
   assert.equal((await create(input)).status,200);
   assert.equal(get.mock.callCount(),1);
+});
+
+test('a directory rollback after discovery rejects regional browser and MCP writes before reservation', async t => {
+  const {create, request, cookie, directory, env, directoryStorage:{sql}, settle} = await browser(t);
+  env.APP_ASSETS = {fetch:() => Response.json(sampleApartment())};
+  const rpc = await connectRpc(request, cookie);
+  const page = await (await request('/new',{headers:{Cookie:cookie}})).text();
+  assert.match(page, /data-onboarding="create-regional"/);
+  assert.match(page, /action="\/api\/homes\/regional"/);
+  const tools = (await (await rpc('tools/list')).json()).result.tools;
+  assert.ok(tools.find(tool => tool.name === 'create_home').inputSchema.properties.region);
+
+  // v0.64 accepts legacy actions, silently discarding extra fields, and
+  // rejects unknown actions. Never retry a regional request on the old path.
+  const get = t.mock.method(env.PROJECTS, 'get');
+  const change = directory.changeHome.bind(directory);
+  const legacy = t.mock.method(directory, 'changeHome', (subject, action, input, credential) => {
+    if (!['create','createFromMcp','forkMallorn','forkMallornFromMcp'].includes(action))
+      return {status:400, error:'Unknown action.'};
+    const {region,automaticRegion,...fields} = input;
+    return change(subject, action, fields, credential);
+  });
+  for (const fields of [{},{template:'mallorn-house'}]) {
+    const input = {...claim,...fields,region:'weur'};
+    assert.equal((await create(input)).status,503);
+    assert.equal((await create({...claim,...fields},{continent:'OC'})).status,503);
+    const rpcResult = await (await rpc('tools/call',{name:'create_home',arguments:input})).json();
+    assert.equal(rpcResult.result.structuredContent.error.code,'region_unavailable');
+  }
+  assert.equal(get.mock.callCount(),0);
+  assert.equal(sql.exec('SELECT * FROM home_claims').length,0);
+  const plain = await request('/api/homes',{method:'POST',headers:{Cookie:cookie,Origin:origin,'Content-Type':'application/json'},
+    body:JSON.stringify({...claim,slug:'plain',requestId:'plain'})});
+  assert.equal(plain.status,200);
+  legacy.mock.restore();
+  assert.equal((await create({...claim,region:'weur'})).status,200);
+  assert.deepEqual(get.mock.calls.at(-1).arguments[1],{locationHint:'weur'});
+  await settle();
+});
+
+test('neither regional actions nor hinted legacy actions allow unbound writes', async t => {
+  const {directory, directoryStorage:{sql}} = await browser(t);
+  for (const action of ['create','createFromMcp','regional:create','regional:createFromMcp']) {
+    for (const hint of [{region:'wnam'},{automaticRegion:'oc'}])
+      assert.equal((await directory.changeHome('owner',action,{...claim,...hint})).status,403);
+  }
+  assert.equal((await directory.changeHome('owner','regional:create',claim)).status,403);
+  assert.equal(sql.exec('SELECT * FROM home_claims').length,0);
 });
 
 test('a pending automatic hint survives a new network, browser request ID and directory restart', async t => {

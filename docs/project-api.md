@@ -275,6 +275,8 @@ When the user requests a separate project and the account catalog lists `create_
 
 When `create_home` advertises `region`, use the home’s known location to choose a code from its schema. For example, add `"region":"wnam"` for a home in California. This optional [placement hint](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) applies only when creating the project database, including a new private copy of Mallorn House. Cloudflare chooses the actual location. Omit the field if the home’s region is unknown. Never ask for a street address for placement or infer the location from the assistant’s connection.
 
+If the tool returns `region_unavailable` during an upgrade, wait for regional support to return. Refresh discovery and retry with the original request ID and region. Dropping the region could change placement or conflict with a pending claim.
+
 The caller owns the new private home. Existing projects and the website’s selected home stay unchanged. The result includes the same fields as a single `list_homes` entry. Omit `template` for an empty home.
 
 ### Read the project data contract

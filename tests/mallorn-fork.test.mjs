@@ -14,7 +14,7 @@ function fixture(t) {
   app.env.APP_ASSETS = createAppAssets({'/app/sample-apartment.json':{
     body:bytes.toString('base64'), size:bytes.length, etag:'example',
   }});
-  const post = (Cookie, input = starter, Origin = origin) => app.request('/api/homes',{
+  const post = (Cookie, input = starter, Origin = origin) => app.request('/api/homes/regional',{
     method:'POST',headers:{Cookie,Origin,'Content-Type':'application/json'},body:JSON.stringify(input),
   });
   return {...app,post};

@@ -436,6 +436,14 @@ body[data-onboarding] .house-header { margin-bottom: 2rem; }
 .home-content h1 { margin: 0; font-size: clamp(2rem, 5vw, 2.5rem); line-height: 1.12; text-wrap: balance; }
 .home-content p { margin: .75rem 0 0; color: var(--slate); text-wrap: pretty; }
 .home-content :focus-visible { outline: 2px solid var(--terracotta); outline-offset: 3px; }
+.unfinished-homes { display: grid; gap: .5rem; margin-top: 1rem; }
+.unfinished-homes button {
+  text-align: start; overflow-wrap: anywhere; padding: .625rem .875rem;
+  border: 1px solid var(--field-border); background: var(--paper);
+}
+.unfinished-homes button:hover { background: var(--wash); }
+.unfinished-homes bdi { font-weight: 600; }
+.unfinished-homes small { display: block; color: var(--slate); margin-top: .125rem; }
 .home-content form { display: grid; gap: 1.15rem; min-width: 0; margin-top: 1.75rem; }
 .home-content label {
   display: grid; gap: .45rem; min-width: 0;

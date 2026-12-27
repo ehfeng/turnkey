@@ -51,6 +51,43 @@ async function inviteAddress(email) {
   return {address, hash:await sha256Hex(new TextEncoder().encode(address))};
 }
 
+// A pre-region directory checks the starter before opening a coordinator.
+// Mark hinted claims while pending so even a full rollback cannot consume
+// their first lookup without the hint. A blank home normally has no starter.
+export const regionalStarter = starter => 'regional:' + (starter ?? '');
+
+// Keep retention rules in the database so a rolled-back directory that only
+// knows homes and home_claims still applies them in the same transaction.
+function installRegionCleanup(run, first) {
+  const {installed} = first(`SELECT count(*) AS installed FROM sqlite_master WHERE type='trigger'
+    AND name IN ('home_regions_activate','home_regions_forget','home_regions_purge')`);
+  if (installed === 3) return;
+
+  run(`CREATE TRIGGER IF NOT EXISTS home_regions_activate AFTER UPDATE OF ready ON homes
+    WHEN OLD.ready=0 AND NEW.ready<>0 BEGIN
+      UPDATE home_regions SET region=NULL WHERE home=NEW.id AND placement='automatic';
+    END`);
+  run(`CREATE TRIGGER IF NOT EXISTS home_regions_forget AFTER DELETE ON home_claims
+    WHEN NOT EXISTS (SELECT 1 FROM home_claims WHERE home=OLD.home) BEGIN
+      UPDATE home_regions SET region=NULL WHERE home=OLD.home AND region IS NOT NULL;
+    END`);
+  run(`CREATE TRIGGER IF NOT EXISTS home_regions_purge AFTER DELETE ON homes BEGIN
+      DELETE FROM home_regions WHERE home=OLD.id;
+    END`);
+
+  // Repair pre-trigger rollbacks once. Keep the choice type for timings and
+  // the original region while it can still be needed for a creation retry.
+  run('DELETE FROM home_regions WHERE NOT EXISTS (SELECT 1 FROM homes WHERE id=home_regions.home)');
+  run(`UPDATE home_regions SET region=NULL WHERE region IS NOT NULL AND (
+    NOT EXISTS (SELECT 1 FROM home_claims WHERE home=home_regions.home) OR
+    (placement='automatic' AND EXISTS (SELECT 1 FROM homes WHERE id=home_regions.home AND ready<>0)))`);
+  run(`INSERT INTO home_starters(home, starter)
+    SELECT h.id, ? || COALESCE(s.starter, '') FROM homes h JOIN home_regions r ON r.home=h.id
+    LEFT JOIN home_starters s ON s.home=h.id WHERE h.ready=0 AND r.region IS NOT NULL
+      AND (s.starter IS NULL OR s.starter NOT GLOB 'regional:*')
+    ON CONFLICT(home) DO UPDATE SET starter=excluded.starter`, regionalStarter());
+}
+
 // One SQLite directory serializes claims for the whole host. The coordinator
 // may be remote, so provisioning by stable ID must be safe to repeat.
 export function createProjectDirectory({sql, transaction, provision, purge, cleanup, now = Date.now, env = {}, storage}) {
@@ -70,6 +107,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     run('CREATE INDEX IF NOT EXISTS home_claim_owner ON home_claims(home, subject)');
     run('CREATE TABLE IF NOT EXISTS home_starters (home TEXT PRIMARY KEY, starter TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_regions (home TEXT PRIMARY KEY, region TEXT, placement TEXT NOT NULL)');
+    installRegionCleanup(run, first);
     run('CREATE TABLE IF NOT EXISTS managed_homes (home TEXT PRIMARY KEY)');
     run('CREATE TABLE IF NOT EXISTS home_originals (home TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_retired_slugs (slug TEXT PRIMARY KEY, home TEXT NOT NULL)');
@@ -303,12 +341,18 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
   function claim(subject, {name, slug}, {requestId, region, automaticRegion}, starter) {
     // A blank-home retry must never activate a partially initialized copy.
     // Only the starter identity belongs here. Its assets live in the project.
-    function retry(id) {
-      if (first('SELECT starter FROM home_starters WHERE home=?', id)?.starter !== starter)
+    function retry({id, ready}) {
+      const saved = first('SELECT region, placement FROM home_regions WHERE home=?', id);
+      const expected = !ready && saved?.region ? regionalStarter(starter) : starter;
+      const stored = first('SELECT starter FROM home_starters WHERE home=?', id)?.starter;
+      // The initial region implementation could reserve an unmarked claim
+      // during a rollback. Protect it before the next attempt leaves SQLite.
+      if (stored === starter && stored !== expected)
+        run('INSERT OR REPLACE INTO home_starters VALUES (?,?)', id, expected);
+      else if (stored !== expected)
         fail(409, 'request_conflict', 'This request was already used for a different project.');
       // A retry from another network must reuse the first browser hint.
       // Only a deliberate region choice is part of the request identity.
-      const saved = first('SELECT region, placement FROM home_regions WHERE home=?', id);
       if ((saved?.placement === 'selected' ? saved.region : undefined) !== region)
         fail(409, 'request_conflict', 'Use the original home region to retry this project.');
       return saved?.region;
@@ -320,7 +364,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       if (previous.ready > 1) fail(404, 'unavailable', 'Project unavailable.');
       if ((previous.originalName ?? previous.name) !== name || (previous.originalSlug ?? previous.slug) !== slug)
         fail(409, 'request_conflict', 'This request was already used for a different project.');
-      return {...previous, hint:retry(previous.id)};
+      return {...previous, hint:retry(previous)};
     }
     // After a tab closes mid-provisioning the same account can recover the
     // pending claim with the original fields and a fresh request ID.
@@ -328,12 +372,12 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       slug, name, subject);
     const id = pending?.id ?? crypto.randomUUID();
     let hint;
-    if (pending) hint = retry(id);
+    if (pending) hint = retry(pending);
     else {
       checkSlug(slug, name);
       run('INSERT INTO homes VALUES (?,?,?, ?,0)', id, name, slug, '[]');
-      if (starter) run('INSERT INTO home_starters VALUES (?,?)', id, starter);
       hint = region ?? automaticRegion;
+      if (hint || starter) run('INSERT INTO home_starters VALUES (?,?)', id, hint ? regionalStarter(starter) : starter);
       const placement = region ? 'selected' : automaticRegion ? 'automatic' : 'default';
       run('INSERT INTO home_regions VALUES (?,?,?)', id, hint ?? null, placement);
     }
@@ -371,7 +415,10 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       // A delayed provisioning reply must never reactivate an archived or
       // deleting project that another invocation has already finalized.
       if (first('UPDATE homes SET ready=1 WHERE id=? AND ready=0 RETURNING id', row.id)) {
-        if (row.hint && !region) run('UPDATE home_regions SET region=NULL WHERE home=?', row.id);
+        if (row.hint) {
+          if (starter) run('UPDATE home_starters SET starter=? WHERE home=?', starter.id, row.id);
+          else run('DELETE FROM home_starters WHERE home=?', row.id);
+        }
         addMember(subject, row.id, 'owner');
         if (select) remember(subject, row.id);
       }
@@ -424,8 +471,6 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     history.forgetAccount(subject);
     shares.forgetAccount(subject);
     run('INSERT OR IGNORE INTO managed_homes SELECT home FROM home_claims WHERE subject=?', subject);
-    // The original region is needed only to compare creation retries.
-    run('UPDATE home_regions SET region=NULL WHERE home IN (SELECT home FROM home_claims WHERE subject=?)', subject);
     for (const table of ['home_members','home_preferences','home_deletion_requests','home_claims','home_invitation_contacts'])
       run('DELETE FROM '+table+' WHERE subject=?', subject);
     return impact;
@@ -532,7 +577,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
         shares.forgetHome(projectId);
         run('INSERT INTO deleted_homes VALUES (?)', projectId);
         for (const digest of digests) run('INSERT INTO deleted_home_claims VALUES (?)', digest);
-        for (const table of ['home_members','home_preferences','home_invitations','home_invitation_contacts','home_claims','home_starters','home_regions',
+        for (const table of ['home_members','home_preferences','home_invitations','home_invitation_contacts','home_claims','home_starters',
           'home_originals','home_retired_slugs','home_deletion_requests','managed_homes']) run('DELETE FROM '+table+' WHERE home=?', projectId);
         run('DELETE FROM homes WHERE id=?', projectId);
       });

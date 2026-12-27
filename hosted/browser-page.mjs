@@ -152,10 +152,21 @@ ${member && sharing && homes && signOutUrl==='/auth/sign-out' ? '<button id="sha
   return page(request, {title, attrs:{...attrs,overview:''}, content, script:scriptUrl, style:styleUrl, fetchPreloads, state:homes ? 'ready' : undefined});
 }
 
-function creationForm(host, {copyLayout, pending, supportsHomeRegion = true}) {
+function unfinishedHomes({pendingHomes, morePending}) {
+  if (!pendingHomes?.length) return '';
+  const choices = pendingHomes.map(({name, slug, requestId, region}) =>
+    `<button type="button" data-resume-home="${escape(JSON.stringify({name, slug, requestId, region}))}">
+Finish creating <bdi>${escape(name)}</bdi><small>/${escape(slug)} · ${escape(projectRegions[region] ?? 'Automatic')}</small></button>`).join('');
+  return `<section class="unfinished-homes" aria-label="Unfinished projects">${choices}
+${morePending ? '<p>More unfinished projects will appear here as you finish these.</p>' : ''}
+<div class="home-error" role="alert"></div></section>`;
+}
+
+function creationForm(host, {copyLayout, pending, pendingHomes, supportsHomeRegion = true}) {
   const layout = copyLayout === 'table-for-eight' ? 'Table for eight' : 'Fireside';
   const description = pending ? `Finish saving your private copy of <strong>${layout}</strong>.` : copyLayout
     ? `Your copy starts with <strong>${layout}</strong>. Choose <strong>Furniture</strong> from the project menu to try new arrangements without changing the public project.`
+    : pendingHomes?.length ? 'Or start a new private project below. You can add floor plans later.'
     : 'Choose a name and a web address for your private project. You can add floor plans later.';
   const name = pending?.name ?? 'Mallorn House';
   const slug = copyLayout && (pending?.slug ?? 'mallorn-house-' + crypto.randomUUID().slice(0,8));
@@ -165,7 +176,7 @@ function creationForm(host, {copyLayout, pending, supportsHomeRegion = true}) {
   const regions = Object.entries(projectRegions).map(([code,label]) =>
     `<option value="${escape(code)}"${pending?.region === code ? ' selected' : ''}>${escape(label)}</option>`).join('');
   return `<p>${description}</p>
-<form id="create-home" method="post" action="/api/homes"${copy}${resume}>
+<form id="create-home" method="post" action="${supportsHomeRegion ? '/api/homes/regional' : '/api/homes'}"${copy}${resume}>
 <label>Home name<input name="name" maxlength="128" required autocomplete="off"${value(name)}></label>
 <label>Project URL<span class="home-url"><span aria-hidden="true">${escape(host)}/</span><input name="slug" required
   autocapitalize="none" autocomplete="off" spellcheck="false" aria-describedby="url-error"${value(slug)}></span></label>
@@ -208,7 +219,7 @@ export function onboardingPage(request, options) {
       break;
     case 'create':
       heading = copyLayout ? 'Copy Mallorn House' : 'Create your home';
-      controls = creationForm(base.host, options);
+      controls = (copyLayout ? '' : unfinishedHomes(options)) + creationForm(base.host, options);
       break;
     case 'copy-unavailable':
       heading = 'Copy unavailable';
@@ -249,7 +260,10 @@ export function onboardingPage(request, options) {
     ? '<button type="button" class="home-secondary" id="open-renovation">Renovation plan</button>' : '';
   const content = `<header class="house-header">${header}<span class="house-section">${section}</span>${account}</header>
 <main class="home-content"><h1>${heading}</h1>${controls}${planner}${membersLink}<div class="home-error" id="home-error" role="alert"></div></main>`;
-  const attrs = {onboarding:state, 'project-id':projectId ?? '', 'project-revision':revisionId ?? ''};
+  // Older onboarding scripts always post to /api/homes and omit the choice.
+  // They must leave the regional form alone during a rolling deployment.
+  const onboarding = state === 'create' && options.supportsHomeRegion !== false ? 'create-regional' : state;
+  const attrs = {onboarding, 'project-id':projectId ?? '', 'project-revision':revisionId ?? ''};
   const status = state === 'missing' ? 404 : ['unavailable','copy-unavailable'].includes(state) ? 503 : 200;
   const response = page(request,{title:title || heading, content, attrs, script:'/app/onboarding.js', state, status});
   response.headers.set('X-Robots-Tag', 'noindex');

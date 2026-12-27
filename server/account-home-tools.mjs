@@ -41,7 +41,7 @@ const region = {
     Object.entries(projectRegions).map(([code,label])=>code+' = '+label).join(', ')+'.',
 };
 function withRegion(tool) {
-  return {...tool, description:tool.description+' If you know the home’s location, supply its region code.',
+  return {...tool, description:tool.description+' If you know the home’s location, supply its region code. Keep the same region and requestId on retries, including after region_unavailable.',
     inputSchema:schema({...tool.inputSchema.properties,region},tool.inputSchema.required)};
 }
 const ownerTools = [

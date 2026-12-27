@@ -33,6 +33,7 @@ function blocked({blockers,status}, contact) {
 ${owned ? '<p>You can’t delete your account while you’re the only owner of a home, including an archived home.</p>' : ''}
 ${legacy ? '<p>A listed home uses a separate sign-in service. Ask the operator to revoke that access before deleting your account.</p>' : ''}
 <ul class="account-blockers">${list}</ul>
+${blockers.some(item => item.status === 'pending') ? '<p>For a pending home, <a href="/new">finish project setup</a>. For a Mallorn House copy, reopen Make a copy with the same layout.</p>' : ''}
 <p>Contact ${operator} to transfer ownership or get help with a listed home.</p>
 ${owned ? '<p>For a Turnkey-managed home, you can also ask your assistant to start a separate deletion request. Approve it only if you want to delete that home for everyone.</p>' : ''}${home}`,status);
 }

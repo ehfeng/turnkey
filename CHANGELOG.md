@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.65.1
+
+Regional project creation now checks compatibility before reserving a URL. The directory waits for a matching project ID before granting ownership. SQLite enforces region cleanup during rollbacks, and a missing timing measurement no longer blocks project access.
+
+On the website, reopen **Create project** to finish interrupted blank projects. The account MCP tool keeps the same arguments. Retry with the same request ID and region after an interruption. [Upgrade the directory before the app](docs/hosted-worker.md#regional-project-placement).
+
 ## 0.65.0
 
 New homes and private copies can request a nearby project database. Choose **Home region** on the website or pass the optional `region` code to `create_home` on account MCP. The website defaults to an approximate region from the browser connection. Cloudflare makes the final placement decision. Existing homes, file storage and the shared account database stay in place.

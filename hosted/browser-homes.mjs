@@ -32,6 +32,10 @@ export async function submitHomeAction(path, payload, button, error) {
     const response = await fetch('/api/homes' + path, {
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
     });
+    if (path === '/regional' && response.status === 404) {
+      error.textContent = 'Regional setup is temporarily unavailable. Keep this page open and try again later.';
+      return;
+    }
     const result = await response.json();
     if (!response.ok) {
       error.textContent = result.error || 'Please try again.';

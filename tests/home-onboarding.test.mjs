@@ -15,7 +15,7 @@ test('a fresh account connects one home, changes the browser default, and opens 
   assert.match(page, /Create your home/);
   assert.match(page, /select name="region"/);
   const claim = {name:'Glass House', slug:'glass', requestId:'first',region:'weur'};
-  const create = () => post('/api/homes',claim);
+  const create = () => post('/api/homes/regional',claim);
   assert.deepEqual(await (await create()).json(), {url:'/glass'});
   assert.deepEqual(await (await create()).json(), {url:'/glass'});
   assert.equal(directory.homes('new-owner').length, 1);

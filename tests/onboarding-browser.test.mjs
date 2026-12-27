@@ -80,6 +80,11 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
     ['/preview/walkthrough-link.mjs','preview/walkthrough-link.mjs'],
   ]);
   const posts = [];
+  const unfinished = [
+    {name:'Canal <House>',slug:'canal',requestId:'regional-retry',region:'apac-se'},
+    {name:'Hill',slug:'hill-'+'a'.repeat(58),requestId:'automatic-retry'},
+  ];
+  let retryOffline = true;
   let progress = 'building', signOutAttempts = 0, signedOut = false;
   await page.route(origin+'/**', async route => {
     const request = route.request(), url = new URL(request.url());
@@ -99,6 +104,13 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
     }
     if (request.method() === 'POST') {
       posts.push(request.postDataJSON());
+      if (posts.at(-1).requestId) assert.equal(url.pathname,'/api/homes/regional');
+      if (posts.at(-1).requestId === 'regional-retry') {
+        if (retryOffline) {
+          retryOffline = false;
+          return route.fulfill({status:503,json:{error:'Please try again.'}});
+        }
+      }
       if (posts.length === 1) return route.fulfill({status:409, json:{error:'That URL is taken.',suggestion:'canal-garden'}});
       if (posts.length === 2 || posts.length === 3) return route.abort();
       return route.fulfill({json:{url:url.pathname.endsWith('/select') ? '/hill' : '/canal'}});
@@ -114,6 +126,7 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
       ...project, state, title:state === 'create' ? undefined : 'An unusually long home name '.repeat(4).trim(),
       ...(url.pathname === '/resume' ? {copyLayout:'fireside',
         pending:{name:'Canal', slug:'canal', requestId:'resume', region:'weur'}} : {}),
+      ...(url.pathname === '/new' && url.searchParams.has('unfinished') ? {pendingHomes:unfinished} : {}),
       signInUrl:'/auth/google?returnTo=%2Fprivate%3Frevision%3Done',
       signOutUrl:['create','empty'].includes(state) ? '/auth/sign-out' : undefined,
     });
@@ -233,6 +246,28 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
   await page.getByRole('button',{name:'Finish private copy'}).press('Enter');
   await page.waitForURL(origin+'/canal');
   assert.deepEqual(posts.at(-1),{name:'Canal',slug:'canal',requestId:'resume',region:'weur',template:'mallorn-house',layout:'fireside'});
+
+  await page.goto(origin+'/new?unfinished');
+  const resume = page.getByRole('button',{name:/Finish creating Canal <House>.*Southeast Asia-Pacific/});
+  const automatic = page.getByRole('button',{name:/Finish creating Hill.*Automatic/});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+  await name.fill('New home');
+  assert.equal(await slug.inputValue(),'new-home');
+  await name.press('Shift+Tab');
+  assert.ok(await automatic.evaluate(button=>button.matches(':focus-visible')));
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await resume.evaluate(button=>button.matches(':focus-visible')));
+  await page.keyboard.press('Enter');
+  await page.getByRole('alert').filter({hasText:'Please try again.'}).waitFor();
+  assert.deepEqual(posts.at(-1),unfinished[0]);
+  assert.equal(await name.inputValue(),'New home');
+  await resume.press('Space');
+  await page.waitForURL(origin+'/canal');
+  assert.deepEqual(posts.at(-1),unfinished[0]);
+  await page.goto(origin+'/new?unfinished');
+  await automatic.click();
+  await page.waitForURL(origin+'/canal');
+  assert.deepEqual(posts.at(-1),unfinished[1]);
 
   await page.goto(origin+'/private?revision=one#room=shared&token=secret');
   await checkBrandHeader(page);
