@@ -100,7 +100,7 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
     if (request.method() === 'POST') {
       posts.push(request.postDataJSON());
       if (posts.length === 1) return route.fulfill({status:409, json:{error:'That URL is taken.',suggestion:'canal-garden'}});
-      if (posts.length === 2) return route.abort();
+      if (posts.length === 2 || posts.length === 3) return route.abort();
       return route.fulfill({json:{url:url.pathname.endsWith('/select') ? '/hill' : '/canal'}});
     }
     if (url.pathname === '/auth/google') {
@@ -108,10 +108,12 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
       assert.ok(!request.url().includes('secret'));
       return route.fulfill({contentType:'text/html',body:'Account selected'});
     }
-    const states = {'/new':'create', '/failed':'failed', '/preview':progress, '/private':'missing'};
+    const states = {'/new':'create', '/resume':'create', '/failed':'failed', '/preview':progress, '/private':'missing'};
     const state = signedOut && url.pathname === '/' ? 'sign-in' : states[url.pathname] ?? 'empty';
     const response = onboardingPage(new Request(url), {
       ...project, state, title:state === 'create' ? undefined : 'An unusually long home name '.repeat(4).trim(),
+      ...(url.pathname === '/resume' ? {copyLayout:'fireside',
+        pending:{name:'Canal', slug:'canal', requestId:'resume', region:'weur'}} : {}),
       signInUrl:'/auth/google?returnTo=%2Fprivate%3Frevision%3Done',
       signOutUrl:['create','empty'].includes(state) ? '/auth/sign-out' : undefined,
     });
@@ -129,6 +131,10 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
     if (colorScheme === 'dark') assert.equal(icons.length,1);
   }
   const name = page.getByLabel('Home name'), slug = page.getByLabel('Project URL');
+  const region = page.getByRole('combobox',{name:'Home region'});
+  await name.press('o');
+  assert.equal(await name.inputValue(),'o');
+  assert.equal(await region.inputValue(),'');
   await name.fill('Canal House');
   assert.equal(await slug.inputValue(),'canal-house');
   await slug.fill('canal');
@@ -137,16 +143,28 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
   const submit = page.getByRole('button',{name:'Create project'});
   await submit.click();
   await page.getByText('Use canal-garden').waitFor();
+  assert.ok(!Object.hasOwn(posts[0],'region'));
   assert.equal(await name.inputValue(),'Canal Garden');
   assert.equal(await slug.inputValue(),'canal');
   await page.getByText('Use canal-garden').click();
   assert.equal(await slug.inputValue(),'canal-garden');
+  await page.keyboard.press('Tab');
+  assert.ok(await region.evaluate(field => field.matches(':focus-visible')));
+  await page.keyboard.press('o');
+  assert.equal(await region.inputValue(),'oc');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+  await submit.click();
+  await page.getByText(/Couldn’t reach Turnkey/).waitFor();
+  assert.equal(posts[1].region,'oc');
+  await region.selectOption({label:'Western North America'});
   await submit.click();
   await page.getByText(/Couldn’t reach Turnkey/).waitFor();
   await submit.click();
   await page.waitForURL(origin+'/canal');
   await checkUnbrandedHeader(page);
-  assert.deepEqual(posts[1],posts[2]);
+  assert.equal(posts[2].region,'wnam');
+  assert.notEqual(posts[1].requestId,posts[2].requestId);
+  assert.deepEqual(posts[2],posts[3]);
   assert.notEqual(posts[0].requestId,posts[1].requestId);
   await page.getByRole('button',{name:'Renovation plan'}).press('Enter');
   await page.getByText('Plan the work in order').waitFor();
@@ -164,7 +182,7 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
   await page.getByText('Copied',{exact:true}).waitFor();
   assert.equal(await copy.evaluate(button => button.offsetTop), position);
   assert.match(await page.evaluate(() => window.copied),/turnkey.example\/canal/);
-  assert.equal(posts.length,3);
+  assert.equal(posts.length,4);
   const trigger = page.locator('[aria-controls=home-list]');
   const account = page.locator('.account-menu > summary');
   const signOut = page.locator('.account-menu').getByRole('button',{name:'Sign out',exact:true});
@@ -208,6 +226,13 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
   await page.getByRole('button',{name:'Retry preview'}).click();
   await page.waitForURL(origin+'/canal');
   assert.deepEqual(posts.at(-1),{id:'canal',revisionId:'first'});
+
+  await page.goto(origin+'/resume');
+  assert.ok(await region.isDisabled());
+  assert.equal(await region.inputValue(),'weur');
+  await page.getByRole('button',{name:'Finish private copy'}).press('Enter');
+  await page.waitForURL(origin+'/canal');
+  assert.deepEqual(posts.at(-1),{name:'Canal',slug:'canal',requestId:'resume',region:'weur',template:'mallorn-house',layout:'fireside'});
 
   await page.goto(origin+'/private?revision=one#room=shared&token=secret');
   await checkBrandHeader(page);

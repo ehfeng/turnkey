@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.65.0
+
+New homes and private copies can request a nearby project database. Choose **Home region** on the website or pass the optional `region` code to `create_home` on account MCP. The website defaults to an approximate region from the browser connection. Cloudflare makes the final placement decision. Existing homes, file storage and the shared account database stay in place.
+
+[Upgrade the directory before the app](docs/hosted-worker.md#regional-project-placement), then refresh MCP discovery. [Project access timings](docs/performance.md#compare-regional-placement) group successful opens, layout saves and presence connections by how placement was requested.
+
 ## 0.64.0
 
 The [hosted design API](docs/public-api.md) supports authenticated JSON requests and per-home OpenAPI discovery. [Sign in from the CLI](docs/cli-api.md) with read access by default. Saved logins refresh automatically for API and account worktree commands.

@@ -4,6 +4,7 @@ import {accountIcons, accountIconSvg, isAccountIcon} from '../shared/account-ico
 import {REVIEW_NAME_MAX_LENGTH} from '../shared/collaboration-protocol.mjs';
 import {privateViewKey, RENDER_VERSION} from './browser-geometry.mjs';
 import {escapeHtml as escape} from '../shared/html.mjs';
+import {projectRegions} from '../shared/project-region.mjs';
 
 // All browser assets and APIs are served through the selected project's host.
 function localPath(value, base) {
@@ -151,7 +152,7 @@ ${member && sharing && homes && signOutUrl==='/auth/sign-out' ? '<button id="sha
   return page(request, {title, attrs:{...attrs,overview:''}, content, script:scriptUrl, style:styleUrl, fetchPreloads, state:homes ? 'ready' : undefined});
 }
 
-function creationForm(host, {copyLayout, pending}) {
+function creationForm(host, {copyLayout, pending, supportsHomeRegion = true}) {
   const layout = copyLayout === 'table-for-eight' ? 'Table for eight' : 'Fireside';
   const description = pending ? `Finish saving your private copy of <strong>${layout}</strong>.` : copyLayout
     ? `Your copy starts with <strong>${layout}</strong>. Choose <strong>Furniture</strong> from the project menu to try new arrangements without changing the public project.`
@@ -161,12 +162,17 @@ function creationForm(host, {copyLayout, pending}) {
   const value = text => copyLayout ? ` value="${escape(text)}"${pending ? ' readonly' : ''}` : '';
   const copy = copyLayout ? ` data-copy-layout="${escape(copyLayout)}"` : '';
   const resume = pending ? ` data-copy-request="${escape(pending.requestId)}"` : '';
+  const regions = Object.entries(projectRegions).map(([code,label]) =>
+    `<option value="${escape(code)}"${pending?.region === code ? ' selected' : ''}>${escape(label)}</option>`).join('');
   return `<p>${description}</p>
 <form id="create-home" method="post" action="/api/homes"${copy}${resume}>
 <label>Home name<input name="name" maxlength="128" required autocomplete="off"${value(name)}></label>
 <label>Project URL<span class="home-url"><span aria-hidden="true">${escape(host)}/</span><input name="slug" required
   autocapitalize="none" autocomplete="off" spellcheck="false" aria-describedby="url-error"${value(slug)}></span></label>
 <div id="url-error" class="home-error" role="alert"></div>
+${supportsHomeRegion ? `<div><label>Home region<select name="region" aria-describedby="region-help"${pending ? ' disabled' : ''}>
+<option value="">Automatic</option>${regions}</select></label>
+<p id="region-help">${pending ? 'This copy keeps the original region choice.' : 'Automatic uses your approximate location. If you’re away, choose the region closest to the home.'}</p></div>` : ''}
 <button class="home-primary" type="submit">${pending ? 'Finish private copy' : copyLayout ? 'Create private copy' : 'Create project'}</button></form>`;
 }
 

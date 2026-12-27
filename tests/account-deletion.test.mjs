@@ -88,8 +88,9 @@ test('closing an account preserves a co-owned home and revokes all sessions and 
   const {directory, request, login, directoryStorage:{sql}} = homeApp(t);
   const owner = await login('creator'), hash = await session(owner);
   const second = await session(await login('creator')), other = await login('co-owner');
-  const {project} = await directory.changeHome('creator','create',claim,hash);
+  const {project} = await directory.changeHome('creator','create',{...claim,region:'enam'},hash);
   const projectId = project.id;
+  assert.equal(sql.exec('SELECT region FROM home_regions WHERE home=?',projectId)[0].region,'enam');
   sql.exec("INSERT INTO home_members(subject,home,role) VALUES ('co-owner',?,'owner')",projectId);
   const pending = await directory.changeHome('creator','prepare_delete_home',{projectId});
   assert.ok(pending.confirmationToken);
@@ -120,6 +121,7 @@ test('closing an account preserves a co-owned home and revokes all sessions and 
   assert.equal(page.remainingSharedCount, 1);
   assert.equal(page.displayName, 'Robin');
   assert.deepEqual(directory.accountDeletion(hash,confirm(page)),{status:200,deleted:true});
+  assert.equal(sql.exec('SELECT region FROM home_regions WHERE home=?',projectId)[0].region,null);
   for (const digest of [hash,second]) assert.equal(directory.getAccountSession(digest),null);
   assert.equal(directory.setAccountDisplayName('creator','stale',hash),false);
   assert.equal(directory.accountDisplayName('creator'),'');

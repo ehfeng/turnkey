@@ -56,6 +56,7 @@ All events carry the emitting package's `version`. It can differ between the pub
 | --- | --- | --- | --- |
 | `mcp_tool_call` | `durationMs` | `tool`, `scope` | One external tool handler per call, through response creation. Excludes client transfer, model thinking and discovery. Forwarding does not count twice. See [outcomes](hosted-worker.md#inspect-mcp-usage). |
 | `project_edit` | `durationMs` | `operation` | Authorized `apply_project_edits` after schema validation or browser `layout_save`. Separate success, conflict, rejected and error. Asynchronous preview work can outlive this call. |
+| `project_access` | `durationMs` | `operation`, `placement` | Account app time including directory access for successful project opens, layout saves and presence connections on newly created homes. |
 | `native_preview` | `durationMs` | `stage` | One actual job, including failures. Check `geometryUploads`, `geometryReused`, `sceneBytes` and the last stage reached. Separate repairs from regular saves and inherited output. |
 | `source_preview` | `durationMs` | `mode`, `scene`, `still` | Current wait for a scene or still, excluding review report generation. Separate preview, deferred, background and review work. Strict checks may wait on an existing preview (`previewWaitMs`). |
 | `source_build` | `durationMs` | `mode` | Actual hosted build, including transfer and cleanup. Inspect phase times and `outputFiles`, `writtenFiles` and `writtenBytes`. Counts exclude the manifest. |
@@ -63,6 +64,12 @@ All events carry the emitting package's `version`. It can differ between the pub
 | `viewer_motion` | `maxGapMs` | none | Longest sampled animation gap. Divide summed `slowFrames` by summed `frames` for the fraction over 50 ms. |
 
 For boolean groups append e.g. `{value:'roomDraft',type:'boolean'}` to `groupBys` after the string entries. Compare like workloads, including `cleanBuild`, `includeStill`, `roomDraft`, `repair` or `inherited` where relevant. Check whether their proportions changed too.
+
+### Compare regional placement
+
+On the account app, query `project_access` by `version`, `operation`, `placement` and `outcome`. Compare counts, median and p95 for `selected` (explicit choice), `automatic` (browser estimate) and `default` (no hint). These labels describe the creation request. They reveal neither the region nor where Cloudflare placed the database. Older projects and operator registrations have no assignment and produce no sample.
+
+Use matched disposable copies of the same layout. For a control, create one through account MCP without a region. Create another with a region near the test client. Alternate visits from the same network on one release. Measure `open` through the ready HTML response, `layout_save` through the save acknowledgement and `presence_join` through the WebSocket upgrade. Separate first visits from warm repeats using different time windows. Check failures separately and compare browser first view and edit-to-peer delay on the same fixtures. The Worker times exclude client transfer, rendering and subsequent socket messages. Traffic across unrelated homes alone cannot establish a speedup.
 
 ### Separate startup from transfer
 

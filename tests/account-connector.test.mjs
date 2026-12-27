@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {fetchProject} from '../hosted/worker.mjs';
 import {connectRpc, homeApp, origin} from './fixtures/home-app.mjs';
 import {pngBase64, setupArguments} from './fixtures/native-home.mjs';
 
@@ -14,7 +15,7 @@ const call = async (rpc, name, args = {}) => {
 const catalog = async rpc => (await (await rpc('tools/list')).json()).result.tools;
 
 test('a new account can discover and create a home before selecting a project', async t => {
-  const {directory, request, login} = homeApp(t);
+  const {directory, request, login, env} = homeApp(t);
   const rpc = await connectRpc(request, await login('kai'));
   assert.deepEqual(await call(rpc, 'list_homes'), {homes:[]});
   const init = await rpc('initialize', {clientInfo:{name:'test',version:'1'},protocolVersion:'2025-06-18',capabilities:{}});
@@ -23,28 +24,60 @@ test('a new account can discover and create a home before selecting a project', 
   assert.ok(create);
   assert.deepEqual(create.inputSchema.required.toSorted(), ['name','requestId','slug']);
   assert.equal(create.inputSchema.properties.projectId, undefined);
+  assert.ok(create.inputSchema.properties.region.enum.includes('apac-ne'));
+  assert.match(create.inputSchema.properties.region.description, /apac-ne = Northeast Asia-Pacific/);
   assert.equal(create.annotations.readOnlyHint, false);
   assert.equal(create.annotations.idempotentHint, true);
   assert.deepEqual(create.securitySchemes[0].scopes, ['turnkey:read','turnkey:write']);
 
-  const args = {name:'Birch House', slug:'birch', requestId:'first'};
+  const get = t.mock.method(env.PROJECTS, 'get');
+  const args = {name:'Birch House', slug:'birch', requestId:'first', region:'apac-ne'};
   const home = await call(rpc, 'create_home', args);
   assert.ok(home.projectId);
   const {id:projectId} = directory.projectBySlug('birch');
+  // https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint
+  const first = get.mock.calls.find(call => call.arguments[0].name === projectId);
+  assert.deepEqual(first.arguments[1], {locationHint:'apac-ne'});
   assert.deepEqual(home, {projectId, name:args.name, slug:args.slug, url:origin+'/birch'});
   assert.deepEqual(directory.membership('kai', projectId), {subject:'kai', role:'owner'});
   assert.deepEqual(await call(rpc, 'create_home', args), home);
   assert.equal((await call(rpc, 'create_home', {...args, slug:'birch-2'})).error.code, 'request_conflict');
+  assert.equal((await call(rpc, 'create_home', {...args, region:'wnam'})).error.code, 'request_conflict');
   assert.deepEqual(await call(rpc, 'list_homes'), {homes:[home]});
   assert.ok((await catalog(rpc)).some(tool => tool.name === 'initialize_project'));
   const schema = await call(rpc, 'get_model_documentation', {projectId,topic:'tool/create_home'});
   assert.deepEqual(schema.inputSchema, create.inputSchema);
   const setup = await call(rpc, 'get_model_documentation', {projectId,topic:'setup'});
+  assert.equal(setup.accountTools.find(tool=>tool.name==='create_home').description, create.description);
   assert.deepEqual(setup.accountTools.map(tool => tool.name), ['list_homes','create_home',
     'update_home','archive_home','restore_home','prepare_delete_home','delete_home',
     'list_home_members','invite_home_member','update_home_member','remove_home_member','cancel_home_invitation',
     'create_view_link','list_home_sharing','revoke_public_view']);
   assert.equal(setup.example.arguments.projectId, projectId);
+});
+
+test('MCP ignores the assistant network and omits region support for an older directory', async t => {
+  const {directory, login, env} = homeApp(t);
+  const request = (path, init) => fetchProject(Object.assign(new Request(new URL(path,origin),init), {cf:{continent:'OC'}}), env);
+  const rpc = await connectRpc(request, await login('ray'));
+  const get = t.mock.method(env.PROJECTS, 'get');
+  async function create(slug) {
+    const {projectId} = await call(rpc, 'create_home', {name:'Cedar', slug, requestId:slug});
+    const first = get.mock.calls.find(call => call.arguments[0].name === projectId);
+    assert.equal(first.arguments[1]?.locationHint, undefined);
+  }
+  await create('cedar');
+  const authorize = directory.authorizeAccount.bind(directory);
+  t.mock.method(directory, 'authorizeAccount', async (...params) => {
+    const grant = await authorize(...params);
+    delete grant.supportsHomeRegion;
+    return grant;
+  });
+  const tool = (await catalog(rpc)).find(tool => tool.name === 'create_home');
+  assert.equal(tool.inputSchema.properties.region, undefined);
+  const args = {name:'Cedar', slug:'cedar-2', requestId:'cedar-2', region:'weur'};
+  assert.equal((await call(rpc, 'create_home', args)).error.code, 'invalid_arguments');
+  await create('cedar-2');
 });
 
 test('creating a separate home leaves the existing model and browser selection alone', async t => {
@@ -83,7 +116,8 @@ test('home creation requires account write access, valid inputs and an enabled h
   const denied = await reader('tools/call', {name:'create_home', arguments:args});
   assert.equal(denied.status, 403);
   assert.match(denied.headers.get('WWW-Authenticate'), /oauth-protected-resource\/mcp".*insufficient_scope/);
-  for (const invalid of [{projectId:'original'}, {subject:'lin'}, {requestId:undefined}, {name:'  '}]) {
+  for (const invalid of [{projectId:'original'}, {subject:'lin'}, {requestId:undefined}, {name:'  '},
+    {region:'San Francisco'}, {region:null}, {region:['wnam']}, {automaticRegion:'weur'}, {address:'Maple Street'}]) {
     assert.equal((await call(rpc, 'create_home', {...args,...invalid})).error.code, 'invalid_arguments');
   }
   const checkUnavailable = async () => {

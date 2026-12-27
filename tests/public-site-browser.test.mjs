@@ -427,7 +427,7 @@ async function privateViewer(t) {
     await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
   });
   const button=name=>page.getByRole('button',{name,exact:true});
-  return {page,button,errors,request,login,directory,settle};
+  return {page,button,errors,request,login,directory,settle,env};
 }
 
 test('an agent can submit a measured model without a floor plan or tool refresh and open it in 3D', {
@@ -498,7 +498,7 @@ test('an agent can submit a measured model without a floor plan or tool refresh 
 test('a visitor keeps the chosen layout through sign-in and can save a chair move in the private copy', {
   skip:!process.env.PLAYWRIGHT_MODULE, timeout:90000,
 }, async t => {
-  const {page,button,errors,login,directory,settle} = await privateViewer(t);
+  const {page,button,errors,login,directory,settle,env} = await privateViewer(t);
   const copy=page.getByRole('link',{name:'Make a copy'});
   await page.goto(origin+projectPath);
   await page.locator('#review-stage canvas').first().waitFor();
@@ -524,6 +524,8 @@ test('a visitor keeps the chosen layout through sign-in and can save a chair mov
   assert.equal(await page.getByLabel('Home name').inputValue(),'Mallorn House');
   assert.match(await page.getByLabel('Project URL').inputValue(),/^mallorn-house-[a-f0-9]{8}$/);
   assert.equal(directory.homes('robin').length,0);
+  const get = t.mock.method(env.PROJECTS,'get');
+  await page.getByLabel('Home region').selectOption({label:'Western Europe'});
   await page.setViewportSize({width:1240,height:920});
   await page.getByLabel('Home name').fill('House of the Golden Wood');
   await button('Create private copy').press('Enter');
@@ -531,6 +533,9 @@ test('a visitor keeps the chosen layout through sign-in and can save a chair mov
   await projectMenu.press('Enter');
   await button('Furniture').waitFor();
   assert.equal(new URL(page.url()).pathname,'/house-of-the-golden-wood');
+  const home = directory.projectBySlug('house-of-the-golden-wood');
+  const first = get.mock.calls.find(call => call.arguments[0].name === home.id);
+  assert.deepEqual(first.arguments[1],{locationHint:'weur'});
   const revision=await page.locator('body').getAttribute('data-project-revision');
   await button('Furniture').press('Enter');
   const panel=page.getByRole('region',{name:'Furniture layout'});

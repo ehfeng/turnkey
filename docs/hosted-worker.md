@@ -2,6 +2,16 @@
 
 A clean app checkout builds the Cloudflare Worker, browser and versions workspace. The Worker can serve a fixed project or route multiple homes through one account directory. House geometry, review files and photos are loaded for the selected project revision. Application deployments and project revisions are independent.
 
+## Regional project placement
+
+In 0.65.0, the account directory requests a [Cloudflare location hint](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) when it first opens a new project's SQLite Durable Object. This covers both blank homes and private copies. Cloudflare chooses the actual location and may use a nearby region. A hint gives no residency guarantee. Changing a home name, signing in elsewhere or upgrading the app cannot move an existing project.
+
+On the creation form, choose **Home region** when the home is elsewhere. **Automatic** uses the browser connection's approximate [Cloudflare request location](https://developers.cloudflare.com/workers/runtime-apis/request/#incomingrequestcfproperties) when available. The app uses the continent, splits North America and Europe approximately by longitude and uses the country for parts of Asia. Only a region code reaches the directory. A browser without enough information gets default placement. Account MCP clients can send the optional [`create_home` region](project-api.md#connect-a-chat-client). Omission always uses default placement on MCP.
+
+Upgrade the Worker hosting `HomeDirectory` before the account app. Both use the existing bindings. The directory adds `home_regions` when it opens. Project coordinators, R2 buckets, Git and preview workers need no changes. The app checks the directory capability before offering the selector or advertising the MCP argument. Refresh the account tool catalog and verify `region` on `create_home`, including the template variant when enabled.
+
+Check a disposable project and a private copy on a test installation. Retry an interrupted request with the original region choice. The directory reuses the reserved ID and the first automatic hint even if the browser has changed networks. Compare [project access timings](performance.md#compare-regional-placement) before considering a separate migration. Existing projects have no in-place relocation path.
+
 ## First project on the account connector
 
 Deploy the native home coordinator supporting geometry-only initialization, spatial queries and required clearance checks, then the account directory with `supportsAgentSetup`, then the app Worker. A combined backend updates the first two together. Older directories retain project-based tool discovery.

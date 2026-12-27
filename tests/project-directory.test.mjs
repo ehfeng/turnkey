@@ -276,7 +276,9 @@ test('failed deletion stays inaccessible across restarts and a confirmed retry r
     cleanup:id=>cleaned.push(id),
   });
   const other = d.registerHome(old);
-  const {id} = await d.createHome('kai',input);
+  const regional = {...input,region:'weur'};
+  const {id} = await d.createHome('kai',regional);
+  assert.equal(db.prepare('SELECT region FROM home_regions WHERE home=?').get(id).region,'weur');
   const target = {projectId:id};
   d.updateHome('kai',{...target,name:'Forest',slug:'forest'});
   d.archiveHome('kai',target);
@@ -289,13 +291,13 @@ test('failed deletion stays inaccessible across restarts and a confirmed retry r
   assert.deepEqual(peer.defaultHome('kai'),other);
   assert.equal(peer.projectById(id),null);
   assert.throws(() => peer.restoreHome('kai',target),{code:'deletion_pending'});
-  await assert.rejects(peer.createHome('kai',input),{status:404});
+  await assert.rejects(peer.createHome('kai',regional),{status:404});
   assert.deepEqual(await peer.deleteHome('kai',confirmation),{projectId:id,deleted:true});
   assert.deepEqual(purged,[id,id]);
   assert.deepEqual(cleaned,[id]);
   assert.deepEqual(peer.ownerHomes('kai'),[]);
   assert.deepEqual(peer.projectById(other.id),other);
-  for (const table of ['home_members','home_preferences','home_originals','home_deletion_requests','home_claims','home_retired_slugs'])
+  for (const table of ['home_members','home_preferences','home_originals','home_deletion_requests','home_claims','home_retired_slugs','home_regions'])
     assert.equal(db.prepare('SELECT 1 FROM '+table+' WHERE home=?').get(id),undefined);
   const after = open();
   assert.throws(() => after.registerHome({...old,id,slug:'other'}),{code:'registration_conflict'});

@@ -2,7 +2,7 @@
 
 **Decision** — Keep one shared SQLite directory per hosted Turnkey installation and one SQLite coordinator per project. Keep raw SQL, private object storage and optional Git-backed builders. Focus the next work on fewer directory calls, reliable migrations and recovery, and safe routing to customer builds.
 
-**Scope** — Version 0.61.0 adds opt-in permit review history to the existing storage model. Directory optimizations, SQL migration tracking and deployment routing remain planned. There is no scheduled move to D1, Postgres or Drizzle. Leave the accepted-history Git export, mirror and publication experiment out of the release.
+**Scope** — Version 0.65.0 adds [regional placement for new project databases](hosted-worker.md#regional-project-placement). The shared directory, private R2 buckets and Git repositories retain their existing locations. Directory optimizations, SQL migration tracking and deployment routing remain planned. There is no scheduled move to D1, Postgres or Drizzle. Leave the accepted-history Git export, mirror and publication experiment out of the release.
 
 ## Who owns each record
 

@@ -273,6 +273,8 @@ Reconnect older account connections to approve home management. Existing authori
 
 When the user requests a separate project and the account catalog lists `create_home`, call it with write access, even if the account has no homes. For example, send `{"name":"Maple House","slug":"maple-house","requestId":"home-7c9f0d"}`. Choose a unique URL segment of up to 63 lowercase letters and digits with single hyphens between words. A reserved or taken slug returns an alternative in `error.details.suggestion`. Generate a fresh request ID of up to 128 letters, digits, underscores or hyphens for each new request. Retry an interrupted call with the same ID and fields.
 
+When `create_home` advertises `region`, use the home’s known location to choose a code from its schema. For example, add `"region":"wnam"` for a home in California. This optional [placement hint](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) applies only when creating the project database, including a new private copy of Mallorn House. Cloudflare chooses the actual location. Omit the field if the home’s region is unknown. Never ask for a street address for placement or infer the location from the assistant’s connection.
+
 The caller owns the new private home. Existing projects and the website’s selected home stay unchanged. The result includes the same fields as a single `list_homes` entry. Omit `template` for an empty home.
 
 ### Read the project data contract

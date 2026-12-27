@@ -121,6 +121,32 @@ async function designRequests(request,env,directory,current) {
   return result.error ? answer({error:result.error.message,code:result.error.code,details:result.error.details},result.status) : answer(result.value);
 }
 
+// Only a browser request is a useful fallback for the home's location. A
+// remote assistant's network would instead locate its own server.
+// https://developers.cloudflare.com/workers/runtime-apis/request/#incomingrequestcfproperties
+function browserRegion(cf) {
+  switch (cf?.continent) {
+    case 'NA':
+    case 'EU': {
+      // Split the two continents with east/west hints approximately. Never
+      // forward the coordinate or guess a coast from missing data.
+      if (typeof cf.longitude !== 'string' || !cf.longitude.trim()) return;
+      const longitude = Number(cf.longitude);
+      if (!Number.isFinite(longitude) || Math.abs(longitude) > 180) return;
+      if (cf.continent === 'EU') return longitude < 16 ? 'weur' : 'eeur';
+      return longitude < -100 || longitude > 170 ? 'wnam' : 'enam';
+    }
+    case 'AS':
+      if (['JP','KR','TW'].includes(cf.country)) return 'apac-ne';
+      if (['BN','ID','KH','LA','MM','MY','PH','SG','TH','TL','VN'].includes(cf.country)) return 'apac-se';
+      if (['AE','BH','IL','IQ','IR','JO','KW','LB','OM','PS','QA','SA','SY','TR','YE'].includes(cf.country)) return 'me';
+      return 'apac';
+    case 'SA': return 'sam';
+    case 'OC': return 'oc';
+    case 'AF': return 'afr';
+  }
+}
+
 async function changeHome(request, env, directory, user) {
   const {origin, pathname} = new URL(request.url);
   if (request.method !== 'POST') return answer({error:'Use POST.'}, 405);
@@ -150,7 +176,9 @@ async function changeHome(request, env, directory, user) {
   if (!creating && (pathname !== '/api/homes/select' || typeof input.id !== 'string')) return unavailable();
   const credential = await writeCredential(request, env, user);
   const result = creating
-    ? await createAccountHome(env, directory, user.subject, input, credential)
+    ? await createAccountHome(env, directory, user.subject, input, credential, {
+        automaticRegion:input.region === undefined ? browserRegion(request.cf) : undefined,
+      })
     : await directory.changeHome(user.subject, 'select', input, credential);
   if (result.error) return answer({error:result.error, suggestion:result.suggestion}, result.status);
   return answer({url:homePath(result.project)});
@@ -290,7 +318,10 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
           return onboardingPage(request, {state:'copy-unavailable', ...await accountOptions(current)});
         }
       }
-      return onboardingPage(request, {state:'create', canCreate, copyLayout, pending, ...await accountOptions(current), homes:await directory.homes(current.subject)});
+      // An older directory returns just the array and ignores new fields.
+      const list = await directory.homes(current.subject, {forCreation:true});
+      return onboardingPage(request, {state:'create', canCreate, copyLayout, pending, ...await accountOptions(current),
+        homes:Array.isArray(list) ? list : list.homes, supportsHomeRegion:list.supportsHomeRegion === true});
     }
     // Workspace bundles are application code shared by all authenticated homes.
     if (pathname.startsWith('/app/workspace/')) return serveWorkspaceAsset(request, user, assets);
@@ -308,7 +339,11 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
       !pathname.startsWith('/api/projects/'+id+'/review/') && pathname !== '/api/projects/'+id+'/mcp';
     const sessionDigest = canRead(request) && !request.headers.has('Upgrade') &&
       (readApi || pathname.startsWith('/api/review-model/')) && await accountSessionDigest(request);
-    project = slug ? await directory.projectBySlug(slug) : await directory.projectById(id, sessionDigest ? {sessionDigest} : undefined);
+    const includePlacement = viewerPage || pathname === '/api/projects/'+id+'/presence' ||
+      pathname === '/api/projects/'+id+'/review-layout/save';
+    const options = includePlacement || sessionDigest
+      ? {...(includePlacement && {includePlacement}), ...(sessionDigest && {sessionDigest})} : undefined;
+    project = slug ? await directory.projectBySlug(slug,options) : await directory.projectById(id,options);
     // Older directories ignore the optional digest. Legacy editor sessions
     // also use the ordinary account and membership path below.
     if (sessionDigest && project && Object.hasOwn(project,'member')) {

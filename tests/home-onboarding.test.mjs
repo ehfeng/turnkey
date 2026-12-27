@@ -11,8 +11,10 @@ test('a fresh account connects one home, changes the browser default, and opens 
   const post = (path, body) => request(path, {method:'POST', body:JSON.stringify(body),
     headers:{Origin:origin, Cookie:owner, 'Content-Type':'application/json'}});
   assert.match(await (await request('/')).text(), /Continue with Google/);
-  assert.match(await (await visit('/')).text(), /Create your home/);
-  const claim = {name:'Glass House', slug:'glass', requestId:'first'};
+  const page = await (await visit('/')).text();
+  assert.match(page, /Create your home/);
+  assert.match(page, /select name="region"/);
+  const claim = {name:'Glass House', slug:'glass', requestId:'first',region:'weur'};
   const create = () => post('/api/homes',claim);
   assert.deepEqual(await (await create()).json(), {url:'/glass'});
   assert.deepEqual(await (await create()).json(), {url:'/glass'});
@@ -135,6 +137,7 @@ test('an older account directory still serves signed-in pages during an app upgr
     const html = await setup.text();
     assert.match(html, /Sign out/);
     assert.doesNotMatch(html, /Display name/);
+    assert.doesNotMatch(html, /select name="region"/);
     const save = await request('/api/account/profile', {method:'POST', headers:{
       Cookie:cookie, Origin:origin, 'Content-Type':'application/json',
     }, body:JSON.stringify({displayName:'Pending migration'})});

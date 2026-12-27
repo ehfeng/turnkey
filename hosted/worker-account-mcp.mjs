@@ -34,7 +34,7 @@ export function hostedAccountService(request, env, directory, render = renderVie
       return grant;
     },
     createHome:env.ALLOW_CREATION === true
-      ? (subject, input) => createAccountHome(env, directory, subject, input, request.headers.get('Authorization'), true)
+      ? (subject, input) => createAccountHome(env, directory, subject, input, request.headers.get('Authorization'), {fromMcp:true})
       : undefined,
     mallorn:canCopyMallorn(env),
     manageHome:(subject, action, input) => directory.changeHome(subject, action, input),

@@ -1,12 +1,18 @@
+import {isProjectRegion} from '../shared/project-region.mjs';
+
 // Both the signed-in website and the account connector copy the same first-party
 // asset. Never accept a project ID, a URL or a model document from a client.
 export function canCopyMallorn(env) {
   return env.REDIRECT_HOME === true && env.ALLOW_CREATION === true && !!env.APP_ASSETS;
 }
 
-export async function createAccountHome(env, directory, subject, input, credential, fromMcp = false) {
-  const {name, slug, requestId, template, layout = 'fireside'} = input;
+export async function createAccountHome(env, directory, subject, input, credential, {fromMcp = false, automaticRegion} = {}) {
+  const {name, slug, requestId, template, layout = 'fireside', region} = input;
   const fields = {name, slug, requestId};
+  if (region !== undefined && !isProjectRegion(region))
+    return {status:400, code:'invalid_region', error:'Choose an available home region.'};
+  if (region !== undefined) fields.region = region;
+  else if (!fromMcp && automaticRegion) fields.automaticRegion = automaticRegion;
   if (template === undefined && input.layout === undefined)
     return directory.changeHome(subject, fromMcp ? 'createFromMcp' : 'create', fields, credential);
   if (!canCopyMallorn(env) || template !== 'mallorn-house' || !['fireside','table-for-eight'].includes(layout))

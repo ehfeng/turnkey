@@ -27,7 +27,7 @@ export function createHomeDirectory(DurableObject) {
       this.#env = env;
       this.#storage = {sql:ctx.storage.sql, transaction:fn => ctx.storage.transactionSync(fn)};
       this.#directory = createProjectDirectory({...this.#storage,env,storage:ctx.storage,
-        provision:project => this.#coordinator(project.id).provisionProject(project),
+        provision:(project, region) => this.#coordinator(project.id, {region}).provisionProject(project),
         purge:async id => {
           const receipt = await this.#coordinator(id).purgeHome(id);
           if (receipt?.projectId !== id || receipt.deleted !== true) throw Error('Incomplete project deletion.');
@@ -59,8 +59,11 @@ export function createHomeDirectory(DurableObject) {
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS directory_upgrades (feature TEXT PRIMARY KEY)');
     }
 
-    #coordinator(id, namespace = this.#env.PROJECTS) {
-      return namespace.get(namespace.idFromName(id));
+    #coordinator(id, {namespace = this.#env.PROJECTS, region} = {}) {
+      const key = namespace.idFromName(id);
+      // Only the first get() for this ID can influence placement.
+      // https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint
+      return region ? namespace.get(key, {locationHint:region}) : namespace.get(key);
     }
 
     #reviewerHome() {
@@ -163,17 +166,30 @@ export function createHomeDirectory(DurableObject) {
         return {status:200, deleted:true};
       });
     }
+    // Only the kind of hint is needed for aggregate request timings.
+    #withPlacement(project, includePlacement) {
+      if (project && includePlacement) {
+        const [row] = this.#storage.sql.exec('SELECT placement FROM home_regions WHERE home=?', project.id);
+        if (row) return {...project, placement:row.placement};
+      }
+      return project;
+    }
     // Signed-in browser reads can resolve the project and its current membership
     // in one private RPC. A valid session without access returns an explicit null.
-    projectById(id, {sessionDigest} = {}) {
-      const project = this.#directory.projectById(id);
+    projectById(id, {sessionDigest, includePlacement} = {}) {
+      const project = this.#withPlacement(this.#directory.projectById(id), includePlacement);
       const session = project && sessionDigest && this.getAccountSession(sessionDigest);
       if (!session) return project;
       const access = this.membership(session.subject, id);
       return {...project, member:access && {...session, role:access.role}};
     }
-    projectBySlug(slug) { return this.#directory.projectBySlug(slug); }
-    homes(subject) { return isReviewerSubject(subject) ? [] : this.#directory.homes(subject); }
+    projectBySlug(slug, {includePlacement} = {}) {
+      return this.#withPlacement(this.#directory.projectBySlug(slug), includePlacement);
+    }
+    homes(subject, {forCreation} = {}) {
+      const homes = isReviewerSubject(subject) ? [] : this.#directory.homes(subject);
+      return forCreation ? {homes, supportsHomeRegion:true} : homes;
+    }
     defaultHome(subject) { return isReviewerSubject(subject) ? null : this.#directory.defaultHome(subject); }
     membership(subject, id) { return isReviewerSubject(subject) ? null : this.#directory.membership(subject, id); }
     workHistory(projectId, action, input) { return this.#directory.workHistory(projectId, action, input); }
@@ -189,11 +205,14 @@ export function createHomeDirectory(DurableObject) {
     pendingMallorn(subject, layout, credential) {
       if (credential === undefined || !this.#browserAccess(subject, credential) ||
           !['fireside','table-for-eight'].includes(layout)) return null;
-      const [claim] = this.#storage.sql.exec(`SELECT h.name, h.slug, c.request AS requestId
+      const [claim] = this.#storage.sql.exec(`SELECT h.name, h.slug, c.request AS requestId, r.region
         FROM home_claims c JOIN homes h ON h.id=c.home JOIN home_starters s ON s.home=c.home
+        LEFT JOIN home_regions r ON r.home=c.home AND r.placement='selected'
         WHERE c.subject=? AND h.ready=0 AND s.starter=? ORDER BY c.rowid LIMIT 1`,
         subject, 'mallorn-house/' + layout);
-      return claim ? {...claim} : null;
+      if (!claim) return null;
+      const {region, ...fields} = claim;
+      return region ? {...fields, region} : fields;
     }
 
     async changeHome(subject, action, input, credential) {
@@ -221,8 +240,8 @@ export function createHomeDirectory(DurableObject) {
               return {status:400, code:'invalid_arguments', error:'Choose a valid Mallorn House layout.'};
             starter = {
               id:'mallorn-house/' + layout,
-              provision:async project => {
-                const receipt = await this.#coordinator(project.id).provisionMallornProject(project, {subject, layout, bundle});
+              provision:async (project, region) => {
+                const receipt = await this.#coordinator(project.id, {region}).provisionMallornProject(project, {subject, layout, bundle});
                 if (receipt?.projectId !== project.id || typeof receipt.revisionId !== 'string' || !receipt.revisionId.trim())
                   throw Error('Incomplete Mallorn House copy.');
               },
@@ -319,7 +338,7 @@ export function createHomeDirectory(DurableObject) {
           authorized,session:typeof credential === 'string' ? credential : undefined,
           selection:(id,revision) => {
             const original = id === this.#env.PROJECT_ID ? this.#env.ORIGINAL_PROJECTS : undefined;
-            return this.#coordinator(id,original).browserSelection({revision,branch:'main'},false);
+            return this.#coordinator(id,{namespace:original}).browserSelection({revision,branch:'main'},false);
           },
         });
         if (result.members) result.members = result.members.map(member => ({
@@ -393,7 +412,7 @@ export function createHomeDirectory(DurableObject) {
         // Earlier app Workers apply account write scope to every returned
         // home. Only a role-aware caller can be given read-only homes.
         const homes = projectRoles === true ? grant.homes : grant.homes.filter(home => home.role !== 'reviewer');
-        return {...grant, homes, supportsHomeCreation:true, supportsHomeManagement:true,
+        return {...grant, homes, supportsHomeCreation:true, supportsHomeRegion:true, supportsHomeManagement:true,
           supportsMallorn:true, supportsAgentSetup:true, supportsProjectMembers:true, supportsProjectSharing:true,
           supportsShareEmail:this.#directory.shares.emailEnabled()};
       } catch (error) {

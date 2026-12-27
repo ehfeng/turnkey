@@ -1,6 +1,7 @@
 import {createWorkHistory} from './work-history.mjs';
 import {createShareDirectory} from './share-directory.mjs';
 import {suggestSlug, validSlug} from '../shared/project-slug.mjs';
+import {isProjectRegion} from '../shared/project-region.mjs';
 import {sha256Hex} from '../shared/digest.mjs';
 import {isReviewerHomeId, isReviewerSubject} from '../shared/reviewer.mjs';
 import {canManageProjectMembers, canManageProjectRole, isInvitableProjectRole, projectMemberRole} from '../shared/project-members.mjs';
@@ -68,6 +69,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     run('CREATE TABLE IF NOT EXISTS home_claims (subject TEXT NOT NULL, request TEXT NOT NULL, home TEXT NOT NULL, PRIMARY KEY(subject, request))');
     run('CREATE INDEX IF NOT EXISTS home_claim_owner ON home_claims(home, subject)');
     run('CREATE TABLE IF NOT EXISTS home_starters (home TEXT PRIMARY KEY, starter TEXT NOT NULL)');
+    run('CREATE TABLE IF NOT EXISTS home_regions (home TEXT PRIMARY KEY, region TEXT, placement TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS managed_homes (home TEXT PRIMARY KEY)');
     run('CREATE TABLE IF NOT EXISTS home_originals (home TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS home_retired_slugs (slug TEXT PRIMARY KEY, home TEXT NOT NULL)');
@@ -298,12 +300,18 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     });
   }
 
-  function claim(subject, {name, slug}, requestId, starter) {
+  function claim(subject, {name, slug}, {requestId, region, automaticRegion}, starter) {
     // A blank-home retry must never activate a partially initialized copy.
     // Only the starter identity belongs here. Its assets live in the project.
-    function checkStarter(id) {
+    function retry(id) {
       if (first('SELECT starter FROM home_starters WHERE home=?', id)?.starter !== starter)
         fail(409, 'request_conflict', 'This request was already used for a different project.');
+      // A retry from another network must reuse the first browser hint.
+      // Only a deliberate region choice is part of the request identity.
+      const saved = first('SELECT region, placement FROM home_regions WHERE home=?', id);
+      if ((saved?.placement === 'selected' ? saved.region : undefined) !== region)
+        fail(409, 'request_conflict', 'Use the original home region to retry this project.');
+      return saved?.region;
     }
     const previous = first(`SELECT homes.*, o.name AS originalName, o.slug AS originalSlug
       FROM home_claims c JOIN homes ON c.home=homes.id LEFT JOIN home_originals o ON o.home=homes.id
@@ -312,28 +320,34 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       if (previous.ready > 1) fail(404, 'unavailable', 'Project unavailable.');
       if ((previous.originalName ?? previous.name) !== name || (previous.originalSlug ?? previous.slug) !== slug)
         fail(409, 'request_conflict', 'This request was already used for a different project.');
-      checkStarter(previous.id);
-      return previous;
+      return {...previous, hint:retry(previous.id)};
     }
     // After a tab closes mid-provisioning the same account can recover the
     // pending claim with the original fields and a fresh request ID.
     const pending = first('SELECT homes.* FROM homes JOIN home_claims ON id=home WHERE slug=? AND name=? AND subject=? AND ready=0 LIMIT 1',
       slug, name, subject);
     const id = pending?.id ?? crypto.randomUUID();
-    if (pending) checkStarter(id);
+    let hint;
+    if (pending) hint = retry(id);
     else {
       checkSlug(slug, name);
       run('INSERT INTO homes VALUES (?,?,?, ?,0)', id, name, slug, '[]');
       if (starter) run('INSERT INTO home_starters VALUES (?,?)', id, starter);
+      hint = region ?? automaticRegion;
+      const placement = region ? 'selected' : automaticRegion ? 'automatic' : 'default';
+      run('INSERT INTO home_regions VALUES (?,?,?)', id, hint ?? null, placement);
     }
     run('INSERT INTO home_claims VALUES (?,?,?)', subject, requestId, id);
-    return first('SELECT * FROM homes WHERE id=?', id);
+    return {...first('SELECT * FROM homes WHERE id=?', id), hint};
   }
 
   async function createHome(subject, input, {select = true, stillAuthorized, starter} = {}) {
     checkSubject(subject);
     const fields = homeFields(input);
-    const {requestId} = input;
+    const {requestId, region, automaticRegion} = input;
+    if ((region !== undefined && !isProjectRegion(region)) ||
+        (automaticRegion !== undefined && !isProjectRegion(automaticRegion)))
+      fail(400, 'invalid_region', 'Choose an available home region.');
     if (typeof requestId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(requestId))
       fail(400, 'invalid_request_id', 'A project request ID is required.');
     const digest = await claimDigest(subject, requestId);
@@ -343,12 +357,12 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       if (stillAuthorized && !stillAuthorized()) fail(403, 'access_denied', 'Sign in to continue.');
       if (first('SELECT 1 FROM deleted_home_claims WHERE digest=?', digest))
         fail(409, 'request_conflict', 'This request has already been used.');
-      return claim(subject, fields, requestId, starter?.id);
+      return claim(subject, fields, {requestId, region, automaticRegion}, starter?.id);
     });
     if (!row.ready) {
       try {
-        if (starter) await starter.provision(project(row));
-        else await provision(project(row));
+        if (starter) await starter.provision(project(row), row.hint);
+        else await provision(project(row), row.hint);
       } catch {
         fail(503, 'provision_failed', 'Could not finish creating your project. Try again.');
       }
@@ -357,6 +371,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
       // A delayed provisioning reply must never reactivate an archived or
       // deleting project that another invocation has already finalized.
       if (first('UPDATE homes SET ready=1 WHERE id=? AND ready=0 RETURNING id', row.id)) {
+        if (row.hint && !region) run('UPDATE home_regions SET region=NULL WHERE home=?', row.id);
         addMember(subject, row.id, 'owner');
         if (select) remember(subject, row.id);
       }
@@ -409,6 +424,8 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     history.forgetAccount(subject);
     shares.forgetAccount(subject);
     run('INSERT OR IGNORE INTO managed_homes SELECT home FROM home_claims WHERE subject=?', subject);
+    // The original region is needed only to compare creation retries.
+    run('UPDATE home_regions SET region=NULL WHERE home IN (SELECT home FROM home_claims WHERE subject=?)', subject);
     for (const table of ['home_members','home_preferences','home_deletion_requests','home_claims','home_invitation_contacts'])
       run('DELETE FROM '+table+' WHERE subject=?', subject);
     return impact;
@@ -515,7 +532,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
         shares.forgetHome(projectId);
         run('INSERT INTO deleted_homes VALUES (?)', projectId);
         for (const digest of digests) run('INSERT INTO deleted_home_claims VALUES (?)', digest);
-        for (const table of ['home_members','home_preferences','home_invitations','home_invitation_contacts','home_claims','home_starters',
+        for (const table of ['home_members','home_preferences','home_invitations','home_invitation_contacts','home_claims','home_starters','home_regions',
           'home_originals','home_retired_slugs','home_deletion_requests','managed_homes']) run('DELETE FROM '+table+' WHERE home=?', projectId);
         run('DELETE FROM homes WHERE id=?', projectId);
       });

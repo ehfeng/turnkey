@@ -4,6 +4,7 @@ import {prepareAccountMenu, prepareSwitcher, rememberInvitation, submitHomeActio
 function prepareCreation(form) {
   const {copyLayout:layout, copyRequest} = form.dataset;
   const name = form.elements.namedItem('name'), slug = form.elements.namedItem('slug');
+  const region = form.elements.namedItem('region');
   const submit = form.querySelector('button[type=submit]'), error = form.querySelector('[role=alert]');
   let edited = false, attempt;
   name.addEventListener('input', () => {
@@ -18,15 +19,19 @@ function prepareCreation(form) {
     event.preventDefault();
     if (submit.disabled) return;
     // Resubmission after a dropped response must replay the same claim.
-    if (attempt?.name !== name.value || attempt.slug !== slug.value)
+    const choice = region?.value || undefined;
+    if (attempt?.name !== name.value || attempt.slug !== slug.value || attempt.region !== choice)
       attempt = {name:name.value, slug:slug.value, requestId:copyRequest ?? crypto.randomUUID(),
+        ...(choice ? {region:choice} : {}),
         ...(layout ? {template:'mallorn-house', layout} : {})};
     name.readOnly = slug.readOnly = true;
+    if (region) region.disabled = true;
     const label = submit.textContent;
     if (layout) submit.textContent = 'Copying…';
     const suggestion = await submitHomeAction('', attempt, submit, error);
     submit.textContent = label;
     name.readOnly = slug.readOnly = !!copyRequest;
+    if (region) region.disabled = !!copyRequest;
     if (!suggestion) return;
     const use = document.createElement('button');
     use.type = 'button';

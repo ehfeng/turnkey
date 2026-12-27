@@ -3,6 +3,7 @@ import {renderView} from './worker-render.mjs';
 import {serveProjectRenderMcp} from './worker-render-mcp.mjs';
 import {readJsonRequest} from '../server/project-api.mjs';
 import {mcpVersion} from '../server/mcp-catalog.mjs';
+import {logPerformance} from '../server/performance-log.mjs';
 import {observeMcpToolCall} from '../server/mcp-usage.mjs';
 import {routeConnector} from './worker-connector.mjs';
 import {signInPath} from '../shared/project-links.mjs';
@@ -127,10 +128,21 @@ async function dispatch(request, env, fetchLegacy, assets, ctx, url = new URL(re
     return directory.fetch(request);
   }
   if (fetchLegacy && ['/edit','/google-login.css'].includes(path)) return fetchLegacy(request);
+  const started = performance.now();
   const context = await resolveHome(request, env, {assets, fetchLegacy});
   if (context instanceof Response) return context;
   const {project, coordinator, member, storage, directory, compatibility, original} = context;
   const {id} = project;
+  // Compare successful requests on new homes without logging the home,
+  // network, region or a claim about the location Cloudflare actually used.
+  function measured(operation, response) {
+    const {placement} = project;
+    if (['selected','automatic','default'].includes(placement) &&
+        (operation === 'presence_join' ? response.status === 101 : response.status === 200) &&
+        (operation !== 'open' || response.headers.get('X-Turnkey-Model') === 'ready'))
+      logPerformance('project_access',started,{operation,placement,outcome:'success'});
+    return response;
+  }
   context.designRequests=directory && env.DESIGN_REQUEST_PROJECTS?.includes(id);
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id || '')) return new Response('Project unavailable.', {status:503,headers:privateHeaders});
   const prefix = '/api/projects/'+id+'/';
@@ -157,12 +169,15 @@ async function dispatch(request, env, fetchLegacy, assets, ctx, url = new URL(re
   const calendar = prefix+'renovation/calendar/';
   if (path.startsWith(calendar)) return routeCalendar(request,context,path.slice(calendar.length));
   if (path === prefix+'presence')
-    return env.PROJECT_PRESENCE ? routeProjectPresence(request,env.PROJECT_PRESENCE,context) : missing();
+    return env.PROJECT_PRESENCE ? measured('presence_join',await routeProjectPresence(request,env.PROJECT_PRESENCE,context)) : missing();
   context.presenceApi = env.PROJECT_PRESENCE ? prefix+'presence' : undefined;
   const rooms = !original && env.REVIEW_ROOMS_ORIGINAL_ONLY === true ? undefined : env.REVIEW_ROOMS;
   if ((path===api+'rooms' || path===api+'rooms/ws') && env.REVIEW_ROOMS)
     return rooms ? routeReviewRoom(request, rooms, coordinator, member, {api, directory, id, original}) : missing();
-  if (path.startsWith(api+'review-layout/')) return routeLayoutRequest(request, coordinator, member, api);
+  if (path.startsWith(api+'review-layout/')) {
+    const response = await routeLayoutRequest(request, coordinator, member, api);
+    return path === api+'review-layout/save' ? measured('layout_save',response) : response;
+  }
   if (path===prefix+'renovation') {
     if (!['GET','POST'].includes(request.method) || request.headers.has('Upgrade'))
       return new Response(null,{status:405,headers:{...privateHeaders,Allow:'GET, POST'}});
@@ -267,7 +282,8 @@ async function dispatch(request, env, fetchLegacy, assets, ctx, url = new URL(re
   // A method error must not confirm a private slug to a nonmember.
   if (!isRead) return directory && !await member() ? context.missingPage() : readonly();
   const viewerFiles = assets && Object.hasOwn(assets,'viewerFiles') ? assets.viewerFiles : undefined;
-  return viewHome(request, context, rooms, Boolean(env.BROWSER), viewerFiles);
+  const response = await viewHome(request, context, rooms, Boolean(env.BROWSER), viewerFiles);
+  return request.method === 'GET' ? measured('open',response) : response;
 }
 
 // The original router alone knows which detached captures were published. Its

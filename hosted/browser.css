@@ -441,11 +441,12 @@ body[data-onboarding] .house-header { margin-bottom: 2rem; }
   display: grid; gap: .45rem; min-width: 0;
   font: .8125rem/1.35 var(--mono); text-transform: uppercase; letter-spacing: .055em;
 }
-.home-content input, .home-url {
+.home-content input, .home-url, #create-home select {
   width: 100%; min-width: 0; background: var(--paper); border: 1px solid var(--field-border); border-radius: 2px;
   font: 400 1rem/1.4 var(--sans); color: inherit; text-transform: none; letter-spacing: normal;
 }
-.home-content input { min-height: 3rem; padding: .7rem .85rem; }
+.home-content input, #create-home select { min-height: 3rem; padding: .7rem .85rem; }
+#region-help { margin-top: .375rem; font-size: .875rem; }
 .home-url { display: flex; align-items: center; padding-left: .85rem; }
 .home-url span { max-width: 60%; color: var(--slate); overflow-wrap: anywhere; }
 .home-url input { flex: 1 1 0; padding-left: .15rem; border: none; }

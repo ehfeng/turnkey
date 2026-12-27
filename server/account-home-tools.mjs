@@ -1,5 +1,6 @@
 import {DesignError} from '../shared/design.mjs';
 import {homeDeletionPath,homePath,projectInvitationPath} from '../shared/project-links.mjs';
+import {projectRegions} from '../shared/project-region.mjs';
 import {validateToolArguments} from './project-api.mjs';
 import {homesSchema} from './public-schemas.mjs';
 
@@ -34,6 +35,15 @@ const copyHomeTool = {
     layout:{type:'string',enum:['fireside','table-for-eight'],description:'Starting furniture layout for mallorn-house. Defaults to fireside. Omit for empty homes.'},
   },createHomeTool.inputSchema.required),
 };
+const region = {
+  type:'string', enum:Object.keys(projectRegions),
+  description:'Best-effort hint for initial project database placement. Omit if the home’s location is unknown. Never request a street address for this. '+
+    Object.entries(projectRegions).map(([code,label])=>code+' = '+label).join(', ')+'.',
+};
+function withRegion(tool) {
+  return {...tool, description:tool.description+' If you know the home’s location, supply its region code.',
+    inputSchema:schema({...tool.inputSchema.properties,region},tool.inputSchema.required)};
+}
 const ownerTools = [
   {name:'update_home', title:'Update home',
     description:'Owner only. Change the display name, URL slug or both on a home. Changing the slug retires its previous URL. The projectId and design stay the same.',
@@ -137,8 +147,10 @@ export function accountHomeTools({createHome,manageHome,listProjectMembers,chang
   function available(grant) {
     const management = manageHome && grant.supportsHomeManagement === true;
     const tools = [management ? listAll : listHomes];
-    if (createHome && grant.supportsHomeCreation === true)
-      tools.push(mallorn && grant.supportsMallorn === true ? copyHomeTool : createHomeTool);
+    if (createHome && grant.supportsHomeCreation === true) {
+      const tool = mallorn && grant.supportsMallorn === true ? copyHomeTool : createHomeTool;
+      tools.push(grant.supportsHomeRegion === true ? withRegion(tool) : tool);
+    }
     if (management) tools.push(...ownerTools);
     if (listProjectMembers && changeProjectMember && grant.supportsProjectMembers === true) {
       tools.push(...(grant.supportsProjectSharing === true ? contributorTools : memberTools));

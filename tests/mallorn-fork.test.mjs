@@ -105,11 +105,16 @@ test('account MCP advertises the optional template, creates a private model and 
   const {inputSchema}=await create();
   assert.deepEqual(inputSchema.properties.template.enum,['mallorn-house']);
   assert.deepEqual(inputSchema.properties.layout.enum,['fireside','table-for-eight']);
+  assert.ok(inputSchema.properties.region.enum.includes('weur'));
   for (const invalid of [{template:'other'},{layout:'other'},{template:undefined,layout:'fireside'},{bundle:{}}])
     assert.equal((await call('create_home',{...starter,...invalid})).error.code,'invalid_arguments');
-  const {projectId,url}=await call('create_home',starter);
+  const get=t.mock.method(env.PROJECTS,'get');
+  const copy={...starter,region:'weur'};
+  const {projectId,url}=await call('create_home',copy);
   assert.equal(url,origin+'/rowan');
-  assert.equal((await call('create_home',starter)).projectId,projectId);
+  const first=get.mock.calls.find(call=>call.arguments[0].name===projectId);
+  assert.deepEqual(first.arguments[1],{locationHint:'weur'});
+  assert.equal((await call('create_home',copy)).projectId,projectId);
   assert.deepEqual((await call('get_model_documentation',{projectId,topic:'tool/create_home'})).inputSchema,inputSchema);
   const [{headRevisionId}]=(await call('list_branches',{projectId})).branches;
   assert.ok(headRevisionId);
