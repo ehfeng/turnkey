@@ -43,14 +43,44 @@ test('hosted search bounds repository calls per page and skips large and binary 
   const first=await searchSourceFiles(repository,commit,input);
   assert.deepEqual(first.matches,[]);
   assert.ok(first.nextCursor);
-  assert.ok(operations<=48);
+  assert.equal(operations,18); // one get, info, readCommit, readTree, then 14 files
   operations=0;
   const second=await searchSourceFiles(repository,commit,{...input,cursor:first.nextCursor});
   assert.deepEqual(second.matches,[{path:'z-result',line:1,column:1,excerpt:'needle'}]);
   assert.equal(second.nextCursor,null);
   assert.equal(first.skipped.oversized+second.skipped.oversized,2);
   assert.equal(first.skipped.binary+second.skipped.binary,2);
-  assert.ok(operations<=48);
+  assert.equal(operations,15);
+});
+
+test('a hosted search reuses shared trees only within a checked repository session',async()=>{
+  const commit='4'.repeat(40),trees=[],scanned=[];
+  let id='fern',opens=0,disposed=0;
+  const branch=name=>({type:'tree',name,hash:name});
+  const contents={root:[branch('design')],design:[branch('chamber'),branch('workshop')]};
+  const repo={
+    info:()=>({id}),
+    readCommit(ref){assert.equal(ref,commit);return {treeHash:'root'};},
+    readTree(hash){
+      trees.push(hash);
+      return contents[hash]??[{type:'blob',mode:'100644',name:'plan.mjs',hash:'9'.repeat(40)}];
+    },
+    readFile({ref,path}){assert.equal(ref,commit);scanned.push(path);return new Blob(['arch']);},
+    [Symbol.dispose](){disposed++;}
+  };
+  const repository=createArtifactsSourceRepository({id,name:id,initialCommit:commit,git:assert.fail,artifacts:{
+    get(){opens++;return repo;}
+  }});
+  const search=()=>searchSourceFiles(repository,commit,{workingCopyId:'private',draftVersion:2,query:'arch'});
+  const page=await search();
+  assert.deepEqual(scanned,['design/chamber/plan.mjs','design/workshop/plan.mjs']);
+  assert.deepEqual(page.matches.map(row=>row.path),scanned);
+  assert.equal(page.nextCursor,null);
+  assert.deepEqual(trees,['root','design','chamber','workshop']);
+  assert.deepEqual([opens,disposed],[1,1]);
+  id='replacement';
+  await assert.rejects(search(),{code:'source_repository_mismatch'});
+  assert.deepEqual([opens,disposed],[2,2]);
 });
 
 test('search reads executable source files and skips symlinks and submodules', async () => {

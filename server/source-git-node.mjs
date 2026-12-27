@@ -43,15 +43,37 @@ export function createGitSourceRepository({directory,id,initialCommit,entrypoint
     await git(['update-ref','refs/turnkey/snapshots/'+oid,oid]);
     return oid;
   };
-  async function read(commitId,path,maxBytes=Infinity) {
-    const ref=assertCommit(commitId)+':'+sourcePath(path);
-    const metadata=await git(['cat-file','--batch-check=%(objecttype) %(objectsize)'],{input:ref+'\n'});
-    const [type,size]=textResult(metadata).split(' ');
-    if (type!=='blob') throw projectError(404,'source_not_found','File was not found.');
-    return Number(size)>maxBytes ? null : (await git(['cat-file','blob',ref])).bytes;
+  async function readFiles(commitId,paths,maxBytes=Infinity) {
+    const commit=assertCommit(commitId);
+    const refs=paths.map(path=>commit+':'+sourcePath(path));
+    // Resolve the pinned paths together. Only request bodies within the
+    // per-file budget, by the exact blob IDs reported by the first command.
+    const metadata=await git(['cat-file','--batch-check'],{input:refs.join('\n')+'\n'});
+    const lines=metadata.bytes.toString().split('\n'),selected=[];
+    const files=paths.map((_,i)=>{
+      const row=/^([a-f0-9]{40}) blob (\d+)$/.exec(lines[i]);
+      if(!row) throw projectError(404,'source_not_found','File was not found.');
+      const byteLength=Number(row[2]);
+      if(byteLength<=maxBytes) selected.push([i,row[1]]);
+      return {byteLength};
+    });
+    if(!selected.length) return files;
+    const {bytes}=await git(['cat-file','--batch'],{input:selected.map(([,oid])=>oid+'\n').join('')});
+    let offset=0;
+    for(const [index,oid] of selected) {
+      const file=files[index],header=oid+' blob '+file.byteLength+'\n';
+      const start=offset+header.length,end=start+file.byteLength;
+      if(bytes.toString('utf8',offset,start)!==header || bytes[end]!==10) throw Error('Invalid Git blob batch.');
+      file.bytes=bytes.subarray(start,end);
+      offset=end+1;
+    }
+    return files;
+  }
+  async function read(commitId,path,maxBytes) {
+    return (await readFiles(commitId,[path],maxBytes))[0].bytes??null;
   }
   return {
-    id,initialCommit:assertCommit(initialCommit),entrypoints,read,readLimited:read,
+    id,initialCommit:assertCommit(initialCommit),entrypoints,read,readFiles,readLimited:read,
     async list(commitId,directoryPath='') {
       sourcePath(directoryPath,true);
       const ref=assertCommit(commitId)+(directoryPath?':'+directoryPath: '^{tree}');
@@ -115,6 +137,7 @@ export function createArtifactsGitWorker({allowedRemote,resolveAttachment}) {
       const env={GIT_CONFIG_COUNT:'2',GIT_CONFIG_KEY_0:'http.extraHeader',GIT_CONFIG_VALUE_0:'Authorization: Bearer '+token,
         GIT_CONFIG_KEY_1:'http.followRedirects',GIT_CONFIG_VALUE_1:'false'};
       const commits=[args.base,...(operation==='merge'?[args.target,args.tip]:operation==='changes'?[args.tip]:[])].map(assertCommit);
+      if(operation==='edit' && args.changesFrom!==undefined) commits.push(assertCommit(args.changesFrom));
       // Fetch only the commits needed by this operation. Git merge uses the
       // retained explicit merge base; unrelated project refs can remain remote.
       await runGit(directory,['fetch','--no-tags',remote,...new Set(commits)],{env});
@@ -127,8 +150,12 @@ export function createArtifactsGitWorker({allowedRemote,resolveAttachment}) {
       if(operation==='changes') return await repo.changes(args.base,args.tip);
       const result=operation==='edit' ? await repo.edit(args.base,args.edits) : await repo.merge(args.base,args.target,args.tip);
       const next=operation==='edit' ? result : result.commit;
+      // The draft's original base can differ from the parent of this edit.
+      // Diff the final tree here while both commits are still available.
+      const changedPaths=operation==='edit' && args.changesFrom!==undefined
+        ? await repo.changes(args.changesFrom,next) : undefined;
       if(next) await runGit(directory,['push',remote,next+':refs/heads/turnkey/snapshots/'+assertCommit(next)],{env});
-      return result;
+      return changedPaths ? {commit:next,changedPaths} : result;
     } finally {await rm(directory,{recursive:true,force:true});}
   };
 }

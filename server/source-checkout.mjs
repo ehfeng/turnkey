@@ -13,7 +13,7 @@ export async function checkoutSource(directory,{remote,token,commit},allowed) {
 export function acceptsCheckout(job,input) {
   return !job.building && !job.checkout && !job.renderOutputId && !!job.checkoutCommit &&
     job.checkoutCommit===input.commit && job.cacheOwner===input.cacheOwner &&
-    job.repositoryId===input.repositoryId && !(job.assetScope && input.cleanBuild);
+    job.repositoryId===input.repositoryId && !(job.assetScope && input.cleanBuild) && (!job.fresh || input.cleanBuild===true);
 }
 
 export function matchesCheckout(job,{commit,cacheOwner,cleanBuild,prepared,token}) {

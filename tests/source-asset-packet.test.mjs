@@ -19,7 +19,7 @@ function fixture(t) {
     assert.equal(start.status,201);
     return {id,reply:await start.json(),packet:bytes=>request(path+'/assets','PUT',bytes),
       single:([sha,bytes])=>request(path+'/assets/'+sha,'PUT',bytes),
-      build:()=>request(path+'/build','POST',JSON.stringify({remote,repositoryId,cacheOwner,commit:checkoutCommit})),
+      build:cleanBuild=>request(path+'/build','POST',JSON.stringify({remote,repositoryId,cacheOwner,commit:checkoutCommit,cleanBuild})),
       clear:()=>request(path,'DELETE')};
   };
 }
@@ -66,6 +66,22 @@ test('only a negotiated missing inventory on a pinned checkout admits packets',a
   const other=await create([tile,glass],{cacheOwner:digest('other')});
   assert.deepEqual(other.reply.missingAssets,[tile[0],glass[0]]);
   await other.clear();
+});
+
+test('clean input packets require all original bytes and never restore or seed cache entries',async t=>{
+  const create=fixture(t),seed=await create([tile]);
+  assert.equal((await seed.single(tile)).status,200);
+  await seed.clear();
+  const freshAssets=[tile[0],glass[0]];
+  const fresh=await create([],{retainedAssets:undefined,freshAssets});
+  assert.deepEqual(fresh.reply.missingAssets,freshAssets);
+  assert.equal((await fresh.build(true)).status,409);
+  assert.equal((await fresh.packet(encodeAssetPacket([tile,glass]))).status,200);
+  for(const flag of [undefined,false,'true']) assert.equal((await fresh.build(flag)).status,409);
+  await fresh.clear();
+  const warm=await create();
+  assert.deepEqual(warm.reply.missingAssets,[glass[0]]);
+  await warm.clear();
 });
 
 test('invalid, duplicate and unexpected packet members cancel the job without seeding any cache entries',async t=>{

@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { createProjectStore } from '../server/project-store.mjs';
-import { createGitSourceRepository } from '../server/source-git-node.mjs';
+import { createArtifactsGitWorker, createGitSourceRepository } from '../server/source-git-node.mjs';
+import { createArtifactsSourceRepository } from '../server/source-artifacts.mjs';
 import { createCloudflareSourceHost } from '../server/source-cloudflare.mjs';
 import { createSourceWorkingCopies,guardSourcePublication } from '../server/source-working-copies.mjs';
 import { createProjectService, handleProjectRequest } from '../server/project-api.mjs';
@@ -73,6 +75,27 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest,sourceOptions={}) {
   return {call,http,base,store,repository,accept,sql,transaction,dir,git};
 }
 
+test('working copy opens and component reads select only the pinned inputs they need',async t=>{
+  const {call,http,base,store}=await fixture(t);
+  const read=t.mock.method(store,'getRevision');
+  const {workingCopyId}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const kinds=()=>read.mock.calls.map(({arguments:[,options]})=>options?.kinds);
+  assert.deepEqual(kinds(),[['source','importProvenance']]);
+  read.mock.resetCalls();
+  const input=(draftVersion,component)=>call('read_working_input',{workingCopyId,draftVersion,component});
+  const model=await input(0,'model');
+  assert.equal(model.value.rooms[0].id,'observatory');
+  assert.equal(model.value.placementValidationVersion,1);
+  assert.equal((await input(0,'catalog')).value,null);
+  assert.deepEqual(kinds(),[['model'],['catalog']]);
+  const catalog={assets:[{id:'cabinet'}]};
+  const changed=await http('set_working_inputs',{workingCopyId,expectedDraftVersion:0,components:{catalog},operationId:'catalog'});
+  assert.equal(changed.status,200);
+  read.mock.resetCalls();
+  assert.deepEqual((await input(1,'catalog')).value,catalog);
+  assert.equal(read.mock.callCount(),0);
+});
+
 test('a newly committed open hints private compute without delaying or breaking MCP work',async t=>{
   const tasks=[],pending=Promise.withResolvers();
   let hints=0;
@@ -127,6 +150,46 @@ test('an authorized resume starts compute before preview and skips validation po
   sql.exec("UPDATE source_reports SET document=json_set(document,'$.runtimeDigest',?)",'a'.repeat(64));
   assert.equal((await call('get_working_copy',{workingCopyId})).validation,undefined);
   assert.equal(hints,3);
+});
+
+test('hosted edits compute cumulative paths in one Git job, including reverts and legacy workers',async t=>{
+  const {call,base,repository,dir}=await fixture(t);
+  const {id,initialCommit}=repository;
+  const remote='https://example.invalid/moss.git';
+  // Exercise the real Git worker with a local-only transport.
+  const executable=execFileSync('/bin/sh',['-c','command -v git'],{encoding:'utf8'}).trim();
+  const local=pathToFileURL(join(dir,'.git')).href;
+  await writeFile(join(dir,'git'),'#!/bin/sh\nexec "'+executable+'" -c protocol.allow=never -c protocol.file.allow=always -c "url.'+local+'.insteadOf='+remote+'" "$@"\n',{mode:0o755});
+  const path=process.env.PATH;
+  t.after(()=>{process.env.PATH=path;});
+  process.env.PATH=dir+delimiter+path;
+  const jobs=[],revoked=[];
+  const repo={info:()=>({id,remote}),createToken:scope=>({id:scope,plaintext:'fixture'}),revokeToken:scope=>revoked.push(scope)};
+  const worker=createArtifactsGitWorker({allowedRemote:(selected,url)=>selected===id && url===remote});
+  let legacy=false;
+  Object.assign(repository,createArtifactsSourceRepository({artifacts:{get:()=>repo},name:id,id,initialCommit,
+    git(request) {
+      jobs.push(request.operation);
+      if(legacy) delete request.args.changesFrom;
+      return worker(request);
+    }
+  }));
+  const {workingCopyId}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const edit=(expectedDraftVersion,edits)=>call('edit_working_files',{workingCopyId,expectedDraftVersion,edits,operationId:'edit-'+expectedDraftVersion});
+  const write=(path,text)=>({op:'write',path,text});
+  const one=await edit(0,[write('note.txt','note')]);
+  const two=await edit(1,[write('extra.txt','extra')]);
+  const three=await edit(2,[{op:'delete',path:'note.txt'}]);
+  assert.deepEqual(one.changedPaths,['note.txt']);
+  assert.deepEqual(two.changedPaths,['extra.txt','note.txt']);
+  assert.deepEqual(three.changedPaths,['extra.txt']);
+  assert.deepEqual(await edit(2,[{op:'delete',path:'note.txt'}]),three);
+  assert.deepEqual(jobs,['edit','edit','edit']);
+  assert.deepEqual(revoked,['write','write','write']);
+  legacy=true;
+  assert.deepEqual((await edit(3,[{op:'delete',path:'extra.txt'}])).changedPaths,[]);
+  assert.deepEqual(jobs.slice(3),['edit','changes']);
+  assert.deepEqual(revoked.slice(3),['write','read']);
 });
 
 test('source edits overlap startup with Git preparation only after ownership and version checks',async t=>{
@@ -368,6 +431,9 @@ test('MCP advertises host timing and preserves the original preview measurements
   });
   const info=await call('get_model_documentation',{topic:'tool/preview_working_copy'});
   assert.match(info.description,/profile\.host/);
+  assert.match(info.description,/profile\.work/);
+  const docs=await call('get_model_documentation',{topic:'source_authoring'});
+  for(const key of ['handoffHits','restoredParts','profile.work']) assert.ok(docs.text.includes(key));
   const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
   const input={workingCopyId,draftVersion};
   for(let i=0;i<2;i++) assert.deepEqual((await call('preview_working_copy',input)).profile.host,host);
@@ -1013,6 +1079,65 @@ test('batch file reads pin a private draft version and bound each encoded entry'
   await assert.rejects(read(['note.txt','absent']),/source_not_found/);
   await assert.rejects(read([]),/Too few items/);
   await assert.rejects(read(Array.from({length:17},(_,i)=>'p'+i)),/Too many items/);
+});
+
+test('Git reads frame binary blobs and symlink text without following links or reading oversized bodies',async t=>{
+  const {git,dir,repository}=await fixture(t);
+  const binary=Buffer.from([0,255,10,0,10]),target='design/vessel.mjs';
+  await writeFile(join(dir,'odd name'),binary);
+  await writeFile(join(dir,'link text'),target);
+  git(['add','odd name','link text']);
+  const link=git(['rev-parse',':link text']);
+  git(['update-index','--add','--cacheinfo','120000,'+link+',link']);
+  git(['-c','user.name=fixture','-c','user.email=fixture@example.test','commit','-m','binary']);
+  const ref=git(['rev-parse','HEAD']);
+  const [first,large,symlink,last]=await repository.readFiles(ref,['odd name',target,'link','link text'],20);
+  assert.deepEqual(first,{byteLength:binary.length,bytes:binary});
+  assert.deepEqual(large,{byteLength:Buffer.byteLength('export const segments = 12;\n')});
+  assert.deepEqual(symlink,{byteLength:target.length,bytes:Buffer.from(target)});
+  assert.deepEqual(last,symlink);
+  await assert.rejects(repository.readFiles(ref,['odd name','design'],20),{code:'source_not_found'});
+});
+
+test('hosted batch reads share one checked handle, preserve order and skip large buffers',async t=>{
+  const {call,base,repository}=await fixture(t);
+  const {workingCopyId,draftVersion,sourceCommit}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const paths=Array.from({length:16},(_,i)=>'file-'+i);
+  let selected=repository.id,opens=0,checks=0,reads=0,disposed=0,active=0,peak=0,buffered=0;
+  const artifacts={get(){
+    opens++;
+    let pending=0;
+    return {
+      info(){checks++;return {id:selected};},
+      async readFile({ref,path}){
+        assert.equal(ref,sourceCommit);
+        reads++;
+        pending++;
+        peak=Math.max(peak,++active);
+        if(path!=='absent') await new Promise(resolve=>setImmediate(resolve));
+        active--;
+        pending--;
+        if(path==='absent') return null;
+        const blob=new Blob([path==='file-3'?'x'.repeat(17000):path]);
+        if(blob.size>16384) blob.arrayBuffer=()=>{buffered++;return new ArrayBuffer(blob.size);};
+        return blob;
+      },
+      [Symbol.dispose](){assert.equal(pending,0);disposed++;}
+    };
+  }};
+  Object.assign(repository,createArtifactsSourceRepository({artifacts,id:selected,name:selected,initialCommit:sourceCommit,git:assert.fail}));
+  const read=(paths,user)=>call('read_working_files',{workingCopyId,draftVersion,paths},user);
+  await assert.rejects(read(paths,'other'),/working_copy_not_found/);
+  await assert.rejects(read(['x','./bad']),/invalid_source_path/);
+  assert.equal(opens,0);
+  assert.deepEqual((await read(paths)).files,paths.map(path=>path==='file-3'
+    ? {path,byteLength:17000,readIndividually:true} : {path,byteLength:path.length,text:path}));
+  assert.deepEqual({opens,checks,reads,disposed,peak,buffered},{opens:1,checks:1,reads:16,disposed:1,peak:4,buffered:0});
+  await assert.rejects(read(['absent','other']),/source_not_found/);
+  assert.equal(disposed,2);
+  selected='different';
+  await assert.rejects(read(paths),/source_repository_mismatch/);
+  assert.deepEqual([reads,checks,disposed],[18,3,3]);
 });
 
 test('a batch-capable source repository receives one validated list and the byte limit',async t=>{

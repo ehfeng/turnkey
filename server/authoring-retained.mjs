@@ -88,34 +88,50 @@ export async function retainedPartJobs({state,preview,readAsset,changedPathsSinc
   if (!binding && !state.importProvenance?.meshInventory) return null;
   if (binding?.version!==1 || !sourceOid(binding.baselineCommit) || !Array.isArray(binding.parts) ||
       typeof changedPathsSince!=='function') throw Error('This captured project requires verified source bindings and its baseline Git tree before it can be built.');
-  const changed=new Set((await changedPathsSince(binding.baselineCommit)).map(path=>sourcePath(path)));
+  const changed=[...new Set((await changedPathsSince(binding.baselineCommit)).map(path=>sourcePath(path)))];
+  const order=new Map(changed.map((path,i)=>[path,i]));
   const affected=new Set(),jobs=[],targets=new Set();
   const cache=graphs??new Map();
   const wallGraphs=new Map();
   const meshParts=describePart ? new Map(binding.parts.filter(part=>part.kind==='mesh').map(part=>[part.id,part])) : null;
   const selected=draftRoom ? binding.parts.filter(part=>
     (part.kind==='mesh'?draftRoom.meshes:draftRoom.assets).has(part.id)) : binding.parts;
-  if (changed.size && read.prefetch) {
+  // Every selected binding checks its baseline even if only one source file
+  // changed. Index each collection on demand and keep the first match.
+  const byKind=new Map();
+  function findRow({kind,id}) {
+    if(!byKind.has(kind)) {
+      const rows=kind==='mesh'?preview.model.meshes:preview.catalog.assets;
+      const index=new Map();
+      for(const row of rows??[]) if(!index.has(row.id)) index.set(row.id,row);
+      byKind.set(kind,index);
+    }
+    return byKind.get(kind).get(id);
+  }
+  if (changed.length && read.prefetch) {
     read.prefetch(selected.map(part=>part.path).filter(path=>/\.[cm]?js$/.test(path)));
   }
   for (const part of selected) {
     const key=JSON.stringify([part.kind,part.id]);
     if (targets.has(key) || !['mesh','asset'].includes(part.kind)) throw Error('Invalid or duplicate retained source target '+key);
     targets.add(key);
-    const rows=part.kind==='mesh'?preview.model.meshes:preview.catalog.assets;
-    const row=rows?.find(r=>r.id===part.id);
+    const row=findRow(part);
     const baseline=row && (part.kind==='mesh'?row.assetRevision:row.sha256);
     const hash=/^(?:sha256:)?([a-f0-9]{64})$/.exec(baseline)?.[1];
     if (!hash || hash!==part.baselineSha256) throw Error('The retained native part differs from its source binding: '+part.id);
     const pendingPlacements=(binding.pendingPlacements??[]).filter(item=>item.meshId===part.id && part.kind==='mesh');
     const poseChanged=pendingPlacements.some(item=>(item.positionMm && JSON.stringify(item.positionMm)!==JSON.stringify(row.positionMm??[0,0,0])) ||
       (item.yawDeg!=null && item.yawDeg!==(row.yawDeg??0)) || (row.roomId && item.roomId && item.roomId!==row.roomId));
-    if (!changed.size && !poseChanged) continue;
+    if (!changed.length && !poseChanged) continue;
     const path=sourcePath(part.path), {inputs,uncertain}=dependencies(path,read,imports,cache,entriesOnly);
     for(const extra of part.inputs??[]) inputs.add(sourcePath(extra));
     if (part.furniturePath) inputs.add(sourcePath(part.furniturePath));
-    const paths=[...changed].filter(p=>inputs.has(p));
-    if (!paths.length && !poseChanged && !(uncertain && changed.size)) continue;
+    // A long-lived workspace may differ from the capture in thousands of
+    // files. Visit the smaller set and preserve the Git order in the job.
+    const paths=inputs.size<changed.length ?
+      [...inputs].filter(p=>order.has(p)).sort((a,b)=>order.get(a)-order.get(b)) :
+      changed.filter(p=>inputs.has(p));
+    if (!paths.length && !poseChanged && !(uncertain && changed.length)) continue;
     for (const p of paths) affected.add(p);
     // Selection is complete. All scoped variants call the same entry.
     if (entriesOnly) {
@@ -181,7 +197,7 @@ export async function retainedPartJobs({state,preview,readAsset,changedPathsSinc
     }
   }
   const workspaceRoot=binding.workspaceRoot && sourcePath(binding.workspaceRoot)+'/';
-  const unbound=[...changed].filter(path=>!affected.has(path) && !(workspaceRoot && path.startsWith(workspaceRoot)));
+  const unbound=changed.filter(path=>!affected.has(path) && !(workspaceRoot && path.startsWith(workspaceRoot)));
   // Only the complete graph can decide whether an edit has no binding.
   if (!draftRoom && unbound.length) throw Error('Source changes outside the verified captured-part bindings require a new capture: '+unbound.slice(0,8).join(', '));
   return jobs;

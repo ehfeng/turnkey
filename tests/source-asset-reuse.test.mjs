@@ -117,6 +117,27 @@ test('only verified uploads can seed a job, with separate repository and owner s
   assert.deepEqual((await (await request(job(),{...input,repositoryId:'annex'})).json()).missingAssets,[sha]);
 });
 
+test('restoring mixed sizes fills an open lane and keeps misses in request order',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'parallel-inputs-'));
+  const cache=createInputAssetCache({parent:root});
+  t.after(async()=>{await cache.close();await rm(root,{recursive:true,force:true});});
+  const path=join(root,'tile');
+  await writeFile(path,original);
+  await cache.remember('scope',sha,path,original.length);
+  const pending=Promise.withResolvers();
+  const keys=Array.from({length:6},(_,i)=>digest('tile'+i));
+  const active=new Set();
+  t.mock.method(cache,'attach',async(scope,key)=>{
+    active.add(key);
+    assert.ok(active.size<=4);
+    if(key===keys[0]) await pending.promise;
+    if(key===keys[5]) pending.resolve();
+    active.delete(key);
+    return key===keys[2];
+  });
+  assert.deepEqual([...await cache.restore('scope',keys,root)],keys.filter(key=>key!==keys[2]));
+});
+
 test('verified job files survive eviction and damaged cache entries are discarded',async t=>{
   const root=await mkdtemp(join(tmpdir(),'input-cache-'));
   t.after(()=>rm(root,{recursive:true,force:true}));

@@ -46,7 +46,11 @@ test('private source preview binds a retained inventory to an authorized actor, 
   const repo={info:async()=>({id:'private',remote:'https://example.invalid/private'}),createToken:async()=>({id:'t',plaintext:'ephemeral'}),
     revokeToken:async id=>{assert.equal(id,'t');revoked=true;}};
   const runtimeDigest=digest('turnkey-release');
-  const profile={incremental:{eligible:2,reused:1,rebuilt:2}};
+  const profile={incremental:{eligible:2,reused:1,rebuilt:2,handoffHits:1,parts:[{partId:'private-mesh'}]},
+    elapsedMs:71,metrics:{workerCpuMs:52},work:{builderRuns:2,builderInputBytes:129,serializeOutputMs:4,
+      builderOutputBytes:136,builderExecMs:7,secret:'private-mesh'},
+    geometry:{rebuiltBytes:120,preparedHits:1,preparedBytes:356,analysisHits:-1,analysisMisses:'private-mesh'},
+    completedStagesMs:{'Run source builders':25,'Validate placements':15,'Assemble geometry':21}};
   const renderWarnings=[{kind:'coplanar_overlap',owners:['screen','panel'],pointM:[0,1,0],areaM2:1,message:'Check the panel.'}];
   const requests=[];
   let runningRelease=runtimeDigest,missingRoomMarker=false;
@@ -110,6 +114,13 @@ test('private source preview binds a retained inventory to an authorized actor, 
     ['deferred',true,false,'ready'],['preview',false,true,'ready'],['preview',true,false,'error'],['strict',false,false,'error']
   ]);
   assert.equal(events[0].outputFiles,4);
+  for(const [key,value] of Object.entries({compilerMs:71,workerCpuMs:52,builderRuns:2,builderInputBytes:129,
+    builderOutputBytes:136,builderExecMs:7,serializeOutputMs:4,rebuiltBytes:120,eligibleParts:2,reusedParts:1,
+    rebuiltParts:2,handoffHits:1,preparedHits:1,preparedBytes:356,buildersMs:25,placementMs:15,assemblyMs:21})) {
+    assert.equal(events[0][key],value,key);
+  }
+  assert.ok(!('analysisHits' in events[0]) && !('analysisMisses' in events[0]));
+  assert.ok(!JSON.stringify(events).includes('private-mesh'));
   assert.equal(events[0].writtenFiles,4);
   assert.equal(events[0].writtenBytes,Object.values(files).join('').length);
   assert.equal(events[1].writtenFiles,0);

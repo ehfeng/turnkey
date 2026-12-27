@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.63.0
+
+The compiler transfers large position, normal and color arrays to QuickJS as binary data when that reduces the payload. Each job still sees an independent, writable JavaScript array. Clean builds use the original JSON transfer. When a retained edit changes geometry, assembly can skip encoding the old document if the change survives UUID normalization.
+
+Fast whole-house previews can pass eligible QuickJS results to the strict build of the same draft. Review still checks the geometry, placements and surfaces. Clean builds bypass all of these caches. Independent retained builders with simple frozen material palettes can qualify under the existing policy. Direct material assignments can leave large vertex arrays outside QuickJS on an isolated cache miss or alongside other recognized direct edits.
+
+After a restart, private compute can recover strictly validated parts from existing output blobs. The project coordinator writes one signed index per editor in the private output bucket. A missing or invalid entry falls back to compilation. No drafts, credentials or validation reports are stored in that index.
+
+The existing MCP preview and review tools expose optional compiler work and reuse counts. No arguments changed. See [performance measurements](docs/performance.md) and the [local audit tool](templates/hosted-source/README.md#incremental-builds). Upgrade private compute and its pinned archive, then the project coordinator with the matching digest and the app. Earlier services continue without persistent reuse. Custom private adapters must forward the negotiated parts route to restore geometry.
+
+## 0.60.1
+
+Project history now fetches one page and one extra revision to check for a next page. Branches, nearby revisions, comparisons and revision-specific documentation read less data. Built-in edit batches on the current head copy each affected component once before final validation. The account app checks home roles together and processes forwarded MCP documentation in one pass.
+
+Working copies use fewer repository requests for edits, searches and file batches. The preview service overlaps input checks with job setup and avoids writing a second copy of unchanged output meshes. Clean builds can send small originals together while still reading and verifying every input independently.
+
+HTTP and MCP arguments are unchanged. Upgrade the private compute runtime and the project coordinators with matching runtime digests, then the home directory and account app. Older compute services keep separate Git comparisons and individual clean uploads. The first project open adds a partial SQLite index on initialization events. History checks more distant ancestry as the client pages through it.
+
 ## 0.61.0
 
 Agents can [record permit milestones and correct reports](docs/project-api.md#permit-history-and-review-times) in the project’s private history. Hosted projects can estimate the remaining time to a first agency response from comparable reviews in the same installation. Owners can opt into sharing historical and future review timing. Sharing starts off. At least five homes with completed responses must qualify for an estimate.

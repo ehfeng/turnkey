@@ -55,6 +55,10 @@ test('source preview reports completed builder timings without project source te
   assert.ok(roomFingerprints[second]);
   assert.deepEqual(profile.builderTimings.map(({roomId,status})=>[roomId,status]),[[first,'completed'],[second,'completed']]);
   assert.ok(profile.builderTimings.every(({elapsedMs,inputBytes})=>elapsedMs>=0&&inputBytes>0));
+  assert.equal(profile.work.builderRuns,2);
+  assert.equal(profile.work.builderInputBytes,profile.builderTimings.reduce((sum,event)=>sum+event.inputBytes,0));
+  assert.equal(profile.work.builderExecMs,profile.builderTimings.reduce((sum,event)=>sum+event.elapsedMs,0));
+  assert.ok(profile.work.builderOutputBytes>0 && profile.work.serializeOutputMs>=0);
   assert.ok(profile.completedStagesMs['Read source tree']>=0);
   assert.ok(profile.completedStagesMs['Run source builders']>=0);
   assert.ok(profile.completedStagesMs['Validate placements']>=0);

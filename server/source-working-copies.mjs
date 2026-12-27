@@ -112,11 +112,11 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   function putVersion(id,n,value) {
     sql.exec('INSERT INTO source_versions VALUES(?,?,?,?)',projectId,id,n,canonical(value));
   }
-  function newDraft(owner,branch,base,value) {
+  function newDraft(owner,branch,base,value,baseState) {
     const id=makeId();
     sql.exec('INSERT INTO source_drafts VALUES(?,?,?,?,?,0)',projectId,id,owner,branch,base);
     putVersion(id,0,value);
-    return describe({id,branch,base,version:0},value);
+    return describe({id,branch,base,version:0},value,baseState);
   }
   function advance(row,value) {
     const n=row.version+1;
@@ -139,8 +139,9 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     return parts?.length ? [...new Set(parts.map(part=>part.path))] : repository.entrypoints??[];
   }
   const baseInputs=(row,v)=>({...store.getRevision(row.base).state,...v.inputs});
-  const describe=(row,v)=>({workingCopyId:row.id,branch:row.branch,baseRevisionId:row.base,draftVersion:row.version,sourceCommit:v.commit,changedPaths:v.changedPaths,
-    entrypoints:entrypoints({...store.getRevision(row.base,{kinds:['source','importProvenance']}).state,...v.inputs}),selection:v.selection??null});
+  const sourceRevision=id=>store.getRevision(id,{kinds:['source','importProvenance']});
+  const describe=(row,v,baseState=sourceRevision(row.base).state)=>({workingCopyId:row.id,branch:row.branch,baseRevisionId:row.base,draftVersion:row.version,sourceCommit:v.commit,changedPaths:v.changedPaths,
+    entrypoints:entrypoints({...baseState,...v.inputs}),selection:v.selection??null});
   function workingInputs(row,v) {
     const state=baseInputs(row,v);
     return {...state,source:{repositoryId:repository.id,commit:v.commit,entrypoints:entrypoints(state)}};
@@ -182,7 +183,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   }
   async function open(input,ctx) {
     return mutate('open',input,ctx,async owner=>{
-      const base=store.getRevision(input.fromRevisionId);
+      const base=sourceRevision(input.fromRevisionId);
       if(base.completeness!=='complete') error(409,'incomplete_revision','An incomplete imported revision must be reconstructed before editing.');
       // Only the host can register a migration binding for this immutable base.
       const binding=hasProjectSource(base.state)?null:await repository.bindingForRevision?.(base.id);
@@ -192,7 +193,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
         const head=selectHead(input.branch);
         if (!head || !isAncestor(store,input.fromRevisionId,head)) error(409,'divergent_base','Choose a revision on the selected branch ancestry.');
         warmAfterCommit();
-        return newDraft(owner,input.branch,base.id,{commit,baseCommit:commit,inputs,changedPaths:[]});
+        return newDraft(owner,input.branch,base.id,{commit,baseCommit:commit,inputs,changedPaths:[]},base.state);
       };
     });
   }
@@ -204,9 +205,13 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       // Hosted Git uses the same compiler. Overlap startup with repository
       // lookup and token issuance after checking ownership and version.
       warmCompute();
-      const commit=await repository.edit(previous.commit,input.edits);
+      const changesFrom=previous.baseCommit??sourceOf(sourceRevision(row.base).state);
+      const result=typeof repository.editWithChanges==='function'
+        ? await repository.editWithChanges(previous.commit,input.edits,changesFrom)
+        : {commit:await repository.edit(previous.commit,input.edits)};
+      const {commit}=result;
       if (!sourceOid(commit)) throw new Error('Source writer returned an invalid commit.');
-      const changedPaths=await repository.changes(previous.baseCommit??sourceOf(store.getRevision(row.base).state),commit);
+      const changedPaths=result.changedPaths??await repository.changes(changesFrom,commit);
       return ()=>{
         expect(draft(row.id,owner),row.version);
         return advance(row,{...previous,commit,changedPaths});
@@ -215,10 +220,11 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   }
   function readInput(input,ctx) {
     const row=draft(input.workingCopyId,ownerOf(ctx));
-    const state=workingState(row,version(row,input.draftVersion));
+    const {inputs}=version(row,input.draftVersion);
     const component=input.component;
     if(!['model','design','catalog','records'].includes(component)) error(400,'invalid_working_inputs','Unknown design component.');
-    const value=state[component]??null;
+    const state=Object.hasOwn(inputs??{},component) ? inputs : store.getRevision(row.base,{kinds:[component]}).state;
+    const value=enforcePhysicalCoverage(state)[component]??null;
     if(!input.group && !input.id) return {component,value,draftVersion:input.draftVersion};
     if(!value || !input.group || !Object.hasOwn(value,input.group) || !Array.isArray(value[input.group])) error(404,'input_group_missing','The working copy does not contain this collection.');
     const group=value[input.group],found=input.id ? group.find(record=>record.id===input.id) : group;
@@ -828,7 +834,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       const changedPaths=await repository.changes(sourceOf(newBase),merged.commit);
       return ()=>{
         currentHead(row.branch,input.ontoRevisionId);
-        return newDraft(owner,row.branch,input.ontoRevisionId,{commit:merged.commit,baseCommit:sourceOf(newBase),inputs,changedPaths});
+        return newDraft(owner,row.branch,input.ontoRevisionId,{commit:merged.commit,baseCommit:sourceOf(newBase),inputs,changedPaths},newBase);
       };
     });
   }

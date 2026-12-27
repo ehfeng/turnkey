@@ -204,7 +204,7 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
   const originalId = env.PROJECT_ID;
   const legacyConnector = env.ORIGINAL_CONNECTOR === 'legacy';
   const directory = env.HOME_DIRECTORY?.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
-  let session;
+  let session, membership;
   const user = () => session ??= account(request, env, directory);
   const signInUrl = signInPath(pathname + search);
   const legacySignOut = env.IDENTITY_ORIGIN ? url.origin === env.IDENTITY_ORIGIN : Boolean(fetchLegacy);
@@ -301,9 +301,21 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
     viewerPage = root || Boolean(slug);
     const queryId = searchParams.get('projectId');
     const id = api?.[1] ?? ((root || workspace) ? queryId : null) ?? originalId;
-    // These routes always need the account. Look it up alongside the project.
-    if (viewerPage || pathname.includes('/review-model/')) user().catch(() => {});
-    project = slug ? await directory.projectBySlug(slug) : await directory.projectById(id);
+    if (viewerPage) user().catch(() => {});
+    // Keep the separate, later membership checks for evidence, sockets and writes.
+    // Scoped MCP always authenticates its bearer token independently of cookies.
+    const readApi = pathname.startsWith('/api/projects/'+id+'/') &&
+      !pathname.startsWith('/api/projects/'+id+'/review/') && pathname !== '/api/projects/'+id+'/mcp';
+    const sessionDigest = canRead(request) && !request.headers.has('Upgrade') &&
+      (readApi || pathname.startsWith('/api/review-model/')) && await accountSessionDigest(request);
+    project = slug ? await directory.projectBySlug(slug) : await directory.projectById(id, sessionDigest ? {sessionDigest} : undefined);
+    // Older directories ignore the optional digest. Legacy editor sessions
+    // also use the ordinary account and membership path below.
+    if (sessionDigest && project && Object.hasOwn(project,'member')) {
+      const {member,...details} = project;
+      membership = Promise.resolve(member && {...member, role:projectMemberRole(member.role)});
+      project = details;
+    }
     if (!project || (queryId !== null && project.id !== queryId) || searchParams.getAll('projectId').length > 1)
       return viewerPage || workspace ? missingPage() : missing();
   }
@@ -315,7 +327,6 @@ export async function resolveHome(request, env, {assets, fetchLegacy}) {
     const access = await directory.membership(current.subject, project.id);
     return access ? {...current, role:projectMemberRole(access.role)} : null;
   }
-  let membership;
   const member = () => membership ??= directoryMember();
   const original = project.id === originalId;
   // A previously invited editor may first arrive via the original editor sign-in.

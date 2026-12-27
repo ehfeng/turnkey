@@ -163,7 +163,15 @@ export function createHomeDirectory(DurableObject) {
         return {status:200, deleted:true};
       });
     }
-    projectById(id) { return this.#directory.projectById(id); }
+    // Signed-in browser reads can resolve the project and its current membership
+    // in one private RPC. A valid session without access returns an explicit null.
+    projectById(id, {sessionDigest} = {}) {
+      const project = this.#directory.projectById(id);
+      const session = project && sessionDigest && this.getAccountSession(sessionDigest);
+      if (!session) return project;
+      const access = this.membership(session.subject, id);
+      return {...project, member:access && {...session, role:access.role}};
+    }
     projectBySlug(slug) { return this.#directory.projectBySlug(slug); }
     homes(subject) { return isReviewerSubject(subject) ? [] : this.#directory.homes(subject); }
     defaultHome(subject) { return isReviewerSubject(subject) ? null : this.#directory.defaultHome(subject); }
@@ -225,9 +233,9 @@ export function createHomeDirectory(DurableObject) {
         if (action === 'list_homes') {
           const owners = this.#directory.ownerHomes(subject);
           const owned = new Map(owners.map(home => [home.id,home]));
-          const active = this.homes(subject).map(home => owned.get(home.id) ?? {...home,status:'active'});
-          const homes = [...active, ...owners.filter(home => home.status !== 'active')];
-          return {homes:homes.map(home => ({...home,role:owned.has(home.id) ? 'owner' : this.membership(subject,home.id)?.role}))};
+          const active = this.#directory.homeMemberships(subject).map(home => ({...home,status:'active',...owned.get(home.id)}));
+          const inactive = owners.filter(home => home.status !== 'active').map(home => ({...home,role:'owner'}));
+          return {homes:[...active,...inactive]};
         }
         if (action === 'update_home') return {project:this.#directory.updateHome(subject, input)};
         if (action === 'archive_home') return {project:this.#directory.archiveHome(subject, input)};
@@ -349,8 +357,9 @@ export function createHomeDirectory(DurableObject) {
         localCallbackPort:this.#env.MCP_LOCAL_CALLBACK_PORT,
         chatgptCallback:this.#env.MCP_CHATGPT_CALLBACK,
         getEditor:req => this.#oauthEditor(req,true), projectMembers:true,
-        homes:subject => this.homes(subject).map(home => ({
-          ...home,role:projectMemberRole(this.membership(subject,home.id)?.role),
+        // Read current roles in the same query as the active project list on every MCP call.
+        homes:subject => isReviewerSubject(subject) ? [] : this.#directory.homeMemberships(subject).map(home => ({
+          ...home,role:projectMemberRole(home.role),
         })),
         reviewerActive:async subject => await this.#reviewer.sync() === subject && this.#reviewer.current(subject),
         signInUrl:path => this.#reviewer.enabled()

@@ -284,7 +284,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
           capabilities:{...capabilities,editTypes,extensionDefinitions:store.extensionDefinitions ?? [],sourceAuthoring:Boolean(sourceAuthoring)} });
         if (!result) fail(404, 'unknown_topic', 'Read get_model_documentation without a topic for this project’s available topics and tools.');
         if (input.revisionId !== undefined) {
-          const revision = store.getRevision(input.revisionId,{includeState:true});
+          const revision = store.getRevision(input.revisionId,{includeState:true,kinds:['source','importProvenance','model']});
           result.revisionId = revision.id;
           result.editPath = 'unavailable';
           if (revision.state && (!revision.completeness || revision.completeness==='complete')) {

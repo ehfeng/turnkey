@@ -168,8 +168,12 @@ test('agent discovers, branches, edits, resolves a real SQLite merge and retries
 
 test('MCP only recommends a working copy for compatible source repositories', async () => {
   const projectId='cabin', sourceAuthoring={projectId};
-  const store={projectId,getRevision:id=>({id,completeness:'complete',
-    state:{source:{repositoryId:'original',commit:'b'.repeat(40)}}})};
+  const runtimeDigest='a'.repeat(64);
+  const store={projectId,getRevision(id,options) {
+    assert.equal(options.includeState,true);
+    assert.deepEqual(options.kinds.toSorted(),['importProvenance','model','source']);
+    return {id,completeness:'complete',state:{source:{repositoryId:'original',commit:'b'.repeat(40),build:{runtimeDigest}}}};
+  }};
   for (const [id,expected] of [['original','working_copy'],['replacement','unavailable'],[undefined,'working_copy']]) {
     const service=createProjectService({store,sourceAuthoring,authorize:()=>({actor:'editor'}),
       geometryAssets:id ? {sourceRepository:{id}} : undefined});
@@ -177,6 +181,7 @@ test('MCP only recommends a working copy for compatible source repositories', as
     const {result}=await (await handleProjectMcpRequest(request,service)).json();
     assert.equal(result.isError,false);
     assert.equal(result.structuredContent.editPath,expected);
+    assert.equal(result.structuredContent.savedRuntimeDigest,runtimeDigest);
   }
 });
 

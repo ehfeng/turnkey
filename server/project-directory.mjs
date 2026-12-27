@@ -94,9 +94,11 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     const row = first('SELECT role FROM home_members JOIN homes ON id=home WHERE subject=? AND home=? AND ready=1', subject, id);
     return row ? {subject, role:row.role} : null;
   }
+  function homeMemberships(subject) {
+    return [...run('SELECT id, name, slug, role FROM home_members JOIN homes ON home=id WHERE subject=? AND ready=1 ORDER BY joined', subject)];
+  }
   function homes(subject) {
-    const rows = run('SELECT id, name, slug FROM home_members JOIN homes ON home=id WHERE subject=? AND ready=1 ORDER BY joined', subject);
-    return [...rows].map(({id, name, slug}) => ({id, name, slug}));
+    return homeMemberships(subject).map(({id, name, slug}) => ({id, name, slug}));
   }
   function defaultHome(subject) {
     const row = first('SELECT home FROM home_preferences WHERE subject=?', subject);
@@ -523,7 +525,7 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     return {projectId, deleted:true};
   }
 
-  return {projectById, archivedProjectById, projectBySlug, membership, homes, defaultHome, selectHome,
+  return {projectById, archivedProjectById, projectBySlug, membership, homeMemberships, homes, defaultHome, selectHome,
     ownerHomes, updateHome, archiveHome, restoreHome, prepareHomeDeletion, reviewHomeDeletion, deleteHome,
     registerHome, hasPendingInvitations, claimInvitations, addMember, revoke, createHome, accountImpact, forgetAccount,
     projectMembers, changeProjectMember, shares, workHistory:history.workHistory};

@@ -1,4 +1,84 @@
-# Geometry benchmark
+# Benchmarks
+
+## Large vertex edits in 0.63.0
+
+Run `node tests/benchmarks/compiler-cache.mjs ../before 4 24 0 position` with a checkout of the earlier compiler at `38f4cbb` and its dependencies in `../before`. The last argument changes the first position coordinate of the door on each revision, so the job must see the full array. Omitting the argument selects the original paint benchmark.
+
+Four alternating pairs on macOS ARM64 with Node 26.4.0 gave these local median times in milliseconds. Both versions reused two unchanged parts. The strict follow-up reused the exact preview's builder result. It still validated the complete scene. All strict output IDs matched clean builds. The fixture includes Git, the compiler worker and in-memory storage with no simulated delay.
+
+| Build | Earlier compiler | 0.63.0 |
+| --- | ---: | ---: |
+| Deferred preview | 644 | 570 |
+| Strict after preview | 439 | 423 |
+| Standalone strict | 635 | 564 |
+| Strict after restart | 769 | 698 |
+| Clean | 1,260 | 1,200 |
+
+## Earlier geometry cache comparison
+
+The 0.61.0 column below refers to the intermediate performance branch at `38f4cbb`. The comparison predates the large vertex edits above.
+
+Use Node 22.12 or later, Git and a POSIX shell. Run these commands from the current checkout with dependencies installed.
+
+```sh
+git worktree add --detach ../turnkey-0601 e52f56d
+npm ci --prefix ../turnkey-0601
+node tests/benchmarks/compiler-cache.mjs ../turnkey-0601 5 24 0
+node tests/benchmarks/compiler-cache.mjs ../turnkey-0601 3 8 40
+```
+
+The arguments select the baseline checkout, number of paired edits, mesh scale and simulated storage delay in milliseconds per GET or PUT. A strict seed build warms both implementations. Each paired edit changes a door finish. An independent lining has a frozen material palette, and a third builder uses an ordinary incremental declaration. The order of the two versions alternates. Each version uses its own private in-memory bucket with the real coordinator, temporary Git repository, compute handler and compiler worker. The restart row replaces the compute server and all its caches while retaining the bucket. Container installation, remote Git latency, review report generation and browser rendering are outside the timer.
+
+The fixture compares preview output IDs across versions and checks every strict output against a clean build. It counts actual builder executions and requires zero on the new review following a fast preview. Both clean paths run all three builders. Large unchanged arrays can stay outside QuickJS only for the narrowly checked material assignment case. A different shared builder can require transferring the whole document again.
+
+Local medians on macOS ARM64 with Node 26.4.0, in milliseconds. Scale 24 uses 12.96 MB of synthetic input geometry and no added delays. Scale 8 uses 4.32 MB with 40 ms of simulated storage latency.
+
+| Build | 0.60.1, scale 24 | 0.61.0, scale 24 | 0.60.1, scale 8 | 0.61.0, scale 8 |
+| --- | ---: | ---: | ---: | ---: |
+| Deferred preview | 1,043 | 438 | 639 | 439 |
+| Strict after preview | 1,132 | 463 | 692 | 412 |
+| Standalone strict on the same edit | 1,036 | 419 | 601 | 399 |
+| Strict after process restart | 1,279 | 557 | 730 | 548 |
+| Clean | 1,268 | 1,270 | 715 | 724 |
+
+On scale 24 the first pass with prepared reuse and the preview handoff took 667 ms for a warm preview across three edits. The next pass kept unchanged geometry outside the guest for the direct material assignment and took 416 ms across three edits. The five-pair run above repeated the comparison against 0.60.1. It sent 361 bytes of builder arguments for that preview, down from 10,800,972. The strict successor used two prepared entries and one handoff. It still ran validation. These measurements do not predict the mix of eligible builders or delays in production.
+
+## Project API, MCP and hosted builds
+
+Compare with Turnkey 0.60.0 from a checkout with dependencies installed. The hosted fixture also needs Git and a POSIX shell.
+
+```sh
+git worktree add --detach ../turnkey-060 ae75a6f
+npm ci --prefix ../turnkey-060
+node tests/benchmarks/project-calls.mjs ../turnkey-060
+node tests/benchmarks/hosted-builds.mjs ../turnkey-060 5 0
+node tests/benchmarks/hosted-builds.mjs ../turnkey-060 5 2
+```
+
+Both scripts alternate the order of the checkouts. The following medians are from a local run on macOS with Node 26.4.0 and no simulated delay. They measure the fixture on this machine. Network traffic, production geometry and service load can change the results.
+
+| Call | 0.60.0 (ms) | 0.60.1 (ms) | SQL statements before → after |
+| --- | ---: | ---: | ---: |
+| MCP list branches with access | 1.266 | 0.079 | 3 → 3 |
+| MCP coordinate documentation at a revision | 0.662 | 0.089 | 7 → 2 |
+| HTTP history, newest 50 revisions | 3.009 | 0.197 | 51 → 1 |
+| HTTP revision neighbors at the head | 1.153 | 0.131 | 3 → 3 |
+| MCP evaluate 12 wall edits | 9.382 | 1.920 | 8 → 3 |
+| MCP apply one wall edit | 5.263 | 2.477 | 22 → 12 |
+| MCP apply 12 wall edits | 11.438 | 2.604 | 22 → 12 |
+| HTTP compare revisions | 1.989 | 0.649 | 14 → 4 |
+
+The project script runs five warmups and 31 measured pairs per call. It times the handler through response creation with a fixed authorized actor and in-memory SQLite. Each project starts with 2,001 imported revisions, 2,001 checkpoints, 1,000 measurements and 1,000 board pins. The script compares parsed responses and the final branch snapshots. It excludes downstream preview work. The first history page returns 51 rows from SQLite including the lookahead, down from 2,051.
+
+| Hosted build | 0.60.0 (ms) | 0.60.1 (ms) | Input uploads before → after |
+| --- | ---: | ---: | ---: |
+| Warm preview with deferred validation | 588 | 476 | 0 → 0 |
+| Warm strict review | 653 | 513 | 0 → 0 |
+| Clean review | 545 | 451 | 481 → 94 |
+
+The hosted script runs the coordinator, private compute handler, local Git and compiler with in-memory storage. The last two arguments set the number of pairs per mode and the simulated delay in milliseconds per upload or inventory check. After one strict seed build per checkout, it compares output IDs and checks work counts across runs. The fixture uses 480 unchanged mesh documents plus one unused input that must stay private. It isolates file transfers and output handling, with no edited builders or browser rendering. Both versions read all 481 originals on every clean build. The new version eliminated 480 duplicate output files in all three modes.
+
+## Geometry benchmark
 
 From the Turnkey checkout with dependencies installed, run `node tests/benchmarks/geometry.mjs` to measure the current code. Pass a second checkout with its own installed dependencies to compare the two revisions on the same inputs. For example, to compare with Turnkey 0.21.3, run these commands in the checkout containing the benchmark.
 

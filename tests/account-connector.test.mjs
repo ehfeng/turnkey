@@ -105,6 +105,31 @@ test('home creation requires account write access, valid inputs and an enabled h
   await checkUnavailable();
 });
 
+test('account MCP reads current roles in a bounded number of queries, including archived owners', async t => {
+  const {directory, directoryStorage, request, login} = homeApp(t);
+  const rpc = await connectRpc(request, await login('lee'));
+  const {projectId} = await call(rpc, 'create_home', {name:'Spruce', slug:'spruce', requestId:'start'});
+  const roles = ['editor','reviewer','contributor','owner'];
+  for (const role of roles) directory.registerHome({id:role, name:role, slug:'house-'+role, members:[{subject:'lee',role}]});
+  await call(rpc, 'archive_home', {projectId:'owner'});
+  const exec = t.mock.method(directoryStorage.sql, 'exec');
+  const queries = () => exec.mock.calls.filter(({arguments:[sql]}) => /\bhome_members\b/.test(sql)).length;
+  const {homes} = await call(rpc, 'list_homes');
+  assert.deepEqual(homes.map(h => h.projectId), [projectId,'editor','reviewer','contributor']);
+  assert.ok(homes.every(home => !Object.hasOwn(home,'role')));
+  assert.equal(queries(), 1);
+  exec.mock.resetCalls();
+  assert.deepEqual((await call(rpc, 'list_branches', {projectId})).branches, []);
+  assert.equal(queries(), 1);
+  directory.revoke('lee','contributor');
+  exec.mock.resetCalls();
+  const result = await call(rpc, 'list_homes', {includeArchived:true});
+  assert.deepEqual(result.homes.map(({role,status}) => [role,status]), [
+    ['owner','active'],['editor','active'],['reviewer','active'],['owner','archived'],
+  ]);
+  assert.ok(queries() <= 3);
+});
+
 test('one account grant lists, opens and edits only the selected member homes as membership changes', async t => {
   const {directory, request, login, settle} = homeApp(t);
   const cookie = await login('ivy');
