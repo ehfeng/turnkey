@@ -22,7 +22,7 @@ function mesh(id,blocks) {
   return Buffer.from(template.replace('[]','['+positions.repeat(blocks).slice(0,-1)+']'));
 }
 
-export async function compilerFixture({scale=1,delay=0}={}) {
+export async function compilerFixture({scale=1,delay=0,editPosition=false}={}) {
   const directory=await mkdtemp(join(tmpdir(),'turnkey-kiln-')),original=process.env.PATH;
   const git=(...args)=>execFileSync('git',['-c','core.hooksPath=/dev/null','-c','commit.gpgSign=false',
     '-c','user.name=Fixture','-c','user.email=test@example.invalid',...args],{cwd:directory,encoding:'utf8'}).trim();
@@ -46,7 +46,10 @@ export async function compilerFixture({scale=1,delay=0}={}) {
     design:{instances:[]},importProvenance:{sourceBindings:{version:1,baselineCommit,parts}}};
   let draftVersion;
   async function edit(revision) {
-    await writeFile(join(directory,'door.mjs'),paint(670+revision));
+    const edit=editPosition ? 'export function editRetainedPart({document}) {'+
+      'document.geometries[0].data.attributes.position.array[0]='+((revision+1)/100)+';return document;}' :
+      paint(670+revision);
+    await writeFile(join(directory,'door.mjs'),edit);
     git('add',...parts.map(p=>p.path));
     git('commit','-qm','Paint '+revision);
     state.source={commit:git('rev-parse','HEAD'),repositoryId};

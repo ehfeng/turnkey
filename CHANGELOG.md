@@ -1,8 +1,10 @@
 # Changelog
 
-## 0.61.0
+## 0.63.0
 
-Fast whole-house previews can pass eligible QuickJS results to the strict build of the same draft. Review still checks the geometry, placements and surfaces. Clean builds bypass all of these caches. Independent retained builders with simple frozen material palettes can qualify under the existing policy. For a shared group of direct material assignments, the compiler can keep large vertex arrays out of QuickJS.
+The compiler transfers large position, normal and color arrays to QuickJS as binary data when that reduces the payload. Each job still sees an independent, writable JavaScript array. Clean builds use the original JSON transfer. When a retained edit changes geometry, assembly can skip encoding the old document if the change survives UUID normalization.
+
+Fast whole-house previews can pass eligible QuickJS results to the strict build of the same draft. Review still checks the geometry, placements and surfaces. Clean builds bypass all of these caches. Independent retained builders with simple frozen material palettes can qualify under the existing policy. Direct material assignments can leave large vertex arrays outside QuickJS on an isolated cache miss or alongside other recognized direct edits.
 
 After a restart, private compute can recover strictly validated parts from existing output blobs. The project coordinator writes one signed index per editor in the private output bucket. A missing or invalid entry falls back to compilation. No drafts, credentials or validation reports are stored in that index.
 

@@ -1,6 +1,22 @@
 # Benchmarks
 
-## Geometry caching in 0.61.0
+## Large vertex edits in 0.63.0
+
+Run `node tests/benchmarks/compiler-cache.mjs ../before 4 24 0 position` with a checkout of the earlier compiler at `38f4cbb` and its dependencies in `../before`. The last argument changes the first position coordinate of the door on each revision, so the job must see the full array. Omitting the argument selects the original paint benchmark.
+
+Four alternating pairs on macOS ARM64 with Node 26.4.0 gave these local median times in milliseconds. Both versions reused two unchanged parts. The strict follow-up reused the exact preview's builder result. It still validated the complete scene. All strict output IDs matched clean builds. The fixture includes Git, the compiler worker and in-memory storage with no simulated delay.
+
+| Build | Earlier compiler | 0.63.0 |
+| --- | ---: | ---: |
+| Deferred preview | 644 | 570 |
+| Strict after preview | 439 | 423 |
+| Standalone strict | 635 | 564 |
+| Strict after restart | 769 | 698 |
+| Clean | 1,260 | 1,200 |
+
+## Earlier geometry cache comparison
+
+The 0.61.0 column below refers to the intermediate performance branch at `38f4cbb`. The comparison predates the large vertex edits above.
 
 Use Node 22.12 or later, Git and a POSIX shell. Run these commands from the current checkout with dependencies installed.
 

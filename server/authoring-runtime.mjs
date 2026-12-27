@@ -2,6 +2,7 @@
 // network, filesystem or process APIs. Module names are resolved in virtual trees.
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { endianness } from 'node:os';
 import { posix } from 'node:path';
 import { getQuickJS, Scope } from 'quickjs-emscripten';
 import { builderEvaluatorSource,builderTimeLimit,builderTimeout,profileBuilders } from './authoring-evaluate.mjs';
@@ -22,7 +23,7 @@ const builtins = new Map([...publicModules.values()].map(name => [
 ]));
 const diagnosticsModule='turnkey:build-diagnostics';
 let mathSource;
-const diagnosticsSource=`const inputs = globalThis.__turnkeyBuildInputs;
+const diagnosticsSource=numeric=>`const inputs = globalThis.__turnkeyBuildInputs;
 delete globalThis.__turnkeyBuildInputs;
 const report = inputs.report;
 const parse = JSON.parse;
@@ -42,7 +43,7 @@ export function takeJobs() {
       jobs[i].retained.document=parse(entry[1]);
     }
   }
-  return jobs;
+  return ${numeric?'restoreAttributes(jobs)':'jobs'};
 }
 const BuildPromise = Promise;
 const then = Function.call.bind(Promise.prototype.then);
@@ -53,17 +54,63 @@ export function finish(evaluation) {
 }
 export default report;`;
 
+// This private module runs first. Convert all binary inputs before project
+// code can replace the array constructor, iterator or typed-array globals.
+// Every job gets an ordinary independent array, including shared inputs.
+const numericSource=`
+const attributes = inputs.attributes;
+for(let i=0;i<attributes.length;i++) {
+  const entry=attributes[i];
+  entry[3]=Array.from(new Float64Array(entry[3]));
+}
+function restoreAttributes(jobs) {
+  for(let i=0;i<attributes.length;i++) {
+    const entry=attributes[i];
+    jobs[entry[0]].retained.document.geometries[entry[1]].data.attributes[entry[2]].array=entry[3];
+  }
+  attributes.length=0;
+  return jobs;
+}`;
+
+// WebAssembly reads little-endian doubles. Use JSON on other hosts.
+const numericLimit=endianness()==='LE' ? 32*1024*1024 : 0;
+const numericNames=['position','normal','color'];
+function compactAttributes(json,shared,budget) {
+  // Start from the exact JSON that would have reached QuickJS. This also
+  // preserves the input conversion of -0 to 0 and nonfinite values to null.
+  const value=JSON.parse(json);
+  const rows=(shared?value:value?.retained?.document)?.geometries;
+  if(!Array.isArray(rows)) return;
+  const arrays=[];
+  let bytes=0;
+  for(const [i,row] of rows.entries()) for(const name of numericNames) {
+    const attribute=row?.data?.attributes?.[name],values=attribute?.array;
+    if(row?.type!=='BufferGeometry' || !Array.isArray(values) || values.length<4096 ||
+        values.length*8>budget || !values.every(Number.isFinite)) continue;
+    const buffer=new Float64Array(values).buffer;
+    budget-=buffer.byteLength;
+    bytes+=buffer.byteLength;
+    arrays.push([i,name,buffer]);
+    attribute.array=null; // Keep this own data property's location and order.
+  }
+  if(!arrays.length) return;
+  // Short integers and repeated zeros are often smaller as JSON. All
+  // replaced characters are ASCII so the length difference is in bytes.
+  const compact=JSON.stringify(value);
+  if(json.length-compact.length>bytes) return {json:compact,arrays};
+}
+
 function isolationError() {
   return Object.assign(Error('The isolated builder requires a full source build.'),{kind:'source_incremental_boundary'});
 }
 
 // Appended to the private first module only for a single planned job.
 // Record denials on the host, even if project code catches the guest exception.
-function isolatedDiagnostics(job) {
+function isolatedDiagnostics(job,source) {
   const identity=JSON.stringify(job.retained ? [job.retained.kind,job.retained.id,job.retained.scopeRoomId,job.roomId] :
     [job.method,job.roomId,job.assetId]);
   const seed=createHash('sha256').update(identity).digest().readUInt32BE();
-  return diagnosticsSource+`
+  return source+`
 const define = Object.defineProperty;
 function deny() {
   report(-2,0);
@@ -110,7 +157,7 @@ export async function runSourceBuilders(options) {
 }
 
 async function execute({jobs, read, state, imports={}, runtime:kind="quickjs",
-  deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile,isolation,onDocuments}) {
+  deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile,isolation,onDocuments,numericInputs=false}) {
   if(isolation!==undefined && (kind!=='quickjs' || state!==undefined || jobs.length!==1 ||
       !(jobs[0].retained ? jobs[0].method==='editRetainedPart' :
         (jobs[0].method==='buildRoom' && jobs[0].roomId || jobs[0].method==='buildAsset' && jobs[0].assetId)) ||
@@ -128,6 +175,7 @@ async function execute({jobs, read, state, imports={}, runtime:kind="quickjs",
   let endStage=profile.stage('Initialize QuickJS',{selectedJobCount:jobs.length,timeoutMs});
   let runtime,vm,interrupted=false,endSerialization,serialize,denied=false;
   let sourceModuleCount=0,sourceModuleBytes=0,sourceModuleLoadMs=0;
+  let numericInputBytes=0,numericCount=0,numericBudget=numericLimit;
   const checkDeadline=()=>{
     if(Date.now()<deadline) return;
     interrupted=true;
@@ -155,7 +203,10 @@ async function execute({jobs, read, state, imports={}, runtime:kind="quickjs",
       }
     };
     runtime.setModuleLoader(planned(name => {
-      if (name===diagnosticsModule) return isolation ? isolatedDiagnostics(jobs[0])+(math?mathGuard:'') : diagnosticsSource;
+      if (name===diagnosticsModule) {
+        const base=diagnosticsSource(numericCount);
+        return (isolation ? isolatedDiagnostics(jobs[0],base)+(math?mathGuard:'') : base)+(numericCount?numericSource:'');
+      }
       if (math && name==='three/three.core.js') return math;
       if (builtins.has(name)) return builtins.get(name);
       if (name.startsWith('addons/')) {
@@ -213,22 +264,37 @@ async function execute({jobs, read, state, imports={}, runtime:kind="quickjs",
       // Several retained parts can reference the same verified geometry.
       // Share the input string only. Each job still parses its own writable
       // document, with the original key order and logical input byte count.
-      const seen=new WeakSet(),shared=new WeakMap();
+      const counts=new WeakMap(),shared=new WeakMap();
       if(jobs.length>1) for(const job of jobs) {
         checkDeadline();
         const doc=job.retained?.document;
         if(!doc || typeof doc!=='object') continue;
-        if(seen.has(doc)) shared.set(doc,null);
-        else seen.add(doc);
+        counts.set(doc,(counts.get(doc)??0)+1);
+      }
+      let attributes;
+      function encode(value,doc,copies) {
+        const json=JSON.stringify(value),size=Buffer.byteLength(json);
+        const compact=numericInputs===true && numericBudget>=4096*8*copies && size<=48*1024*1024 &&
+          Array.isArray(doc?.geometries) && doc.geometries.some(row=>numericNames.some(name=>{
+            const array=row?.data?.attributes?.[name]?.array;
+            return row?.type==='BufferGeometry' && Array.isArray(array) && array.length>=4096;
+          })) && compactAttributes(json,copies>1,numericBudget/copies);
+        const arrays=compact?.arrays?.map(([index,name,buffer])=>{
+          numericBudget-=copies*buffer.byteLength;
+          numericInputBytes+=buffer.byteLength;
+          return [index,name,scope.manage(vm.newArrayBuffer(buffer))];
+        });
+        return {text:scope.manage(vm.newString(compact?.json??json)),size,arrays};
       }
       for(const [index,job] of jobs.entries()) {
         checkDeadline();
         const doc=job.retained?.document;
-        if(shared.has(doc)) {
-          let data=shared.get(doc);
+        const copies=counts.get(doc)??1;
+        let data;
+        if(copies>1) {
+          data=shared.get(doc);
           if(!data) {
-            const json=JSON.stringify(doc);
-            data={text:scope.manage(vm.newString(json)),size:Buffer.byteLength(json)};
+            data=encode(doc,doc,copies);
             shared.set(doc,data);
           }
           const header=JSON.stringify({...job,retained:{...job.retained,document:null}});
@@ -238,13 +304,23 @@ async function execute({jobs, read, state, imports={}, runtime:kind="quickjs",
           vm.setProp(jobData,index,entry);
           profile.inputBytes[index]=Buffer.byteLength(header)-4+data.size; // replace null
         } else {
-          const json=JSON.stringify(job);
-          vm.setProp(jobData,index,scope.manage(vm.newString(json)));
-          profile.inputBytes[index]=Buffer.byteLength(json);
+          data=encode(job,doc,1);
+          vm.setProp(jobData,index,data.text);
+          profile.inputBytes[index]=data.size;
+        }
+        for(const [row,name,buffer] of data.arrays??[]) {
+          attributes??=scope.manage(vm.newArray());
+          const entry=scope.manage(vm.newArray());
+          vm.setProp(entry,0,scope.manage(vm.newNumber(index)));
+          vm.setProp(entry,1,scope.manage(vm.newNumber(row)));
+          vm.setProp(entry,2,scope.manage(vm.newString(name)));
+          vm.setProp(entry,3,buffer);
+          vm.setProp(attributes,numericCount++,entry);
         }
         jobBytes+=profile.inputBytes[index];
       }
       vm.setProp(inputs,'jobs',jobData);
+      if(attributes) vm.setProp(inputs,'attributes',attributes);
       vm.setProp(vm.global,'__turnkeyBuildInputs',inputs);
     });
     const entryImports=jobs.map((job,i) => 'import * as b' + i + ' from ' + JSON.stringify('project/' + sourcePath(job.path)) + ';');
@@ -258,7 +334,8 @@ async function execute({jobs, read, state, imports={}, runtime:kind="quickjs",
       'const evaluate = ' + builderEvaluatorSource() + ';',
       `globalThis.buildResult = finish(evaluate(${math?'guardMath(THREE)':'THREE'},jobs,state,(_,i)=>builders[i],report));`
     ].join('\n');
-    endStage({stateBytes:Buffer.byteLength(stateJson),jobBytes,programBytes:Buffer.byteLength(program)});
+    endStage({stateBytes:Buffer.byteLength(stateJson),jobBytes,programBytes:Buffer.byteLength(program),
+      ...(numericInputBytes?{numericInputBytes}:{})});
     endStage=profile.stage('Evaluate driver and load modules');
     checkDeadline();
     vm.unwrapResult(vm.evalCode(program,'driver',{type:'module'})).dispose();

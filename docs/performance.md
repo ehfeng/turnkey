@@ -75,7 +75,7 @@ For `source_build`, group by `version`, `mode`, `outcome` and `computeState`. Us
 
 ### Measure compiler reuse
 
-For 0.61.0 or later, query successful `source_build` events. Separate clean, deferred and strict builds. Compare like inventories, runtime releases, room scopes and capture settings. Older workers omit some fields. The coordinator logs only selected numeric totals from the current build.
+For 0.63.0 or later, query successful `source_build` events. Separate clean, deferred and strict builds. Compare like inventories, runtime releases, room scopes and capture settings. Older workers omit some fields. The coordinator logs only selected numeric totals from the current build.
 
 - `compilerMs` covers the compiler worker and `workerCpuMs` measures its thread CPU when available. On serial builds `inlineCheckoutMs` measures the Git fetch inside `buildMs`. Parallel builds report the separate `checkoutMs`. Use `buildersMs`, `assemblyMs`, `placementMs` and `surfacesMs` to locate expensive stages.
 - Compare `reusedParts`, `rebuiltParts`, `eligibleParts` and `handoffHits`. The last count covers draft intermediates that avoid running builders again on a strict check. `builderRuns` includes retries. Compute the fraction of jobs that skipped execution as the sum of reused parts and handoff hits divided by the sum of those two counts and rebuilt parts. Only include groups reporting all three fields.

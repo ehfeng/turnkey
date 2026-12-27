@@ -71,24 +71,37 @@ function stableDocument(document,remember) {
   return bytes;
 }
 
-// Both inputs have crossed a JSON boundary. Check key order too, since it is
-// part of the retained bytes. Avoid enumerating every index of numeric arrays.
-function sameDocument(a,b) {
+// Both inputs have crossed a JSON boundary. Compare in serialization order.
+// Only UUID rewrites or overflowing JSON numbers can erase a difference.
+// In those cases defer to the canonical bytes instead of guessing.
+function compareDocuments(a,b) {
   if(a===b) return true;
-  if(!a || !b || typeof a!=='object' || typeof b!=='object') return false;
+  if(!a || !b || typeof a!=='object' || typeof b!=='object') {
+    if(typeof a==='string' && typeof b==='string' && uuid.test(a) && uuid.test(b)) return;
+    if(typeof a==='number' && !Number.isFinite(a) || typeof b==='number' && !Number.isFinite(b)) return;
+    return false;
+  }
+  let result=true;
   if(Array.isArray(a)) {
     if(!Array.isArray(b) || a.length!==b.length) return false;
-    for(let i=0;i<a.length;i++) if(a[i]!==b[i] && !sameDocument(a[i],b[i])) return false;
-    return true;
+    for(let i=0;i<a.length;i++) if(a[i]!==b[i]) {
+      const same=compareDocuments(a[i],b[i]);
+      if(same===false) return false;
+      if(same===undefined) result=undefined;
+    }
+    return result;
   }
   if(Array.isArray(b)) return false;
   const keys=Object.keys(a),other=Object.keys(b);
   if(keys.length!==other.length) return false;
   for(let i=0;i<keys.length;i++) {
     const k=keys[i];
-    if(k!==other[i] || !sameDocument(a[k],b[k])) return false;
+    if(k!==other[i]) return false;
+    const same=compareDocuments(a[k],b[k]);
+    if(same===false) return false;
+    if(same===undefined) result=undefined;
   }
-  return true;
+  return result;
 }
 
 // Removing material depth bias must leave the entire captured presentation
@@ -115,16 +128,24 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
   async function run(group,key) {
     // Never change the inputs of a browser build, a clean build or a
     // shared invocation containing an unrecognized editor.
-    const plan=!group.isolation && (partCache || handoff) && (group.runtime??'quickjs')==='quickjs' &&
-      sharedBuilderPlan(group.jobs,group.read,group.imports);
-    const transfer=plan?.paint && materialTransfer(group.jobs);
-    if(plan) key=plan.key;
+    let transfer;
+    if((partCache || handoff) && (group.runtime??'quickjs')==='quickjs') {
+      if(group.isolation) transfer=materialTransfer(group.jobs,{isolatedRead:group.read});
+      else {
+        const plan=sharedBuilderPlan(group.jobs,group.read,group.imports);
+        if(plan) key=plan.key;
+        if(plan?.paint) transfer=materialTransfer(group.jobs,plan);
+      }
+      // The handoff stores raw guest output. Only consume placeholders
+      // when this invocation can restore exactly the same documents.
+      if(transfer && handoff) key+=':paint:'+transfer.indices.join(',');
+    }
     let docs=handoff?.read(key,group.jobs.length);
     if(docs) {
       for(const job of group.jobs) hits.add(job);
     } else {
       for(const job of group.jobs) executed.add(job);
-      docs=await runSourceBuilders({...group,jobs:transfer?.jobs??group.jobs,
+      docs=await runSourceBuilders({...group,jobs:transfer?.jobs??group.jobs,numericInputs:Boolean(partCache || handoff),
         ...(handoff && key?{onDocuments:text=>handoff.capture(key,text)}:{})});
     }
     return transfer?transfer.restore(docs):docs;
@@ -382,9 +403,10 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
       // QuickJS returns plain JSON. Browser output can contain non-JSON values,
       // so keep the serialization boundary there, including its coercions.
       const plain=manifest.runtime!=='browser';
-      if(plain && original && sameDocument(doc,original)) return {unchanged:true};
+      const same=plain && original ? compareDocuments(doc,original) : undefined;
+      if(same) return {unchanged:true};
       const bytes=stableDocument(doc,plain ? remember : undefined);
-      if(original && bytes.equals(stableDocument(original))) return {unchanged:true};
+      if(original && same===undefined && bytes.equals(stableDocument(original))) return {unchanged:true};
       return {unchanged:false,bytes};
     });
   }
@@ -457,7 +479,8 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     return analyze(['wall-depth-bias-v1',presentationAssets[sha256]??sha256,hash],()=>{
       const before=withoutDepthBias(rebuilt.retained.document);
       const after=withoutDepthBias(parse(blobs.get(hash),'assembly'));
-      return Boolean(before && after && stableDocument(before).equals(encode(after)));
+      return Boolean(before && after && compareDocuments(before,after)!==false &&
+        stableDocument(before).equals(encode(after)));
     });
   }
   const frames=digest(encode(model.rooms.map(({id,levelId,originMm,yawDeg})=>({id,levelId,originMm,yawDeg}))));

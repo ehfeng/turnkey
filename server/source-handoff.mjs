@@ -64,10 +64,21 @@ const expressions=new Set(['Property',
   'ArrayExpression','ObjectExpression','ReturnStatement','IfStatement']);
 const argumentsForPart=new Set(['document','roomId','furniture','partId','state','option','withLevelShell']);
 const reserved=new Set(['prototype','constructor','__proto__','then','toJSON','valueOf','toString']);
-function directEdit(text) {
-  const tree=parseAst(text);
-  const [entry]=tree.body,fn=entry?.declaration;
-  if(tree.body.length!==1 || entry.type!=='ExportNamedDeclaration' || fn?.type!=='FunctionDeclaration' ||
+const maxSourceBytes=256*1024;
+function incrementalDeclaration(statement) {
+  const node=statement.declaration;
+  if(statement.type!=='ExportNamedDeclaration' || node?.type!=='VariableDeclaration' ||
+      node.kind!=='const' || node.declarations.length!==1) return false;
+  const [{id,init}]=node.declarations;
+  return id.type==='Identifier' && id.name==='turnkeyIncremental' &&
+    init?.type==='Literal' && init.value==='retained-document-v1';
+}
+function directEdit(text,isolated=false) {
+  const {body}=parseAst(text);
+  // Only the isolated planner has already verified this opt-in declaration.
+  const entries=isolated ? body.filter(node=>!incrementalDeclaration(node)) : body;
+  const [entry]=entries,fn=entry?.declaration;
+  if(entries.length!==1 || entry.type!=='ExportNamedDeclaration' || fn?.type!=='FunctionDeclaration' ||
       fn.id.name!=='editRetainedPart' || fn.async || fn.generator || fn.params.length!==1 ||
       fn.params[0].type!=='ObjectPattern') return false;
   const names=new Set();
@@ -108,8 +119,8 @@ function directEdit(text) {
 
 export function sharedBuilderPlan(jobs,read,imports={}) {
   try {
-    const paths=new Map();
-    let remaining=256*1024,paint=true;
+    const paths=new Map(),paintPaths=new Set();
+    let remaining=maxSourceBytes;
     for(const {path,retained} of jobs) {
       if(!retained || Object.hasOwn(imports,'project/'+path)) return;
       if(paths.has(path)) continue;
@@ -117,30 +128,43 @@ export function sharedBuilderPlan(jobs,read,imports={}) {
       remaining-=bytes.byteLength;
       const edit=remaining>=0 && directEdit(readSourceText(bytes));
       if(!edit) return;
-      paint&&=edit.paint;
+      if(edit.paint) paintPaths.add(path);
       paths.set(path,hash(bytes));
     }
     const key=hash(JSON.stringify([[...paths],jobs.map(({path,roomId,retained:{id,kind,scopeRoomId}})=>[path,roomId,id,kind,scopeRoomId])]));
-    return {key,paint};
+    return {key,paint:paintPaths.size>0,paintPaths};
   } catch {return;}
+}
+
+function isolatedPaint(path,read) {
+  try {
+    const bytes=read(path);
+    return bytes.byteLength<=maxSourceBytes && directEdit(readSourceText(bytes),true)?.paint;
+  } catch {return false;}
 }
 
 // Keep bulk vertex data on the host. The placeholder preserves key order.
 // Make a separate JSON copy per result just as a full VM round trip does.
-export function materialTransfer(jobs) {
+export function materialTransfer(jobs,{paintPaths,isolatedRead}={}) {
   const original=new Map();
   const compact=jobs.map((job,i)=>{
+    // QuickJS parses a distinct document per job. Other direct editors
+    // can still read or change their own geometry in this same invocation.
+    if(!job.retained || paintPaths && !paintPaths.has(job.path)) return job;
     const doc=job.retained.document;
     if(!doc?.object || doc.isObject3D || !Array.isArray(doc.materials) || !Array.isArray(doc.geometries) ||
         !doc.geometries.every(row=>row?.type==='BufferGeometry') || !doc.geometries.some(row=>{
           const positions=row.data?.attributes?.position?.array;
           return Array.isArray(positions) && positions.length>=4096;
         })) return job;
+    // Reinspect only large isolated misses. Their cache contract alone
+    // does not prove that the builder leaves geometry untouched.
+    if(isolatedRead && !isolatedPaint(job.path,isolatedRead)) return job;
     original.set(i,doc.geometries);
     return {...job,retained:{...job.retained,document:{...doc,geometries:null}}};
   });
   if(!original.size) return;
-  return {jobs:compact,restore(docs) {
+  return {jobs:compact,indices:[...original.keys()],restore(docs) {
     for(const [i,values] of original) docs[i].geometries=JSON.parse(JSON.stringify(values));
     return docs;
   }};

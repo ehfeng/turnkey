@@ -1,13 +1,14 @@
-// node tests/benchmarks/compiler-cache.mjs ../turnkey-0601 [pairs] [scale] [storeDelayMs]
+// node tests/benchmarks/compiler-cache.mjs ../turnkey-0601 [pairs] [scale] [storeDelayMs] [paint|position]
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {compilerFixture} from '../fixtures/compiler-cache.mjs';
 
-const [previous,pairs='5',units='24',latency='0']=process.argv.slice(2);
+const [previous,pairs='5',units='24',latency='0',edit='paint']=process.argv.slice(2);
 const samples=Number(pairs),scale=Number(units),delay=Number(latency);
 assert.ok(previous && [samples,scale,delay].every(Number.isSafeInteger) && samples>0 && scale>0 && delay>=0);
-const fixture=await compilerFixture({scale,delay});
+assert.ok(['paint','position'].includes(edit));
+const fixture=await compilerFixture({scale,delay,editPosition:edit==='position'});
 const data=new Map();
 function record(mode,i,{ms,profile}) {
   if(!data.has(mode)) data.set(mode,[[],[]]);
@@ -62,6 +63,6 @@ try {
   for(const [mode,groups] of data) for(const [i,samples] of groups.entries()) {
     rows.push({mode,version:i?'after':'before',...Object.fromEntries(Object.keys(samples[0]).map(k=>[k,median(samples,k)]))});
   }
-  console.log({samples,scale,delay});
+  console.log({samples,scale,delay,edit});
   console.table(rows);
 } finally {await fixture.close();}

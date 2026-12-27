@@ -233,6 +233,7 @@ async function checkPackage(archive) {
       'project-members.test.mjs','project-members-mcp.test.mjs','share-directory.test.mjs','sharing.test.mjs','worktree-cli.test.mjs','incremental-builders.test.mjs',
       'incremental-source.test.mjs','deferred-source-scene.test.mjs','source-working-copies.test.mjs',
       'source-compiler-cache.test.mjs','source-handoff.test.mjs','retained-material-cache.test.mjs',
+      'source-material-transfer.test.mjs','source-numeric-input.test.mjs','represented-walls.test.mjs',
       'source-part-persistence.test.mjs','source-profile-audit.test.mjs','mixed-compiler.test.mjs',
       'source-transfer.test.mjs','source-asset-packet.test.mjs','source-asset-reuse.test.mjs','source-checkout.test.mjs','source-search.test.mjs',
       'source-prepack.test.mjs','source-container-readiness.test.mjs','source-cloudflare.test.mjs','source-record-inputs.test.mjs',
