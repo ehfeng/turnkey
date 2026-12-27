@@ -145,6 +145,8 @@ test('mobile creation, retry, prompt selection and keyboard access to project an
   }
   const name = page.getByLabel('Home name'), slug = page.getByLabel('Project URL');
   const region = page.getByRole('combobox',{name:'Home region'});
+  assert.match(await region.getAttribute('aria-describedby'),/region-help/);
+  assert.match(await page.locator('#region-help').textContent(),/current region.*saved sign-in region.*Western North America/);
   await name.press('o');
   assert.equal(await name.inputValue(),'o');
   assert.equal(await region.inputValue(),'');

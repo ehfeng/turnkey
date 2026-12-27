@@ -59,6 +59,12 @@ export const regionalStarter = starter => 'regional:' + (starter ?? '');
 // Keep retention rules in the database so a rolled-back directory that only
 // knows homes and home_claims still applies them in the same transaction.
 function installRegionCleanup(run, first) {
+  // Keep the 0.65 trigger intact across rollbacks. A 0.65 directory can
+  // finish a pending signup or fallback claim without knowing these labels.
+  run(`CREATE TRIGGER IF NOT EXISTS home_regions_clear_defaults AFTER UPDATE OF ready ON homes
+    WHEN OLD.ready=0 AND NEW.ready<>0 BEGIN
+      UPDATE home_regions SET region=NULL WHERE home=NEW.id AND placement IN ('signup','fallback');
+    END`);
   const {installed} = first(`SELECT count(*) AS installed FROM sqlite_master WHERE type='trigger'
     AND name IN ('home_regions_activate','home_regions_forget','home_regions_purge')`);
   if (installed === 3) return;
@@ -90,7 +96,7 @@ function installRegionCleanup(run, first) {
 
 // One SQLite directory serializes claims for the whole host. The coordinator
 // may be remote, so provisioning by stable ID must be safe to repeat.
-export function createProjectDirectory({sql, transaction, provision, purge, cleanup, now = Date.now, env = {}, storage}) {
+export function createProjectDirectory({sql, transaction, provision, purge, cleanup, signupRegion, now = Date.now, env = {}, storage}) {
   const run = (query, ...args) => sql.exec(query, ...args);
   const first = (query, ...args) => [...run(query, ...args)][0];
   transaction(() => {
@@ -338,6 +344,17 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     });
   }
 
+  // Only a fresh reservation chooses a location. A retry (including one
+  // from before regional placement) keeps the first lookup's exact hint.
+  function placementFor(subject, region, automaticRegion) {
+    if (region) return {hint:region, placement:'selected'};
+    if (automaticRegion) return {hint:automaticRegion, placement:'automatic'};
+    const signup = signupRegion?.(subject);
+    if (isProjectRegion(signup)) return {hint:signup, placement:'signup'};
+    // Cloudflare's closest hint for US West is Western North America.
+    return {hint:'wnam', placement:'fallback'};
+  }
+
   function claim(subject, {name, slug}, {requestId, region, automaticRegion}, starter) {
     // A blank-home retry must never activate a partially initialized copy.
     // Only the starter identity belongs here. Its assets live in the project.
@@ -376,10 +393,10 @@ export function createProjectDirectory({sql, transaction, provision, purge, clea
     else {
       checkSlug(slug, name);
       run('INSERT INTO homes VALUES (?,?,?, ?,0)', id, name, slug, '[]');
-      hint = region ?? automaticRegion;
-      if (hint || starter) run('INSERT INTO home_starters VALUES (?,?)', id, hint ? regionalStarter(starter) : starter);
-      const placement = region ? 'selected' : automaticRegion ? 'automatic' : 'default';
-      run('INSERT INTO home_regions VALUES (?,?,?)', id, hint ?? null, placement);
+      const choice = placementFor(subject, region, automaticRegion);
+      hint = choice.hint;
+      run('INSERT INTO home_starters VALUES (?,?)', id, regionalStarter(starter));
+      run('INSERT INTO home_regions VALUES (?,?,?)', id, hint, choice.placement);
     }
     run('INSERT INTO home_claims VALUES (?,?,?)', subject, requestId, id);
     return {...first('SELECT * FROM homes WHERE id=?', id), hint};

@@ -37,11 +37,11 @@ const copyHomeTool = {
 };
 const region = {
   type:'string', enum:Object.keys(projectRegions),
-  description:'Best-effort hint for initial project database placement. Omit if the home’s location is unknown. Never request a street address for this. '+
+  description:'Best-effort hint for initial database placement. Omit if unknown. Turnkey uses the creator’s saved sign-in region, then Western North America (wnam). Never request a street address or infer a region from the assistant’s connection. '+
     Object.entries(projectRegions).map(([code,label])=>code+' = '+label).join(', ')+'.',
 };
 function withRegion(tool) {
-  return {...tool, description:tool.description+' If you know the home’s location, supply its region code. Keep the same region and requestId on retries, including after region_unavailable.',
+  return {...tool, description:tool.description+' Supply region if known. Otherwise omit it to use the creator’s saved sign-in region or Western North America. Keep the same region and requestId on retries, including after region_unavailable.',
     inputSchema:schema({...tool.inputSchema.properties,region},tool.inputSchema.required)};
 }
 const ownerTools = [

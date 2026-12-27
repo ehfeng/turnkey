@@ -137,7 +137,7 @@ async function dispatch(request, env, fetchLegacy, assets, ctx, url = new URL(re
   // network, region or a claim about the location Cloudflare actually used.
   function measured(operation, response) {
     const {placement} = project;
-    if (['selected','automatic','default'].includes(placement) &&
+    if (['selected','automatic','signup','fallback','default'].includes(placement) &&
         (operation === 'presence_join' ? response.status === 101 : response.status === 200) &&
         (operation !== 'open' || response.headers.get('X-Turnkey-Model') === 'ready'))
       logPerformance('project_access',started,{operation,placement,outcome:'success'});

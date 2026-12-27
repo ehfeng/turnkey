@@ -33,7 +33,7 @@ test('browser creation uses a coarse fallback only on the first project lookup',
     [{continent:'AS',country:'IN'}, 'apac'], [{continent:'AS',country:'AE'}, 'me'],
     [{continent:'OC'}, 'oc'], [{continent:'AF'}, 'afr'], [{continent:'SA'}, 'sam'],
     [{continent:'NA',longitude:null}], [{continent:'NA',longitude:' '}], [{continent:'EU',longitude:'181'}],
-    [{continent:'NA'}], [{continent:'XX'}], [undefined],
+    [{continent:'NA'}], [{continent:'NA',longitude:'0x12'}], [{continent:'XX'}], [undefined],
   ];
   for (const [index,[cf,expected]] of cases.entries()) {
     const slug = 'fir-'+index;
@@ -42,7 +42,7 @@ test('browser creation uses a coarse fallback only on the first project lookup',
     const home = directory.projectBySlug(slug);
     const calls = () => get.mock.calls.filter(call => call.arguments[0].name === home.id);
     assert.equal(calls().length,1);
-    assert.deepEqual(calls()[0].arguments.slice(1),expected ? [{locationHint:expected}] : []);
+    assert.deepEqual(calls()[0].arguments.slice(1),[{locationHint:expected ?? 'wnam'}]);
     assert.equal((await create(input,{continent:'OC'})).status,200);
     assert.equal(calls().length,1);
     const opened = await request('/'+slug,{headers:{Cookie:cookie}});
@@ -158,7 +158,7 @@ test('access timings distinguish requested placement without recording a region,
   t.mock.method(console,'info',entry => { if (entry.event === 'project_access') events.push(entry); });
   env.APP_ASSETS = {fetch:() => Response.json(sampleApartment())};
   env.PROJECT_PRESENCE = {idFromName:id => id, get:() => ({fetch:() => ({status:101})})};
-  for (const placement of ['automatic','selected','default']) {
+  for (const placement of ['automatic','selected','fallback']) {
     const input = {...claim,slug:placement+'-home',requestId:placement,template:'mallorn-house'};
     if (placement === 'selected') input.region = 'weur';
     const response = await create(input,placement === 'automatic' ? {continent:'OC'} : undefined);

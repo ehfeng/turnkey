@@ -45,6 +45,24 @@ test('older directory writes clear regions immediately, even without reopening t
   assert.equal(region(selected), undefined);
 });
 
+test('upgrading a 0.65 directory clears signup and fallback hints on activation even after rollback', async t => {
+  const {open,sql,transaction} = fixture(t);
+  open();
+  // Reproduce an existing installation with the three original triggers.
+  sql.exec('DROP TRIGGER home_regions_clear_defaults');
+  const directory = createProjectDirectory({sql,transaction,
+    signupRegion:subject => subject === 'first' ? 'weur' : undefined,
+    provision:() => {throw Error('unavailable');},
+  });
+  for (const [subject,placement,region] of [['first','signup','weur'],['second','fallback','wnam']]) {
+    await assert.rejects(directory.createHome(subject,{name:'Elm',slug:subject,requestId:'key'}),{status:503});
+    const [saved] = sql.exec('SELECT home,region FROM home_regions WHERE placement=?',placement);
+    assert.equal(saved.region,region);
+    sql.exec('UPDATE homes SET ready=1 WHERE id=? AND ready=0',saved.home);
+    assert.equal(sql.exec('SELECT region FROM home_regions WHERE home=?',saved.home)[0].region,null);
+  }
+});
+
 test('older starter checks reject pending regional claims until verified activation', async t => {
   const {open, sql} = fixture(t);
   const unavailable = () => { throw Error('interrupted'); };

@@ -27,6 +27,10 @@ export function createHomeDirectory(DurableObject) {
       this.#env = env;
       this.#storage = {sql:ctx.storage.sql, transaction:fn => ctx.storage.transactionSync(fn)};
       this.#directory = createProjectDirectory({...this.#storage,env,storage:ctx.storage,
+        signupRegion:subject => {
+          const [row] = this.#storage.sql.exec('SELECT region FROM account_regions WHERE subject=?', subject);
+          return row?.region;
+        },
         provision:async (project, region) => {
           const receipt = await this.#coordinator(project.id, {region}).provisionProject(project);
           if (receipt?.id !== project.id) throw Error('Incomplete project registration.');
@@ -54,7 +58,6 @@ export function createHomeDirectory(DurableObject) {
         },
       });
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS home_reviews (room TEXT PRIMARY KEY, project TEXT, selector TEXT, access TEXT)');
-      this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS account_profiles (subject TEXT PRIMARY KEY NOT NULL, display_name TEXT NOT NULL)');
       this.#storage.sql.exec('CREATE TABLE IF NOT EXISTS account_profile_icons (subject TEXT PRIMARY KEY NOT NULL, icon TEXT NOT NULL)');
       this.#storage.sql.exec(`CREATE TABLE IF NOT EXISTS account_deletion_requests (
         session TEXT PRIMARY KEY REFERENCES account_sessions(digest) ON DELETE CASCADE,

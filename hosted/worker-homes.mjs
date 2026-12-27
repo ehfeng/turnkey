@@ -10,6 +10,7 @@ import {landingPage, publicResource, isLandingVisit} from './public-site.mjs';
 import {connectorPath, homePath, projectIssuerPath, signInPath} from '../shared/project-links.mjs';
 import {REVIEW_NAME_MAX_LENGTH} from '../shared/collaboration-protocol.mjs';
 import {isAccountIcon} from '../shared/account-icons.mjs';
+import {browserRegion} from '../shared/project-region.mjs';
 import {canEditProject, canManageProjectMembers, projectMemberRole} from '../shared/project-members.mjs';
 import {accountSessionDigest, legacyEditorSessionDigest} from '../server/account-google.mjs';
 import {missing, privateHeaders} from './worker-storage.mjs';
@@ -119,32 +120,6 @@ async function designRequests(request,env,directory,current) {
     return answer({error:'Supply a design action and arguments.'},400);
   const result=await coordinator.productionDesignRequest(input.name,{...input.args,projectId:id},identity);
   return result.error ? answer({error:result.error.message,code:result.error.code,details:result.error.details},result.status) : answer(result.value);
-}
-
-// Only a browser request is a useful fallback for the home's location. A
-// remote assistant's network would instead locate its own server.
-// https://developers.cloudflare.com/workers/runtime-apis/request/#incomingrequestcfproperties
-function browserRegion(cf) {
-  switch (cf?.continent) {
-    case 'NA':
-    case 'EU': {
-      // Split the two continents with east/west hints approximately. Never
-      // forward the coordinate or guess a coast from missing data.
-      if (typeof cf.longitude !== 'string' || !cf.longitude.trim()) return;
-      const longitude = Number(cf.longitude);
-      if (!Number.isFinite(longitude) || Math.abs(longitude) > 180) return;
-      if (cf.continent === 'EU') return longitude < 16 ? 'weur' : 'eeur';
-      return longitude < -100 || longitude > 170 ? 'wnam' : 'enam';
-    }
-    case 'AS':
-      if (['JP','KR','TW'].includes(cf.country)) return 'apac-ne';
-      if (['BN','ID','KH','LA','MM','MY','PH','SG','TH','TL','VN'].includes(cf.country)) return 'apac-se';
-      if (['AE','BH','IL','IQ','IR','JO','KW','LB','OM','PS','QA','SA','SY','TR','YE'].includes(cf.country)) return 'me';
-      return 'apac';
-    case 'SA': return 'sam';
-    case 'OC': return 'oc';
-    case 'AF': return 'afr';
-  }
 }
 
 async function changeHome(request, env, directory, user) {

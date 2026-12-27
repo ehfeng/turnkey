@@ -1,5 +1,6 @@
 import {accountBrand, browserBrand} from '../shared/browser-brand.mjs';
 import {isReviewerSubject} from '../shared/reviewer.mjs';
+import {browserRegion} from '../shared/project-region.mjs';
 
 const sessionName = '__Host-turnkey-account';
 const legacyName = '__Host-turnkey-editor';
@@ -53,6 +54,12 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
   const callback = origin + '/auth/google/callback';
   const run = (query, ...args) => sql.exec(query, ...args);
   transaction(() => {
+    run('CREATE TABLE IF NOT EXISTS account_profiles (subject TEXT PRIMARY KEY NOT NULL, display_name TEXT NOT NULL)');
+    run('CREATE TABLE IF NOT EXISTS account_regions (subject TEXT PRIMARY KEY NOT NULL, region TEXT NOT NULL)');
+    // A rolled-back directory still deletes the profile on account removal.
+    run(`CREATE TRIGGER IF NOT EXISTS account_regions_forget AFTER DELETE ON account_profiles BEGIN
+      DELETE FROM account_regions WHERE subject=OLD.subject;
+    END`);
     run('CREATE TABLE IF NOT EXISTS account_logins (digest TEXT PRIMARY KEY, destination TEXT NOT NULL, expires INTEGER NOT NULL)');
     run('CREATE TABLE IF NOT EXISTS account_sessions (digest TEXT PRIMARY KEY, subject TEXT NOT NULL, expires INTEGER NOT NULL)');
     run(`CREATE TABLE IF NOT EXISTS share_session_emails (
@@ -123,8 +130,15 @@ export function createGoogleAccounts({origin, clientId, clientSecret, sql, trans
     if (!identity) return failure(403);
     if (identity.emailHash) invitations?.claimInvitations(identity.subject, identity.emailHash);
     const token = random(), digest = hex(await hash(token));
+    // The callback comes from the browser. Keep only its first usable coarse
+    // estimate so later sign-ins while traveling cannot replace it.
+    const region = browserRegion(request.cf);
     transaction(() => {
       run('INSERT INTO account_sessions VALUES (?,?,?)', digest, identity.subject, now() + sessionLifetime * 1000);
+      if (region) {
+        run("INSERT OR IGNORE INTO account_profiles VALUES (?, '')", identity.subject);
+        run('INSERT OR IGNORE INTO account_regions VALUES (?, ?)', identity.subject, region);
+      }
       if (invitations?.shares?.emailEnabled()) {
         invitations.shares.verifyContact(identity.subject,identity.email,identity.emailHash);
         if (identity.emailHash) run('INSERT INTO share_session_emails VALUES(?,?)',digest,identity.emailHash);

@@ -183,7 +183,7 @@ function creationForm(host, {copyLayout, pending, pendingHomes, supportsHomeRegi
 <div id="url-error" class="home-error" role="alert"></div>
 ${supportsHomeRegion ? `<div><label>Home region<select name="region" aria-describedby="region-help"${pending ? ' disabled' : ''}>
 <option value="">Automatic</option>${regions}</select></label>
-<p id="region-help">${pending ? 'This copy keeps the original region choice.' : 'Automatic uses your approximate location. If you’re away, choose the region closest to the home.'}</p></div>` : ''}
+<p id="region-help">${pending ? 'This copy keeps the original region choice.' : 'Automatic uses your current region, then your saved sign-in region, then Western North America. If you’re away, choose the region closest to the home.'}</p></div>` : ''}
 <button class="home-primary" type="submit">${pending ? 'Finish private copy' : copyLayout ? 'Create private copy' : 'Create project'}</button></form>`;
 }
 

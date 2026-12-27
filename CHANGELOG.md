@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.66.0
+
+New hosted projects and private copies use the chosen home region first, then the current browser's estimate, then the first region available at successful Google sign-in. With no estimate, Turnkey requests Western North America (`wnam`) as the US West fallback. Account MCP skips the browser estimate and ignores the assistant's network. Existing homes and pending creation requests keep their original placement.
+
+The account stores only a coarse region code until account deletion. [Upgrade the directory first](docs/hosted-worker.md#regional-project-placement) and refresh MCP discovery for the updated `create_home` guidance.
+
 ## 0.65.1
 
 Regional project creation now checks compatibility before reserving a URL. The directory waits for a matching project ID before granting ownership. SQLite enforces region cleanup during rollbacks, and a missing timing measurement no longer blocks project access.

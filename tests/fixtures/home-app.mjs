@@ -73,11 +73,13 @@ export function homeApp(t, googleProfile = subject => ({sub:subject}), {sendEven
   const directory = new Directory(directoryContext, env);
   env.HOME_DIRECTORY = {idFromName, get:() => directory};
   const request = (path, init) => fetchProject(new Request(new URL(path, origin), init), env);
-  async function login(subject, returnTo = '/') {
+  async function login(subject, returnTo = '/', cf) {
     const start = await request('/auth/google?' + new URLSearchParams({returnTo}));
     const state = new URL(start.headers.get('Location')).searchParams.get('state');
     const callback = '/auth/google/callback?' + new URLSearchParams({code:subject, state});
-    const result = await request(callback, {headers:{Cookie:start.headers.get('Set-Cookie').split(';')[0]}});
+    const incoming = new Request(origin+callback, {headers:{Cookie:start.headers.get('Set-Cookie').split(';')[0]}});
+    if (cf) Object.defineProperty(incoming,'cf',{value:cf});
+    const result = await fetchProject(incoming,env);
     assert.equal(result.headers.get('Location'), returnTo);
     return result.headers.getSetCookie()[0].split(';')[0];
   }

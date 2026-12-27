@@ -26,6 +26,7 @@ test('a new account can discover and create a home before selecting a project', 
   assert.equal(create.inputSchema.properties.projectId, undefined);
   assert.ok(create.inputSchema.properties.region.enum.includes('apac-ne'));
   assert.match(create.inputSchema.properties.region.description, /apac-ne = Northeast Asia-Pacific/);
+  assert.match(create.inputSchema.properties.region.description,/saved sign-in region.*Western North America \(wnam\)/);
   assert.equal(create.annotations.readOnlyHint, false);
   assert.equal(create.annotations.idempotentHint, true);
   assert.deepEqual(create.securitySchemes[0].scopes, ['turnkey:read','turnkey:write']);
@@ -48,6 +49,7 @@ test('a new account can discover and create a home before selecting a project', 
   const schema = await call(rpc, 'get_model_documentation', {projectId,topic:'tool/create_home'});
   assert.deepEqual(schema.inputSchema, create.inputSchema);
   const setup = await call(rpc, 'get_model_documentation', {projectId,topic:'setup'});
+  assert.match(create.description,/saved sign-in region.*Western North America/);
   assert.equal(setup.accountTools.find(tool=>tool.name==='create_home').description, create.description);
   assert.deepEqual(setup.accountTools.map(tool => tool.name), ['list_homes','create_home',
     'update_home','archive_home','restore_home','prepare_delete_home','delete_home',
@@ -64,7 +66,7 @@ test('MCP ignores the assistant network and omits region support for an older di
   async function create(slug) {
     const {projectId} = await call(rpc, 'create_home', {name:'Cedar', slug, requestId:slug});
     const first = get.mock.calls.find(call => call.arguments[0].name === projectId);
-    assert.equal(first.arguments[1]?.locationHint, undefined);
+    assert.equal(first.arguments[1]?.locationHint, 'wnam');
   }
   await create('cedar');
   const authorize = directory.authorizeAccount.bind(directory);
