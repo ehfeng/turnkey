@@ -1,4 +1,5 @@
 import {readPinnedBuildScene} from './pinned-build-scene.mjs';
+import {modelObjectsSchema} from './public-schemas.mjs';
 
 const identifier = {type:'string', minLength:1, maxLength:1024};
 const types = ['level', 'room', 'wall', 'door', 'window', 'furniture', 'catalog_asset', 'mesh'];
@@ -114,6 +115,7 @@ async function findObjects(store, input, geometryAssets) {
 export function findModelObjectsTool(store, geometryAssets) {
   return {
     name:'find_model_objects',
+    outputSchema:modelObjectsSchema,
     description:'Find compact room, level, wall, opening, furniture, catalog asset or mesh records at an exact revision. Returns IDs, relationships and known dimensions in millimeters. Page with nextOffset and the same revision and filters. Check availableComponents for older revisions.',
     inputSchema:{type:'object', additionalProperties:false, required:['projectId','revisionId'], properties:{
       projectId:identifier, revisionId:identifier,

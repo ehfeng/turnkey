@@ -44,6 +44,12 @@ async function checkMcp(entry, projectId, version) {
   const names = new Set(tools.map(tool => tool.name));
   assert.ok(overview.structuredContent.workflows.every(group => group.tools.every(tool => names.has(tool))));
   const batch = tools.find(tool => tool.name === 'apply_project_edits');
+  const layouts = tools.find(tool => tool.name === 'evaluate_layouts');
+  assert.equal(layouts.inputSchema.properties.candidates.maxItems, 50);
+  assert.equal(layouts.annotations.readOnlyHint, true);
+  assert.ok(batch.inputSchema.properties.expectedHeadRevisionId);
+  const spatial = await rpc('tools/call', { name: docs.name, arguments: {projectId, topic:'tool/evaluate_layouts'} });
+  assert.deepEqual(spatial.structuredContent.outputSchema, layouts.outputSchema);
   const operations = batch.inputSchema.properties.edits.items.oneOf;
   const extensions = await rpc('tools/call', { name: docs.name, arguments: { projectId, topic: 'extensions' } });
   assert.deepEqual(extensions.structuredContent.definitions, []);
@@ -155,6 +161,9 @@ async function checkPackage(archive) {
     asset: [],
   };
   const requiredFiles = [
+    'bin/api.mjs', 'bin/credentials.mjs', 'server/public-api.mjs', 'server/public-openapi.mjs',
+    'server/public-schemas.mjs', 'server/layout-tools.mjs', 'docs/public-api.md', 'docs/cli-api.md',
+    'skills/turnkey-design/SKILL.md', 'skills/turnkey-design/scripts/compare-layouts.mjs',
     'docs/project-extensions.md', 'shared/project-extensions.mjs', 'server/project-extensions.mjs',
     'docs/project-data.md', 'index.html', 'design.html', 'preview/viewer.mjs', 'preview/project-workspace.mjs',
     'hosted/worker-presence.mjs', 'hosted/project-presence.mjs',
@@ -227,6 +236,7 @@ async function checkPackage(archive) {
     // homes, real OAuth and SQLite, and an in-process webhook receiver.
     await mkdir(join(installed,'tests/fixtures'), {recursive:true});
     const smokeTests=['agent-batch-schema.test.mjs','project-model-integrity.test.mjs','project-merge-integrity.test.mjs',
+      'public-api.test.mjs','cli-api.test.mjs','layout-tools.test.mjs','openapi.test.mjs',
       'permit-estimate.test.mjs','project-permits.test.mjs','work-history.test.mjs','permit-mcp.test.mjs','permit-hosted.test.mjs',
       'project-extensions.test.mjs','project-extension-api.test.mjs','project-extension-boundaries.test.mjs',
       'project-extension-host.test.mjs','project-extension-merge.test.mjs',

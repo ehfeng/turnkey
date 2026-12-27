@@ -193,3 +193,20 @@ test('mixed coordinator versions keep geometry-only setup discoverable in either
     assert.deepEqual(tools.find(tool=>tool.name==='initialize_project').inputSchema.required,['projectId','state']);
   }
 });
+
+test('mixed coordinator versions preserve the optional strict save guard in either discovery order',async()=>{
+  const account=createAccountMcpService({
+    projectService:id=>({listTools:()=>[{
+      name:'apply_project_edits',annotations:{readOnlyHint:false},
+      inputSchema:{type:'object',properties:{
+        ...(id===south.id && {expectedHeadRevisionId:{type:'string'}}),
+        edits:{type:'array',items:{oneOf:[{properties:{type:{const:'move_furniture'}}}]}},
+      }},
+    }]}),
+  });
+  for (const homes of [[north,south],[south,north]]) {
+    const tools=await account.listTools(new Request(origin+'/mcp'),{homes});
+    const tool=tools.find(tool=>tool.name==='apply_project_edits');
+    assert.deepEqual(tool.inputSchema.properties.expectedHeadRevisionId,{type:'string'});
+  }
+});

@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdir,readFile,rename,writeFile,lstat,realpath,rmdir} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
 import {parseArgs} from 'node:util';
+import {accountOrigin,savedToken,scriptToken} from './credentials.mjs';
 import {sourcePath,readSourceText} from '../server/source-paths.mjs';
 
 const usage = 'turnkey worktree <open|review|preview|commit> --directory PATH [--endpoint MCP_URL --project-id ID --branch NAME --path FILE_OR_DIRECTORY] [--annotation FILE] [--fast]';
@@ -15,9 +16,11 @@ export async function worktree(argv) {
   const root = resolve(values.directory);
   const metadata = join(root,'.git','turnkey.json');
   const git = (...args) => execFileSync('git',['-c','core.hooksPath=/dev/null',...args],{cwd:root,encoding:'utf8',stdio:'pipe'});
+  const configured=values.endpoint ?? process.env.TURNKEY_MCP_URL ??
+    (process.env.TURNKEY_ORIGIN ? accountOrigin()+'/mcp' : undefined);
   let session;
   if (command==='open') {
-    const endpoint = values.endpoint ?? process.env.TURNKEY_MCP_URL;
+    const endpoint = configured;
     if (!endpoint || !values['project-id']) throw Error('Opening a working copy requires the endpoint and project ID.');
     // Only initialize a new directory. A failed checkout can be inspected without overwriting user files.
     await mkdir(root,{mode:0o700});
@@ -29,9 +32,14 @@ export async function worktree(argv) {
       (endpoint.protocol!=='https:' && !(endpoint.protocol==='http:' && ['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname)))) {
     throw Error('Use an HTTPS MCP endpoint or a local loopback endpoint.');
   }
-  const token=process.env.TURNKEY_MCP_TOKEN;
-  if (token && (values.endpoint??process.env.TURNKEY_MCP_URL)!==session.endpoint) throw Error('Set TURNKEY_MCP_URL to the checkout endpoint when supplying a bearer token.');
+  // Never choose credentials based solely on the editable checkout metadata.
+  if ((configured || process.env.TURNKEY_MCP_TOKEN) && configured!==session.endpoint)
+    throw Error('Set TURNKEY_MCP_URL to the checkout endpoint.');
+  const supplied=scriptToken(endpoint,{explicitWorktreeEndpoint:values.endpoint===session.endpoint});
+  const useAccount=!supplied && endpoint.protocol==='https:' && configured===session.endpoint &&
+    endpoint.href===endpoint.origin+'/mcp';
   const call=async(name,args)=>{
+    const token=supplied || (useAccount ? await savedToken(endpoint.origin) : undefined);
     const response=await fetch(endpoint,{method:'POST',redirect:'error',
       headers:{Accept:'application/json, text/event-stream','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
       body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:{projectId:session.projectId,...args}}})});

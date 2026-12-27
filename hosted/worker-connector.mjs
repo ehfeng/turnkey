@@ -1,4 +1,5 @@
-import {serveAccountMcp} from './worker-account-mcp.mjs';
+import {handlePublicApi} from '../server/public-api.mjs';
+import {hostedAccountService, serveAccountMcp} from './worker-account-mcp.mjs';
 import {fetchAccountPage} from './worker-account-page.mjs';
 import {readOAuthBody} from '../server/oauth-body.mjs';
 import {missing} from './worker-storage.mjs';
@@ -12,6 +13,9 @@ export async function routeConnector(request, url, env, dispatch, ctx, homeToolG
   if (env.HOME_DIRECTORY) {
     if (origin !== env.IDENTITY_ORIGIN) return missing();
     const directory = env.HOME_DIRECTORY.get(env.HOME_DIRECTORY.idFromName(env.HOME_OBJECT));
+    if (pathname.startsWith('/api/v1/')) {
+      return handlePublicApi(request, hostedAccountService(request, env, directory, undefined, homeToolGroup));
+    }
     if (pathname === '/mcp') {
       // Honor existing browser bookmarks for a home once named mcp.
       if (request.method === 'GET' && request.headers.get('Sec-Fetch-Mode') === 'navigate' &&

@@ -12,6 +12,10 @@ Ask your assistant to build a 3D model from your floor plan or measurements. The
 
 [Investigate production performance](docs/performance.md) · [Changelog](CHANGELOG.md)
 
+## Script a design study
+
+[Sign in with the CLI](docs/cli-api.md) and use the [hosted JSON API](docs/public-api.md) to inspect a measured home, test furniture layouts and render finalists without saving. Run `turnkey api openapi --project-id ID` to discover the installed contract. The [Turnkey skill](skills/turnkey-design/SKILL.md) includes a [50-layout example](docs/public-api.md#compare-50-layouts) that produces a local comparison page.
+
 ## Explore a hosted project
 
 The 3D view fills the window. Select the **project name** at the top left to change floors, rooms and wall elevations. The same menu holds project versions, furniture, visual review, collaboration and account settings when available. Select **View controls** at the bottom right to switch between 3D and Plan, fit the view or measure a distance. Choose **Walk through** from Plan to pick a starting point.

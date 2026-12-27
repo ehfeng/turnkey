@@ -122,6 +122,8 @@ export async function connectRpc(request, cookie, path = '/mcp', scope = 'turnke
   const rpc = (method, params, endpoint = path, headers = {}) => request(endpoint, {method:'POST',
     headers:{Accept:'application/json, text/event-stream', Authorization:'Bearer '+access_token,'Content-Type':'application/json', ...headers},
     body:JSON.stringify({jsonrpc:'2.0', id:1, method, params})});
+  rpc.api = (path, init={}) => request('/api/v1/'+path,{...init,
+    headers:{Authorization:'Bearer '+access_token,...init.headers}});
   rpc.revoke = () => post(server.revocation_endpoint,{client_id,token:access_token});
   return rpc;
 }

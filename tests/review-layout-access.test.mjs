@@ -223,7 +223,9 @@ test('the project service authorizes each layout action before its editor runs a
   assert.deepEqual(await service.editLayout(request(''),'save',input),{saved:true});
   assert.deepEqual(edits,[['save',input,actor]]);
   assert.equal(log.mock.callCount(),0,'Local services leave stdout available to the transport.');
-  assert.equal(service.listTools().some(tool => tool.name.includes('layout')),false);
+  const visible = service.listTools().filter(tool => tool.name.includes('layout'));
+  assert.deepEqual(visible.map(tool => tool.name),['evaluate_layouts']);
+  assert.equal(visible[0].annotations.readOnlyHint,true);
   assert.equal((await handleProjectRequest(request('tools/edit_layout'),service)).status,404);
   const {result} = await (await handleProjectMcpRequest(request('mcp'),service)).json();
   assert.equal(result.structuredContent.error.code,'unsupported_tool');

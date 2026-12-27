@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.64.0
+
+The [hosted design API](docs/public-api.md) supports authenticated JSON requests and per-home OpenAPI discovery. [Sign in from the CLI](docs/cli-api.md) with read access by default. Saved logins refresh automatically for API and account worktree commands.
+
+Use `evaluate_layouts` through HTTP or MCP to measure 50 independent alternatives on one native revision and preview up to three with a shared camera. The [agent skill](skills/turnkey-design/SKILL.md) includes a runnable comparison. Setting `expectedHeadRevisionId` on `apply_project_edits` now prevents intervening changes from altering a reviewed choice. Existing callers can omit the guard.
+
+[Upgrade the coordinators and account app](docs/hosted-worker.md#script-access-in-064) and refresh discovery for the new operation, optional argument and shared output schemas. CLI sign-in needs a fixed localhost callback on the OAuth directory. The viewer and source review requirements are unchanged.
+
 ## 0.63.0
 
 The compiler transfers large position, normal and color arrays to QuickJS as binary data when that reduces the payload. Each job still sees an independent, writable JavaScript array. Clean builds use the original JSON transfer. When a retained edit changes geometry, assembly can skip encoding the old document if the change survives UUID normalization.

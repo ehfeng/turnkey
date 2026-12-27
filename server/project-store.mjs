@@ -523,17 +523,25 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     requireNative(state);
     return validateEvaluation({...evaluateProjectState(state),affectedObjectIds:[]});
   }
-  function evaluateEdits({branch,baseRevisionId,edits,actor}) {
+  // Load and check the head once. Every independent batch starts from the
+  // same revision and goes through the normal publication checks.
+  function createEditEvaluator({branch,baseRevisionId,actor}) {
     checkHead(branch,baseRevisionId);
     const base = getRevision(baseRevisionId);
     assertComplete(base);
     requireNative(base.state);
-    const result = evaluateTypedBatch(handlers,base.state,{branch,baseRevisionId,edits:copy(edits??null),actor},projectId);
-    requireNative(result.state);
-    return {...validateEvaluation(result,base,edits),baseState:base.state};
+    return {base,evaluate(edits) {
+      const result = evaluateTypedBatch(handlers,base.state,{branch,baseRevisionId,edits:copy(edits??null),actor},projectId);
+      requireNative(result.state);
+      return {...validateEvaluation(result,base,edits),baseState:base.state};
+    }};
+  }
+  function evaluateEdits(input) {
+    return createEditEvaluator(input).evaluate(input.edits);
   }
   function applyEdits(input) {
     return operation('apply_edits',input,op=>{
+      if (op.expectedHeadRevisionId !== undefined) checkHead(op.branch,op.expectedHeadRevisionId);
       const {base,live} = editBase(op);
       const observed = receiptBase(op,base,live);
       const {state,affectedObjectIds} = applyTypedBatch(handlers,observed,live.state,op,live.id,projectId);
@@ -855,7 +863,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   }
   const renovation = createProjectRenovation({sql,projectId,operation,emit,now});
   const permits = createProjectPermits({sql,projectId,transaction,operation,emit,now,first,rows,missing,getRevision,getRenovation:renovation.getRenovation});
-  return {projectId,...renovation,...permits,commonBase,allowsBranchWrite,validateCommitCandidate,extensionDefinitions:extensions.definitions,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,evaluateInitialState,evaluateEdits,applyEdits,createProposal,updateBoards,
+  return {projectId,...renovation,...permits,commonBase,allowsBranchWrite,validateCommitCandidate,extensionDefinitions:extensions.definitions,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,evaluateInitialState,createEditEvaluator,evaluateEdits,applyEdits,createProposal,updateBoards,
     listProposals:proposals.listProposals,getProposal:proposals.getProposal,commentProposal,declineProposal,
     relatedDecisions:proposals.relatedDecisions,listDecisions:proposals.listDecisions,getDecision:proposals.getDecision,recordForkDecision:proposals.recordForkDecision,
     branchChanges:sync.branchChanges,branchSnapshot:sync.branchSnapshot,getRevision,listBranches,defaultBranch,createBranch,deleteBranch,revisionNeighbors,branchTree,commit,history,compare,

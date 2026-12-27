@@ -230,6 +230,17 @@ export async function handleProjectMcpRequest(request, service) {
             const {data,...image}=result.still;
             result={...result,still:image};
             content=[{type:'text',text:JSON.stringify(result)},{type:'image',mimeType:image.mimeType,data}];
+          } else if (params.name === 'evaluate_layouts' && result.candidates?.some(row => row.preview)) {
+            // Match render_room. Keep machine-readable PNGs in the result, and
+            // deliver each preview once in order to multimodal chat clients.
+            const images = [];
+            const candidates = result.candidates.map(row => {
+              if (!row.preview) return row;
+              const {data, ...preview} = row.preview;
+              images.push({type:'image',mimeType:preview.mimeType,data});
+              return {...row,preview};
+            });
+            content = [{type:'text',text:JSON.stringify({...result,candidates})}, ...images];
           } else if (params.name === 'render_room' && typeof result?.data === 'string' && result.mimeType?.startsWith('image/')) {
             const {data,...metadata} = result;
             content = [{type:'text',text:JSON.stringify(metadata)},{type:'image',mimeType:result.mimeType,data}];
@@ -246,7 +257,7 @@ export async function handleProjectMcpRequest(request, service) {
           // Authentication failure remains an HTTP challenge, not a successful
           // RPC result, so clients do not cache a false authenticated session.
           if (result.status === 401 || result.status === 403) return jsonResponse(rpcError(id, -32001, result.error.message, result.error), result.status, projectErrorHeaders(error));
-          return respond({ content: [{ type: 'text', text: JSON.stringify({ error: result.error }) }], structuredContent: { error: result.error }, isError: true });
+          return respond({ content: [{ type: 'text', text: JSON.stringify({ error: result.error }) }], structuredContent: { error: result.error }, isError: true, _meta:{'turnkey.place/status':result.status} });
         }
       }
       default: return unknown();

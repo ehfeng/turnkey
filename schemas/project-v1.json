@@ -66,6 +66,10 @@
         "baseRevisionId": {
           "$ref": "#/$defs/identifier"
         },
+        "expectedHeadRevisionId": {
+          "$ref": "#/$defs/identifier",
+          "description": "Optional exact branch head. Set equal to baseRevisionId when saving an evaluated layout to reject intervening changes."
+        },
         "operationId": {
           "$ref": "#/$defs/identifier"
         },
@@ -1603,8 +1607,8 @@
             "placementEnvelope":{"$ref":"#/$defs/PlacementEnvelope"}
           }}}
         }},
-        "model": {"$ref":"#/$defs/HouseModel"},
-        "records": {"$ref":"#/$defs/ProjectRecords"},
+        "model": {"anyOf":[{"$ref":"#/$defs/HouseModel"},{"type":"null"}]},
+        "records": {"anyOf":[{"$ref":"#/$defs/ProjectRecords"},{"type":"null"}]},
         "extensions": {"$ref":"#/$defs/ProjectExtensions"},
         "repository": {
           "type":["object","null"],

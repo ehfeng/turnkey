@@ -1,10 +1,12 @@
 import {PROJECT_SCHEMA_VERSION} from '../shared/project.mjs';
+import {layoutInputSchema,layoutOutputSchema} from './layout-tools.mjs';
 import {initializeTool} from './project-board-tools.mjs';
 import {renovationLimits as limits} from '../shared/renovation.mjs';
 import {permitTools,permitHistoryGuide,workHistoryGuide} from './permit-tools.mjs';
 import {mcpVersion} from './mcp-catalog.mjs';
 import { summaryFields } from './source-tools.mjs';
 import schema from '../schemas/project-v1.json' with { type: 'json' };
+import {projectOutputSchemas,standalone} from './public-schemas.mjs';
 
 export const projectSchema = schema;
 // Continue to answer the former documentation topic for cached clients.
@@ -48,18 +50,10 @@ const decisionFields = {
 };
 const decisionRequired = ['planId', 'operationId', 'summary'];
 const pagination = { cursor: { type: 'string', maxLength: 4096 }, limit: { type: 'integer', minimum: 1, maximum: 200 } };
-// MCP tool schemas are standalone documents. Expand our acyclic local references
-// so clients can validate inputs without resolving authenticated project URLs.
-function standalone(value) {
-  if (Array.isArray(value)) return value.map(standalone);
-  if (!value || typeof value !== 'object') return value;
-  if (value.$ref) return standalone(schema.$defs[value.$ref.split('/').at(-1)]);
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, standalone(item)]));
-}
-
 const editContext = standalone(schema.$defs.EditContext);
 Object.assign(editContext.properties,summaryFields);
 const batchRequest = standalone(schema.$defs.ProjectEditRequest);
+batchRequest.properties.expectedHeadRevisionId.description = schema.$defs.ProjectEditRequest.properties.expectedHeadRevisionId.description;
 Object.assign(batchRequest.properties,summaryFields);
 const checkpointId = id('Stable design checkpoint ID. Resolves to one exact revision.');
 const taskId = {type:'string', minLength:1, maxLength:limits.id, pattern:limits.idPattern};
@@ -177,6 +171,7 @@ export const storeToolMethods = {
   get_design_checkpoint: 'getCheckpoint',
   apply_project_edits: 'applyEdits',
   evaluate_project_edits: 'evaluateEdits',
+  evaluate_layouts: 'createEditEvaluator',
   query_geometry: 'getRevision',
   get_branch_snapshot: 'branchSnapshot',
   get_branch_changes: 'branchChanges',
@@ -230,6 +225,8 @@ const tools = [
   ['get_design_checkpoint', 'Resolve a stable checkpoint link to the exact design revision to open, branch or restore.', input({checkpointId}), false],
   ['query_geometry','Query a saved native revision for furniture clearances, available wall runs at a height or wall relationships. Use stable IDs from find_model_objects. Returns millimeters, constraints and diagnostics including missing geometry.',input({revisionId,queries}),false],
   ['evaluate_project_edits','Check a native design without saving. For an empty home pass the proposed initialize_project state and optional floorPlan. Otherwise send branch, current baseRevisionId and edits as in apply_project_edits. Optional queries measure the candidate. Inspect blocking issues, warnings, unknowns and constraints before saving.',evaluationInput,false],
+  ['evaluate_layouts','Compare up to 50 independent furniture layouts for one native room at the current head without saving. Measure each using shared queries. Set preview to true for up to three finalists. See topic spatial.',
+    layoutInputSchema(queries,['MoveFurniture','PlaceFurniture','RemoveFurniture'].map(key=>standalone(schema.$defs[key]))),false,layoutOutputSchema],
   ['apply_project_edits', 'Save 1–100 edits atomically on a native branch. Check edits for supported room, wall, door, window, furniture, catalog, clearance constraint and project record operations. Put type and its fields in each edit. Supply baseRevisionId and a unique operationId once per batch. Retry the same payload with the same ID. Source builds require edit_working_model.', batchRequest, true],
   ['get_branch_snapshot', 'Read the branch head, complete revision and its opaque sync cursor at one committed point.', input({branch}), false],
   ['get_branch_changes', 'Catch up from a cursor issued for this project and branch. Fetch each exact resulting revision, and take a new snapshot on cursor_expired.', input({branch,cursor:standalone(schema.$defs.BranchSnapshot.properties.cursor),limit:pagination.limit,includePatch:{type:'boolean',description:'Include field changes and immutable revision metadata for each change.'}},['branch','cursor']), false],
@@ -305,7 +302,7 @@ export const workingEditSchema = {
 const additiveWrites = new Set(['create_branch','create_design_checkpoint','prepare_merge','resolve_merge_conflicts','comment_proposal']);
 
 export function projectToolsForEditTypes(editTypes) {
-  return tools.map(([name, description, inputSchema, mutates, outputSchema]) => {
+  return tools.map(([name, description, inputSchema, mutates, outputSchema = projectOutputSchemas[name]]) => {
     if (['apply_project_edits','evaluate_project_edits'].includes(name) && editTypes?.length) {
       const {properties} = inputSchema;
       const oneOf = Array.from(new Set(editTypes), type => operationSchemas.get(type) ?? extensionSchemas.get(type) ?? {
@@ -500,7 +497,12 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
   if (topic === 'spatial' && installed.has('query_geometry')) {
     const example=setupExample(projectId,false).arguments;
     const queries=[{type:'wall_runs',wallId:'wall-0',bottomMm:0,topMm:900}];
-    return {schemaVersion:1,topic,text:topics.spatial,
+    const layouts = installed.has('evaluate_layouts');
+    return {schemaVersion:1,topic,text:topics.spatial+(layouts ?
+      ' Use evaluate_layouts to compare 1–50 independent layouts at one native head. Each has a unique id and 1–10 furniture edits within roomId. Results are in input order. Skip blocked layouts and check incomplete measurements. Request up to three finalists again with preview true for isometric images framed to the base room. For reports over 2 MiB use smaller batches. Save only the chosen edits with apply_project_edits and set expectedHeadRevisionId to the evaluated baseRevisionId to reject intervening changes.' : ''),
+      ...(layouts && {layoutExample:{tool:'evaluate_layouts',arguments:{projectId,branch:'main',baseRevisionId:'observed-head',
+        roomId:'studio',queries:[{type:'clearance',instanceIds:['sofa','island']}],
+        candidates:[1000,1500].map(xMm=>({id:'sofa-'+xMm,edits:[{type:'move_furniture',id:'sofa',pose:{xMm}}]})),preview:true}}}),
       ...(installed.has('evaluate_project_edits') && installed.has('initialize_project') && {
         initialExample:{tool:'evaluate_project_edits',arguments:{projectId,state:example.state,queries}}
       }),
@@ -527,7 +529,7 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
   return { schemaVersion: 1, schemaUrl: `${base}/schemas/project-v1.json`, ...(topic ? { topic, text: topics[topic] } : {
     coordinatorVersion:mcpVersion,
     introduction: 'Call list_branches with includeAccess. For an empty project read topic setup. Otherwise use the exact branch head. '+editGuide,
-    discovery:'Use topic tool/<name> for an installed input schema. See topic extensions for registered namespaces and compatibility rules. If a listed tool or argument is missing from your client, refresh its tools or reconnect to this endpoint and compare tools/list. Check the selected project and deployment versions before retrying.',
+    discovery:'Use topic tool/<name> for the installed input schema and output schema where available. See topic extensions for registered namespaces and compatibility rules. If a listed tool or argument is missing from your client, refresh its tools or reconnect to this endpoint and compare tools/list. Check the selected project and deployment versions before retrying.',
     supportedSchemaVersions: [PROJECT_SCHEMA_VERSION], topics: [...Object.keys(topics).filter(key=>!topicTools[key] || installed.has(topicTools[key])), 'examples', ...(requests?['fork_proposals']:[])], capabilities,
     tools: tools.map(({ name, description }) => ({ name, description })),
   }) };
