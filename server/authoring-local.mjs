@@ -1,4 +1,4 @@
-import { Worker } from 'node:worker_threads';
+import { Worker,isMarkedAsUntransferable } from 'node:worker_threads';
 import { createServer } from 'node:http';
 import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { link,mkdir,mkdtemp,readdir,readFile,rename,rm,writeFile } from 'node:fs/promises';
@@ -33,14 +33,19 @@ export function compileSourceInWorker(inputs,{compilerTimeoutMs=120_000,quickjsT
   const started=performance.now();
   return new Promise((resolve,reject) => {
     const worker = new Worker(new URL('./authoring-child.mjs',import.meta.url),{
-      workerData:{...inputs,deadlineAt,quickjsTimeoutMs,assemblyReserveMs},execArgv:[],resourceLimits:{maxOldGenerationSizeMb:384}
+      workerData:{...inputs,deadlineAt,quickjsTimeoutMs,assemblyReserveMs},execArgv:[],resourceLimits:{maxOldGenerationSizeMb:384},
+      ...(inputs.handoff?.bytes && !isMarkedAsUntransferable(inputs.handoff.bytes.buffer)
+        ? {transferList:[inputs.handoff.bytes.buffer]} : {})
     });
     const completedStagesMs={};
     const builderTimings=[],runtimeTimings=[];
+    // Keep totals even when the per-builder and runtime samples fill up.
+    // A retry through the shared runtime counts as actual work too.
+    const work={builderRuns:0,builderInputBytes:0,builderExecMs:0,serializeOutputMs:0};
     let stage='Start compiler',stageStart=started,activeBuilder,activeStart,metrics,selectedJobs,incremental,geometry,omittedBuilderTimings=0;
     function snapshot() {
       return {compilerTimeoutMs,quickjsTimeoutMs,assemblyReserveMs,elapsedMs:elapsed(started),stage,stageElapsedMs:elapsed(stageStart),
-        completedStagesMs:{...completedStagesMs},builderTimings:[...builderTimings],runtimeTimings:[...runtimeTimings],omittedBuilderTimings,
+        completedStagesMs:{...completedStagesMs},work:{...work},builderTimings:[...builderTimings],runtimeTimings:[...runtimeTimings],omittedBuilderTimings,
         ...(activeBuilder ? {activeBuilder:{...activeBuilder,elapsedMs:elapsed(activeStart)}} : {}),
         ...(selectedJobs!==undefined ? {selectedJobs} : {}),...(incremental?{incremental}:{}),...(geometry?{geometry}:{}),...(metrics?{metrics}:{})};
     }
@@ -71,11 +76,19 @@ export function compileSourceInWorker(inputs,{compilerTimeoutMs=120_000,quickjsT
             activeBuilder=event;
             activeStart=performance.now();
           } else {
+            work.builderRuns++;
+            work.builderInputBytes+=event.inputBytes??0;
+            work.builderExecMs+=event.elapsedMs;
             if(builderTimings.length<512) builderTimings.push(event);
             else omittedBuilderTimings++;
             if(activeBuilder?.index===event.index) activeBuilder=null;
           }
-        } else if(runtimeTimings.length<64) runtimeTimings.push(event);
+        } else {
+          if(event.stage==='Serialize builder output' && event.status==='completed') work.serializeOutputMs+=event.elapsedMs;
+          if(event.stage==='Deserialize builder output' && event.status==='completed')
+            work.builderOutputBytes=(work.builderOutputBytes??0)+event.outputBytes;
+          if(runtimeTimings.length<64) runtimeTimings.push(event);
+        }
         return;
       }
       clearTimeout(timeout);

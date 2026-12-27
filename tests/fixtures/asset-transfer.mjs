@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {mkdtemp,readdir,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {Readable} from 'node:stream';
+import {Readable,Writable} from 'node:stream';
 
 export const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 export const runtimeDigest=digest('fixture runtime');
@@ -12,12 +12,13 @@ export const remote='https://example.invalid/gallery.git';
 
 // Exercise the real private container handlers in process, without a socket.
 export function dispatch(server,request) {
-  return new Promise(resolve=>{
+  return new Promise((resolve,reject)=>{
     const stream=request.body ? Readable.fromWeb(request.body) : Readable.from([]);
-    server.emit('request',Object.assign(stream,{url:new URL(request.url).pathname,method:request.method}),{
-      writeHead(status,headers){this.status=status;this.headers=headers;},
-      end(body){resolve(new Response(body,{status:this.status,headers:this.headers}));}
-    });
+    const chunks=[];
+    const response=new Writable({write(chunk,encoding,done){chunks.push(chunk);done();}});
+    response.writeHead=(status,headers)=>Object.assign(response,{status,headers});
+    response.on('error',reject).on('finish',()=>resolve(new Response(Buffer.concat(chunks),response)));
+    server.emit('request',Object.assign(stream,{url:new URL(request.url).pathname,method:request.method}),response);
   });
 }
 

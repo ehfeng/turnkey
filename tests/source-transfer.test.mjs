@@ -20,6 +20,20 @@ const files=Object.fromEntries([...hashes.slice().sort().map(h=>['blobs/'+h,h]),
   ['scene.json',sceneFingerprint],['viewer.css',digest('css')],['viewer.js',digest('js')]]);
 const outputId=digest(JSON.stringify(files));
 
+test('cold restoration reserves a transfer lane only until the restore finishes',async()=>{
+  const gate=Promise.withResolvers(),last=Promise.withResolvers(),entered=[];
+  const finished=transferBatch([1,2,3,4],async n=>{
+    entered.push(n);
+    await last.promise;
+  },gate.promise);
+  assert.deepEqual(entered,[1,2,3]);
+  gate.resolve();
+  await gate.promise;
+  assert.deepEqual(entered,[1,2,3,4]);
+  last.resolve();
+  await finished;
+});
+
 // R2Bucket.list(options) on Workers returns objects with key and size. A
 // truncated page can be shorter than limit, and only then carries a cursor.
 // https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#list

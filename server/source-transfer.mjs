@@ -3,7 +3,7 @@ import {decodeAssetPacket,encodeAssetPacket,packetByteLimit,packetLimit,smallAss
 
 // Leave room for checkout and other requests on the Worker's connection pool.
 // Drain in-flight transfers before a job (or its Git credential) can be removed.
-export async function transferBatch(items,transfer) {
+export async function transferBatch(items,transfer,restoreJob) {
   const queue=[...items];
   let next=0,failed=false;
   async function run() {
@@ -12,7 +12,11 @@ export async function transferBatch(items,transfer) {
       catch(error) {failed=true;throw error;}
     }
   }
-  const results=await Promise.allSettled(Array.from({length:Math.min(queue.length,4)},run));
+  // A cold part restore can hold a storage stream and a compute request.
+  // Give it one of the four lanes, then reclaim that lane immediately.
+  const workers=Array.from({length:Math.min(queue.length,restoreJob?3:4)},run);
+  if(restoreJob && queue.length>3) workers.push(restoreJob.then(run));
+  const results=await Promise.allSettled(workers);
   const failure=results.find(row=>row.status==='rejected');
   if(failure) throw failure.reason;
 }
@@ -125,7 +129,7 @@ export async function prepackInputs({retained,inputs,metrics={}}) {
   return metrics;
 }
 
-export async function uploadInputs({retained,inputs,missing,batch,put,packs=true,metrics={},verifiedHeads}) {
+export async function uploadInputs({retained,inputs,missing,batch,put,packs=true,metrics={},verifiedHeads,restoreJob}) {
   resetCounts(metrics);
   if(packs && batch && missing?.size===inputs.length && inputs.every(hash=>missing.has(hash))) {
     const plan=await packetPlan(retained,inputs,verifiedHeads);
@@ -137,7 +141,7 @@ export async function uploadInputs({retained,inputs,missing,batch,put,packs=true
           if(!asset) throw Error('A requested input is no longer retained by this project.');
           await put('/'+item,asset.body);
         }
-      });
+      },restoreJob);
       return;
     }
   }
@@ -164,6 +168,6 @@ export async function uploadInputs({retained,inputs,missing,batch,put,packs=true
       packet.push([hash,bytes]);
       if(packet.length===packetLimit) await flush();
     } else await put('/'+hash,asset.body);
-  });
+  },restoreJob);
   await flush();
 }

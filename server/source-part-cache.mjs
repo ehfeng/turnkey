@@ -1,14 +1,15 @@
 // Private to one compute server. The project/runtime container selects its
 // repository; neither guest code nor the HTTP client supplies cache paths.
-import {createHash,randomUUID} from 'node:crypto';
+import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
 import {mkdtemp,readFile,rename,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {deserialize,serialize} from 'node:v8';
+import {partLimits,partMessage,validPartGroup} from './source-part-persistence.mjs';
 
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const validKey=key=>typeof key==='string' && /^[a-f0-9]{64}$/.test(key);
-const maxEntries=128,maxBytes=256*1024*1024,maxItem=48*1024*1024;
+const {entries:maxEntries,bytes:maxBytes,item:maxItem}=partLimits;
 const stagedPath=(directory,key)=>join(directory,'part-'+key);
 const unchangedMarker=Buffer.from([0]);
 const maxAnalyses=2048,maxAnalysisBytes=8*1024*1024,maxAnalysisItem=64*1024;
@@ -95,8 +96,39 @@ export function openPartCache({directory,entries,analysis=new Map(),draftRoomId,
   };
 }
 
+// This endpoint is private to the trusted coordinator, which authenticates
+// the index before sending any keys. Independently bind each packet to the
+// negotiated scope and check its exact bytes before touching the live cache.
+async function readPacket(stream,scope,job,partGrant) {
+  const header=Buffer.alloc(partLimits.header);
+  let length=0,group,offset=0,data;
+  for await(let chunk of stream) {
+    if(!group) {
+      const newline=chunk.indexOf(10),n=newline<0?chunk.length:newline;
+      if(length+n>header.length) return;
+      header.set(chunk.subarray(0,n),length);
+      length+=n;
+      if(newline<0) continue;
+      const [binding,description,signature]=JSON.parse(header.toString('utf8',0,length));
+      if(binding!==scope || !validPartGroup(description) || !validKey(signature)) return;
+      const expected=createHmac('sha256',partGrant).update(partMessage(job,scope,description)).digest();
+      if(!timingSafeEqual(expected,Buffer.from(signature,'hex'))) return;
+      group=description;
+      data=Buffer.allocUnsafe(group.size);
+      chunk=chunk.subarray(n+1);
+    }
+    if(offset+chunk.length>data.length) return;
+    data.set(chunk,offset);
+    offset+=chunk.length;
+  }
+  if(!group || offset!==data.length || (group.digest && digest(data)!==group.digest)) return;
+  return {keys:group.keys,data:group.digest?data:unchangedMarker,format:group.digest?'canonical':'unchanged',
+    hash:group.digest??digest(unchangedMarker)};
+}
+
 export function createPartCache() {
   const entries=new Map(),analyses=new Map();
+  const attempted=new Set();
   let bytes=0,analysisBytes=0,root,closed=false,tail=Promise.resolve();
   function enqueue(fn) {
     tail=tail.then(fn).catch(()=>{});
@@ -110,6 +142,64 @@ export function createPartCache() {
     bytes-=item.size;
   }
   return {
+    persistence(scope,policy,{job,partGrant}={}) {
+      if(!validKey(partGrant) || !job) return;
+      const binding=digest(JSON.stringify(['prepared-v1',scope,policy]));
+      const restore=!attempted.has(binding) && !closed;
+      attempted.add(binding);
+      if(attempted.size>maxEntries) attempted.delete(attempted.values().next().value);
+      let receiving=false,remaining=maxEntries,budget=maxBytes;
+      return {
+        scope:binding,restore,
+        manifest(files,updates) {
+          // Only strict prepared outputs touched by this build can be
+          // exported. A warm hit alone needs no write to remote storage.
+          if(!files || !updates?.staged?.length) return [];
+          const groups=new Map();
+          for(const key of new Set([...updates.hits,...updates.staged.map(row=>row.key)])) {
+            const entry=entries.get(JSON.stringify([scope,key]));
+            if(!entry?.strict) continue;
+            const unchanged=entry.format==='unchanged';
+            if(!unchanged && (entry.format!=='canonical' || files['blobs/'+entry.digest]!==entry.digest)) continue;
+            const hash=unchanged?null:entry.digest;
+            if(!groups.has(hash)) groups.set(hash,{keys:[],digest:hash,size:unchanged?0:entry.size});
+            groups.get(hash).keys.push(key);
+          }
+          return [...groups.values()];
+        },
+        async receive(stream) {
+          if(!restore || closed || receiving || remaining<=0) return 0;
+          receiving=true;
+          let restored=0;
+          try {
+            const packet=await readPacket(stream,binding,job,partGrant);
+            if(!packet) return 0;
+            const {keys,data,format,hash}=packet;
+            remaining-=keys.length;
+            budget-=keys.length*data.length;
+            if(remaining<0 || budget<0) return 0;
+            await enqueue(async()=>{
+              // A late or concurrent cold restore cannot evict or replace
+              // a newer local result. All restored entries are ordinary hits
+              // on the next snapshot, with the usual read-time verification.
+              for(const key of keys) {
+                if(closed || entries.size>=maxEntries || bytes+data.length>maxBytes) break;
+                const id=JSON.stringify([scope,key]);
+                if(entries.has(id)) continue;
+                root??=await mkdtemp(join(tmpdir(),'turnkey-parts-'));
+                const path=join(root,randomUUID());
+                await writeFile(path,data,{flag:'wx',mode:0o600});
+                entries.set(id,{scope,key,path,format,size:data.length,digest:hash,strict:true});
+                bytes+=data.length;
+                restored++;
+              }
+            });
+          } catch { /* Rebuild on malformed input or unavailable storage. */ }
+          finally {receiving=false;}
+          return restored;
+        }
+      };
+    },
     snapshot(scope,directory,draftRoomId,draftPreview=false) {
       // Drafts may consume strict geometry. Draft-only entries stay separate
       // across rooms, whole-house previews and every strict/review build.
@@ -152,7 +242,7 @@ export function createPartCache() {
           // replacement through its snapshot. Concurrent eviction is a miss.
           const path=join(root,randomUUID());
           await rename(source,path);
-          entries.set(id,{scope:target,key,path,format,size,digest});
+          entries.set(id,{scope:target,key,path,format,size,digest,strict:strictValidated===true && target===scope});
           bytes+=size;
         }
         if(target!==scope) return; // Draft-only jobs never publish analyses.

@@ -4,7 +4,6 @@ import {execFileSync} from 'node:child_process';
 import {mkdtemp,readdir,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {delimiter,join,resolve} from 'node:path';
-import {Writable} from 'node:stream';
 import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {digest,dispatch,remote,repositoryId,runtimeDigest} from '../fixtures/asset-transfer.mjs';
@@ -51,15 +50,6 @@ async function subject(root) {
     if(request.method==='PUT') {
       uploads++;
       if(delay) await wait(delay);
-    }
-    if(request.method==='GET') {
-      const chunks=[];
-      const stream=new Writable({write(chunk,encoding,done){chunks.push(chunk);done();}});
-      stream.writeHead=(status,headers)=>Object.assign(stream,{status,headers});
-      return new Promise((resolve,reject)=>{
-        stream.on('error',reject).on('finish',()=>resolve(new Response(Buffer.concat(chunks),stream)));
-        server.emit('request',{method:'GET',url:path},stream);
-      });
     }
     const result=await dispatch(server,request);
     if(path.endsWith('/build') && (await result.clone().json()).status==='ready') {

@@ -42,6 +42,23 @@ function resourceId(node) {
     utils.object.type==='Identifier' && utils.object.name==='THREE';
 }
 
+// A retained material palette can freeze its own flat literal at module
+// load. Never freeze a reference (it could be an import), invoke project
+// code to compute a field or retain a mutable child in a shallow freeze.
+function frozenLiteral(call) {
+  if(call?.type!=='CallExpression' || call.arguments.length!==1) return false;
+  const method=call.callee;
+  if(method.type!=='MemberExpression' || method.computed || method.property.name!=='freeze' ||
+      method.object.type!=='Identifier' || method.object.name!=='Object') return false;
+  const scalar=value=>value?.type==='Literal' ? !value.regex && (value.value===null ||
+    ['number','string','boolean'].includes(typeof value.value)) : value?.type==='UnaryExpression' &&
+    value.operator==='-' && value.argument.type==='Literal' && typeof value.argument.value==='number';
+  const [value]=call.arguments;
+  if(value.type==='ArrayExpression') return value.elements.every(scalar);
+  return value.type==='ObjectExpression' && value.properties.every(p=>p.type==='Property' &&
+    p.kind==='init' && !p.computed && (p.key.name??p.key.value)!=='__proto__' && scalar(p.value));
+}
+
 function visit(node,bindings,checks,initializing=true) {
   if(!node || typeof node!=='object') return;
   if(!initializing && checks.retained && resourceId(node)) {
@@ -51,7 +68,8 @@ function visit(node,bindings,checks,initializing=true) {
   check((!node.async || node===checks.asyncEntry) && !node.generator && !['ImportExpression','MetaProperty','ThisExpression','AwaitExpression',
     'WithStatement','TaggedTemplateExpression'].includes(node.type));
   if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(node.type)) initializing=false;
-  if(initializing) check(!['CallExpression','NewExpression','AssignmentExpression','UpdateExpression'].includes(node.type));
+  if(initializing) check(!['CallExpression','NewExpression','AssignmentExpression','UpdateExpression'].includes(node.type) ||
+    checks.frozen.has(node));
   if(node.type==='Identifier') check(!forbidden.has(node.name));
   // An inexpensive rejection for geometry builders. The runtime also
   // guards indirect namespace access through aliases and helper functions.
@@ -82,8 +100,9 @@ function visit(node,bindings,checks,initializing=true) {
 
 function inspectModule(text,entry,checks,method,version) {
   const tree=parseAst(text);
-  const bindings=new Set(['THREE','Math','Object','Array','Number','String','JSON','Symbol']);
+  const bindings=new Set(['THREE','Math','Array','Number','String','JSON','Symbol']);
   const imports=[];
+  const frozen=new Set();
   let declared=false,builder=false;
   for(const statement of tree.body) {
     if(statement.source) imports.push(statement.source.value);
@@ -113,6 +132,7 @@ function inspectModule(text,entry,checks,method,version) {
     for(const item of node.declarations) {
       check(item.id.type==='Identifier');
       bindings.add(item.id.name);
+      if(checks.retained && frozenLiteral(item.init)) frozen.add(item.init);
       if(exported && item.id.name==='turnkeyIncremental') {
         check(item.init?.type==='Literal' && item.init.value===version);
         declared=true;
@@ -120,6 +140,9 @@ function inspectModule(text,entry,checks,method,version) {
     }
   }
   check(!entry || builder);
+  check(!frozen.size || !bindings.has('Object'));
+  bindings.add('Object');
+  checks.frozen=frozen;
   visit(tree,bindings,checks);
   return {imports,declared};
 }

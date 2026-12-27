@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.61.0
+
+Fast whole-house previews can pass eligible QuickJS results to the strict build of the same draft. Review still checks the geometry, placements and surfaces. Clean builds bypass all of these caches. Independent retained builders with simple frozen material palettes can qualify under the existing policy. For a shared group of direct material assignments, the compiler can keep large vertex arrays out of QuickJS.
+
+After a restart, private compute can recover strictly validated parts from existing output blobs. The project coordinator writes one signed index per editor in the private output bucket. A missing or invalid entry falls back to compilation. No drafts, credentials or validation reports are stored in that index.
+
+The existing MCP preview and review tools expose optional compiler work and reuse counts. No arguments changed. See [performance measurements](docs/performance.md) and the [local audit tool](templates/hosted-source/README.md#incremental-builds). Upgrade private compute and its pinned archive, then the project coordinator with the matching digest and the app. Earlier services continue without persistent reuse. Custom private adapters must forward the negotiated parts route to restore geometry.
+
 ## 0.60.1
 
 Project history now fetches one page and one extra revision to check for a next page. Branches, nearby revisions, comparisons and revision-specific documentation read less data. Built-in edit batches on the current head copy each affected component once before final validation. The account app checks home roles together and processes forwarded MCP documentation in one pass.

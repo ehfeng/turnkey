@@ -8,6 +8,7 @@ import {withoutProjectExtensions} from '../shared/project-extensions.mjs';
 import {objectSizes} from './project-object-sizes.mjs';
 import {prepackInputs,transferBatch,uploadInputs} from './source-transfer.mjs';
 import {computeTiming} from './source-compute-timing.mjs';
+import {partGrant,restoreParts,saveParts} from './source-part-persistence.mjs';
 import {sceneFingerprintWithRecords,verifiedInventory} from './source-inventory.mjs';
 import {historicalPreviewStyle,previewStylesResponse} from '../shared/preview-typography.mjs';
 import {retainedRenderer} from './source-render-host.mjs';
@@ -20,6 +21,23 @@ const safeFile=name=>/^(index\.html|viewer\.(?:css|js)|scene\.json|blobs\/[a-f0-
 const keyPrefix=project=>'turnkey-source/'+encodeURIComponent(project)+'/';
 const encode=new TextEncoder();
 const missing=()=>new Response(null,{status:404});
+// Never log profiles. They can contain source paths, room IDs, tool inputs
+// and diagnostics. Absent measurements (including older workers) stay absent.
+function compilerMetrics(profile) {
+  const {work,metrics,completedStagesMs:stages,incremental,geometry}=profile??{};
+  const values={
+    compilerMs:profile?.elapsedMs,workerCpuMs:metrics?.workerCpuMs,inlineCheckoutMs:work?.inlineCheckoutMs,
+    buildersMs:stages?.['Run source builders'],assemblyMs:stages?.['Assemble geometry'],
+    placementMs:stages?.['Validate placements'],surfacesMs:stages?.['Check for overlapping surfaces'],
+    builderRuns:work?.builderRuns,builderInputBytes:work?.builderInputBytes,builderOutputBytes:work?.builderOutputBytes,
+    builderExecMs:work?.builderExecMs,serializeOutputMs:work?.serializeOutputMs,
+    eligibleParts:incremental?.eligible,reusedParts:incremental?.reused,rebuiltParts:incremental?.rebuilt,
+    handoffHits:incremental?.handoffHits,preparedHits:geometry?.preparedHits,preparedBytes:geometry?.preparedBytes,
+    rebuiltBytes:geometry?.rebuiltBytes,
+    analysisHits:geometry?.analysisHits,analysisMisses:geometry?.analysisMisses
+  };
+  return Object.fromEntries(Object.entries(values).filter(([,n])=>Number.isSafeInteger(n) && n>=0));
+}
 function tokenBody(value) {
   return btoa(String.fromCharCode(...new TextEncoder().encode(value))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 }
@@ -108,12 +126,15 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     const sizes=registered && retained.registeredSizes?.(hashes);
     const inputs=registered ? [...hashes].filter(hash=>sizes ? sizes.has(hash) : retained.info(hash)) : [...hashes];
     const negotiate=registered && !cleanBuild && inputs.length>0;
-    const offer=cacheOwner && inputs.length>0 && sourceOid(commit) && sha.test(runtimeDigest);
+    const persistence=!cleanBuild && typeof bucket.get==='function';
+    const offer=cacheOwner && (inputs.length>0 || persistence) && sourceOid(commit) && sha.test(runtimeDigest);
+    const grant=offer && persistence && await partGrant({prefix,secret:previewSecret,cacheOwner,repositoryId:id,runtimeDigest});
     const fresh=offer && registered && cleanBuild && inputs.length>1;
     const jobStart=performance.now();
     // A large job restores its private input files while the coordinator
     // checks the same inventory in storage. Never carry checks between jobs.
     const startJob=call('jobs/'+job,{repositoryId:id,...(negotiate?{cacheOwner,retainedAssets:inputs}:{}),
+      ...(grant?{partPersistence:1,partGrant:grant}:{}),
       ...(fresh?{freshAssets:inputs}:{}),
       ...(offer?{cacheOwner,checkoutCommit:commit,runtimeDigest,...(negotiate||fresh?{assetBatch:1}:{})}:{})})
       .finally(()=>{metrics.jobMs=elapsedMs(jobStart);});
@@ -139,11 +160,15 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       throw Error('The source builder returned an invalid checkout binding.');
     metrics.inputAssets=inputs.length;
     if(missing) metrics.cachedAssets=inputs.length-missing.size;
-    const upload=async()=>uploadInputs({retained,inputs,missing,metrics,verifiedHeads:await verification,packs:assetPacksEnabled && !cleanBuild,
+    const upload=async restoreJob=>uploadInputs({retained,inputs,missing,metrics,restoreJob,verifiedHeads:await verification,packs:assetPacksEnabled && !cleanBuild,
       batch:missing && reply.checkoutCommit!==undefined && reply.assetBatch===1,
       put:async(suffix,body)=>{await (await call('jobs/'+job+'/assets'+suffix,body,'PUT')).body?.cancel();}
     });
-    return {upload,parallel:reply?.checkoutCommit!==undefined && (!missing || missing.size>0)};
+    const offered=reply?.partPersistence;
+    const parts=grant && reply?.checkoutCommit!==undefined && typeof offered?.scope==='string' && sha.test(offered.scope)
+      ? {call,job,bucket,prefix,secret:previewSecret,scope:offered.scope,cacheOwner,partGrant:grant} : null;
+    return {upload,parallel:!!inputs.length && reply?.checkoutCommit!==undefined && (!missing || missing.size>0),
+      parts,restore:!!parts && offered.restore===true};
   }
   const inputsFor=(state,roomId)=>draftRoomInputs(state,roomId)??assetInputs(state);
   function previewInputScope({state,draftRoomId}) {
@@ -170,7 +195,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     try {
       const result=await runBuild(input,metrics,started);
       metrics.outcome=result.status==='ready'?'ready':'failed';
-      if(metrics.computeState || metrics.packetReads) {
+      if(metrics.computeState || metrics.packetReads || metrics.restorePartsMs!==undefined || metrics.savePartsMs!==undefined) {
         // Stored profiles describe the original build. The source_preview
         // event records this request's actual wait even for a replay.
         const {mode,roomDraft,cleanBuild,includeStill,outcome,...timings}=metrics;
@@ -194,7 +219,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       if(info.id!==id || input.projectId!==projectId) throw new Error('Project source identity mismatch.');
       const draftRoomId=roomDrafts && input.draftPreview===true && !input.cleanBuild ? input.view?.roomId : undefined;
       const source={repositoryId:id,remote:info.remote,commit:input.sourceCommit,cacheOwner,cleanBuild:input.cleanBuild===true};
-      const {upload,parallel}=await prepareInputs(job,inputsFor(input.state,draftRoomId),
+      const {upload,parallel,parts,restore}=await prepareInputs(job,inputsFor(input.state,draftRoomId),
         cacheOwner,source.cleanBuild,source.commit,metrics);
       metrics.prepareMs=elapsedMs(started);
       metrics.parallel=parallel;
@@ -205,14 +230,17 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
         finally {await repo.revokeToken(credential.id);}
       }
       const buildInput={state:withoutProjectExtensions(input.state),draftPreview:input.draftPreview===true,view:input.view??{},
+        ...(typeof input.workingCopyId==='string' && Number.isSafeInteger(input.draftVersion)
+          ? {workingCopyId:input.workingCopyId,draftVersion:input.draftVersion}:{}),
         ...(input.deferValidation===true && input.draftPreview===true && !source.cleanBuild?{deferValidation:true}:{}),
         ...(input.prepareStill?{prepareStill:true}:{}),...(draftRoomId?{draftRoomId,draftDetail}:{})};
       let result;
+      const restoreJob=restore ? timed('restorePartsMs',()=>restoreParts(parts)).then(count=>{metrics.restoredParts=count;}) : undefined;
       if(parallel) {
         // Drain both operations (including revocation) before DELETE, even if
         // one fails. Only compilation may consume the prepared directory.
         const [files,checkout]=await Promise.allSettled([
-          timed('uploadMs',upload),timed('checkoutMs',()=>withReadToken('checkout',{runtimeDigest}))
+          timed('uploadMs',()=>upload(restoreJob)),timed('checkoutMs',()=>withReadToken('checkout',{runtimeDigest})),restoreJob
         ]);
         if(files.status==='rejected') throw files.reason;
         if(checkout.status==='rejected') throw checkout.reason;
@@ -222,13 +250,14 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
           throw Error('The builder did not prepare the requested source commit.');
         result=await timed('buildMs',()=>post('build',{...buildInput,prepared:true}));
       } else {
-        await timed('uploadMs',upload);
+        try {await timed('uploadMs',()=>upload(restoreJob));} finally {await restoreJob;}
         result=await timed('buildMs',()=>withReadToken('build',buildInput));
       }
       if(result.status==='failed') return result;
       if(runtimeDigest && result.runtimeDigest!==runtimeDigest) throw projectError(503,'source_runtime_mismatch','The source builder did not run the configured Turnkey release.');
       if(result.draftRoomId!==draftRoomId || (draftRoomId && (!result.draftPreview || result.strictValidated)))
         throw Error('The build did not match the requested draft scope.');
+      Object.assign(metrics,compilerMetrics(result.profile));
       const outputStarted=performance.now();
       const entries=await verifiedInventory(result.outputId,result.manifest?.files);
       // Multiple logical paths may identify the same immutable output.
@@ -249,6 +278,10 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       });
       await bucket.put(prefix+'manifests/'+result.outputId,JSON.stringify({files:Object.fromEntries(entries)}));
       metrics.outputMs=elapsedMs(outputStarted);
+      if(parts && result.strictValidated===true && !result.draftPreview && !result.diagnostics?.length &&
+          !draftRoomId && result.persistParts?.length) {
+        metrics.savedParts=await timed('savePartsMs',()=>saveParts({...parts,manifest:result.persistParts,files:result.manifest.files}));
+      }
       return {status:'ready',...(result.strictValidated===true ? {strictValidated:true} : {}),
         ...(result.renderWarnings?.length?{renderWarnings:result.renderWarnings}:{}),
         ...(draftRoomId?{draftRoomId}:{}),

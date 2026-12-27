@@ -110,7 +110,7 @@ export async function runSourceBuilders(options) {
 }
 
 async function execute({jobs, read, state, imports={}, runtime:kind="quickjs",
-  deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile,isolation}) {
+  deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile,isolation,onDocuments}) {
   if(isolation!==undefined && (kind!=='quickjs' || state!==undefined || jobs.length!==1 ||
       !(jobs[0].retained ? jobs[0].method==='editRetainedPart' :
         (jobs[0].method==='buildRoom' && jobs[0].roomId || jobs[0].method==='buildAsset' && jobs[0].assetId)) ||
@@ -294,6 +294,7 @@ async function execute({jobs, read, state, imports={}, runtime:kind="quickjs",
       try {
         const output=vm.getString(result.value), parsed=JSON.parse(output);
         endStage({outputBytes:Buffer.byteLength(output)});
+        onDocuments?.(output);
         return parsed;
       }
       finally { result.value.dispose(); }

@@ -82,13 +82,14 @@ try {
     const partCache=workerData.partCache && openPartCache(workerData.partCache);
     const result = await compileSourceScene({state,read,draftPreview,changedPathsSince,onStage,onProfile,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
       deferValidation:workerData.deferValidation, draftRoomId:workerData.draftRoomId,draftDetail:workerData.draftDetail,
-      partCache,incrementalPolicy:workerData.incrementalPolicy,runtimeDigest:workerData.runtimeDigest,
+      partCache,handoff:workerData.handoff,incrementalPolicy:workerData.incrementalPolicy,runtimeDigest:workerData.runtimeDigest,
       readAsset:hash => readFile(join(blobRoot,hash))});
     if(partCache) result.partCacheUpdates=partCache.updates();
     onStage('Return compiled geometry');
     // The worker is finished with the geometry. Transfer whole owned buffers
     // once, leaving pooled or partial views to normal structured cloning.
     const transfers=new Set();
+    if(result.handoff && !isMarkedAsUntransferable(result.handoff.bytes.buffer)) transfers.add(result.handoff.bytes.buffer);
     for(const bytes of result.blobs.values()) {
       const buffer=bytes.buffer;
       if(buffer instanceof ArrayBuffer && bytes.byteOffset===0 && bytes.byteLength===buffer.byteLength &&

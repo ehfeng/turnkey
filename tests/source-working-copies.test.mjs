@@ -431,6 +431,9 @@ test('MCP advertises host timing and preserves the original preview measurements
   });
   const info=await call('get_model_documentation',{topic:'tool/preview_working_copy'});
   assert.match(info.description,/profile\.host/);
+  assert.match(info.description,/profile\.work/);
+  const docs=await call('get_model_documentation',{topic:'source_authoring'});
+  for(const key of ['handoffHits','restoredParts','profile.work']) assert.ok(docs.text.includes(key));
   const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
   const input={workingCopyId,draftVersion};
   for(let i=0;i<2;i++) assert.deepEqual((await call('preview_working_copy',input)).profile.host,host);

@@ -12,6 +12,7 @@ import { roomProjection } from './room-projection.mjs';
 import {validateRoomEnvironment} from '../shared/room-environment.mjs';
 import { validatePendingPlacements } from './retained-placements.mjs';
 import { planGeometryUnit, planRetainedUnit } from './source-part-plan.mjs';
+import {openBuilderHandoff,sharedBuilderPlan,materialTransfer} from './source-handoff.mjs';
 import { draftRoomPlan } from './draft-room.mjs';
 import { reviewSurfaces } from './surface-review.mjs';
 
@@ -108,11 +109,33 @@ function withoutDepthBias(document) {
 }
 
 async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy,runtimeDigest,partCache,geometry,
-  deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile}) {
+  deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile,handoff}) {
   const options={read,state,runtime:manifest.runtime,imports:manifest.imports,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,onProfile};
+  const executed=new Set(),hits=new Set();
+  async function run(group,key) {
+    // Never change the inputs of a browser build, a clean build or a
+    // shared invocation containing an unrecognized editor.
+    const plan=!group.isolation && (partCache || handoff) && (group.runtime??'quickjs')==='quickjs' &&
+      sharedBuilderPlan(group.jobs,group.read,group.imports);
+    const transfer=plan?.paint && materialTransfer(group.jobs);
+    if(plan) key=plan.key;
+    let docs=handoff?.read(key,group.jobs.length);
+    if(docs) {
+      for(const job of group.jobs) hits.add(job);
+    } else {
+      for(const job of group.jobs) executed.add(job);
+      docs=await runSourceBuilders({...group,jobs:transfer?.jobs??group.jobs,
+        ...(handoff && key?{onDocuments:text=>handoff.capture(key,text)}:{})});
+    }
+    return transfer?transfer.restore(docs):docs;
+  }
   const full=async reason=>{
-    onProfile({type:'incremental',eligible:0,reused:0,rebuilt:jobs.length,reason});
-    return {documents:jobs.length?await runSourceBuilders({...options,jobs}):[],cacheWrites:new Map(),prepared:new Map()};
+    // A retry through the shared VM replaces every earlier partial result.
+    if(reason==='boundary' || reason==='module_budget') handoff?.discard();
+    hits.clear();
+    const documents=jobs.length?run({...options,jobs}):[];
+    onProfile({type:'incremental',eligible:0,reused:0,rebuilt:jobs.length-hits.size,handoffHits:hits.size,reason});
+    return {documents:await documents,cacheWrites:new Map(),prepared:new Map(),executed};
   };
   if((jobs[0]?.retained ? !incrementalPolicy?.length : !runtimeDigest) ||
       manifest.runtime && manifest.runtime!=='quickjs') return full('unconfigured');
@@ -147,7 +170,8 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
       }
       return bytes;
     };
-    const built=await runSourceBuilders({...options,read:readShared,jobs:shared.map(i=>jobs[i]),onProfile:profileFor(shared)});
+    const group=shared.map(i=>jobs[i]);
+    const built=await run({...options,read:readShared,jobs:group,onProfile:profileFor(shared)});
     if(moduleBytes>moduleLimit) return full('module_budget');
     for(const [i,index] of shared.entries()) documents[index]=built[i];
   }
@@ -173,6 +197,10 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
       const plan=plans[index];
       const identity=job.retained ? {partId:job.retained.id,...(job.retained.scopeRoomId?{scopeRoomId:job.retained.scopeRoomId}:{})} :
         job.roomId ? {roomId:job.roomId} : {assetId:job.assetId};
+      if(hits.has(job)) {
+        parts.push({...identity,status:'reused',reason:'handoff'});
+        continue;
+      }
       if(!plan) {
         parts.push({...identity,status:'rebuilt',reason:'ineligible'});
         continue;
@@ -183,18 +211,18 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
         parts.push({...identity,status:'reused'});
         continue;
       }
-      const [built]=await runSourceBuilders({...options,jobs:[job],state:undefined,isolation:{allowedPaths:new Set(plan.allowedPaths),math:plan.math},
-        onProfile:profileFor([index])});
+      const [built]=await run({...options,jobs:[job],state:undefined,isolation:{allowedPaths:new Set(plan.allowedPaths),math:plan.math},
+        onProfile:profileFor([index])},plan.key);
       documents[index]=built;
       cacheWrites.set(index,plan.key);
-      parts.push({...identity,status:'rebuilt'});
+      parts.push({...identity,...(hits.has(job)?{status:'reused',reason:'handoff'}:{status:'rebuilt'})});
     }
   } catch(error) {
     if(error.kind!=='source_incremental_boundary') throw error;
     return full('boundary');
   }
-  onProfile({type:'incremental',eligible:plans.length-shared.length,reused,rebuilt:jobs.length-reused,parts});
-  return {documents,cacheWrites,prepared};
+  onProfile({type:'incremental',eligible:plans.length-shared.length,reused,rebuilt:jobs.length-reused-hits.size,handoffHits:hits.size,parts});
+  return {documents,cacheWrites,prepared,executed};
 }
 
 // Dependency inspection uses the exact full-build selection without reading
@@ -233,7 +261,7 @@ export async function sourceEntries({state,read,changedPathsSince,graphs}) {
 }
 
 export async function compileSourceScene({state,read,readAsset,changedPathsSince,draftPreview=false,deferValidation=false,draftRoomId,draftDetail={},onStage=()=>{},onProfile=()=>{},deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
-  incrementalPolicy,runtimeDigest,partCache}) {
+  incrementalPolicy,runtimeDigest,partCache,handoff}) {
   // This entry point is also called directly, outside a working copy.
   state=withoutProjectExtensions(state);
   onStage('Validate model and find source builders');
@@ -306,10 +334,13 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   const jobs=sourceJobs({captured,rooms,manifest,preview,read,draftRoom});
   onProfile({type:'selection',selectedJobs:jobs.length});
   if (jobs.length) onStage('Run source builders');
-  const {documents,cacheWrites,prepared}=await buildDocuments(jobs,{inputs,read,state,manifest,geometry,
+  const exchange=jobs.length && draftRoomId===undefined && (manifest.runtime??'quickjs')==='quickjs' &&
+    (deferred ? handoff?.capture : !draftPreview && !deferValidation && handoff?.bytes) ? openBuilderHandoff(handoff) : undefined;
+  const {documents,cacheWrites,prepared,executed}=await buildDocuments(jobs,{inputs,read,state,manifest,geometry,handoff:exchange,
     incrementalPolicy,runtimeDigest,partCache,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,onProfile});
   onStage('Assemble geometry');
   geometry.preparedHits=prepared.size;
+  geometry.rebuiltBytes=0;
   const blobs = new Map();
   const rebuiltScopes=new Map(), rebuiltMeshes=new Map();
   const roomAssets = new Map(rooms.map(room => [room.id,[]]));
@@ -360,6 +391,7 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   for (const [i,job] of jobs.entries()) {
     const result=assemblePart(i,job);
     const {unchanged,bytes}=result;
+    if(executed.has(job)) geometry.rebuiltBytes+=bytes?.byteLength??0;
     if(cacheWrites.has(i) && partCache?.putPrepared) prepared.set(i,result);
     if(job.retained?.scopeRoomId) {
       const hash=unchanged ? job.retained.baselineSha256 : retain(bytes,result.digest);
@@ -646,6 +678,8 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   geometry.cacheWriteMs=performance.now()-start;
   for(const key of Object.keys(geometry)) if(key.endsWith('Ms')) geometry[key]=Math.round(geometry[key]*10)/10;
   onProfile({type:'geometry',summary:geometry});
+  const capturedOutput=exchange?.finish();
   return {state:preview,blobs,roomFingerprints,sharedFingerprint,...(renderWarnings?.length?{renderWarnings}:{}),
+    ...(capturedOutput?{handoff:capturedOutput}:{}),
     ...(draftRoom?{draftRoomId}:{}),...(deferred?{deferValidation:true}:{}),strictValidated};
 }

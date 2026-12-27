@@ -1,5 +1,32 @@
 # Benchmarks
 
+## Geometry caching in 0.61.0
+
+Use Node 22.12 or later, Git and a POSIX shell. Run these commands from the current checkout with dependencies installed.
+
+```sh
+git worktree add --detach ../turnkey-0601 e52f56d
+npm ci --prefix ../turnkey-0601
+node tests/benchmarks/compiler-cache.mjs ../turnkey-0601 5 24 0
+node tests/benchmarks/compiler-cache.mjs ../turnkey-0601 3 8 40
+```
+
+The arguments select the baseline checkout, number of paired edits, mesh scale and simulated storage delay in milliseconds per GET or PUT. A strict seed build warms both implementations. Each paired edit changes a door finish. An independent lining has a frozen material palette, and a third builder uses an ordinary incremental declaration. The order of the two versions alternates. Each version uses its own private in-memory bucket with the real coordinator, temporary Git repository, compute handler and compiler worker. The restart row replaces the compute server and all its caches while retaining the bucket. Container installation, remote Git latency, review report generation and browser rendering are outside the timer.
+
+The fixture compares preview output IDs across versions and checks every strict output against a clean build. It counts actual builder executions and requires zero on the new review following a fast preview. Both clean paths run all three builders. Large unchanged arrays can stay outside QuickJS only for the narrowly checked material assignment case. A different shared builder can require transferring the whole document again.
+
+Local medians on macOS ARM64 with Node 26.4.0, in milliseconds. Scale 24 uses 12.96 MB of synthetic input geometry and no added delays. Scale 8 uses 4.32 MB with 40 ms of simulated storage latency.
+
+| Build | 0.60.1, scale 24 | 0.61.0, scale 24 | 0.60.1, scale 8 | 0.61.0, scale 8 |
+| --- | ---: | ---: | ---: | ---: |
+| Deferred preview | 1,043 | 438 | 639 | 439 |
+| Strict after preview | 1,132 | 463 | 692 | 412 |
+| Standalone strict on the same edit | 1,036 | 419 | 601 | 399 |
+| Strict after process restart | 1,279 | 557 | 730 | 548 |
+| Clean | 1,268 | 1,270 | 715 | 724 |
+
+On scale 24 the first pass with prepared reuse and the preview handoff took 667 ms for a warm preview across three edits. The next pass kept unchanged geometry outside the guest for the direct material assignment and took 416 ms across three edits. The five-pair run above repeated the comparison against 0.60.1. It sent 361 bytes of builder arguments for that preview, down from 10,800,972. The strict successor used two prepared entries and one handoff. It still ran validation. These measurements do not predict the mix of eligible builders or delays in production.
+
 ## Project API, MCP and hosted builds
 
 Compare with Turnkey 0.60.0 from a checkout with dependencies installed. The hosted fixture also needs Git and a POSIX shell.
