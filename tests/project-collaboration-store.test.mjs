@@ -69,6 +69,37 @@ test('typed edits rebase onto the current head, reject divergent ancestry and va
   assert.throws(()=>store.receipt('invalid'),hasCode('not_found'));
 });
 
+test('an overridden furniture handler keeps its own snapshot in a mixed batch',t=>{
+  let intermediate;
+  const {store,write,root}=fixture(t,{editTypes:{move_furniture:{
+    apply(state,edit) {
+      state.viewer.version++;
+      state.design.instances[0].xMm=edit.pose.xMm;
+      intermediate=state;
+      return [edit.id];
+    }
+  }}});
+  const edits=[move('a',125),{type:'remove_furniture',id:'b'}];
+  const result=write('custom',edits);
+  const saved=store.getRevision(result.revisionId).state;
+  assert.equal(intermediate.design.instances.length,2);
+  assert.equal(saved.design.instances.length,1);
+  assert.equal(saved.viewer.version,2);
+  assert.equal(store.getRevision(root).state.viewer.version,1);
+});
+
+test('a built-in batch applies in order on a private copy and rolls back late failures',t=>{
+  const {store,write,root}=fixture(t);
+  const edits=[{type:'place_furniture',instance:chair('c')},move('c',150),move('a',50)];
+  assert.throws(()=>write('move-many',[...edits,move('absent',10)]),hasCode('unknown_instance'));
+  assert.equal(store.branchSnapshot({branch:'main'}).revisionId,root);
+  const result=write('move-many',edits);
+  assert.deepEqual(result.affectedObjectIds,['c','a']);
+  assert.deepEqual(store.getRevision(root).state.design.instances,[chair('a'),chair('b')]);
+  assert.deepEqual(store.getRevision(result.revisionId).state.design.instances.map(row=>row.xMm),[50,0,150]);
+  assert.equal(edits[0].instance.xMm,0);
+});
+
 test('offline causal chains include acknowledged local changes and exclude unseen peer changes', t=>{
   const {store,root,write} = fixture(t);
   write('peer',[move('a',50)],{actor:peer});

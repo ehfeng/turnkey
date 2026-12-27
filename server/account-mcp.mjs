@@ -1,6 +1,6 @@
 import {roomContextSchema} from './public-schemas.mjs';
 import {mcpVersion} from './mcp-catalog.mjs';
-import {editVariants, mcpTools} from './mcp-surface.mjs';
+import {editVariants, mcpDocumentation, mcpTools} from './mcp-surface.mjs';
 import {mapMcpDocumentation} from './project-mcp.mjs';
 import {DesignError} from '../shared/design.mjs';
 import {accountHomeTools,isHomeTool,projectId} from './account-home-tools.mjs';
@@ -132,8 +132,8 @@ export function createAccountMcpService({authenticate:authorize, projectService,
         const doc = getProjectDocumentation({
           projectId:args.projectId,topic:args.topic || 'fork_proposals',tools:designRequestTools,
         });
-        return {appVersion:mcpVersion,...doc,
-          ...(isForkProposalTopic(doc?.topic) && {capabilities:{designOwner:false}})};
+        return mcpDocumentation({appVersion:mcpVersion,...doc,
+          ...(isForkProposalTopic(doc?.topic) && {capabilities:{designOwner:false}})});
       }
     }
     const tool=designRequestTool(name);
@@ -158,7 +158,7 @@ export function createAccountMcpService({authenticate:authorize, projectService,
         throw new DesignError(400,'invalid_arguments','Omit revisionId for account tool documentation.');
       const schema = getProjectDocumentation({projectId:args.projectId,topic:args.topic,tools:homes.available(grant)});
       if (!schema) throw new DesignError(404,'unknown_topic','Check tools/list for available account tools.');
-      return {appVersion:mcpVersion,...schema};
+      return mcpDocumentation({appVersion:mcpVersion,...schema});
     }
     // The coordinator enforces write access from grant.canWrite using its
     // current tool implementation, independent of client-visible annotations.
@@ -168,6 +168,7 @@ export function createAccountMcpService({authenticate:authorize, projectService,
     return mapMcpDocumentation(result, doc => {
       // Use the selected coordinator's capabilities. Apply account routing and
       // schemas only after it has authenticated the exact home and revision.
+      if (service.extendDocumentation) doc = service.extendDocumentation(doc, args.topic);
       doc.appVersion = mcpVersion;
       if (doc.topic === 'setup' || !args.topic)
         doc.accountTools = homes.available(grant).map(({name,description}) => ({name,description}));
@@ -182,7 +183,7 @@ export function createAccountMcpService({authenticate:authorize, projectService,
           delete doc.capabilities.designRequestEvents;
         }
       }
-      return doc;
+      return mcpDocumentation(doc);
     });
   }
 

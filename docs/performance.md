@@ -71,6 +71,18 @@ For `source_build`, group by `version`, `mode`, `outcome` and `computeState`. Us
 - `cold` starts a container, `reused` reattaches a running container, `join` waits on an in-progress open and `ready` uses an open session. `computePrewarm` indicates a job that joins or first claims a speculative start.
 - `computeWaitMs` measures this request's wait for readiness inside `jobMs`, which is itself inside `prepareMs`. A reported `computeStartupMs` covers the full cold startup, including any earlier speculative work. Do not add it to request duration. Older compute services omit these fields.
 - `inputAssets` counts selected inputs. When negotiated, `cachedAssets` counts existing compute entries. `packedAssets` counts uploads served from verified storage packs. `packetReads` counts attempts including misses, and `packetWrites` counts completed pack writes. Compare these with `uploadMs` and `checkoutMs`. A clean rebuild bypasses asset reuse but can run on an already warm compiler.
+- From 0.60.1, storage checks for large inventories start during job setup. Only the remaining wait for these checks contributes to `uploadMs`. A clean build can batch freshly read inputs for transport. These uploads leave `packedAssets` and `cachedAssets` at zero.
+
+### Measure compiler reuse
+
+For 0.63.0 or later, query successful `source_build` events. Separate clean, deferred and strict builds. Compare like inventories, runtime releases, room scopes and capture settings. Older workers omit some fields. The coordinator logs only selected numeric totals from the current build.
+
+- `compilerMs` covers the compiler worker and `workerCpuMs` measures its thread CPU when available. On serial builds `inlineCheckoutMs` measures the Git fetch inside `buildMs`. Parallel builds report the separate `checkoutMs`. Use `buildersMs`, `assemblyMs`, `placementMs` and `surfacesMs` to locate expensive stages.
+- Compare `reusedParts`, `rebuiltParts`, `eligibleParts` and `handoffHits`. The last count covers draft intermediates that avoid running builders again on a strict check. `builderRuns` includes retries. Compute the fraction of jobs that skipped execution as the sum of reused parts and handoff hits divided by the sum of those two counts and rebuilt parts. Only include groups reporting all three fields.
+- Compare `builderInputBytes`, `builderOutputBytes`, `builderExecMs` and `serializeOutputMs`. A quick material edit can spend most of its time serializing geometry. `preparedBytes` counts bytes read from prepared geometry, and `rebuiltBytes` counts new normalized output from executed jobs. Both exclude unchanged markers. `analysisHits` and `analysisMisses` cover separate geometry checks.
+- After process startup compare `restorePartsMs` and `restoredParts` with actual `preparedHits`. Restoring a part is useful only when its key matches. Restoration overlaps the upload phase. `savePartsMs` and `savedParts` describe index writes. Check missing values separately from zeros.
+
+For a private, per-builder breakdown, see [the local audit command](../templates/hosted-source/README.md#incremental-builds). Keep individual profiles and paths out of production logs.
 
 ### Interpret the results
 

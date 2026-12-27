@@ -17,6 +17,17 @@ export function createRetainedProjectBlobs({projectId,sql,bucket}) {
   function info(hash) {
     return digest.test(hash) && first('SELECT mime_type AS mimeType,byte_length AS byteLength FROM project_retained_blobs WHERE project=? AND sha256=?',projectId,hash);
   }
+  // Read only the requested registrations, in bounded batches. This runs
+  // again after storage listing so a job never relies on an earlier grant.
+  function registeredSizes(hashes) {
+    const result=new Map(),keys=[...hashes].filter(hash=>digest.test(hash));
+    for(let i=0;i<keys.length;i+=512) {
+      const rows=sql.exec(`SELECT b.sha256,b.byte_length FROM json_each(?) h CROSS JOIN project_retained_blobs b
+        WHERE b.project=? AND b.sha256=h.value`,JSON.stringify(keys.slice(i,i+512)),projectId);
+      for(const row of rows) result.set(row.sha256,row.byte_length);
+    }
+    return result;
+  }
   async function put({sha256,mimeType,byteLength},bytes,{boardImage=false}={}) {
     if (!digest.test(sha256) || !(bytes instanceof Uint8Array) || bytes.byteLength!==byteLength ||
         typeof mimeType !== 'string' || !/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+(?:; charset=utf-8)?$/.test(mimeType)) throw new TypeError('Invalid retained blob manifest.');
@@ -47,8 +58,8 @@ export function createRetainedProjectBlobs({projectId,sql,bucket}) {
   async function verifiedHeads(hashes) {
     const sizes=await objectSizes(bucket,key(''),hashes);
     const verified=new Set();
-    for(const [hash,size] of sizes??[]) {
-      if(info(hash)?.byteLength===size) verified.add(hash);
+    if(sizes) for(const [hash,length] of registeredSizes(sizes.keys())) {
+      if(sizes.get(hash)===length) verified.add(hash);
     }
     return verified;
   }
@@ -65,7 +76,7 @@ export function createRetainedProjectBlobs({projectId,sql,bucket}) {
   async function putPacket(hash,bytes) {
     await bucket.put(packetKey(hash),bytes,{sha256:await sha256Hex(bytes)});
   }
-  return {put,info,get,resolveAsset,verifiedHeads,getPacket,putPacket};
+  return {put,info,registeredSizes,get,resolveAsset,verifiedHeads,getPacket,putPacket};
 }
 
 export function retainedBlobResponse(blob,headOnly=false,headers={}) {

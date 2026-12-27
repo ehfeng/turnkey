@@ -1,5 +1,5 @@
 import { designInstanceFields, designPoseFields, normalizeDesignSnapshot, normalizeWallMount } from '../shared/design.mjs';
-import { furnitureDependencies as roomFrame, requirePlacementFrame } from '../shared/project-model.mjs';
+import { furnitureDependencies as roomFrame, modelEditTypes, requirePlacementFrame } from '../shared/project-model.mjs';
 import { copy, equal, evaluateProjectState, normalizeProjectState, projectError, required } from '../shared/project.mjs';
 import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.mjs';
 
@@ -87,13 +87,25 @@ function prepareBatch(types, observedState, headState, op, currentHeadRevisionId
     throw projectError(400, 'invalid_edit', 'Supply a batch of 1–100 typed edits.');
   }
   const context = { actor: op.actor, operationId: op.operationId, projectId, branch: op.branch };
-  // Both are the same revision unless a peer has edited the branch.
-  let observed = copy(observedState), candidate = headState === observedState ? observed : headState;
+  // Only built-ins have a known write component. When no peer intervened,
+  // isolate each touched component once. Normalization still copies and
+  // validates the entire result. Custom handlers and rebases need separate
+  // snapshots, even when a handler overrides a built-in name.
+  const direct = (headState === null || headState === observedState) && op.edits.every(edit => {
+    const handler = types.get(edit?.type);
+    return handler && (handler === modelEditTypes[edit.type] || handler === furnitureEditTypes[edit.type]);
+  });
+  let observed = direct ? {...observedState} : copy(observedState);
+  let candidate = headState === observedState ? observed : headState;
   const affected = new Set();
   for (const edit of op.edits) {
     const handler = types.get(edit?.type);
     if (!handler) throw projectError(400, 'unsupported_edit', 'Unknown project edit type.', { type: edit?.type ?? null });
-    const next = copy(observed);
+    const next = direct ? observed : copy(observed);
+    if (direct) {
+      const field = handler === furnitureEditTypes[edit.type] ? 'design' : handler.component ?? 'model';
+      if (next[field] !== undefined && next[field] === observedState[field]) next[field] = copy(next[field]);
+    }
     const ids = handler.apply(next, edit, context) ?? [];
     if (!Array.isArray(ids)) throw projectError(500, 'invalid_edit_handler', 'An edit handler must synchronously return its affected IDs.');
     ids.forEach(id => affected.add(required(id, 'affected object ID')));

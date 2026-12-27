@@ -175,6 +175,28 @@ test('a retained finish with a generated ID preserves material references on sha
   assert.deepEqual((await build()).executed,['bench']);
 });
 
+test('canonical comparisons preserve UUID-only edits and distinguish changes to the serialized document',async()=>{
+  const {state,assets,files,compile}=fixture();
+  const mesh=state.model.meshes[0],part=state.importProvenance.sourceBindings.parts[0];
+  const original=JSON.parse(assets.get(mesh.assetRevision));
+  const bytes=Buffer.from(JSON.stringify({...original,extra:{value:null,other:true}}).replace('"value":null','"value":1e400'));
+  part.baselineSha256=mesh.assetRevision=digest(bytes);
+  assets.set(mesh.assetRevision,bytes);
+  async function resultingMesh(body) {
+    files.set(local,'export function editRetainedPart({document}) {'+body+';return document;}');
+    const {result}=await compile({partCache:undefined});
+    return result.state.model.meshes[0].assetRevision;
+  }
+  const rename='document.object.uuid="12345678-1234-4321-8000-123456789abc"';
+  assert.equal(await resultingMesh(rename),mesh.assetRevision);
+  assert.equal(await resultingMesh('document.extra.value=null'),mesh.assetRevision);
+  for(const body of [rename+';document.object.name="changed"',
+    'document.extra={other:true,value:null}','document.materials[0].color=123',
+    'document.geometries.push({type:"BufferGeometry",uuid:"added"})']) {
+    assert.notEqual(await resultingMesh(body),mesh.assetRevision,body);
+  }
+});
+
 test('promoted geometry skips decoding and normalization while preserving original and rebuilt assets',async t=>{
   const {build,compile,state,files,assets}=await preparedFixture(t);
   files.set(level,`export const turnkeyIncremental='retained-document-v1';

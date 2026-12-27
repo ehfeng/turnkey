@@ -3,7 +3,7 @@ import {createAccountMcpService} from '../server/account-mcp.mjs';
 import {designEventEndpoint} from '../server/design-event-mcp.mjs';
 import {handleProjectMcpRequest} from '../server/project-mcp.mjs';
 import {renderView} from './worker-render.mjs';
-import {viewTools, viewDocumentation, renderViewImage} from './worker-render-mcp.mjs';
+import {viewTools, addViewDocumentation, renderViewImage} from './worker-render-mcp.mjs';
 import {projectStorage} from './worker-homes.mjs';
 import {canCopyMallorn, createAccountHome} from './worker-mallorn.mjs';
 import {connectorPath} from '../shared/project-links.mjs';
@@ -80,21 +80,21 @@ export function hostedAccountService(request, env, directory, render = renderVie
         return denied;
       }
 
+      const withViews = !copy && env.BROWSER;
       return {
+        extendDocumentation:withViews ? addViewDocumentation : undefined,
         async listTools() {
           const response = await rpc('tools/list', {}, 1);
           const tools = response.ok && (await response.json()).result?.tools;
           if (!Array.isArray(tools)) throw Error('The project catalog is unavailable.');
-          return !copy && env.BROWSER ? viewTools(tools) : tools;
+          return withViews ? viewTools(tools) : tools;
         },
         async execute(name, args, _request, id) {
-          if (!copy && env.BROWSER && name === 'render_view') {
+          if (withViews && name === 'render_view') {
             return renderViewImage(id, args, (revisionId, options) => render(env, projectId, coordinator, revisionId, options));
           }
-          if (!copy && env.BROWSER && name === 'get_model_documentation' && (!args.topic || ['rooms','render_view','tool/render_view'].includes(args.topic))) {
-            const query = args.topic && args.topic !== 'rooms' ? {...args,topic:'images'} : args;
-            return viewDocumentation(await rpc('tools/call', {name,arguments:query}, id), args.topic);
-          }
+          if (withViews && name === 'get_model_documentation' && ['render_view','tool/render_view'].includes(args.topic))
+            args = {...args,topic:'images'};
           return rpc('tools/call', {name, arguments:args}, id);
         },
       };

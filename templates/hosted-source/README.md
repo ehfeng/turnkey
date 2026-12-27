@@ -62,7 +62,28 @@ To audit a graph, call `inspectRetainedUnit` in the trusted release's `server/so
 
 Start with independent parts that have the largest `inputBytes` in `profile.builderTimings`. Even a small material change can require copying a large mesh through QuickJS. A retained builder may use `{...material, uuid: THREE.MathUtils.generateUUID()}` to clone a resource. Use the ID only to link resources inside the document. The isolated runtime seeds the sequence per part and the compiler normalizes document-owned IDs. Compare a warm preview with a clean build before expanding the policy.
 
+Retained modules may define a flat palette such as `const paint = Object.freeze({ color: 0x704121, opacity: 0.5 });` at module scope. Use the built-in `Object.freeze` directly on a new object or array of literal numbers, strings, booleans or null. A palette edit invalidates the part and changes the graph digest. Re-audit an undeclared builder after any such change.
+
 Eligible QuickJS builders must depend only on their part arguments and pinned modules. They get an isolated context and no project state. All other builders run together on every compile. The cache is private to the compute process, repository, runtime and editor. The first build after a restart repopulates it. Only successful builds that pass full validation can add entries to the strict cache. Private draft results can seed later drafts in the same preview scope. See [the MCP workflow](../../docs/hosted-authoring.md) for verification.
+
+### Rank expensive rebuilds locally
+
+Save the JSON `profile` or MCP result from one fresh, successful preview in a private location. A saved preview can repeat its original timings. Run the [audit script](../../bin/audit-source-profile.mjs) from the Turnkey package root. It reads only standard input and leaves the project and policy unchanged.
+
+```sh
+node bin/audit-source-profile.mjs < private-profile.json
+node bin/audit-source-profile.mjs --sort elapsedMs --paths < private-profile.json
+```
+
+The first command ranks rebuilt jobs by input bytes and identifies them by selection index. The second prints private source paths and identifiers, so keep its output local. Look for large `shared` jobs to audit and repeated `isolated` misses to investigate for input changes. Builder time excludes input transfer and output serialization. The report counts the last completed attempt per job. Check `omittedBuilderTimings` before comparing totals across builds.
+
+### Reuse across jobs and restarts
+
+The compiler can pass a deferred whole-house preview's raw builder results to one strict successor on the same compute process. This requires the same editor, repository, draft, version, commit, runtime, policy, ordered state and input inventory. The handoff expires after two minutes, with at most four pending entries and 64 MiB total. Isolated QuickJS jobs and shared groups of direct deterministic JSON edits can qualify. A shared group that only assigns literal material values and returns its document can leave large buffer geometry on the host. Unsupported jobs run normally. No draft supplies a strict receipt.
+
+The coordinator and compute service negotiate private persistence during job setup. Compute returns the keys and sizes of strictly validated parts. The coordinator signs an index of up to 128 entries and 32 KiB per editor under the project's private output prefix. The index points only to existing immutable geometry files and unchanged markers. It contains no guest code, placement analyses or draft results. Keep this bucket private. A custom adapter must forward `PUT /jobs/:id/parts` only from the authenticated coordinator. Do not log job bodies, grants or response manifests.
+
+On first use for that editor and policy, a new process can restore those parts, prioritizing larger files. Restore has a three-second budget and writing the index has a one-second budget. A miss, invalid signature, missing file or wrong digest leaves work for the compiler. Secret rotation, a policy change or a new runtime invalidates the index. Clean builds never request or update it. Expiring the index in storage is safe.
 
 ## Compiler startup
 

@@ -16,6 +16,23 @@ const call = async (rpc,name,args) => {
   return result;
 };
 
+test('account documentation applies rendering, account and workflow changes in a single coordinator response read', async t => {
+  const {directory,env,request,login} = homeApp(t);
+  const rpc = await connectRpc(request,await login('ash'));
+  const {project} = await directory.changeHome('ash','create',{name:'Barn',slug:'barn',requestId:'barn'});
+  env.BROWSER = {};
+  const read = t.mock.method(Response.prototype,'json');
+  const reply = await rpc('tools/call',{name:'get_model_documentation',arguments:{projectId:project.id}});
+  assert.equal(read.mock.callCount(),1);
+  const {result} = await reply.json();
+  const doc = result.structuredContent;
+  assert.deepEqual(JSON.parse(result.content[0].text), doc);
+  assert.ok(doc.capabilities.renderView);
+  assert.ok(doc.workflows.some(group => group.tools.includes('render_view')));
+  assert.ok(doc.workflows.some(group => group.tools.includes('list_homes')));
+  assert.ok(!doc.tools.some(tool => tool.name === 'get_project_session'));
+});
+
 test('render_view is opt-in and available with read access on account and project connectors', async t => {
   const {directory,env,request,login,settle} = homeApp(t);
   const cookie = await login('inez');

@@ -61,7 +61,7 @@ Upgrade the coordinator and account app together. Verify the authenticated tool 
 3. Push works with the above configuration. For webhooks, set `MCP_EVENT_WEBHOOK_ORIGINS` on each participating coordinator and `mcpEventWebhookOrigins` in the app profile (or `TURNKEY_MCP_EVENT_WEBHOOK_ORIGINS` in CI). Use the same JSON array of trusted HTTPS origins, such as `["https://receiver.example"]`. Use exact origins without paths or trailing slashes. The coordinator enforces its list on every POST, including verification, and refuses redirects. Protect the private coordinator database and backups, which contain callback URLs and signing secrets. Hosts outside Cloudflare Workers must supply a `sendEventWebhook(request)` transport that blocks nonpublic destinations at connection time.
 4. Deploy the app last and refresh client discovery. Check [design request events](project-api.md#design-request-events) on a disposable project. Subscribe before submitting a proposal, verify that both deliveries share one event ID, then revoke the grant and confirm delivery stops. Check app and coordinator catalog versions independently.
 
-### Script access in 0.62
+### Script access in 0.64
 
 Upgrade the project coordinators and the account Worker to the same package. The coordinators supply layout evaluation, edit guards and result schemas. The shared account app serves `/api/v1/` on `IDENTITY_ORIGIN` with `HOME_DIRECTORY`. Existing account OAuth grants retain their scopes. The API uses the same project permissions and private coordinator routing as the account connector. No new database tables or build service are needed. Fixed single-project installations continue to offer their existing project connector.
 

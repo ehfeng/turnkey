@@ -243,6 +243,41 @@ test('shared branch and revision names retain separate assets, workspace reads a
   assert.equal(layouts.length,1);
 });
 
+test('signed-in API reads resolve fresh membership in one directory trip and support older directories', async t => {
+  const {b, directory, env, get, post} = await fixture(t);
+  const profile = {displayName:'Finch',icon:'owl'};
+  assert.equal((await post('/api/account/profile','both',profile)).status, 200);
+  const calls = [];
+  let legacy = false, member;
+  env.HOME_DIRECTORY.get = () => new Proxy(directory, {
+    get(target, name) {
+      return (...args) => {
+        calls.push(name);
+        if (legacy && name === 'projectById') return target.projectById(args[0]);
+        const result = target[name](...args);
+        if (name === 'projectById') member = result?.member;
+        return result;
+      };
+    },
+  });
+  const paths = ['/api/projects/b/branches', '/api/projects/b/review-model/shared/'+b.output+'/scene.json'];
+  for (const path of paths) {
+    calls.length = 0;
+    assert.equal((await get(path, 'both')).status, 200);
+    assert.deepEqual(calls, ['projectById']);
+    assert.deepEqual(member, {subject:'both',role:'editor',...profile,supportsSharing:true});
+    assert.equal((await get(path, 'onlyA')).status, 403);
+    assert.equal(member, null);
+  }
+  directory.revoke('both','b');
+  assert.equal((await get(paths[1], 'both')).status, 403);
+  legacy = true;
+  calls.length = 0;
+  assert.equal((await get('/api/projects/a/branches', 'both')).status, 200);
+  assert.deepEqual(calls, ['projectById','getAccountSession','membership']);
+  assert.equal((await get(paths[0], 'both')).status, 403);
+});
+
 test('review sessions stay with the creating project and recheck access on socket upgrade', async t => {
   const {get, post, sockets, directory} = await fixture(t);
   const path = '/api/projects/b/rooms';

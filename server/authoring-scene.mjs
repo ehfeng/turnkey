@@ -12,6 +12,7 @@ import { roomProjection } from './room-projection.mjs';
 import {validateRoomEnvironment} from '../shared/room-environment.mjs';
 import { validatePendingPlacements } from './retained-placements.mjs';
 import { planGeometryUnit, planRetainedUnit } from './source-part-plan.mjs';
+import {openBuilderHandoff,sharedBuilderPlan,materialTransfer} from './source-handoff.mjs';
 import { draftRoomPlan } from './draft-room.mjs';
 import { reviewSurfaces } from './surface-review.mjs';
 
@@ -70,24 +71,37 @@ function stableDocument(document,remember) {
   return bytes;
 }
 
-// Both inputs have crossed a JSON boundary. Check key order too, since it is
-// part of the retained bytes. Avoid enumerating every index of numeric arrays.
-function sameDocument(a,b) {
+// Both inputs have crossed a JSON boundary. Compare in serialization order.
+// Only UUID rewrites or overflowing JSON numbers can erase a difference.
+// In those cases defer to the canonical bytes instead of guessing.
+function compareDocuments(a,b) {
   if(a===b) return true;
-  if(!a || !b || typeof a!=='object' || typeof b!=='object') return false;
+  if(!a || !b || typeof a!=='object' || typeof b!=='object') {
+    if(typeof a==='string' && typeof b==='string' && uuid.test(a) && uuid.test(b)) return;
+    if(typeof a==='number' && !Number.isFinite(a) || typeof b==='number' && !Number.isFinite(b)) return;
+    return false;
+  }
+  let result=true;
   if(Array.isArray(a)) {
     if(!Array.isArray(b) || a.length!==b.length) return false;
-    for(let i=0;i<a.length;i++) if(a[i]!==b[i] && !sameDocument(a[i],b[i])) return false;
-    return true;
+    for(let i=0;i<a.length;i++) if(a[i]!==b[i]) {
+      const same=compareDocuments(a[i],b[i]);
+      if(same===false) return false;
+      if(same===undefined) result=undefined;
+    }
+    return result;
   }
   if(Array.isArray(b)) return false;
   const keys=Object.keys(a),other=Object.keys(b);
   if(keys.length!==other.length) return false;
   for(let i=0;i<keys.length;i++) {
     const k=keys[i];
-    if(k!==other[i] || !sameDocument(a[k],b[k])) return false;
+    if(k!==other[i]) return false;
+    const same=compareDocuments(a[k],b[k]);
+    if(same===false) return false;
+    if(same===undefined) result=undefined;
   }
-  return true;
+  return result;
 }
 
 // Removing material depth bias must leave the entire captured presentation
@@ -108,11 +122,41 @@ function withoutDepthBias(document) {
 }
 
 async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy,runtimeDigest,partCache,geometry,
-  deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile}) {
+  deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile,handoff}) {
   const options={read,state,runtime:manifest.runtime,imports:manifest.imports,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,onProfile};
+  const executed=new Set(),hits=new Set();
+  async function run(group,key) {
+    // Never change the inputs of a browser build, a clean build or a
+    // shared invocation containing an unrecognized editor.
+    let transfer;
+    if((partCache || handoff) && (group.runtime??'quickjs')==='quickjs') {
+      if(group.isolation) transfer=materialTransfer(group.jobs,{isolatedRead:group.read});
+      else {
+        const plan=sharedBuilderPlan(group.jobs,group.read,group.imports);
+        if(plan) key=plan.key;
+        if(plan?.paint) transfer=materialTransfer(group.jobs,plan);
+      }
+      // The handoff stores raw guest output. Only consume placeholders
+      // when this invocation can restore exactly the same documents.
+      if(transfer && handoff) key+=':paint:'+transfer.indices.join(',');
+    }
+    let docs=handoff?.read(key,group.jobs.length);
+    if(docs) {
+      for(const job of group.jobs) hits.add(job);
+    } else {
+      for(const job of group.jobs) executed.add(job);
+      docs=await runSourceBuilders({...group,jobs:transfer?.jobs??group.jobs,numericInputs:Boolean(partCache || handoff),
+        ...(handoff && key?{onDocuments:text=>handoff.capture(key,text)}:{})});
+    }
+    return transfer?transfer.restore(docs):docs;
+  }
   const full=async reason=>{
-    onProfile({type:'incremental',eligible:0,reused:0,rebuilt:jobs.length,reason});
-    return {documents:jobs.length?await runSourceBuilders({...options,jobs}):[],cacheWrites:new Map(),prepared:new Map()};
+    // A retry through the shared VM replaces every earlier partial result.
+    if(reason==='boundary' || reason==='module_budget') handoff?.discard();
+    hits.clear();
+    const documents=jobs.length?run({...options,jobs}):[];
+    onProfile({type:'incremental',eligible:0,reused:0,rebuilt:jobs.length-hits.size,handoffHits:hits.size,reason});
+    return {documents:await documents,cacheWrites:new Map(),prepared:new Map(),executed};
   };
   if((jobs[0]?.retained ? !incrementalPolicy?.length : !runtimeDigest) ||
       manifest.runtime && manifest.runtime!=='quickjs') return full('unconfigured');
@@ -147,7 +191,8 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
       }
       return bytes;
     };
-    const built=await runSourceBuilders({...options,read:readShared,jobs:shared.map(i=>jobs[i]),onProfile:profileFor(shared)});
+    const group=shared.map(i=>jobs[i]);
+    const built=await run({...options,read:readShared,jobs:group,onProfile:profileFor(shared)});
     if(moduleBytes>moduleLimit) return full('module_budget');
     for(const [i,index] of shared.entries()) documents[index]=built[i];
   }
@@ -173,6 +218,10 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
       const plan=plans[index];
       const identity=job.retained ? {partId:job.retained.id,...(job.retained.scopeRoomId?{scopeRoomId:job.retained.scopeRoomId}:{})} :
         job.roomId ? {roomId:job.roomId} : {assetId:job.assetId};
+      if(hits.has(job)) {
+        parts.push({...identity,status:'reused',reason:'handoff'});
+        continue;
+      }
       if(!plan) {
         parts.push({...identity,status:'rebuilt',reason:'ineligible'});
         continue;
@@ -183,18 +232,18 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
         parts.push({...identity,status:'reused'});
         continue;
       }
-      const [built]=await runSourceBuilders({...options,jobs:[job],state:undefined,isolation:{allowedPaths:new Set(plan.allowedPaths),math:plan.math},
-        onProfile:profileFor([index])});
+      const [built]=await run({...options,jobs:[job],state:undefined,isolation:{allowedPaths:new Set(plan.allowedPaths),math:plan.math},
+        onProfile:profileFor([index])},plan.key);
       documents[index]=built;
       cacheWrites.set(index,plan.key);
-      parts.push({...identity,status:'rebuilt'});
+      parts.push({...identity,...(hits.has(job)?{status:'reused',reason:'handoff'}:{status:'rebuilt'})});
     }
   } catch(error) {
     if(error.kind!=='source_incremental_boundary') throw error;
     return full('boundary');
   }
-  onProfile({type:'incremental',eligible:plans.length-shared.length,reused,rebuilt:jobs.length-reused,parts});
-  return {documents,cacheWrites,prepared};
+  onProfile({type:'incremental',eligible:plans.length-shared.length,reused,rebuilt:jobs.length-reused-hits.size,handoffHits:hits.size,parts});
+  return {documents,cacheWrites,prepared,executed};
 }
 
 // Dependency inspection uses the exact full-build selection without reading
@@ -233,7 +282,7 @@ export async function sourceEntries({state,read,changedPathsSince,graphs}) {
 }
 
 export async function compileSourceScene({state,read,readAsset,changedPathsSince,draftPreview=false,deferValidation=false,draftRoomId,draftDetail={},onStage=()=>{},onProfile=()=>{},deadlineAt,quickjsTimeoutMs,assemblyReserveMs,
-  incrementalPolicy,runtimeDigest,partCache}) {
+  incrementalPolicy,runtimeDigest,partCache,handoff}) {
   // This entry point is also called directly, outside a working copy.
   state=withoutProjectExtensions(state);
   onStage('Validate model and find source builders');
@@ -306,10 +355,13 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   const jobs=sourceJobs({captured,rooms,manifest,preview,read,draftRoom});
   onProfile({type:'selection',selectedJobs:jobs.length});
   if (jobs.length) onStage('Run source builders');
-  const {documents,cacheWrites,prepared}=await buildDocuments(jobs,{inputs,read,state,manifest,geometry,
+  const exchange=jobs.length && draftRoomId===undefined && (manifest.runtime??'quickjs')==='quickjs' &&
+    (deferred ? handoff?.capture : !draftPreview && !deferValidation && handoff?.bytes) ? openBuilderHandoff(handoff) : undefined;
+  const {documents,cacheWrites,prepared,executed}=await buildDocuments(jobs,{inputs,read,state,manifest,geometry,handoff:exchange,
     incrementalPolicy,runtimeDigest,partCache,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,onProfile});
   onStage('Assemble geometry');
   geometry.preparedHits=prepared.size;
+  geometry.rebuiltBytes=0;
   const blobs = new Map();
   const rebuiltScopes=new Map(), rebuiltMeshes=new Map();
   const roomAssets = new Map(rooms.map(room => [room.id,[]]));
@@ -351,15 +403,17 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
       // QuickJS returns plain JSON. Browser output can contain non-JSON values,
       // so keep the serialization boundary there, including its coercions.
       const plain=manifest.runtime!=='browser';
-      if(plain && original && sameDocument(doc,original)) return {unchanged:true};
+      const same=plain && original ? compareDocuments(doc,original) : undefined;
+      if(same) return {unchanged:true};
       const bytes=stableDocument(doc,plain ? remember : undefined);
-      if(original && bytes.equals(stableDocument(original))) return {unchanged:true};
+      if(original && same===undefined && bytes.equals(stableDocument(original))) return {unchanged:true};
       return {unchanged:false,bytes};
     });
   }
   for (const [i,job] of jobs.entries()) {
     const result=assemblePart(i,job);
     const {unchanged,bytes}=result;
+    if(executed.has(job)) geometry.rebuiltBytes+=bytes?.byteLength??0;
     if(cacheWrites.has(i) && partCache?.putPrepared) prepared.set(i,result);
     if(job.retained?.scopeRoomId) {
       const hash=unchanged ? job.retained.baselineSha256 : retain(bytes,result.digest);
@@ -425,7 +479,8 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
     return analyze(['wall-depth-bias-v1',presentationAssets[sha256]??sha256,hash],()=>{
       const before=withoutDepthBias(rebuilt.retained.document);
       const after=withoutDepthBias(parse(blobs.get(hash),'assembly'));
-      return Boolean(before && after && stableDocument(before).equals(encode(after)));
+      return Boolean(before && after && compareDocuments(before,after)!==false &&
+        stableDocument(before).equals(encode(after)));
     });
   }
   const frames=digest(encode(model.rooms.map(({id,levelId,originMm,yawDeg})=>({id,levelId,originMm,yawDeg}))));
@@ -646,6 +701,8 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   geometry.cacheWriteMs=performance.now()-start;
   for(const key of Object.keys(geometry)) if(key.endsWith('Ms')) geometry[key]=Math.round(geometry[key]*10)/10;
   onProfile({type:'geometry',summary:geometry});
+  const capturedOutput=exchange?.finish();
   return {state:preview,blobs,roomFingerprints,sharedFingerprint,...(renderWarnings?.length?{renderWarnings}:{}),
+    ...(capturedOutput?{handoff:capturedOutput}:{}),
     ...(draftRoom?{draftRoomId}:{}),...(deferred?{deferValidation:true}:{}),strictValidated};
 }
