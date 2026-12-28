@@ -40,7 +40,8 @@ test('account deletion requires a current directory session even with a legacy e
   assert.match(await (await request('/new',signedIn(owner))).text(), /href="\/auth\/delete-account"/);
   assert.equal((await request('https://other.example'+path,signedIn(owner))).status,404);
   assert.equal((await request(path+'?subject=editor',signedIn(owner))).status,400);
-  assert.equal((await request(path,{method:'DELETE',...signedIn(owner)})).status,405);
+  assert.equal((await request(path,{method:'DELETE',...signedIn(owner)})).status,403);
+  assert.equal((await request(path,{method:'DELETE',headers:{Cookie:owner,Origin:origin}})).status,405);
   env.HOME_DIRECTORY.get = () => ({});
   assert.equal((await request(path,signedIn(owner))).status,503);
 });

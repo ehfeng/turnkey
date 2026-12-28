@@ -556,9 +556,10 @@ test('automatic presence authenticates members on each project upgrade independe
   assert.match(await (await get('/design-pier','both')).text(),/data-presence-api="\/api\/projects\/b\/presence"/);
   assert.doesNotMatch(await (await get('/mill')).text(),/data-presence-api/);
   assert.doesNotMatch(await (await get('/mill','fresh')).text(),/data-presence-api/);
+  assert.equal((await get(route('a'),'both',{headers:{...headers,Origin:'https://other.example'}})).status,403);
   for (const request of [
     join('a'), join('a','fresh'), join('b','onlyA'),
-    get(route('a'),'both'), get(route('a'),'both',{headers:{...headers,Origin:'https://other.example'}}),
+    get(route('a'),'both'),
     get('/api/projects/a/presence?revision=archive','both',{headers}),
     get('/api/projects/a/presence?revision=unknown','both',{headers}),
     get('/api/projects/a/presence?revision=shared&projectId=b','both',{headers}),

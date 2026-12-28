@@ -177,3 +177,18 @@ test('the comparison reports missing room geometry and preserves incomplete reas
   assert.equal(result.diagnostics.unmeasured,50);
   assert.deepEqual(result.finalists,[]);
 });
+
+test('the public API rejects sibling requests before calling a custom authenticator',async()=>{
+  const calls=[];
+  const service={authenticate(){ calls.push('authenticate'); return {}; }};
+  for (const [method,route] of [['GET','openapi.json'],['POST','apply_project_edits']]) {
+    for (const headers of [{'Sec-Fetch-Site':'same-site'},{Referer:'https://other.example/'},
+        {Origin:origin,'Sec-Fetch-Site':'same-site'},{Upgrade:'websocket'}]) {
+      const request=new Request(origin+'/api/v1/'+route,{method,headers:{...headers,Cookie:'session=fixture'}});
+      const response=await handlePublicApi(request,service);
+      assert.equal(response.status,403);
+      assert.equal((await response.json()).error.code,'forbidden_origin');
+    }
+  }
+  assert.deepEqual(calls,[]);
+});

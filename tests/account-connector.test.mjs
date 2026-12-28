@@ -235,7 +235,9 @@ test('an original source coordinator receives only the verified account actor an
   const original = native.get(native.idFromName('original'));
   original.productionMcp = legacy.productionMcp;
   const agent = await connectRpc(request, cookie);
-  const tools = (await (await agent('tools/list', {}, '/mcp', {Cookie:cookie})).json()).result.tools;
+  assert.equal((await agent('tools/list', {}, '/mcp', {Cookie:cookie})).status,403);
+  assert.equal(forwarded.length,0);
+  const tools = (await (await agent('tools/list', {}, '/mcp', {Cookie:cookie,Origin:origin})).json()).result.tools;
   assert.ok(tools.some(tool => tool.name === 'upload_project_image'));
   assert.ok(tools.some(tool => tool.name === 'inspect_source'));
   assert.deepEqual(await call(agent,'inspect_source',{projectId:'original'}),{selected:'original'});

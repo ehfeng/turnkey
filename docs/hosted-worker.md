@@ -367,3 +367,11 @@ An event records the tool name, connector scope, Turnkey version, MCP protocol v
 For a "Preview status unavailable" page, note the time and the response's `CF-Ray` header. In the viewer's [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), filter on `event = preview_unavailable` and match `rayId` or the project and time. Enable persistent application logs on the Worker with query redaction. Invocation logging and traces can stay off.
 
 Check `stage` to locate the failed operation. Selection and status resolve the revision and its output. Inventory reads the pinned review information, visibility checks public access, and model verifies the stored manifest and scene. Archive and page cover compatibility and viewer rendering. A missing file and a digest mismatch have distinct reasons. For an exception, check `errorType`, `upstreamStatus`, `retryable`, `overloaded` and elapsed time when available. The event omits exception text, stacks, cookies, user identity and the request URL. A public request may receive a 404 for the same underlying failure.
+
+## Browser origins
+
+Run `rejectHostedRequest(request, {application:true})` from `turnkey/hosted-request` before dispatching custom routes on the identity host. Return its response if present. The hosted worker already runs this check. Use the default options for API-only entry points. Validate the destination host against your deployment configuration separately.
+
+A sibling host is a different origin even when the browser sends same-site cookies. Browser writes and upgrades with a session need an exact Origin. Normal page navigations, provider callbacks with their own state checks and anonymous published renderer assets have narrow exceptions. Native MCP and HTTP clients may still omit browser headers and must supply the usual credentials. Origin checks never grant access to a project.
+
+Set `IDENTITY_ORIGIN` on the signed preview worker to restrict embedding to the editor. Keep previews on a separate origin. Anonymous sandbox requests still need a valid preview grant.

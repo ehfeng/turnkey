@@ -1,3 +1,4 @@
+import {rejectHostedRequest} from '../server/hosted-request.mjs';
 import {routeCalendar} from './worker-calendar.mjs';
 import {renderView} from './worker-render.mjs';
 import {serveProjectRenderMcp} from './worker-render-mcp.mjs';
@@ -435,6 +436,8 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
 export function createHostedWorker(compatibilityFetch, appAssets, {homeToolGroup} = {}) {
   return {
     fetch(request, bindings, ctx) {
+      const blocked = rejectHostedRequest(request, {application:true});
+      if (blocked) return Promise.resolve(blocked);
       const fetchLegacy = compatibilityFetch ? req => compatibilityFetch(req, bindings, ctx)
         : bindings.COMPATIBILITY && (req => bindings.COMPATIBILITY.fetch(req));
       const url = new URL(request.url);

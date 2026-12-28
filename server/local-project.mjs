@@ -349,7 +349,7 @@ export async function startLocalProject({ directory, projectId, port = 4173, pro
     // single-user recovery server. Hosted projects supply their own membership checks.
     server = createServer(async (req, res) => {
       try {
-        if (!isLocalDesignEditor(req) || req.headers['sec-fetch-site'] === 'cross-site') {
+        if (!isLocalDesignEditor(req)) {
           res.writeHead(403);
           res.end();
           return;
