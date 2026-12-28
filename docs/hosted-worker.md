@@ -16,6 +16,16 @@ Set these options only in trusted host configuration. They are optional and inde
 | `createCloudflareSourceHost` | `outputListing` | Set positive integer `minFiles` and `maxPages` to keep verified positive sizes from a bounded list scan. Every unresolved output gets a separate metadata check. The default uses complete listings or individual lookups. |
 | `createSourceWorkingCopies` | `requireEditChanges` | Defaults to false for repositories that need a second lookup. Enable when `editWithChanges` must return the changed paths together with the commit. |
 
+### Shared compute hosts
+
+For a single project, continue using `SourceCompute`. For a shared namespace, compose a private Worker around `createHostedSourceCompute(ctx, env, host)` from `turnkey/source-container`. Delegate only `fetch` and `alarm`. The named export requires 0.68.1 or later. The host supplies three functions.
+
+- `seedEnvironment(ctx, env)` synchronously returns only the generic OS settings and namespace for an approved seed ID, or `undefined` for an ordinary compiler. The runtime checks the derived seed ID again.
+- `allowSeedRequest(request)` must return `true` synchronously to permit a request to the seed. Reject requests carrying project credentials.
+- `resolveRequest(ctx, env, request)` authenticates every request, including prewarm and requests joining an active compiler. Return `null` to deny access. On success return `{request, env, scope}` with credentials removed from the request and a minimal environment for the verified project. Use a stable nonempty string covering project, repository and remote, runtime, policy and machine settings as the scope. Only a dedicated single-project fallback may use `null`. A different scope cannot join a running session.
+
+Keep the current scope serialization stable across upgrades to reattach to an existing container. Before promotion, verify a rejected request, authorization during startup, credential removal, reuse on a matching scope and reinitialization after configuration changes. The compute Worker can roll forward independently if its Linux runtime inputs and protocol are unchanged.
+
 ## Regional project placement
 
 The account directory supplies a [Cloudflare location hint](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) when it first opens a new project's SQLite Durable Object. This covers both blank homes and private copies. Cloudflare chooses the actual location and may use a nearby region. A hint gives no residency guarantee. Existing homes stay in place and pending requests keep their original placement choice.

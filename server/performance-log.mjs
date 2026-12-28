@@ -1,8 +1,7 @@
 import {mcpVersion} from './mcp-catalog.mjs';
+import {elapsedMs} from './elapsed-ms.mjs';
 
-export function elapsedMs(started) {
-  return Math.min(3_600_000, Math.max(0, Math.round(performance.now() - started)));
-}
+export {elapsedMs};
 
 // Callers supply only fixed labels, flags and measurements. Never pass
 // request, result, error, or compiler profile objects through this boundary.

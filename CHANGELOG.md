@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.68.1
+
+Shared compute hosts can authorize each request and select an isolated compiler through `createHostedSourceCompute`. The host can now bundle the same container lifecycle as a single-project deployment without patching its source. The Linux compiler, viewer controls and MCP contract are unchanged. See [source build options](docs/hosted-worker.md#source-build-options).
+
 ## 0.68.0
 
 Hosted compilers can now use the same verified input cache for independent copies and read-only hard links. A fast preview skips all builder handoffs when its review is already covered. Custom coordinators can configure checkout, output lookup and edit receipts without rewriting package source.
