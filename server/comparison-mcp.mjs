@@ -4,7 +4,7 @@ import {isReviewerHomeId} from '../shared/reviewer.mjs';
 
 const uri='ui://turnkey/design-comparison-'+mcpVersion+'.html';
 const mimeType='text/html;profile=mcp-app';
-const description='Orbit and zoom two saved designs in 3D, switch between them from the same viewpoint and open the exact comparison in Turnkey.';
+const description='Compare two saved designs from the same angle. Choose Explore 3D to rotate and zoom, then Done to resume scrolling the chat.';
 export const comparisonUri=uri;
 export function comparisonResource(origin) {
   const ui={prefersBorder:true,csp:{connectDomains:[],resourceDomains:[origin]}};

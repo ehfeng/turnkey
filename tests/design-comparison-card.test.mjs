@@ -134,7 +134,7 @@ test('the card flips two matched images locally and keeps a usable summary witho
   assert.deepEqual(requests,[]);
 });
 
-test('the MCP sandbox loads only the anonymous viewer, rotates, switches and recovers from WebGL loss',{
+test('the MCP sandbox scrolls with the conversation until Explore 3D, switches and recovers from WebGL loss',{
   skip:!process.env.PLAYWRIGHT_MODULE,timeout:60000,
 },async t=>{
   const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
@@ -147,14 +147,15 @@ test('the MCP sandbox loads only the anonymous viewer, rotates, switches and rec
   const code=bundle.output.find(item=>item.type==='chunk').code;
   const origin=new URL(viewerUrl).origin;
   const app=await comparisonContents(origin);
-  const page=await browser.newPage();
+  const page=await browser.newPage({hasTouch:true,viewport:{width:900,height:900}});
   page.setDefaultTimeout(7000);
   const requests=[],errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.context().addCookies([{url:origin,name:'session',value:'private',sameSite:'None',secure:true}]);
   await page.route('**/*',async route=>{
     const request=route.request();
-    if (request.url()==='https://host.example/') return route.fulfill({contentType:'text/html',body:'<!doctype html><body>'});
+    if (request.url()==='https://host.example/') return route.fulfill({contentType:'text/html',
+      body:'<!doctype html><body style="min-height:300vh;padding-top:120px">'});
     const headers=await request.allHeaders();
     requests.push([request.url().split('?')[0],headers.cookie,headers.referer]);
     if (!request.url().startsWith(origin+'/app/render-page.js?v=')) return route.abort();
@@ -165,17 +166,84 @@ test('the MCP sandbox loads only the anonymous viewer, rotates, switches and rec
   await mountCard(page,app.text,result);
   const frame=page.frameLocator('iframe');
   const canvas=frame.locator('canvas');
-  await frame.getByRole('button',{name:'Reset view'}).waitFor();
+  const toggle=frame.locator('article>button');
+  const explore=frame.getByRole('button',{name:'Explore 3D',exact:true});
+  const done=frame.getByRole('button',{name:'Done',exact:true});
+  const reset=frame.getByRole('button',{name:'Reset view'});
+  const send=(method,params)=>page.locator('iframe').evaluate((el,msg)=>el.contentWindow.postMessage(msg,'*'),
+    {jsonrpc:'2.0',id:87,method,params});
+  await reset.waitFor();
   const pixels=()=>canvas.evaluate(node=>node.toDataURL());
+  // Send real browser input at the rendered room, across the sandbox boundary.
+  // Dispatching events on the canvas would bypass hit testing and native scroll.
+  async function scrollConversation(gesture) {
+    const before=await pixels();
+    const box=await canvas.boundingBox();
+    const x=box.x+box.width/2,y=box.y+box.height/2;
+    await page.waitForFunction(({x,y})=>document.elementFromPoint(x,y)===document.querySelector('iframe'),{x,y});
+    const initialOffset=await page.evaluate(()=>{
+      window.finishedScroll=false;
+      document.addEventListener('scrollend',()=>window.finishedScroll=true,{once:true});
+      return scrollY;
+    });
+    if (gesture==='touch') {
+      const touch=await page.context().newCDPSession(page);
+      const swipe=(type,dy)=>touch.send('Input.dispatchTouchEvent',{type,
+        touchPoints:type==='touchEnd'?[]:[{id:0,x,y:y-dy}]});
+      await swipe('touchStart',0);
+      for (const distance of [20,40,60,80]) await swipe('touchMove',distance);
+      await swipe('touchEnd');
+      await touch.detach();
+    } else {
+      await page.mouse.move(x,y);
+      await page.mouse.wheel(0,100);
+    }
+    await page.waitForFunction(y=>window.finishedScroll && scrollY>y+20,initialOffset);
+    assert.ok(await pixels()===before,gesture+' changed the passive camera');
+    await page.evaluate(()=>new Promise(resolve=>{
+      document.addEventListener('scrollend',()=>resolve(),{once:true});
+      scrollTo(0,0);
+    }));
+  }
   const original=await pixels();
+  await scrollConversation('wheel');
+  await scrollConversation('touch');
+  await toggle.click();
+  await frame.locator('canvas[aria-label^="3D design B"]').waitFor();
+  assert.ok(await pixels()!==original);
+  await toggle.press('Space');
+  await frame.locator('canvas[aria-label^="3D design A"]').waitFor();
+  assert.ok(await pixels()===original);
+  await page.keyboard.press('Escape');
+  assert.ok(await toggle.evaluate(button=>button===document.activeElement));
+  assert.equal(await explore.getAttribute('aria-keyshortcuts'),null);
+
+  await explore.press('Enter');
+  await done.waitFor();
+  assert.ok(await canvas.evaluate(node=>node===document.activeElement));
+  await page.keyboard.press('Shift+Escape');
+  assert.equal(await done.getAttribute('aria-keyshortcuts'),'Escape');
+  const active=await canvas.boundingBox();
+  await page.mouse.move(active.x+active.width/2,active.y+active.height/2);
+  const activeOffset=await page.evaluate(()=>scrollY);
+  await page.mouse.wheel(0,100);
+  await page.frames().find(f=>f.parentFrame()).waitForFunction(
+    before=>document.querySelector('canvas').toDataURL()!==before,original);
+  assert.equal(await page.evaluate(()=>scrollY),activeOffset);
+  const zoomed=await pixels();
+  await done.click();
+  await explore.waitFor();
+  assert.ok(await pixels()===zoomed);
+  await scrollConversation('wheel');
+
+  await explore.click();
   const box=await canvas.boundingBox();
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
   await page.mouse.down();
   await page.mouse.move(box.x+box.width*0.66,box.y+box.height*0.53,{steps:5});
   await page.mouse.up();
   const rotated=await pixels();
-  assert.ok(rotated!==original);
-  const toggle=frame.locator('article>button');
+  assert.ok(rotated!==zoomed);
   await toggle.press('Space');
   await frame.locator('canvas[aria-label^="3D design B"]').waitFor();
   assert.ok((await pixels())!==rotated);
@@ -183,8 +251,22 @@ test('the MCP sandbox loads only the anonymous viewer, rotates, switches and rec
   await page.keyboard.press('Space');
   await frame.locator('canvas[aria-label^="3D design A"]').waitFor();
   assert.ok((await pixels())===rotated);
-  await frame.getByRole('button',{name:'Reset view'}).click();
+  await page.keyboard.press('Escape');
+  await explore.waitFor();
+  assert.ok(await explore.evaluate(button=>button===document.activeElement));
+  assert.ok(await pixels()===rotated);
+  await scrollConversation('touch');
+  await explore.click();
+  await reset.click();
   assert.ok((await pixels())===original);
+  await page.mouse.click(800,80); // Back in the surrounding conversation.
+  await explore.waitFor();
+  await scrollConversation('wheel');
+  await explore.click();
+  await done.waitFor();
+  await send('ui/notifications/tool-result',result);
+  await explore.waitFor();
+  await scrollConversation('wheel');
   await page.locator('iframe').evaluate(el=>el.style.width='320px');
   assert.ok(await frame.locator('main').evaluate(el=>el.scrollWidth<=el.clientWidth));
   await canvas.evaluate(node=>node.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
@@ -192,10 +274,10 @@ test('the MCP sandbox loads only the anonymous viewer, rotates, switches and rec
   await toggle.click();
   await frame.getByRole('img',{name:/^B · Across/}).waitFor();
   // A subsequent tool result may have only 3D data (e.g. a paint change).
-  const send=(method,params)=>page.locator('iframe').evaluate((el,msg)=>el.contentWindow.postMessage(msg,'*'),
-    {jsonrpc:'2.0',id:87,method,params});
   await send('ui/notifications/tool-result',{structuredContent,_meta:{comparisonScene:result._meta.comparisonScene}});
-  await frame.getByRole('button',{name:'Reset view'}).waitFor();
+  await explore.waitFor();
+  await explore.click();
+  await reset.waitFor();
   assert.equal(await canvas.count(),1);
   await send('ui/resource-teardown',{});
   await canvas.waitFor({state:'detached'});

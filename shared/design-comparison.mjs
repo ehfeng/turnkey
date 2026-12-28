@@ -5,7 +5,7 @@ function connectComparison(rendererUrl) {
   const status=root.querySelector('[role=status]'), card=root.querySelector('article');
   const flip=card.querySelector('button'), frame=card.querySelector('figure'), fallback=card.querySelector('small');
   const labels=[...flip.querySelectorAll('span')];
-  const tools=card.querySelector('footer'), reset=tools.querySelector('button');
+  const tools=card.querySelector('footer'), exploreButton=tools.querySelector('.explore'), reset=tools.querySelector('.reset');
   let observer,openLinks=false,id=1,received=false,loading,controller;
   const {send,theme,loadViewer,show,compat}={
     send(body) {parent.postMessage({jsonrpc:'2.0',...body},'*');},
@@ -120,7 +120,7 @@ function connectComparison(rendererUrl) {
         viewport.className='viewport';
         frame.append(viewport);
         const room=info.roomId ? states[0].model.rooms[0].id : undefined;
-        stage=await mount(viewport,states,room,{signal});
+        stage=await mount(viewport,states,room,{signal,exploreButton});
         if (signal.aborted) return;
         viewport.addEventListener('webglcontextlost',still,{capture:true,once:true,signal});
         reset.onclick=()=>stage.reset();
@@ -210,8 +210,13 @@ export function designComparisonHtml(rendererUrl) {
   .viewport canvas {display:block;width:100%;height:100%;cursor:grab;touch-action:none}
   .viewport canvas:active {cursor:grabbing}
   .viewport canvas:focus-visible {outline:2px solid var(--link);outline-offset:-3px}
-  footer {display:flex;gap:12px;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px}
+  footer {display:flex;gap:12px;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px;margin:8px 0}
   footer button {background:none;border:0;padding:10px 0;color:var(--link);font:inherit;white-space:nowrap;cursor:pointer}
+  .explore {min-width:96px;border:1px solid var(--line);border-radius:5px;color:var(--ink);font-weight:600;padding:9px 12px}
+  .explore[data-active] {color:#fffdf9;background:#af4221;border-color:transparent}
+  .explore:not([data-active])+span {visibility:hidden}
+  @media(max-width:500px){footer span.details {display:none}}
+  @media(max-width:355px){.explore+span {display:none}}
   @media(pointer:coarse){footer button{min-height:44px}}
   img:not([hidden]) {display:block;width:100%;max-height:320px;object-fit:contain;border-radius:inherit}
 </style>
@@ -221,7 +226,11 @@ export function designComparisonHtml(rendererUrl) {
     <header><h1></h1><a hidden target="_blank" rel="noopener noreferrer">Open in Turnkey ↗</a></header>
     <button type="button" disabled><span></span><span></span></button>
     <figure aria-live="polite"></figure>
-    <footer hidden>Drag to rotate · Scroll or pinch to zoom <button type="button">Reset view</button></footer>
+    <footer hidden>
+      <button class="explore" type="button">Explore 3D</button>
+      <span>Drag to rotate<span class="details"> · Scroll or pinch to zoom</span></span>
+      <button class="reset" type="button">Reset view</button>
+    </footer>
     <small>Room previews unavailable.</small>
     <p></p>
   </article>

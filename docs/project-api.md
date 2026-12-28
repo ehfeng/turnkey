@@ -554,7 +554,7 @@ For an A/B comparison, use the saved revision IDs in the two edit receipts. To c
 
 Call `compare_revisions` with A in `from` and B in `to`. The optional `roomId` focuses the preview. If omitted, Turnkey chooses a room only when the diff identifies a single changed room. The response includes the whole design’s `changes` and `groups`, a short `comparison` summary and, for homes with viewer access, a `viewerUrl`. This read creates no saved record and grants no access. A link always opens the specified revisions even if their branches change or are deleted.
 
-In an MCP Apps client with WebGL 2, drag to rotate, right-drag to pan and scroll or pinch to zoom. Switch sides to inspect the same angle on both designs. **Reset view** fits the current design. With the canvas focused, arrows pan, Shift + arrows rotate, plus and minus zoom, and Home fits the view.
+In an MCP Apps client with WebGL 2, scroll over the room to keep reading the chat. Choose **Explore 3D**, then drag to rotate, right-drag to pan and scroll or pinch to zoom. **Done**, Escape or moving focus back to the chat restores scrolling without changing your view. You can switch A/B at any time to inspect both designs from the same angle. **Reset view** fits the current design. With the canvas focused, arrows pan, Shift + arrows rotate, plus and minus zoom, and Home fits the view.
 
 The card uses Turnkey’s 3D renderer with the saved floor shapes, walls, openings, finish colors and measured furniture boxes. It can show the whole home when no single room is selected. Use **Open in Turnkey** for authored meshes and detailed materials. When the card cannot render a pair, it falls back to available room schematics or the summary and link.
 

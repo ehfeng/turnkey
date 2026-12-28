@@ -18,6 +18,7 @@ export const shortcuts = {
   'camera.orbit': shortcut('camera', 'Shift+Arrows', 'Orbit'),
   'camera.zoom': { ...shortcut('camera', 'Plus Minus', 'Zoom'), aliases: ['='] },
   'camera.fit': shortcut('camera', 'Home', 'Fit view'),
+  'comparison.done': shortcut('embedded comparison camera', 'Escape', 'Finish exploring'),
   'dollhouse.orbit': shortcut('dollhouse', 'ArrowLeft ArrowRight ArrowUp ArrowDown', 'Orbit'),
   'fullscreen.exit': shortcut('browser fullscreen', 'Escape', 'Exit full screen'),
   'renovation.close': shortcut('renovation plan', 'Escape', 'Close plan'),

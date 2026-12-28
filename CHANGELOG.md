@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.69.1
+
+The embedded A/B comparison lets you scroll the chat over the room and switch designs immediately. Choose **Explore 3D** to rotate, pan or zoom. **Done**, Escape or moving focus back to the chat restores scrolling and keeps your angle.
+
+This change is limited to the MCP card. Upgrade the hosted viewer bundle before refreshing the card resource and client catalog. The `compare_revisions` arguments and standalone viewer controls are unchanged.
+
 ## 0.69.0
 
 In **Versions → Compare options**, choose **A/B comparison** to flip between two saved designs at the same camera. Space switches sides while the switch has focus. Copying the link preserves both revisions even after a branch advances. Opening it requires existing access to the home.

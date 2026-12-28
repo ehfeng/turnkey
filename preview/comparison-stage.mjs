@@ -1,5 +1,5 @@
 import {createProjectStage} from './project-stage.mjs';
-import {keyHint, learnShortcut, shortcutHelp, shortcutKeys} from './keyboard-hints.mjs';
+import {addShortcut, keyHint, learnShortcut, matchesPlainKey, setShortcutActive, shortcutHelp, shortcutKeys} from './keyboard-hints.mjs';
 
 const shortcuts = ['camera.pan', 'camera.orbit', 'camera.zoom', 'camera.fit'];
 const arrows = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,1], ArrowDown:[0,-1]};
@@ -34,9 +34,44 @@ function enableCameraKeys(canvas, stage, reset) {
   };
 }
 
+// OrbitControls claims wheel events and sets touch-action:none on its canvas.
+// Keep the whole viewer out of hit testing until the reader opts in. The
+// browser can then scroll the chat across the frame without relaying events.
+function bindExploreButton(button, viewport, canvas) {
+  const card = button.closest('article');
+  const listeners = new AbortController();
+  const {signal} = listeners;
+  const label = document.createTextNode('');
+  button.replaceChildren(label);
+  addShortcut(button, 'comparison.done');
+  function setActive(active) {
+    viewport.inert = !active;
+    viewport.style.pointerEvents = active ? '' : 'none';
+    label.data = active ? 'Done' : 'Explore 3D';
+    button.toggleAttribute('data-active', active);
+    setShortcutActive(button, active);
+  }
+  setActive(false);
+  button.addEventListener('click', () => {
+    const activate = viewport.inert;
+    setActive(activate);
+    (activate ? canvas : button).focus({preventScroll:true});
+  }, {signal});
+  card.addEventListener('keydown', event => {
+    if (viewport.inert || !matchesPlainKey(event, 'Escape')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    learnShortcut('comparison.done');
+    setActive(false);
+    button.focus({preventScroll:true});
+  }, {signal});
+  window.addEventListener('blur', () => setActive(false), {signal});
+  return () => listeners.abort();
+}
+
 // A single camera, renderer and canvas survive every switch. The scene
 // reconciler reuses unchanged geometry from the previous saved version.
-export async function mountComparisonStage(host, states, roomId, {signal} = {}) {
+export async function mountComparisonStage(host, states, roomId, {signal, exploreButton} = {}) {
   signal?.throwIfAborted();
   if (!Array.isArray(states) || states.length !== 2 ||
       states.some(state => !state?.model?.rooms?.some(room => !roomId || room.id === roomId))) {
@@ -45,11 +80,12 @@ export async function mountComparisonStage(host, states, roomId, {signal} = {}) 
   const viewport = document.createElement('div');
   Object.assign(viewport.style, {position:'relative', width:'100%', height:'100%'});
   host.append(viewport);
-  let stage, canvas, disposed = false, generation = 0;
+  let stage, canvas, unbind, disposed = false, generation = 0;
   function dispose() {
     if (disposed) return;
     disposed = true;
     signal?.removeEventListener('abort', dispose);
+    unbind?.();
     if (canvas) canvas.onkeydown = null;
     // Removing first lets the stage release the WebGL context immediately.
     viewport.remove();
@@ -75,6 +111,7 @@ export async function mountComparisonStage(host, states, roomId, {signal} = {}) 
     canvas = viewport.querySelector('canvas');
     Object.assign(canvas.style, {display:'block', width:'100%', height:'100%', outlineOffset:'-3px'});
     enableCameraKeys(canvas, stage, reset);
+    if (exploreButton) unbind = bindExploreButton(exploreButton, viewport, canvas);
     signal?.addEventListener('abort', dispose, {once:true});
     await select(0);
     signal?.throwIfAborted();

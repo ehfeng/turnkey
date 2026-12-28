@@ -58,6 +58,7 @@ test('the packaged MCP compares two pinned designs after the branch advances', a
   const {contents:[app]}=await rpc('resources/read',{uri});
   assert.equal(app.mimeType,'text/html;profile=mcp-app');
   assert.match(app.text,/ui\/notifications\/tool-result/);
+  assert.match(app.text,/Explore 3D/);
   assert.ok(!app.text.includes(projectId));
 
   const result=await call('compare_revisions',{from,to});
