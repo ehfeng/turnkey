@@ -1471,6 +1471,65 @@ test('an immediate review takes its queued continuation once, even after joined 
   assert.deepEqual(ids,[first,first,second,undefined,second,undefined]);
 });
 
+test('fresh deferred views skip paired captures during and after an explicit review',async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers(),ids=[];
+  const {call,base,source}=await fixture(t,async(_,draftPreview,view,{continuationId})=>{
+    ids.push(continuationId);
+    if(draftPreview) return {draftPreview:true,...(view.includeStill?{still:cameraJpeg}:{})};
+    started.resolve();
+    await release.promise;
+    return {strictValidated:true};
+  },undefined,{shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const version={workingCopyId,draftVersion},view={backgroundValidation:true};
+  const review=call('review_working_copy',version);
+  await started.promise;
+  try {
+    assert.equal((await call('preview_working_copy',{...version,view})).validation.status,'pending');
+  } finally {
+    release.resolve();
+    await review;
+    await source.drainValidations();
+  }
+  const still=await call('preview_working_copy',{...version,view:{...view,includeStill:true}});
+  assert.equal(still.validation.status,'passed');
+  assert.deepEqual(ids,[undefined,undefined,undefined]);
+});
+
+test('a pending or failed background check skips new captures and permits an explicit retry',async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers(),drafts=[],reviews=[];
+  const {call,base,source}=await fixture(t,async(_,draftPreview,view,{continuationId})=>{
+    if(draftPreview) {
+      drafts.push(continuationId);
+      return {draftPreview:true,...(view.includeStill?{still:cameraJpeg}:{})};
+    }
+    reviews.push(continuationId);
+    if(reviews.length===1) {
+      started.resolve();
+      await release.promise;
+      return {status:'failed',diagnostics:['try again']};
+    }
+    return {strictValidated:true};
+  });
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const version={workingCopyId,draftVersion};
+  const preview=view=>call('preview_working_copy',{...version,view:{backgroundValidation:true,...view}});
+  assert.equal((await preview()).validation.status,'pending');
+  await started.promise;
+  try {
+    assert.equal((await preview({includeStill:true})).validation.status,'pending');
+  } finally {
+    release.resolve();
+    await source.drainValidations();
+  }
+  assert.equal((await preview({includeStill:false})).validation.status,'failed');
+  assert.ok((await call('review_working_copy',version)).reportId);
+  assert.equal((await preview()).validation.status,'passed');
+  assert.ok(drafts[0]);
+  assert.deepEqual(drafts,[drafts[0],undefined,undefined]);
+  assert.deepEqual(reviews,[drafts[0],undefined]);
+});
+
 test('a failed render cannot confer its continuation through SQL or another draft',async t=>{
   const runtimeDigest='b'.repeat(64),ids=[];
   const {call,base,source}=await fixture(t,(_,draftPreview,view,{continuationId})=>{

@@ -573,10 +573,14 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       metrics.scene=published?'revision':'build';
       if(options.includeStill) metrics.still='combined';
       if(!published) warmCompute();
+      // A new view cannot replace an existing check. Avoid capturing a
+      // large result that could evict another version's pending review.
+      const capture=deferValidation && !roomId && !published && !building.has(keyFor(strictView)) &&
+        !validationStatus(row.id,input.draftVersion);
       // An immediate review may start the strict build before the background
       // job. Consume once, so retries and clean rebuilds run independently.
       const pending=viewKey===strictView ? validating.get(validationKey(row.id,input.draftVersion)) : undefined;
-      const continuationId=deferValidation && !roomId && !published ? crypto.randomUUID() : pending?.continuationId;
+      const continuationId=capture ? crypto.randomUUID() : pending?.continuationId;
       if(pending) pending.continuationId=undefined;
       const {strictValidated,continuationId:ignored,...raw}=published ?? await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,
         ...(deferValidation?{deferValidation:true}:{}),

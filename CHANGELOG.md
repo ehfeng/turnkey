@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.67.1
+
+Fast whole-house previews skip reserving shared builder results when a strict check is already pending or complete. This keeps space available for drafts still awaiting review. Upgrade the project coordinator. The 0.67.0 compiler and MCP arguments stay the same.
+
 ## 0.67.0
 
 After a fast whole-house preview, strict review can validate the same builder output even when several builders share imports or module state. This avoids running them twice. Placement and surface checks still run. A clean review always rebuilds.

@@ -12,9 +12,9 @@ For a fast whole-house preview followed by strict review, measure time to the fi
 | Builder JSON | The compute process can pass results once to strict review. Shared modules with arbitrary code require the same coordinator attempt and ordered group. Without that pairing only isolated jobs and restricted deterministic edits qualify. | `profile.incremental.handoffHits` counts jobs. `profile.work.builderRuns` counts executions. |
 | Prepared parts | Independent builders with verified dependencies and matching inputs. Only strict successes can supply strict entries. Private storage can restore verified parts after restart. | Compare `profile.incremental.reused` with `profile.host.restoredParts`. Restoration alone does not imply a hit. |
 
-The handoff matches editor scope, repository, commit, draft version, runtime, policy, input inventory and ordered state. The coordinator keeps the attempt ID in memory. The compute process holds at most four snapshots totaling 64 MiB for up to two minutes. It budgets the raw JSON in UTF-8. Review still checks placement and surfaces. Room previews and clean builds skip this handoff.
+The handoff matches editor scope, repository, commit, draft version, runtime, policy, input inventory and ordered state. The coordinator keeps the attempt ID in memory and skips pairing when a check is already pending or settled. The compute process holds at most four snapshots totaling 64 MiB, budgeting raw JSON in UTF-8. A snapshot expires after two minutes. The next eligible request removes expired entries. Review still checks placement and surfaces. Room previews and clean builds skip this handoff.
 
-For a deterministic fixture compare the strict output ID and scene fingerprint with a clean review of the same version. Test a missed handoff as well as a hit. See the [compiler benchmark](../tests/benchmarks/README.md).
+For a deterministic fixture compare the strict output ID and scene fingerprint with a clean review of the same version. Test a missed handoff as well as a hit. See the [compiler benchmark](https://github.com/ehfeng/turnkey/blob/main/tests/benchmarks/README.md#whole-house-review-in-0670).
 
 ## Query from an agent session
 
