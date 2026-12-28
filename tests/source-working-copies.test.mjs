@@ -46,11 +46,11 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest,sourceOptions={}) {
     ],walls:[],openings:[]},
     boards:{},viewer:{},design:{schemaVersion:1,geometryRevision:'fixture',instances:[]}
   }}).revisionId;
-  source=createSourceWorkingCopies({store,sql,transaction,repository,runtimeDigest,...sourceOptions,async build({sourceCommit,state,workingCopyId,draftPreview,view,cacheOwner,cleanBuild,deferValidation}) {
+  source=createSourceWorkingCopies({store,sql,transaction,repository,runtimeDigest,...sourceOptions,async build({sourceCommit,state,workingCopyId,draftPreview,view,cacheOwner,cleanBuild,deferValidation,continuationId}) {
     const bytes=await repository.read(sourceCommit,'design/vessel.mjs');
     if(bytes.toString().includes('broken')) return {status:'failed',diagnostics:['vessel syntax error']};
     const outputId=createHash('sha256').update(bytes).update(JSON.stringify(state)).digest('hex');
-    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...await buildExtras(workingCopyId,draftPreview,view,{cacheOwner,cleanBuild,state,deferValidation})};
+    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...await buildExtras(workingCopyId,draftPreview,view,{cacheOwner,cleanBuild,state,deferValidation,continuationId})};
   }});
   const service=createProjectService({store,authorize:(req)=>({actor:req.headers.get('x-user')}),sourceAuthoring:source});
   const call=async(name,input,user='owner')=>{
@@ -72,7 +72,7 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest,sourceOptions={}) {
     assert.deepEqual(await call('commit_working_copy',input),receipt);
     return receipt;
   }
-  return {call,http,base,store,repository,accept,sql,transaction,dir,git};
+  return {call,http,base,source,store,repository,accept,sql,transaction,dir,git};
 }
 
 test('working copy opens and component reads select only the pinned inputs they need',async t=>{
@@ -1384,20 +1384,22 @@ test('MCP returns a fast draft before strict validation and shares that check wi
   const events=[];
   t.mock.method(console,'info',entry=>{if(entry.event==='source_preview') events.push(entry);});
   const tasks=[],builds=[],started=Promise.withResolvers(),finish=Promise.withResolvers();
-  const {call,base,store}=await fixture(t,async(id,draftPreview,view,{deferValidation})=>{
-    builds.push({draftPreview,deferValidation,view});
+  const {call,base,store,sql}=await fixture(t,async(id,draftPreview,view,{deferValidation,continuationId})=>{
+    builds.push({draftPreview,deferValidation,view,continuationId});
     if(!draftPreview) {
       started.resolve();
       await finish.promise;
       return {strictValidated:true,outputId:'strict'};
     }
     // Even a provider claiming strict validation cannot promote a fast draft.
-    return {strictValidated:true,outputId:deferValidation?'fast':'ordinary'};
+    return {strictValidated:true,outputId:deferValidation?'fast':'ordinary',continuationId};
   },undefined,{logSourcePerformance:true,waitUntil:task=>tasks.push(task),shareUnrenderedPreviews:true});
   const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
   const version={workingCopyId,draftVersion},view={backgroundValidation:true};
   assert.match((await call('get_model_documentation',{topic:'source_authoring'})).text,/backgroundValidation/);
   await assert.rejects(call('preview_working_copy',{...version,view:{backgroundValidation:'true'}}),/invalid_arguments/);
+  await assert.rejects(call('preview_working_copy',{...version,view,continuationId:'client'}),/invalid_arguments/);
+  await assert.rejects(call('review_working_copy',{...version,continuationId:'client'}),/invalid_arguments/);
   await assert.rejects(call('preview_working_copy',{...version,view:{...view,cleanBuild:true}}),/invalid_view/);
   const result=await call('preview_working_copy',{...version,view});
   assert.equal(result.outputId,'fast');
@@ -1419,14 +1421,77 @@ test('MCP returns a fast draft before strict validation and shares that check wi
   assert.deepEqual(events.filter(e=>e.mode==='deferred').map(e=>e.scene),['build','cache']);
   assert.deepEqual(events.filter(e=>e.mode==='background').map(e=>e.scene),['build']);
   assert.equal(events.filter(e=>e.mode==='review').length,1);
+  const {continuationId}=builds[0];
+  assert.match(continuationId,/^[0-9a-f-]{36}$/);
   assert.deepEqual(builds,[
-    {draftPreview:true,deferValidation:true,view:{}},
-    {draftPreview:false,deferValidation:undefined,view:{}}
+    {draftPreview:true,deferValidation:true,view:{},continuationId},
+    {draftPreview:false,deferValidation:undefined,view:{},continuationId}
   ]);
+  const records=[result,report,events,sql.exec('SELECT * FROM source_builds'),sql.exec('SELECT * FROM source_reports')];
+  assert.doesNotMatch(JSON.stringify(records),new RegExp('continuationId|'+continuationId));
   assert.equal((await call('get_working_copy',{workingCopyId})).validation.status,'passed');
   assert.equal((await call('preview_working_copy',{...version,view})).validation.status,'passed');
   assert.equal(tasks.length,1);
   assert.equal(store.listBranches()[0].headRevisionId,base);
+});
+
+test('an immediate review takes its queued continuation once, even after joined previews',async t=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers(),ids=[];
+  const {call,base,source}=await fixture(t,async(_,draftPreview,view,{continuationId})=>{
+    ids.push(continuationId);
+    if(draftPreview) return {draftPreview:true};
+    if(ids.length===2) {
+      started.resolve();
+      await release.promise;
+    } else if(continuationId) return {status:'failed',diagnostics:['first check failed']};
+    return {strictValidated:true};
+  },undefined,{shareUnrenderedPreviews:true,renderStill:async()=>cameraJpeg});
+  const open=async operationId=>{
+    const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId});
+    return {workingCopyId,draftVersion};
+  };
+  const preview=version=>call('preview_working_copy',{...version,view:{backgroundValidation:true,includeStill:true}});
+  await preview(await open('first'));
+  await started.promise; // Hold the queue so the explicit review deterministically starts first.
+  try {
+    const version=await open('second');
+    const [a,b]=await Promise.all([preview(version),preview(version)]);
+    assert.equal(a.previewId,b.previewId);
+    assert.equal(a.validation.status,'pending');
+    await assert.rejects(call('review_working_copy',version,'other'),/working_copy_not_found/);
+    await call('preview_working_copy',{...version,view:{cleanBuild:true}});
+    await assert.rejects(call('review_working_copy',version),/first check failed/);
+    assert.ok((await call('review_working_copy',version)).reportId);
+  } finally {
+    release.resolve();
+    await source.drainValidations();
+  }
+  const [first,,second]=ids;
+  assert.ok(first && second && first!==second);
+  assert.deepEqual(ids,[first,first,second,undefined,second,undefined]);
+});
+
+test('a failed render cannot confer its continuation through SQL or another draft',async t=>{
+  const runtimeDigest='b'.repeat(64),ids=[];
+  const {call,base,source}=await fixture(t,(_,draftPreview,view,{continuationId})=>{
+    ids.push(continuationId);
+    return {runtimeDigest,sceneFingerprint:'c'.repeat(64),draftPreview};
+  },runtimeDigest,{shareUnrenderedPreviews:true,verifyRetainedPreview:async()=>true,
+    renderStill:async()=>{throw Error('render failed');}});
+  const open=async operationId=>{
+    const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId});
+    return {workingCopyId,draftVersion,view:{backgroundValidation:true}};
+  };
+  const draft=await open('first');
+  const failed=await call('preview_working_copy',{...draft,view:{...draft.view,includeStill:true}});
+  assert.equal(failed.status,'failed');
+  assert.ok(ids[0]);
+  assert.equal((await call('preview_working_copy',draft)).validation.status,'pending');
+  await source.drainValidations();
+  const reused=await call('preview_working_copy',await open('second'));
+  await source.drainValidations();
+  assert.equal(reused.profile.reusedBuildFrom,'draft');
+  assert.deepEqual(ids,[ids[0],undefined,undefined]);
 });
 
 test('a failed background review leaves the draft visible and its version isolated',async t=>{
@@ -1456,7 +1521,8 @@ test('a failed background review leaves the draft visible and its version isolat
 
 test('finishing a background room check cannot certify a newer edit',async t=>{
   const tasks=[],started=Promise.withResolvers(),release=Promise.withResolvers();
-  const {call,base}=await fixture(t,async(id,draftPreview,view,{deferValidation})=>{
+  const {call,base}=await fixture(t,async(id,draftPreview,view,{deferValidation,continuationId})=>{
+    assert.equal(continuationId,undefined);
     if(draftPreview) return {draftPreview:true,draftRoomId:view.roomId};
     assert.deepEqual(view,{});
     assert.equal(deferValidation,undefined);

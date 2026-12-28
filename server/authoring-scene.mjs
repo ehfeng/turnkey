@@ -133,7 +133,7 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
       if(group.isolation) transfer=materialTransfer(group.jobs,{isolatedRead:group.read});
       else {
         const plan=sharedBuilderPlan(group.jobs,group.read,group.imports);
-        if(plan) key=plan.key;
+        key=plan?.key ?? handoff?.sharedKey(group.jobs);
         if(plan?.paint) transfer=materialTransfer(group.jobs,plan);
       }
       // The handoff stores raw guest output. Only consume placeholders
@@ -152,7 +152,10 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
   }
   const full=async reason=>{
     // A retry through the shared VM replaces every earlier partial result.
-    if(reason==='boundary' || reason==='module_budget') handoff?.discard();
+    if(reason==='boundary' || reason==='module_budget') {
+      handoff?.discard();
+      handoff=undefined;
+    }
     hits.clear();
     const documents=jobs.length?run({...options,jobs}):[];
     onProfile({type:'incremental',eligible:0,reused:0,rebuilt:jobs.length-hits.size,handoffHits:hits.size,reason});

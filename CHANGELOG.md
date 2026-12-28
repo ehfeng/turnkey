@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.67.0
+
+After a fast whole-house preview, strict review can validate the same builder output even when several builders share imports or module state. This avoids running them twice. Placement and surface checks still run. A clean review always rebuilds.
+
+Upgrade the compiler and project coordinator together. MCP arguments are unchanged. Refresh model documentation for the [handoff counters and fallback rules](docs/hosted-authoring.md).
+
 ## 0.66.1
 
 Opening a home or the workspace now takes one shared directory call for a signed-in account. Layout saves and live joins take two. Turnkey checks the session and project access again after reading the upload or selecting the revision, so signing out during either step stops it.

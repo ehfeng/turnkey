@@ -433,6 +433,9 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
   // only running jobs and a bounded set of failure notices in memory. A lost
   // job after restart is retried on the next preview or explicit review.
   const validating=new Map(),failures=new Map();
+  // Only callers joining the same fresh build see the same result object.
+  // Keep its private continuation out of SQL, logs and preview responses.
+  const continuations=new WeakMap();
   let validationTail=Promise.resolve();
   const validationKey=(id,n)=>JSON.stringify([id,n]);
   function validationStatus(id,n) {
@@ -447,7 +450,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(row) return {status:'passed'};
     return validating.has(key) ? {status:'pending'} : failures.get(key);
   }
-  function validateLater({workingCopyId,draftVersion},{actor}) {
+  function validateLater({workingCopyId,draftVersion},{actor},continuationId) {
     const prior=validationStatus(workingCopyId,draftVersion);
     if(prior) return prior;
     const key=validationKey(workingCopyId,draftVersion);
@@ -466,7 +469,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
         if(failures.size>128) failures.delete(failures.keys().next().value);
       }).finally(()=>validating.delete(key));
     validationTail=task;
-    validating.set(key,task);
+    validating.set(key,{task,continuationId});
     try {waitUntil?.(task);} catch {} // Review can always resume an interrupted check.
     return {status:'pending'};
   }
@@ -491,7 +494,8 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
         if(metrics.scene==='none') metrics.scene='draft';
         if(metrics.includeStill && metrics.still==='none') metrics.still='draft';
       }
-      const reply=fast && result.status==='ready' ? {...result,draftPreview:true,validation:validateLater(input,ctx)} : result;
+      const reply=fast && result.status==='ready' ? {...result,draftPreview:true,
+        validation:validateLater(input,ctx,continuations.get(result))} : result;
       if(['ready','failed','pending'].includes(result.status)) metrics.outcome=result.status;
       return reply;
     } finally {
@@ -569,8 +573,14 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       metrics.scene=published?'revision':'build';
       if(options.includeStill) metrics.still='combined';
       if(!published) warmCompute();
-      const {strictValidated,...raw}=published ?? await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,
+      // An immediate review may start the strict build before the background
+      // job. Consume once, so retries and clean rebuilds run independently.
+      const pending=viewKey===strictView ? validating.get(validationKey(row.id,input.draftVersion)) : undefined;
+      const continuationId=deferValidation && !roomId && !published ? crypto.randomUUID() : pending?.continuationId;
+      if(pending) pending.continuationId=undefined;
+      const {strictValidated,continuationId:ignored,...raw}=published ?? await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,
         ...(deferValidation?{deferValidation:true}:{}),
+        ...(continuationId?{continuationId}:{}),
         ...(separateStill && !options.includeStill?{prepareStill:true}:{}),
         draftVersion:input.draftVersion,view:draftRoomId?{...options,roomId:draftRoomId}:options,cacheOwner,cleanBuild});
       if(!['ready','failed','pending'].includes(raw?.status)) throw new Error('The source builder returned an invalid build result.');
@@ -594,6 +604,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
         const evidenceOnly=compare && cleanBuild;
         sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,
           evidenceOnly?cleanEvidence:viewKey,canonical(evidenceOnly?{status:'ready',outputId:raw.outputId}:result));
+        if(deferValidation && continuationId) continuations.set(result,continuationId);
       }
       return result;
     }
@@ -609,8 +620,10 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(!separateStill) return reply(await cachedOrRun(view,()=>reuse(view,()=>compile(view,buildView))));
     async function renderAndSave(scene,key,reused) {
       const result=await renderPreview(scene,requestedView,cacheOwner,reused,metrics);
-      if(result?.status==='ready')
+      if(result?.status==='ready') {
         sql.exec('INSERT OR IGNORE INTO source_builds VALUES(?,?,?,?,?)',projectId,row.id,input.draftVersion,key,canonical(result));
+        if(!roomId && continuations.has(scene)) continuations.set(result,continuations.get(scene));
+      }
       return result;
     }
     // A full-detail camera keeps the house output, warnings and navigation.
@@ -888,5 +901,5 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(first("SELECT 1 FROM source_builds b JOIN source_drafts d ON b.project=d.project AND b.draft=d.id WHERE b.project=? AND d.owner=? AND json_extract(b.result,'$.outputId')=? LIMIT 1",owner,outputId)) return true;
     return Boolean(first("SELECT 1 FROM source_merge_builds b JOIN project_merge_plans p ON b.project=p.project AND b.plan=p.id WHERE b.project=? AND json_extract(b.candidate,'$.source.build.outputId')=? AND json_extract(p.document,'$.actor')=? LIMIT 1",outputId,typeof ctx.actor==='string'?ctx.actor:canonical(ctx.actor)));
   }
-  return {projectId,guard,open,get,list,read,readBatch,drainValidations:()=>Promise.all(validating.values()),...(typeof repository.readLimited==='function'?{search}:{}),edit,readInput,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,preparePinSave,canView};
+  return {projectId,guard,open,get,list,read,readBatch,drainValidations:()=>Promise.all(Array.from(validating.values(),job=>job.task)),...(typeof repository.readLimited==='function'?{search}:{}),edit,readInput,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,preparePinSave,canView};
 }

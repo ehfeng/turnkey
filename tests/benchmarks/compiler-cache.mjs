@@ -1,4 +1,4 @@
-// node tests/benchmarks/compiler-cache.mjs ../turnkey-0601 [pairs] [scale] [storeDelayMs] [paint|position]
+// node tests/benchmarks/compiler-cache.mjs ../turnkey-0601 [pairs] [scale] [storeDelayMs] [paint|position|shared]
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -7,7 +7,7 @@ import {compilerFixture} from '../fixtures/compiler-cache.mjs';
 const [previous,pairs='5',units='24',latency='0',edit='paint']=process.argv.slice(2);
 const samples=Number(pairs),scale=Number(units),delay=Number(latency);
 assert.ok(previous && [samples,scale,delay].every(Number.isSafeInteger) && samples>0 && scale>0 && delay>=0);
-assert.ok(['paint','position'].includes(edit));
+assert.ok(['paint','position','shared'].includes(edit));
 const fixture=await compilerFixture({scale,delay,editPosition:edit==='position'});
 const data=new Map();
 function record(mode,i,{ms,profile}) {
@@ -27,12 +27,13 @@ try {
   const seed=await subjects[0].build();
   assert.equal((await subjects[1].build()).outputId,seed.outputId);
   for(let revision=1;revision<=samples;revision++) {
-    await fixture.edit(revision);
+    await fixture.edit(revision,{shared:edit==='shared'});
     let preview,strict;
     for(const i of revision%2?[1,0]:[0,1]) {
       const {build,restart}=subjects[i];
-      const fast=await build('fast');
-      const review=await build();
+      const pair=edit==='shared'?{continuationId:crypto.randomUUID()}:{};
+      const fast=await build('fast',pair);
+      const review=await build('strict',pair);
       record('preview',i,fast);
       record('strict after preview',i,review);
       preview??=fast.outputId;

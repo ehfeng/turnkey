@@ -3,6 +3,29 @@ import assert from 'node:assert/strict';
 import {compilerFixture} from './fixtures/compiler-cache.mjs';
 import {digest} from './fixtures/asset-transfer.mjs';
 
+test('hosted review consumes shared QuickJS output once without publishing an attempt ID',async t=>{
+  const fixture=await compilerFixture();
+  t.after(fixture.close);
+  await fixture.edit(0,{shared:true});
+  const {build}=await fixture.subject();
+  const pair={continuationId:crypto.randomUUID()};
+  const draft=await build('fast',pair);
+  assert.equal(draft.profile.work.builderRuns,3);
+  const review=await build('strict',pair);
+  assert.equal(review.profile.incremental.handoffHits,3);
+  assert.equal(review.profile.work.builderRuns,0);
+  assert.equal(JSON.stringify([draft,review]).includes(pair.continuationId),false);
+  assert.equal((await build('strict',pair)).profile.work.builderRuns,1);
+  assert.equal((await build('clean',pair)).outputId,review.outputId);
+  await fixture.edit(1,{shared:true});
+  const next={continuationId:crypto.randomUUID()};
+  assert.equal((await build('fast',next)).profile.incremental.reused,2);
+  const warm=await build('strict',next);
+  assert.equal(warm.profile.work.builderRuns,0);
+  assert.equal(warm.profile.incremental.handoffHits,1);
+  assert.equal(warm.outputId,(await build('clean')).outputId);
+});
+
 test('hosted geometry survives a restart and strict validation agrees with an independent build',async t=>{
   const fixture=await compilerFixture();
   t.after(fixture.close);

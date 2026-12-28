@@ -240,7 +240,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           const roomDraft=draftPreview===true && !cleanBuild && draftRoomId && draftRoomId===view.roomId;
           const partCache=scope ? parts.snapshot(scope,directory,roomDraft?draftRoomId:undefined,draftPreview===true) : undefined;
           const handoff=handoffs.open({repositoryId,cacheOwner:job.partScope??cacheOwner,commit,state,inputs:job.inputs,runtimeDigest,incrementalPolicy,
-            workingCopyId:input.workingCopyId,draftVersion:input.draftVersion,draftPreview,
+            workingCopyId:input.workingCopyId,draftVersion:input.draftVersion,continuationId:input.continuationId,draftPreview,
             deferValidation:input.deferValidation,draftRoomId,draftDetail,cleanBuild});
           const compiled=await compileSourceInWorker({repositoryPath,sourceCommit:commit,state,blobRoot,draftPreview,
             deferValidation:draftPreview===true && !cleanBuild && input.deferValidation===true,

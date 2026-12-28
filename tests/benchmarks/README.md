@@ -1,5 +1,9 @@
 # Benchmarks
 
+## Whole-house review in 0.67.0
+
+Run `node tests/benchmarks/compiler-cache.mjs ../turnkey-0661 5 1 0 shared` against an installed 0.66.1 checkout to measure a fast preview followed by its pending strict review. The shared edit calls a function outside the deterministic direct-edit subset. The benchmark alternates order and checks output parity and builder counts.
+
 ## Large vertex edits in 0.63.0
 
 Run `node tests/benchmarks/compiler-cache.mjs ../before 4 24 0 position` with a checkout of the earlier compiler at `38f4cbb` and its dependencies in `../before`. The last argument changes the first position coordinate of the door on each revision, so the job must see the full array. Omitting the argument selects the original paint benchmark.

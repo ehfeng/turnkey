@@ -2,6 +2,20 @@
 
 Start with the operation the user waited for. Query [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) over a specific UTC interval. Compare an equal earlier window or two releases with similar workloads. No home access, design edits or scheduled jobs are needed.
 
+## Compiler reuse boundaries
+
+For a fast whole-house preview followed by strict review, measure time to the first view and total time through review separately. Start with a fresh draft version. A reopened scene can carry its original profile.
+
+| Reused work | Scope and invalidation | Evidence |
+| --- | --- | --- |
+| Completed scene or in-flight build | Same draft, version and compatible view. An unvalidated preview cannot authorize publication. | Check the coordinator's scene outcome before interpreting compiler times. |
+| Builder JSON | The compute process can pass results once to strict review. Shared modules with arbitrary code require the same coordinator attempt and ordered group. Without that pairing only isolated jobs and restricted deterministic edits qualify. | `profile.incremental.handoffHits` counts jobs. `profile.work.builderRuns` counts executions. |
+| Prepared parts | Independent builders with verified dependencies and matching inputs. Only strict successes can supply strict entries. Private storage can restore verified parts after restart. | Compare `profile.incremental.reused` with `profile.host.restoredParts`. Restoration alone does not imply a hit. |
+
+The handoff matches editor scope, repository, commit, draft version, runtime, policy, input inventory and ordered state. The coordinator keeps the attempt ID in memory. The compute process holds at most four snapshots totaling 64 MiB for up to two minutes. It budgets the raw JSON in UTF-8. Review still checks placement and surfaces. Room previews and clean builds skip this handoff.
+
+For a deterministic fixture compare the strict output ID and scene fingerprint with a clean review of the same version. Test a missed handoff as well as a hit. See the [compiler benchmark](../tests/benchmarks/README.md).
+
 ## Query from an agent session
 
 Use a read-only Cloudflare token scoped to the target account with **Workers Observability Read**. Set `CLOUDFLARE_API_TOKEN` through the environment. Supply `CLOUDFLARE_ACCOUNT_ID` unless the token can list exactly one account. Export `WORKER` with the deployed script name from the deployment configuration, for example `export WORKER=courtyard-app`. Start with the public app for MCP and the viewer. Use the Worker hosting the project's coordinator for edits and builds. A service binding can cross Worker boundaries.

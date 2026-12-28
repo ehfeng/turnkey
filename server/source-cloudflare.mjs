@@ -232,6 +232,7 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       const buildInput={state:withoutProjectExtensions(input.state),draftPreview:input.draftPreview===true,view:input.view??{},
         ...(typeof input.workingCopyId==='string' && Number.isSafeInteger(input.draftVersion)
           ? {workingCopyId:input.workingCopyId,draftVersion:input.draftVersion}:{}),
+        ...(!source.cleanBuild && !draftRoomId && input.continuationId ? {continuationId:input.continuationId}:{}),
         ...(input.deferValidation===true && input.draftPreview===true && !source.cleanBuild?{deferValidation:true}:{}),
         ...(input.prepareStill?{prepareStill:true}:{}),...(draftRoomId?{draftRoomId,draftDetail}:{})};
       let result;

@@ -2,12 +2,24 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {BoxGeometry,Mesh} from 'three';
 import {compileSourceScene,digest} from '../server/authoring-scene.mjs';
-import {createSourceHandoffs,sharedBuilderPlan,materialTransfer} from '../server/source-handoff.mjs';
+import {createSourceHandoffs,openBuilderHandoff,sharedBuilderPlan,materialTransfer} from '../server/source-handoff.mjs';
 
 const deferred={draftPreview:true,deferValidation:true};
 const edit='export function editRetainedPart({document}) {document.materials[0].color=123;return document;}';
 const declaration="export const turnkeyIncremental='retained-document-v1';";
 const path='parts/rail.mjs',roomId='alcove',levelId='loft';
+
+test('handoff budgets numeric geometry by UTF-8 bytes even with Unicode metadata',()=>{
+  const capture=openBuilderHandoff({capture:true});
+  const text=JSON.stringify([{name:'階段 🔑',positions:Array(32768).fill(.25)}]);
+  capture.capture('geometry',text);
+  capture.capture('invalid','["\ud800"]');
+  const snapshot=capture.finish();
+  assert.ok(snapshot.bytes.length<Buffer.byteLength(text)+256);
+  const review=openBuilderHandoff(snapshot);
+  assert.equal(review.read('invalid',1),undefined);
+  assert.deepEqual(review.read('geometry',1),JSON.parse(text));
+});
 
 test('bulk vertex arrays stay outside QuickJS only for direct material assignments',()=>{
   const data={attributes:{position:{array:[-0,Infinity,...Array(4096).fill(.01)]}}};
@@ -167,4 +179,51 @@ test('the complete shared group must consist of deterministic direct edits',asyn
   files.set(path,edit.replace('123','Math.random()'));
   assert.equal((await build(deferred)).result.handoff,undefined);
   assert.equal((await build()).runs,2);
+});
+
+test('one paired attempt validates the exact ordered output of an imported, stateful shared group',async()=>{
+  const {build,files,events,stages}=fixture({isolated:true});
+  files.set('parts/sequence.mjs','let n=0;export function next(){return ++n}');
+  files.set(path,"import {next} from './sequence.mjs';"+edit.replace('123','next()'));
+  const pair={continuationId:crypto.randomUUID()};
+  const first=await build({...deferred,...pair});
+  assert.equal(first.runs,3);
+  const review=await build(pair);
+  assert.equal(review.runs,0);
+  assert.equal(review.incremental.handoffHits,3);
+  assert.ok(stages.includes('Validate placements') && stages.includes('Check for overlapping surfaces'));
+  assert.ok(events.some(e=>e.type==='geometry'));
+  assert.deepEqual(review.result,(await build({cleanBuild:true})).result);
+  assert.equal((await build(pair)).runs,3);
+});
+
+test('only the paired attempt can take the result even for identical inputs',async()=>{
+  const {build,files,handoffs,input}=fixture();
+  files.set(path,edit.replace('123','Math.floor(Math.random()*0xffffff)'));
+  const a={continuationId:crypto.randomUUID()},b={continuationId:crypto.randomUUID()};
+  const first=await build({...deferred,...a});
+  const second=await build({...deferred,...b});
+  for(const invalid of [{continuationId:''},{continuationId:123},{...a,workingCopyId:undefined,draftVersion:undefined},
+    {...a,draftRoomId:roomId},{...a,cleanBuild:true},{...a,draftVersion:13},{...a,inputs:new Set()}]) {
+    assert.equal(handoffs.open({...input,...invalid}),undefined);
+  }
+  assert.equal((await build()).runs,2);
+  assert.equal((await build({continuationId:crypto.randomUUID()})).runs,2);
+  assert.equal((await build({...a,cleanBuild:true})).runs,2);
+  for(const [pair,draft] of [[b,second],[a,first]]) {
+    const strict=await build(pair);
+    assert.equal(strict.runs,0);
+    assert.deepEqual(strict.result.blobs,draft.result.blobs);
+    assert.deepEqual(strict.result.roomFingerprints,draft.result.roomFingerprints);
+  }
+});
+
+test('paired results cannot bypass pending placement checks',async()=>{
+  const {build,files,events}=fixture({pending:true});
+  files.set(path,files.get(path).replace('123','Math.abs(-123)'));
+  const pair={continuationId:crypto.randomUUID()};
+  await build({...deferred,...pair});
+  await assert.rejects(build(pair),/Declare measured floor or wall support/);
+  assert.equal(events.find(e=>e.type==='incremental').handoffHits,2);
+  await assert.rejects(build({cleanBuild:true}),/Declare measured floor or wall support/);
 });

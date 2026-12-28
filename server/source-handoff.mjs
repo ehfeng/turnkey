@@ -9,14 +9,19 @@ import {sourceOid,readSourceText} from './source-paths.mjs';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const digest=value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
 const limit=64*1024*1024;
+const attempt=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
 // Private to the compute server. A strict job takes ownership of the buffer
 // once, so a concurrent job or an expired entry always falls back to a build.
 export function createSourceHandoffs() {
   const entries=new Map();
-  return {open({repositoryId,cacheOwner,commit,state,workingCopyId,draftVersion,
+  return {open({repositoryId,cacheOwner,commit,state,workingCopyId,draftVersion,continuationId,
     draftPreview=false,deferValidation=false,draftRoomId,draftDetail,cleanBuild=false,
     incrementalPolicy,runtimeDigest,inputs}) {
+    // Only the coordinator can pair the two phases of a particular attempt.
+    // Older coordinators can still transfer deterministic edits by input.
+    const paired=continuationId!==undefined;
+    if(paired && (!workingCopyId || typeof continuationId!=='string' || !attempt.test(continuationId))) return;
     if(cleanBuild!==false || draftRoomId!==undefined || draftDetail!==undefined ||
         typeof draftPreview!=='boolean' || draftPreview!==deferValidation ||
         !digest(cacheOwner) || !digest(runtimeDigest) || !sourceOid(commit) || !state?.model ||
@@ -33,10 +38,10 @@ export function createSourceHandoffs() {
     // verified source and inventory in the key even across identical drafts.
     let key;
     try {
-      key=hash(JSON.stringify([repositoryId,cacheOwner,workingCopyId,draftVersion,runtimeDigest,
+      key=hash(JSON.stringify([repositoryId,cacheOwner,workingCopyId,draftVersion,continuationId,runtimeDigest,
         incrementalPolicy,commit,[...(inputs??[])].sort(),state]));
     } catch {return;}
-    if(draftPreview) return {snapshot:{capture:true},save(snapshot) {
+    if(draftPreview) return {snapshot:{capture:true,paired},save(snapshot) {
       if(!(snapshot?.bytes instanceof Uint8Array) || snapshot.bytes.buffer.byteLength>limit ||
           !snapshot.bytes.length || !digest(snapshot.digest)) return;
       entries.delete(key);
@@ -51,13 +56,12 @@ export function createSourceHandoffs() {
     }};
     const item=entries.get(key);
     entries.delete(key);
-    if(item) return {snapshot:item.snapshot};
+    if(item) return {snapshot:{...item.snapshot,paired}};
   }};
 }
 
-// Shared QuickJS exposes real clocks and random numbers. Admit only direct
-// JSON edits, without calls, constructors, imports or ambient identifiers.
-// The entire shared invocation must qualify, in its original order.
+// Without an attempt ID, shared QuickJS can only pass deterministic direct
+// edits. This also guards vertex compaction even for paired requests.
 const expressions=new Set(['Property',
   'BlockStatement','ExpressionStatement','AssignmentExpression','MemberExpression','Identifier','Literal',
   'BinaryExpression','LogicalExpression','UnaryExpression','ConditionalExpression','ChainExpression',
@@ -181,6 +185,14 @@ export function openBuilderHandoff(snapshot) {
     } catch {return;}
   }
   return {
+    // The source commit, state and inventory are pinned by open(). A paired
+    // review validates this exact execution, including shared module state
+    // and random values. Never split or reorder one VM's array of results.
+    sharedKey(jobs) {
+      if(!snapshot.paired) return;
+      return 'shared:'+hash(JSON.stringify(jobs.map(({path,method,assetId,roomId,retained})=>
+        [path,method,assetId,roomId,retained?.kind,retained?.id,retained?.scopeRoomId])));
+    },
     discard() {
       results.clear();
       remaining=limit;
@@ -188,19 +200,21 @@ export function openBuilderHandoff(snapshot) {
     read(key,count) {
       if(snapshot.capture || !key || !results.has(key)) return;
       try {
-        const documents=JSON.parse(results.get(key));
+        const documents=JSON.parse(results.get(key).toString('utf8'));
         results.delete(key);
         if(Array.isArray(documents) && documents.length===count) return documents;
       } catch {}
     },
     capture(key,text) {
       if(!snapshot.capture || !key || results.size>=128 || text.length>remaining) return;
-      // V8 encodes Latin-1 strings (typically the entire geometry) at one
-      // byte per character, and all other strings at two bytes per character.
-      const size=/[^\x00-\xff]/.test(text) ? 2*text.length : text.length;
+      // A mostly numeric JSON string may occupy two bytes per character
+      // in V8. Budget the actual UTF-8 payload and leave room for map framing
+      // so one large group cannot crowd out already captured entries.
+      if(!text.isWellFormed()) return;
+      const size=Buffer.byteLength(text)+Buffer.byteLength(key)+32;
       if(size>remaining) return;
       remaining-=size;
-      results.set(key,text);
+      results.set(key,Buffer.from(text));
     },
     finish() {
       if(!snapshot.capture || !results.size) return;

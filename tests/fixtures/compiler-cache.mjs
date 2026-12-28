@@ -45,10 +45,10 @@ export async function compilerFixture({scale=1,delay=0,editPosition=false}={}) {
     rooms:[{id:roomId,name:'Kiln',levelId,polygonMm:[[0,0],[4000,0],[4000,3000],[0,3000]]}],walls:[],openings:[],meshes},
     design:{instances:[]},importProvenance:{sourceBindings:{version:1,baselineCommit,parts}}};
   let draftVersion;
-  async function edit(revision) {
+  async function edit(revision,{shared=false}={}) {
     const edit=editPosition ? 'export function editRetainedPart({document}) {'+
       'document.geometries[0].data.attributes.position.array[0]='+((revision+1)/100)+';return document;}' :
-      paint(670+revision);
+      paint(shared ? 'Math.abs(-'+(670+revision)+')' : 670+revision);
     await writeFile(join(directory,'door.mjs'),edit);
     git('add',...parts.map(p=>p.path));
     git('commit','-qm','Paint '+revision);
