@@ -28,3 +28,37 @@ export function normalizeSavedView(input) {
   }
   return saved;
 }
+
+export function normalizedPose(pose) {
+  return normalizeSavedView({revisionId:'comparison',pose})?.pose;
+}
+
+// A saved pair never follows a branch, even if a branch name is also present.
+export function readComparisonPair(params, revisionId) {
+  if (!params.has('compareTo')) return;
+  const compareTo = params.get('compareTo');
+  if (params.getAll('compareTo').length !== 1 || params.getAll('revision').length !== 1 ||
+      params.get('revision') !== revisionId || revisionId === compareTo || params.has('checkpoint') ||
+      [revisionId, compareTo].some(id => id === '.' || id === '..' || !normalizeSavedView({revisionId:id}))) {
+    throw Error('Choose two different saved revisions to compare.');
+  }
+  let initialPose;
+  const camera = params.get('camera');
+  if (camera && camera.length <= 512) {
+    try { initialPose = normalizedPose(JSON.parse(camera)); } catch { /* Fit the model instead. */ }
+  }
+  return {compareTo, initialPose};
+}
+
+export function comparisonLink(base, projectId, revision, compareTo, room, pose) {
+  // Never carry over a session, invitation hash or editor parameters.
+  const url = new URL('/design.html', base);
+  url.username = url.password = '';
+  const params = new URLSearchParams({projectId, revision});
+  if (revision !== compareTo) params.set('compareTo', compareTo);
+  if (room) params.set('room', room);
+  const camera = normalizedPose(pose);
+  if (camera) params.set('camera', JSON.stringify(camera));
+  url.search = params;
+  return url;
+}

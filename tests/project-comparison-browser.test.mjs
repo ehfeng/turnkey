@@ -27,8 +27,9 @@ test('compare three pinned room options, inspect fork history, accept one and de
   const gallery = {id:'gallery',name:'Gallery',levelId:'raised',polygonMm:[[4500,0],[7800,0],[7800,3300],[4500,3300]]};
   const state = {viewer:{version:'fixture'},design:{schemaVersion:1,geometryRevision:'court-frame',instances:[]},
     model:{schemaVersion:1,levels:[{id:'raised',name:'Raised floor',elevationMm:0}],rooms:[room,gallery],walls:[{
-      id:'side',roomIds:[gallery.id],startMm:[4500,0],endMm:[7800,0],thicknessMm:150,heightMm:2800},{
-      id:'face',roomIds:[room.id],startMm:[0,0],endMm:[4500,0],thicknessMm:150,heightMm:2800}], openings:[]}};
+      id:'side',roomIds:[gallery.id],startMm:[4500,3300],endMm:[7800,3300],thicknessMm:150,heightMm:2800},{
+      id:'return',roomIds:[room.id],startMm:[0,0],endMm:[0,3300],thicknessMm:150,heightMm:2800},{
+      id:'face',roomIds:[room.id],startMm:[0,3300],endMm:[4500,3300],thicknessMm:150,heightMm:2800}], openings:[]}};
   const base = await call('/setup',{branch:'main',state,floorPlan:{id:'drawing',assetId:asset.id,rooms:[room,gallery].map(({id,name},i)=>({id,name,polygon:[[i/2,0],[(i+1)/2,0],[(i+1)/2,1],[i/2,1]]}))}});
   const db=new DatabaseSync(join(directory,'project.sqlite'));
   try {
@@ -42,7 +43,7 @@ test('compare three pinned room options, inspect fork history, accept one and de
       ['acceptance-one',800,'side'],['acceptance-two',1300,'side']]) {
     await call('/branches',{name,fromRevisionId:base.revisionId});
     const edited = await call('/edits',{branch:name,baseRevisionId:base.revisionId,message:name+' window',
-      edits:[{type:'add_window',id:'pane',wallId,heightMm:800,widthMm:width,sillMm:1000,offsetMm:600}]});
+      edits:[{type:'add_window',id:'pane',wallId,heightMm:1300,widthMm:width,sillMm:850,offsetMm:600}]});
     tips[name] = edited.revisionId;
   }
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
@@ -76,7 +77,39 @@ test('compare three pinned room options, inspect fork history, accept one and de
   const bounds=await Promise.all([0,1,2].map(n=>cards.nth(n).boundingBox()));
   assert.ok(bounds.every(b=>b.y===bounds[0].y));
   assert.ok((await page.locator('.comparison-card a').allTextContents()).every(s=>s.startsWith('Open revision ')));
+  await page.getByRole('button',{name:'A/B comparison'}).click();
+  const flip=page.locator('.tk-comparison-switch');
+  const active=page.locator('.comparison-card:not([inert])');
+  const firstCanvas=await active.locator('canvas').elementHandle();
+  assert.equal(await flip.evaluate(node=>document.activeElement===node),true);
+  await flip.locator('kbd').waitFor();
+  assert.equal(await active.locator('select').inputValue(),'main');
+  await flip.press('Space');
+  assert.equal(await active.locator('select').inputValue(),'maple');
+  await flip.locator('kbd').waitFor({state:'hidden'});
+  await flip.hover();
+  await page.getByRole('tooltip').filter({hasText:'Space'}).waitFor();
+  await flip.press('Enter');
+  assert.equal(await active.locator('select').inputValue(),'main');
+  assert.ok(await firstCanvas.evaluate(node=>node.isConnected),'switching never rebuilds a view');
+  await flip.click();
+  await active.locator('select').selectOption('ash');
+  assert.deepEqual(await values(),['main','ash','maple'],'the third option can be swapped into the pair');
+  await active.locator('select').selectOption('maple');
+  await active.locator('canvas').waitFor();
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText(text){window.pairURL=text;}}}));
+  await page.getByRole('button',{name:'Copy comparison link'}).press('Space');
+  assert.equal(await active.locator('select').inputValue(),'maple','Space on Copy leaves the active version alone');
+  const link=new URL(await page.evaluate(()=>window.pairURL));
+  assert.equal(link.searchParams.get('revision'),base.revisionId);
+  assert.equal(link.searchParams.get('compareTo'),tips.maple);
+  assert.equal(link.searchParams.get('room'),'reading');
+  assert.ok(JSON.parse(link.searchParams.get('camera')).zoom>0);
   await page.setViewportSize({width:390,height:844});
+  await flip.click();
+  assert.equal(await active.locator('select').inputValue(),'main');
+  assert.equal(await page.locator('#comparison').evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+  await page.getByRole('button',{name:'Side by side'}).click();
   await page.waitForFunction(()=>document.querySelectorAll('.comparison-card')[1].offsetTop > document.querySelector('.comparison-card').offsetTop);
   const closeComparison=page.getByRole('button',{name:'Close comparison'});
   const escapeHint=closeComparison.locator('kbd');
@@ -154,6 +187,20 @@ test('compare three pinned room options, inspect fork history, accept one and de
   await page.getByRole('button',{name:'Delete maple'}).click();
   await page.getByText('Deleted maple.',{exact:false}).waitFor();
   assert.equal((await call('/branches')).branches.length,6);
+  // Neither saved revision is a branch head anymore.
+  await page.goto(link.href);
+  await active.getByRole('link',{name:'Open revision '+base.revisionId.slice(0,12)}).waitFor();
+  assert.equal(await page.locator('#compare-room').inputValue(),'reading');
+  assert.equal(await cards.count(),2);
+  await page.keyboard.press('Space');
+  await active.getByRole('link',{name:'Open revision '+tips.maple.slice(0,12)}).waitFor();
+  assert.equal(await active.getByRole('button').count(),0);
+  link.searchParams.set('compareTo','missing');
+  await page.goto(link.href);
+  await page.locator('#comparison-status').filter({hasText:'B ·'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Copy comparison link'}).isDisabled(),true);
+  await flip.click();
+  assert.equal(await active.getByRole('link').count(),0,'never fall back to a newer branch head');
   await page.goto(app.url+'/design.html?projectId=courtyard&revision='+tips.maple+'&pane=versions');
   await page.getByRole('navigation',{name:'Branch tree'}).waitFor();
   assert.ok(await page.locator('#revision-neighbors a').first().getAttribute('href'));

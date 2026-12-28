@@ -658,14 +658,17 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
     if(bases.length!==1) throw projectError(409,'ambiguous_merge_base','A merge needs one unambiguous common ancestor.',{baseRevisionIds:bases});
     return bases[0];
   }
-  function compare({from,to}) {
+  function compare({from,to}, present) {
     const parent=getRevision(from), revision=getRevision(to,{includeState:false});
     const state=readComponents(revision,(kind,id)=>id!==parent.components[kind]);
     for (const [kind,id] of Object.entries(revision.components)) {
       if (id===parent.components[kind]) state[kind]=parent.state[kind];
     }
     const {changes}=componentDiff(parent,state);
-    return {fromRevisionId:from,toRevisionId:to,changes,groups:projectChangeGroups(parent.state,state,changes)};
+    const diff={fromRevisionId:from,toRevisionId:to,changes,groups:projectChangeGroups(parent.state,state,changes)};
+    // A visual comparison can use the same two hydrated states without a
+    // second round of reads or putting full revisions in the result.
+    return present ? present(diff,parent,{...revision,state}) : diff;
   }
   function getMergePlan(id) {
     const row=first('SELECT document FROM project_merge_plans WHERE project=? AND id=?',projectId,required(id,'merge plan ID'));

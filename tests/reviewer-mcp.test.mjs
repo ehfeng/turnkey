@@ -137,6 +137,9 @@ test('directory reviewers can edit alternatives only in their own 24-hour Maple 
   assert.equal((await call(first,'create_branch',create)).error,undefined);
   const change = await call(first,'apply_project_edits',edit);
   assert.ok(change.revisionId && change.revisionId!==head);
+  const comparison = await call(first,'compare_revisions',{from:head,to:change.revisionId,roomId:'maple-study'});
+  assert.equal(comparison.comparison.labelB,edit.message);
+  assert.ok(!comparison.viewerUrl,'disposable copies have no browser route');
   app.restart(projectId);
   const branches = async () => (await call(first,'list_branches',{includeAccess:true})).branches;
   const edited = (await branches()).find(row=>row.name===create.name);

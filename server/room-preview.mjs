@@ -29,27 +29,31 @@ function projectPoint([x,y,z=0],direction) {
   return [direction*(x+y)/Math.SQRT2,(direction*(y-x)+2*z)/Math.sqrt(6)];
 }
 
-function cameraFrame({room,walls,furniture,assets},direction) {
+function cameraFrame(geometry,direction,other) {
   let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
   function include(point) {
     const [x,y] = projectPoint(point,direction);
     left = Math.min(left,x); right = Math.max(right,x);
     bottom = Math.min(bottom,y); top = Math.max(top,y);
   }
-  for (const point of room.polygonMm) include(point);
-  for (const wall of walls) {
-    for (const point of [wall.startMm,wall.endMm]) {
-      include(point);
-      if (direction) include([...point,wall.heightMm ?? 0]);
+  function includeRoom({room,walls,furniture,assets}) {
+    for (const point of room.polygonMm) include(point);
+    for (const wall of walls) {
+      for (const point of [wall.startMm,wall.endMm]) {
+        include(point);
+        if (direction) include([...point,wall.heightMm ?? 0]);
+      }
+    }
+    if (direction) {
+      for (const item of furniture) {
+        const box = furnitureBox(room,assets.get(item.assetRevision),item);
+        if (box) box.forEach(face => face.forEach(include));
+        else include([...roomToLevel(room,item.xMm,item.yMm),item.zMm]);
+      }
     }
   }
-  if (direction) {
-    for (const item of furniture) {
-      const box = furnitureBox(room,assets.get(item.assetRevision),item);
-      if (box) box.forEach(face => face.forEach(include));
-      else include([...roomToLevel(room,item.xMm,item.yMm),item.zMm]);
-    }
-  }
+  includeRoom(geometry);
+  if (other) includeRoom(other);
   const scale = Math.min((width-2*margin)/Math.max(1,right-left),(height-2*margin)/Math.max(1,top-bottom));
   return {scale,project(point) {
     const [x,y] = projectPoint(point,direction);
@@ -111,6 +115,13 @@ function drawSourceFootprints(image,project,sourceObjects) {
     if (visible) count++;
   }
   return count;
+}
+
+// Frame the union so a wall moved outside the original footprint still fits.
+export function renderRoomComparison(a,b,roomId) {
+  const pair=[a,b].map(revision=>roomGeometry(revision,roomId,true));
+  const frame=cameraFrame(pair[0],1,pair[1]);
+  return pair.map(geometry=>drawRoomPlan(geometry,frame,1,{}).data);
 }
 
 export function renderRoomPlan({revision,roomId,cameraPreset='floor-plan',frameRevision,geometryAssets}) {

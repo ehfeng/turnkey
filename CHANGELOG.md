@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.68.0
+
+In **Versions → Compare options**, choose **A/B comparison** to flip between two saved designs at the same camera. Space switches sides while the switch has focus. Copying the link preserves both revisions even after a branch advances. Opening it requires existing access to the home.
+
+The read-only MCP tool [`compare_revisions`](docs/project-api.md#compare-two-saved-designs) now returns a private viewer link and supports an interactive room card. Its optional `roomId` focuses the preview. The full design diff remains available in every client.
+
+Upgrade the app and workspace first, followed by the project coordinators. Refresh the client’s tool and resource catalogs. The preview compiler is unchanged.
+
 ## 0.67.1
 
 Fast whole-house previews skip reserving shared builder results when a strict check is already pending or complete. This keeps space available for drafts still awaiting review. Upgrade the project coordinator. The 0.67.0 compiler and MCP arguments stay the same.

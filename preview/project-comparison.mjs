@@ -1,5 +1,8 @@
 import {sourcePreviewUrl} from './authored-stage.mjs';
-import {addDialogShortcut} from './keyboard-hints.mjs';
+import {addDialogShortcut, addShortcut, learnShortcut, matchesPlainKey} from './keyboard-hints.mjs';
+import {comparisonLink, normalizedPose} from '../shared/saved-view.mjs';
+import {createCopyLinkButton} from './walkthrough-link.mjs';
+import {comparisonSwitchStyle} from './review-versions-style.mjs';
 function element(tag, text) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -68,11 +71,6 @@ export function showBranchTree(host, graph, href, selectedId) {
   for (const node of descendants.get(undefined) ?? []) append(host, node, 0);
 }
 
-function validPose(pose) {
-  return [pose?.position,pose?.target].every(vector => Array.isArray(vector) && vector.length === 3 && vector.every(Number.isFinite)) &&
-    Number.isFinite(pose.zoom) && pose.zoom > 0 && pose.zoom <= 1000;
-}
-
 export async function comparisonBranchList(request) {
   try { return await request('/branches?includeComparison=true'); }
   catch (error) {
@@ -85,7 +83,7 @@ export async function comparisonBranchList(request) {
 const changedRoom = (head, room) => Boolean(room && head.comparison?.roomIds?.includes(room));
 const created = head => Date.parse(head.comparison?.createdAt) || 0;
 
-export function comparisonHeads({heads, target, targetHead, completeness}, room) {
+export function comparisonHeads({heads, target, targetHead, completeness, compareTo}, room) {
   let current = heads.find(head => head.name === target && head.headRevisionId === targetHead);
   if (!current) {
     // Never substitute the latest branch head for a checkpoint or a stale view.
@@ -97,6 +95,11 @@ export function comparisonHeads({heads, target, targetHead, completeness}, room)
   others.sort((a, b) =>
     Number(a.completeness === 'source-only') - Number(b.completeness === 'source-only') ||
     Number(changedRoom(b, room)) - Number(changedRoom(a, room)) || created(b) - created(a));
+  if (compareTo && !others.some(head => head.headRevisionId === compareTo)) {
+    let name = 'Saved version · ' + compareTo.slice(0, 8);
+    while (heads.some(head => head.name === name)) name += ' (selected)';
+    others.unshift({name, headRevisionId:compareTo, pinned:true});
+  }
   return [current, ...others];
 }
 
@@ -113,12 +116,69 @@ export function initialComparisonBranches(ordered, limit = 3) {
   return selected;
 }
 
-export function createProjectComparison({dialog, request, root, href, prepare, remove}) {
+export function createProjectComparison({dialog, request, root, projectId, href, prepare, remove}) {
   const cards = dialog.querySelector('#comparison-cards');
   const feedback = dialog.querySelector('#comparison-status');
   const rooms = dialog.querySelector('#compare-room');
   let snapshot, manual, choices = [], generation = 0, syncing = false, sharedPose;
   const views = new Set();
+  let flipping = false, active = 0, selected = [], pairLoaded = 0;
+  const modes = element('div'), mode = element('button'), flip = element('button');
+  const sides = [element('span'),element('span')];
+  const copy = createCopyLinkButton('comparison', () => comparisonLink(location.href, projectId,
+    selected[0].headRevisionId, selected[1].headRevisionId, rooms.value, sharedPose));
+  modes.className = 'tk-comparison-modes';
+  mode.type = flip.type = 'button';
+  flip.className = 'tk-comparison-switch';
+  flip.append(...sides);
+  addShortcut(flip, 'workspace.comparison-flip');
+  modes.append(mode, flip, copy);
+  cards.before(modes, feedback);
+  dialog.append(element('style',comparisonSwitchStyle));
+  function displayActive() {
+    [...cards.children].forEach((card, i) => { card.inert = flipping && i !== active; });
+    if (!flipping) return;
+    sides.forEach((side, i) => side.toggleAttribute('data-active', i === active));
+    flip.setAttribute('aria-label', 'Showing ' + sides[active].textContent + '. Switch to ' + sides[1-active].textContent);
+  }
+  function displayMode() {
+    mode.textContent = flipping ? 'Side by side' : 'A/B comparison';
+    mode.hidden = choices.length < 2;
+    cards.toggleAttribute('data-flip',flipping);
+    flip.hidden = !flipping;
+    copy.hidden = !flipping || !projectId || !selected[0] || !selected[1] ||
+      selected[0].headRevisionId === selected[1].headRevisionId;
+    sides.forEach((side, i) => {
+      side.textContent = (i ? 'B' : 'A') + ' · ' + (choices[i] || 'Choose an alternative');
+    });
+    [...cards.children].forEach((card, i) => {
+      card.querySelector('label').firstChild.textContent = 'Option ' + (flipping ? 'ABC'[i] : i + 1);
+      // Options outside the visible pair remain available as replacements.
+      for (const option of card.querySelector('select').options) {
+        const slot = choices.indexOf(option.value);
+        option.disabled = slot >= 0 && slot !== i && (!flipping || slot < 2);
+      }
+    });
+    displayActive();
+  }
+  mode.onclick = () => {
+    flipping = !flipping;
+    active = 0;
+    manual = true;
+    displayMode();
+    if (flipping) flip.focus();
+  };
+  flip.onclick = () => {
+    active = 1 - active;
+    displayActive();
+  };
+  flip.addEventListener('keydown', event => {
+    if ([' ', 'Enter'].includes(event.key) && event.repeat) event.preventDefault();
+    if (!matchesPlainKey(event,' ')) return;
+    event.preventDefault();
+    flip.click();
+    learnShortcut('workspace.comparison-flip');
+  });
 
   function closeViews() {
     generation++;
@@ -128,7 +188,7 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
     views.clear();
   }
   function share(pose, sender) {
-    if (syncing || !validPose(pose)) return;
+    if (syncing || !normalizedPose(pose) || (flipping && sharedPose && sender.card.inert)) return;
     syncing = true;
     sharedPose = pose;
     try {
@@ -137,7 +197,7 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
   }
   function sourceMessage(event) {
     const view = [...views].find(v => v.frame && v.frame.contentWindow === event.source);
-    if (!view || event.data?.type !== 'turnkey.compare.camera' || !validPose(event.data.pose)) return;
+    if (!view || event.data?.type !== 'turnkey.compare.camera' || !normalizedPose(event.data.pose)) return;
     if (!view.ready && !event.data.ready) return;
     view.ready = true;
     if (event.data.ready && sharedPose) view.apply(sharedPose);
@@ -156,7 +216,7 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.referrerPolicy = 'no-referrer';
     frame.src = target.href;
-    const view = {frame, apply:pose => frame.contentWindow?.postMessage({type:'turnkey.compare.setCamera', pose}, '*')};
+    const view = {frame, card:viewport.parentElement, apply:pose => frame.contentWindow?.postMessage({type:'turnkey.compare.setCamera', pose}, '*')};
     views.add(view);
     viewport.append(frame);
   }
@@ -171,7 +231,7 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
       stage.fit(room);
       if (sharedPose) stage.applyPose(sharedPose);
       else sharedPose = stage.readPose();
-      const view = {apply:pose => stage.applyPose(pose), dispose:() => stage.dispose()};
+      const view = {card:viewport.parentElement, apply:pose => stage.applyPose(pose), dispose:() => stage.dispose()};
       views.add(view);
       stage.onFrame(() => share(stage.readPose(), view));
       if (!stage.status().complete) status.textContent = 'Some geometry is unavailable for this revision.';
@@ -188,7 +248,7 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
     return node;
   }
   async function showCard(slot, available, version, room) {
-    const head = available.find(entry => entry.name === choices[slot]);
+    const head = selected[slot];
     const card = element('article'), select = element('select'), label = element('label','Option ' + (slot + 1));
     card.className = 'comparison-card';
     if (!head) select.add(new Option('Choose an alternative', ''));
@@ -202,14 +262,14 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
         groups.set(group, node);
         select.append(node);
       }
-      const option = new Option(entry.name, entry.name);
-      option.disabled = choices.some((selected, i) => i !== slot && selected === entry.name);
-      groups.get(group).append(option);
+      groups.get(group).append(new Option(entry.name, entry.name));
     }
     select.value = choices[slot];
     select.onchange = () => {
       const focused = select.matches(':focus');
       manual = true;
+      const other = choices.indexOf(select.value);
+      if (other >= 0) choices[other] = choices[slot];
       choices[slot] = select.value;
       draw();
       if (focused) cards.children[slot]?.querySelector('select')?.focus({preventScroll:true});
@@ -224,6 +284,8 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
     try {
       const revision = await request('/revisions/' + encodeURIComponent(head.headRevisionId));
       if (generation !== version) return;
+      if (revision.id !== head.headRevisionId) throw Error('The selected revision is unavailable.');
+      if (slot < 2 && ++pairLoaded === 2) copy.disabled = false;
       const link = element('a', 'Open revision ');
       link.append(element('code', shortId(revision.id)));
       link.href = href({revision:revision.id, room});
@@ -256,15 +318,23 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
       else if (room && !revision.state.model?.rooms.some(entry => entry.id === room)) status.textContent = 'This room is absent from this revision.';
       else if (revision.state.model) await addNativeView(viewport, revision.state, room, version, status);
       else status.textContent = 'Open the retained revision to inspect its original design.';
-    } catch (error) { if (generation === version) status.textContent = error.message; }
+    } catch (error) {
+      if (generation !== version) return;
+      status.textContent = error.message;
+      if (flipping && slot < 2) feedback.textContent = (slot ? 'B' : 'A') + ' · ' + error.message;
+    }
   }
   function draw() {
     closeViews();
     feedback.textContent = '';
+    pairLoaded = 0;
+    copy.disabled = true;
     const version = generation;
     const available = comparisonHeads(snapshot, rooms.value);
     if (!manual) choices = initialComparisonBranches(available, snapshot.limit);
+    selected = choices.map(name => available.find(entry => entry.name === name));
     for (let i = 0; i < choices.length; i++) void showCard(i, available, version, rooms.value);
+    displayMode();
   }
   rooms.onchange = () => { sharedPose = undefined; draw(); };
   const close = dialog.querySelector('#close-comparison');
@@ -274,12 +344,18 @@ export function createProjectComparison({dialog, request, root, href, prepare, r
   return {
     open(options) {
       snapshot = options;
-      manual = false;
+      manual = flipping = Boolean(options.compareTo);
+      active = 0;
+      if (flipping) {
+        const available = comparisonHeads(snapshot, options.room);
+        choices = [available[0].name, available.find(row => row.headRevisionId === options.compareTo).name];
+      }
       rooms.replaceChildren(...options.rooms.map(room => new Option(room.name, room.id)));
       rooms.value = options.room;
-      sharedPose = validPose(options.initialPose) ? options.initialPose : undefined;
+      sharedPose = normalizedPose(options.initialPose);
       dialog.showModal();
       draw();
+      if (flipping) flip.focus();
     },
     dispose() { window.removeEventListener('message', sourceMessage); closeViews(); }
   };

@@ -79,6 +79,8 @@ The first `evaluate_layouts` request measures alternatives. For example, the fol
 - Submit up to three finalists with the same base, queries and edits and set `preview` to `true`. Each non-blocked candidate includes a 640 × 480 isometric schematic in `preview.data` as base64 PNG with the base revision's camera. MCP clients also receive image blocks in candidate order. Check incomplete measurements and warnings explicitly. Static gap checks exclude door swings, circulation paths and arbitrary meshes.
 - A separate authorized save uses `apply_project_edits` with the exact selected edits. Set both `baseRevisionId` and `expectedHeadRevisionId` to the evaluated head to prevent rebasing onto an unseen design. Omit the optional guard for the existing behavior that reconciles independent changes. Include a unique `operationId` for each write. An identical retry uses that same ID.
 
+After saving two alternatives, use [`compare_revisions`](project-api.md#compare-two-saved-designs) with their exact `from` and `to` IDs. The optional `roomId` selects the preview. The JSON response includes the full design diff, summary and a private viewer link. Interactive previews travel separately in MCP Apps.
+
 ## Handle failures
 
 On failure inspect `error.code`, `error.message` and any `error.details`. HTTP 400 indicates invalid input, 401 requires authorization, 403 denies access, and 404 indicates an unavailable operation or record. For a 409 branch conflict, read the new head and repeat evaluation before a new save. For a lost write response, use `get_operation_receipt` before retrying. HTTP 413 signals a size limit and 415 requires JSON. Check discovery after upgrading an app or coordinator.

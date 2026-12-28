@@ -1,3 +1,4 @@
+import {readComparisonPair} from '../shared/saved-view.mjs';
 import * as THREE from 'three';
 import {addShortcut, learnShortcut, matchesPlainKey, shortcutKeys} from './keyboard-hints.mjs';
 import {createReviewVersions} from './review-versions.mjs';
@@ -46,7 +47,22 @@ export function reviewReferenceModels(models,scope,id) {
 // The host supplies a revision-selected manifest of public assets. A historical study
 // is always identified by the source revision that supplied it, even if its title says “selected”.
 export async function mountReviewEvidence({host,stage,state,params=new URLSearchParams(),revisionId,manifestUrl,navigate,onChange,loadHistory,projectId}) {
-  if(!manifestUrl)return {refresh(){},dispose(){}};
+  // Display saved comparison links even on homes without a photo collection.
+  const versions = projectId && (manifestUrl || params.has('compareTo'))
+    ? createReviewVersions({host,projectId,state,stage,revisionId}) : null;
+  let warning;
+  if (versions && params.has('compareTo')) {
+    try {
+      const pair = readComparisonPair(params, revisionId);
+      await versions.open(params.get('scope') || 'house', null, pair);
+    } catch (error) {
+      warning = el('output', error.message);
+      warning.setAttribute('role','alert');
+      host.append(warning);
+    }
+  }
+  function disposeVersions(){versions?.dispose();warning?.remove();}
+  if(!manifestUrl)return {refresh(){},dispose:disposeVersions};
   if(!loadHistory && projectId) {
     loadHistory=async head=>{
       const rows=[];
@@ -93,7 +109,7 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
   style.textContent = reviewEvidenceStyles;
   host.append(style,panel);
   const stopPositioning = positionPanel(host, panel);
-  function removePanel() { stopPositioning(); panel.remove(); style.remove(); }
+  function removePanel() { disposeVersions();stopPositioning(); panel.remove(); style.remove(); }
   let manifest;
   try {
     const res=await fetch(base);if(!res.ok)throw Error();
@@ -105,7 +121,6 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
   }
   const fileUrl=name=>{if(!filePattern.test(name))throw Error('Invalid review asset.');return new URL(name,base).href;};
   const stamp=manifest.sourceRevision.slice(0,7);
-  const versions=projectId?createReviewVersions({host,projectId,state,stage,revisionId}):null;
   let query, scope, comparison, modelKey = '', reference, disposed = false, sequence = 0;
   let browserHistory = [], historyState = '', historyScope, optionsKey = '';
   function change(updates) {
@@ -165,7 +180,7 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
   const comparisonSection = el('div');
   comparisonSection.className = 'tk-evidence-comparison';
   const compareStatus = el('output');
-  const sideBySide = button('Compare side by side', async () => {
+  const sideBySide = button('Compare side by side or A/B', async () => {
     if (sideBySide.hasAttribute('aria-disabled')) return;
     sideBySide.setAttribute('aria-disabled', 'true');
     compareStatus.textContent = 'Loading project versions…';
@@ -333,7 +348,6 @@ export async function mountReviewEvidence({host,stage,state,params=new URLSearch
     sequence++;
     panel.removeEventListener('toggle', refreshGallery);
     gallery.dispose();
-    versions?.dispose();
     clearReference();
     removePanel();
   }};

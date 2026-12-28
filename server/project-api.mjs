@@ -2,6 +2,7 @@ import {forkProposalToolName} from './design-request-tools.mjs';
 import {logPerformance} from './performance-log.mjs';
 import {evaluateProject,queryRevision} from './spatial-tools.mjs';
 import {evaluateLayouts} from './layout-tools.mjs';
+import {presentComparison} from './comparison-mcp.mjs';
 import {roomContextSchema,renderSchema} from './public-schemas.mjs';
 import {validPermitGroup} from '../shared/permit-history.mjs';
 import {finishRangeSnapshot} from '../shared/finish-range-data.mjs';
@@ -377,7 +378,11 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       case 'evaluate_project_edits': return evaluateProject(store,input,context.actor,boardTools);
       case 'evaluate_layouts': return evaluateLayouts(store,input,context.actor);
       case 'apply_project_edits': return measureSave(name, input, () => documented({schemaVersion:1,...store.applyEdits(input)},'EditReceipt'));
-      case 'compare_revisions': return store.compare(input);
+      case 'compare_revisions': {
+        // The workspace's GET /diff only needs the original field changes.
+        if (request.method==='GET') return store.compare(input);
+        return store.compare(input,(diff,a,b)=>presentComparison(diff,a,b,args,request));
+      }
       case 'commit_changes': return store.commit(input);
       case 'prepare_merge': return documented(sourceAuthoring ? await sourceAuthoring.prepareMerge(input,context) : store.prepareMerge(input), 'MergePlan');
       case 'get_merge_plan': return documented(store.getMergePlan(input.planId), 'MergePlan');
@@ -467,6 +472,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     return jsonResponse({projectId:store.projectId,branch,revisionId,...(input.roomId ? {roomId:input.roomId} : {}),boards},200,headers);
   }
   return { projectId: store.projectId, authenticate, execute, editLayout, boardSnapshot, workflows, listTools: publicTools, schema: projectSchema,
+    comparisonApp:names.has('compare_revisions'),
     permitHistory:names.has('record_permit_event'),permitEstimates:names.has('estimate_duration'),
     renovationApp:names.has('show_finish_ranges') || names.has('preview_site_update') || names.has('record_site_update') };
 }

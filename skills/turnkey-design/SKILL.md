@@ -26,4 +26,6 @@ Inspect the PNGs or open the local comparison page. Check sightlines, door acces
 
 ## Save only a requested change
 
+To show an interactive A/B comparison, call `compare_revisions` with the two saved revision IDs as `from` and `to`. Include `roomId` for a specific room. Share the returned `viewerUrl` when available. Existing home access is required. If the person requests saving two finalists, create separate branches from the same revision and save each set of edits on its own branch before comparing. Keep unsaved exploration in `evaluate_layouts`.
+
 For a selected native layout, submit the exact reviewed edits through `apply_project_edits` with both `baseRevisionId` and `expectedHeadRevisionId` set to the inspected head. If another edit moved it, compare against the new head and repeat the checks. Give each write a unique operation ID. After an ambiguous response, check `get_operation_receipt` or retry identical input with the same ID. Verify the resulting revision and share its pinned view.

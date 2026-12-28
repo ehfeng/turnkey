@@ -544,6 +544,20 @@ Only `projectId` and `revisionId` are required. The tool returns a JPEG image bl
 
 If a saved revision lacks retained geometry, try `render_room` for a measured floor plan where available. For a private source draft, use `preview_working_copy` with `view.includeStill` set to `true` on hosts with browser-enabled source builds.
 
+## Compare two saved designs
+
+For an A/B comparison, use the saved revision IDs in the two edit receipts. To compare two new native layouts, explore with `evaluate_layouts`, then use `create_branch` from the same base and `apply_project_edits` for each finalist. Keep the original branch unchanged. A candidate ID from an evaluation cannot substitute for a revision ID.
+
+```json
+{"projectId":"example-house","from":"revision-a","to":"revision-b","roomId":"study"}
+```
+
+Call `compare_revisions` with A in `from` and B in `to`. The optional `roomId` focuses the preview. If omitted, Turnkey chooses a room only when the diff identifies a single changed room. The response includes the whole design’s `changes` and `groups`, a short `comparison` summary and, for homes with viewer access, a `viewerUrl`. This read creates no saved record and grants no access. A link always opens the specified revisions even if their branches change or are deleted.
+
+Clients that support MCP Apps can switch between two isometric room schematics without another tool call. The two PNGs share a frame and travel in the tool result’s `_meta.comparisonImages`. They show typed geometry and furniture bounds. If a room is missing, changes levels or looks identical in the two schematics, use the summary and viewer link. Check the retained 3D view for authored meshes and finishes. Historical revisions with no retained model can only show their history.
+
+In the workspace, open **Versions → Compare options**, select the two alternatives first and choose **A/B comparison**. Click the switch or focus it and press Space or Enter. **Copy comparison link** includes the room and current camera when available. **Side by side** returns to the existing comparison layout.
+
 ## Finding and measuring objects
 
 Start with `list_branches`, select the exact revision, and use `find_model_objects` to discover model IDs. For example, filter by `type: "room"` and a name, then pass the matching `roomId` and `type: "wall"` to a second lookup. The result includes dimensions in millimeters and the rooms on each side of a shared wall. Continue with `nextOffset` and the same revision and filters. For source-built room geometry, request `includeBuiltMeshes: true` to inspect the compiled mesh inventory.

@@ -1,3 +1,37 @@
+// Keep both canvases at the same dimensions while switching. display:none
+// would collapse a hidden WebGL stage and force it to refit on the next flip.
+export const comparisonSwitchStyle = `
+.tk-comparison-modes {
+  display: flex; align-items: center; flex-wrap: wrap;
+  gap: .75rem; margin-block: .9rem;
+}
+.tk-comparison-modes > [hidden] { display: none !important; }
+.tk-comparison-modes .tk-comparison-switch {
+  min-width: 0; max-width: 100%;
+  display: grid; grid-template-columns: repeat(2,minmax(0,1fr));
+  padding: .2rem; gap: .2rem;
+}
+.tk-comparison-switch > span:not(.tk-key-hint) {
+  display: block; padding: .4rem .7rem;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  border-radius: .2rem; text-align: center;
+}
+.tk-comparison-switch > [data-active] {
+  background: var(--terracotta, #B34420); color: var(--paper, #FCFAF5); font-weight: 600;
+}
+dialog #comparison-cards[data-flip] { grid-template-columns: minmax(0,1fr); }
+#comparison-cards[data-flip] .comparison-card { grid-area: 1 / 1; }
+#comparison-cards[data-flip] .comparison-card[inert] { visibility: hidden; pointer-events: none; }
+#comparison-cards[data-flip] .comparison-view {
+  aspect-ratio: auto; height: clamp(12rem, 48vh, 35rem); height: clamp(12rem, 48dvh, 35rem);
+}
+@media (max-width: 42rem) {
+  .tk-comparison-modes { gap: .6rem; }
+  .tk-comparison-modes .tk-comparison-switch { flex-basis: 100%; order: 1; }
+  .tk-comparison-modes button { min-height: 2.75rem; }
+}
+`;
+
 export const reviewVersionsStyle = `
 .tk-review-versions {
   --review-divider: var(--linen, #D6CCBC);

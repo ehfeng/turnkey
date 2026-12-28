@@ -87,11 +87,11 @@ export function writeWalkthroughLink(base, pose) {
   return setWalkthroughPose(url, pose);
 }
 
-function showCopyDialog(document, link) {
+function showCopyDialog(document, link, subject) {
   const dialog = document.createElement('dialog');
-  dialog.setAttribute('aria-label', 'Copy walkthrough link');
+  dialog.setAttribute('aria-label', 'Copy ' + subject + ' link');
   const field = document.createElement('input');
-  field.setAttribute('aria-label', 'Walkthrough link');
+  field.setAttribute('aria-label', subject[0].toUpperCase() + subject.slice(1) + ' link');
   field.readOnly = true;
   field.value = link;
   const close = document.createElement('button');
@@ -106,8 +106,12 @@ function showCopyDialog(document, link) {
 }
 
 export function createWalkthroughLinkButton(getLink) {
+  return createCopyLinkButton('walkthrough', getLink);
+}
+
+export function createCopyLinkButton(subject, getLink) {
   const button = document.createElement('button');
-  const label = 'Copy walkthrough link';
+  const label = 'Copy ' + subject + ' link';
   button.type = 'button';
   button.hidden = true;
   button.textContent = label;
@@ -122,7 +126,7 @@ export function createWalkthroughLinkButton(getLink) {
       button.textContent = 'Link copied';
       resetLabel = setTimeout(() => { button.textContent = label; }, 1800);
     } catch {
-      if (button.isConnected && !button.hidden) showCopyDialog(button.ownerDocument, link);
+      if (button.isConnected && !button.hidden) showCopyDialog(button.ownerDocument, link, subject);
     }
   });
   return button;

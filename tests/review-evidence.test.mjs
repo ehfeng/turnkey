@@ -11,7 +11,7 @@ import {historicalReviewLocation, reviewLocation} from '../preview/review-locati
 const rooms=[{id:'workshop',levelId:'ground'},{id:'loft',levelId:'roof'}];
 test('a historical link keeps the host route and project but leaves the previous revision and review session',()=>{
   const original=new URL('https://viewer.example/embed/house?projectId=fixture&site=north&branch=one&checkpoint=first&revision=old&scope=room/other&view=plan#room=qa&token=invite');
-  for(const key of ['room','projectRevision','designVersion','version','projectBranch','designBranch','projectCheckpoint','designCheckpoint','projectMergePlan','compare','previews','history','token','sessionId'])
+  for(const key of ['room','projectRevision','designVersion','version','projectBranch','designBranch','projectCheckpoint','designCheckpoint','projectMergePlan','compare','compareTo','camera','previews','history','token','sessionId'])
     original.searchParams.set(key,'stale');
   const next=historicalReviewLocation(original,'v2:roof','level/roof');
   assert.equal(next.pathname,'/embed/house');
@@ -33,11 +33,14 @@ test('review evidence belongs to the selected floor, room and wall',()=>{
   assert.deepEqual(reviewReferenceModels(rows,'room/workshop','before'),rows.slice(0,1));
   assert.deepEqual(reviewReferenceModels(rows,'wall/workshop/W1','before'),[]);
 });
+async function reviewScript(entry,name) {
+  const bundled=await build({configFile:false,logLevel:'silent',build:{write:false,lib:{
+    entry:fileURLToPath(new URL('../preview/'+entry+'.mjs',import.meta.url)),name,formats:['iife']}}});
+  return bundled[0].output.find(x=>x.type==='chunk').code;
+}
 async function reviewEvidencePreview(t, pageOptions) {
   const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
-  const bundled=await build({configFile:false,logLevel:'silent',build:{write:false,lib:{
-    entry:fileURLToPath(new URL('../preview/review-evidence.mjs',import.meta.url)),name:'ReviewEvidence',formats:['iife']}}});
-  const script=bundled[0].output.find(x=>x.type==='chunk').code;
+  const script=await reviewScript('review-evidence','ReviewEvidence');
   const file='a'.repeat(64)+'.json.gz',pic='b'.repeat(64)+'.png',study='c'.repeat(64)+'.png';
   const group=new Group();group.add(new Mesh(new BoxGeometry(1,1,1),new MeshBasicMaterial()));
   const revision='survey-week-15',scope='room/workshop';
@@ -89,6 +92,42 @@ async function reviewEvidencePreview(t, pageOptions) {
   await page.goto('http://127.0.0.1:'+server.address().port+'/projects/house/view?tenant=fixture&branch=main&checkpoint=latest&view=plan#room=qa&token=invite');
   return {page,pose,revision,scope};
 }
+
+test('a read-only embedded pair can switch synchronized previews without a photo collection', {skip:!process.env.PLAYWRIGHT_MODULE}, async t=>{
+  const {page,pose}=await reviewEvidencePreview(t,{viewport:{width:375,height:640}});
+  const camera={...pose,zoom:2.5};
+  await page.route('**/api/projects/fixture/branches*',route=>route.fulfill({status:403}));
+  await page.addScriptTag({content:await reviewScript('house-review','HouseReview')});
+  await page.evaluate(async camera=>{
+    (await window.ready).dispose();
+    host.replaceChildren();
+    const params=new URLSearchParams({room:'workshop',revision:'current-point',compareTo:'blue-point',camera:JSON.stringify(camera)});
+    const state={model:{schemaVersion:1,levels:[{id:'ground',name:'Ground floor',elevationMm:0}],
+      rooms:[{id:'workshop',name:'Workshop',levelId:'ground',polygonMm:[[0,0],[4500,0],[4500,3300],[0,3300]]}],
+      walls:[],openings:[]},design:{schemaVersion:1,geometryRevision:'saved',instances:[]}};
+    const tools=document.createElement('nav');
+    host.before(tools);
+    window.ready=HouseReview.mountHouseReview({host,tools,state,projectId:'fixture',params,revisionId:'current-point'});
+    await window.ready;
+  },camera);
+  const flip=page.locator('.tk-comparison-switch');
+  const active=page.locator('.comparison-card:not([inert])');
+  const body=i=>page.locator('iframe').nth(i).contentFrame().locator('body[data-received]');
+  await flip.waitFor();
+  await body(0).waitFor();
+  assert.deepEqual(JSON.parse(await body(0).getAttribute('data-received')),camera);
+  assert.equal(await page.locator('#compare-room').inputValue(),'workshop');
+  await page.keyboard.press('Space');
+  await active.getByRole('link',{name:'Open revision blue-point'}).waitFor();
+  assert.deepEqual(JSON.parse(await body(1).getAttribute('data-received')),camera);
+  await body(1).evaluate((_,pose)=>parent.postMessage({type:'turnkey.compare.camera',pose},'*'),pose);
+  await flip.click();
+  await body(0).waitFor();
+  assert.deepEqual(JSON.parse(await body(0).getAttribute('data-received')),pose);
+  assert.equal(await page.locator('.tk-review-versions').evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+  await page.evaluate(async()=>(await window.ready).dispose());
+  assert.equal(await page.locator('.tk-review-versions').count(),0);
+});
 
 test('room evidence and plans select exact historical assets without replacing the current camera', {skip:!process.env.PLAYWRIGHT_MODULE}, async t=>{
   const {page,pose,revision,scope}=await reviewEvidencePreview(t);

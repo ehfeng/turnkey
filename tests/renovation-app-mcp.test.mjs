@@ -48,7 +48,7 @@ test('both OAuth endpoints authenticate and link site updates to an isolated MCP
     assert.match(uri,/^ui:\/\//);
     assert.deepEqual((await result(rpc('resources/templates/list'))).resourceTemplates,[]);
     const {tools} = await result(rpc('tools/list'));
-    const apps = tools.filter(tool=>tool._meta?.ui);
+    const apps = tools.filter(tool=>tool._meta?.ui?.resourceUri===uri);
     assert.deepEqual(apps.map(tool=>tool.name).sort(),['preview_site_update','record_site_update','show_finish_ranges']);
     for (const tool of apps) {
       assert.equal(tool._meta.ui.resourceUri,uri);

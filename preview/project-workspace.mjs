@@ -1,3 +1,4 @@
+import {readComparisonPair} from '../shared/saved-view.mjs';
 import { decisionFields, readDecision } from './proposal-decision.mjs';
 import { createAuthoredStage, sourcePreviewUrl } from './authored-stage.mjs';
 import { addDialogShortcut, createShowHintsButton } from './keyboard-hints.mjs';
@@ -47,7 +48,7 @@ let auth,
   changingDraft = false;
 let correcting = null;
 let draftBase,
-  roomId = page.searchParams.get('room') || '';
+  roomId = page.searchParams.get('room') || /^room\/(.+)$/.exec(page.searchParams.get('scope'))?.[1] || '';
 let boards,
   presence,
   controls,
@@ -89,7 +90,7 @@ function href(selector) {
   if (selector.branch || selector.revision || selector.checkpoint) url.pathname = '/design.html';
   if (roomId) url.searchParams.set('room', roomId);
   else url.searchParams.delete('room');
-  for (const key of ['revision', 'branch', 'checkpoint', 'turnkeyTypography']) url.searchParams.delete(key);
+  for (const key of ['revision', 'branch', 'checkpoint', 'turnkeyTypography', 'scope', 'compareTo', 'camera']) url.searchParams.delete(key);
   for (const [key, value] of Object.entries(selector)) {
     if (value) url.searchParams.set(key, value);
     else url.searchParams.delete(key);
@@ -392,7 +393,7 @@ async function refreshTree() {
   showRevisionNeighbors(el('revision-neighbors'), selected, neighbors, href, graph.branches);
 }
 const comparison = createProjectComparison({
-  dialog:el('comparison'), request, root, href,
+  dialog:el('comparison'), request, root, projectId, href,
   async prepare(source, targetHead) {
     if (dirty || pending.length || !revision || historical || revision.id !== targetHead) {
       throw new Error('The target has changed or has pending edits. Reopen the comparison from the saved target.');
@@ -415,13 +416,16 @@ const comparison = createProjectComparison({
     notice('Deleted ' + source.name + '. Its saved revisions are available in history.');
   },
 });
-action('compare-options', async () => {
-  const list = await comparisonBranchList(request);
-  showBranches(list);
+function openComparison(pair) {
   comparison.open({
     heads:branches, defaultBranch, target:historical ? null : branch, targetHead:revision.id, completeness:revision.completeness,
-    canEdit:auth.canEdit, room:roomId, rooms:[...el('room').options].map(o => ({id:o.value,name:o.text})),
+    canEdit:auth.canEdit && !pair, room:roomId, rooms:[...el('room').options].map(o => ({id:o.value,name:o.text})),
+    ...pair,
   });
+}
+action('compare-options', async () => {
+  showBranches(await comparisonBranchList(request));
+  openComparison();
 });
 async function readHistory(more = false) {
   const revId = revision.id,
@@ -1123,6 +1127,7 @@ function registerSiteTools() {
 }
 async function start() {
   if (!projectId) throw new Error('Open the project link containing its project ID.');
+  const pair = readComparisonPair(page.searchParams, exactId);
   const [identity, result] = await Promise.all([request('/session'), request('/branches')]);
   el('title').textContent = identity.projectName || projectId;
   auth = hostedReadOnly ? {...identity,canEdit:false} : identity;
@@ -1156,7 +1161,9 @@ async function start() {
     const id = checkpointId ? (await request('/checkpoints/' + enc(checkpointId))).revisionId : exactId;
     const saved = await request('/revisions/' + enc(id)),
       build = saved.state.viewer?.buildId;
-    if (!saved.state.source?.build && /^[a-f0-9]{64}$/.test(build)) {
+    // Older frozen viewers cannot display a saved pair. Use the current
+    // comparison UI with the exact historical scene from each revision.
+    if (!pair && !saved.state.source?.build && /^[a-f0-9]{64}$/.test(build)) {
       const path = root + '/viewers/' + build + '/design.html';
       if (page.pathname !== path)
         exactViewerAvailable = (await fetch(path, { method: 'HEAD', credentials: 'same-origin' })).ok;
@@ -1167,6 +1174,7 @@ async function start() {
         return;
       }
     }
+    if (saved.id !== id) throw new Error('The selected revision is unavailable.');
     displayRevision({ revision: saved });
     if (branch === 'main') watchMain(projectId, (head) => {
       mainHead = head;
@@ -1296,6 +1304,7 @@ async function start() {
   );
   if (!historical && auth.canEdit && sourceWorkflow().load()) el('resume-source-save').hidden = false;
   if (page.searchParams.get('pane') === 'versions') document.querySelector('[data-pane="version-pane"]').click();
+  if (pair) openComparison(pair);
   registerSiteTools();
 }
 addEventListener('beforeunload', (event) => {

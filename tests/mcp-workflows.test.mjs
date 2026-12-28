@@ -20,7 +20,7 @@ const revisions = new Map([
 function fixture({id = projectId, source = false, tools = []} = {}) {
   return createProjectService({
     store:{projectId:id, supportedEditTypes:['add_window'], applyEdits(){}, updateBoards(){},
-      branchTree(){}, revisionNeighbors(){}, deleteBranch(){}, createCheckpoint(){}, listCheckpoints(){}, getCheckpoint(){},
+      branchTree(){}, revisionNeighbors(){}, compare(){}, deleteBranch(){}, createCheckpoint(){}, listCheckpoints(){}, getCheckpoint(){},
       getRevision:revisionId => revisions.get(revisionId)},
     authorize:() => ({actor:'editor'}),
     sourceAuthoring:source ? {projectId:id,search(){},readBatch(){}} : undefined,

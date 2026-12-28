@@ -1,3 +1,4 @@
+import {comparisonLink, readComparisonPair} from '../shared/saved-view.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -8,6 +9,25 @@ import {handleProjectMcpRequest} from '../server/project-mcp.mjs';
 
 const head = (name, id, day, ...roomIds) => ({
   name, headRevisionId:id, completeness:'complete', comparison:{createdAt:`2026-01-0${day}T00:00:00Z`,roomIds},
+});
+
+test('comparison links preserve two exact revisions and an optional bounded camera, never an invitation or branch', () => {
+  const pose = {position:[7,6,5],target:[1,2,3],zoom:1.8};
+  const link = comparisonLink('https://editor:secret@fixture.test/review?branch=main&token=stale#invite',
+    'courtyard','v:a','v:b','reading',{...pose,token:'private'});
+  assert.equal(link.href.split('?')[0],'https://fixture.test/design.html');
+  assert.deepEqual(Object.fromEntries(link.searchParams),
+    {projectId:'courtyard',revision:'v:a',compareTo:'v:b',room:'reading',camera:JSON.stringify(pose)});
+  assert.deepEqual(readComparisonPair(link.searchParams,'v:a'),{compareTo:'v:b',initialPose:pose});
+  for (const camera of ['{','null','1'.repeat(513), JSON.stringify({...pose,zoom:0}),JSON.stringify({...pose,target:[0,0,1e20]})]) {
+    link.searchParams.set('camera',camera);
+    assert.equal(readComparisonPair(link.searchParams,'v:a').initialPose,undefined);
+  }
+  assert.equal(readComparisonPair(new URLSearchParams('revision=a&camera=bad'),'a'),undefined);
+  for (const query of ['compareTo=b','revision=a&compareTo=a','revision=a&compareTo=', 'revision=other&compareTo=b',
+      'revision=a&compareTo=b&compareTo=c', 'revision=a&compareTo=..', 'revision=a&compareTo=b%2Fc']) {
+    assert.throws(()=>readComparisonPair(new URLSearchParams(query),'a'),/two different saved revisions/);
+  }
 });
 
 test('room comparisons prefer recent, distinct room revisions while keeping history and aliases selectable', () => {

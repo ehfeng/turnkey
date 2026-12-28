@@ -22,7 +22,7 @@ export function createReviewVersions({host,projectId,state,stage,revisionId}) {
     <div class="tk-review-versions-content">
       <div class="tk-review-versions-controls">
         <label>View <select id="compare-room"></select></label>
-        <p id="${id}-description">Move either 3D view to see both versions from the same angle.</p>
+        <p id="${id}-description">Move the camera in one version to change the angle in both.</p>
       </div>
       <p id="comparison-status" role="status"></p>
       <div id="comparison-cards"></div>
@@ -35,14 +35,15 @@ export function createReviewVersions({host,projectId,state,stage,revisionId}) {
     return response.json();
   }
   const href=({revision,room})=>historicalReviewLocation(location.href,revision,room?'room/'+room:'house').href;
-  const comparison=createProjectComparison({dialog,root,href,request});
-  async function open(scope,trigger=document.activeElement) {
-    const {branches}=await comparisonBranchList(request);
-    if(disposed || !trigger?.getClientRects().length || (host.dataset.reviewScope && host.dataset.reviewScope!==scope))return;
-    if(!branches.some(b=>b.headRevisionId!==revisionId))throw Error('There are no other project alternatives to compare.');
+  const comparison=createProjectComparison({dialog,root,projectId,href,request});
+  async function open(scope,trigger=document.activeElement,pair) {
+    // A pinned embed only needs access to its two revisions.
+    const {branches}=pair ? {branches:[]} : await comparisonBranchList(request);
+    if(disposed || (trigger && !trigger.getClientRects().length) || (host.dataset.reviewScope && host.dataset.reviewScope!==scope))return;
+    if(!pair && !branches.some(b=>b.headRevisionId!==revisionId))throw Error('There are no other project alternatives to compare.');
     const room=scope.startsWith('room/')?scope.slice(5):'';
     comparison.open({heads:branches,targetHead:revisionId,room,rooms:[{id:'',name:'Whole house'},...state.model.rooms],
-      canEdit:false,limit:2,initialPose:stage.readPose(),
+      canEdit:false,limit:2,...pair,initialPose:pair?.initialPose ?? stage.readPose(),
       onClose:(pose,selectedRoom)=>{
         if(disposed)return;
         if(selectedRoom===room&&pose)stage.applyPose(pose);

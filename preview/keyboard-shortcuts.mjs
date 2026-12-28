@@ -27,6 +27,7 @@ export const shortcuts = {
   'review.close': shortcut('review panel', 'Escape', 'Close review'),
   'review.photo-close': shortcut('review photo', 'Escape', 'Close photo'),
   'workspace.comparison-close': shortcut('comparison dialog', 'Escape', 'Close comparison'),
+  'workspace.comparison-flip': shortcut('comparison switch', 'Space', 'Switch between A and B'),
   'workspace.review-close': shortcut('review dialog', 'Escape', 'Close review'),
   'boards.image-close': shortcut('board image', 'Escape', 'Close image'),
   'boards.open-room': shortcut('board room', 'Enter Space', 'Open room board'),

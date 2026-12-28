@@ -92,7 +92,7 @@ const workflows = [
   },
   {
     id:'compare_alternatives', title:'Explore and compare alternatives',
-    guide:'Use exact revision IDs to read the history or compare designs. Check branch permissions before creating or deleting an alternative.',
+    guide:'Use compare_revisions with exact saved IDs (from and to) for a visual A/B and semantic diff. Share the returned viewerUrl with the user. Check branch permissions before creating or deleting an alternative.',
     tools:['list_branches','get_branch_tree','list_project_history','get_revision_neighbors','create_branch','compare_revisions','delete_branch'],
     requires:['list_branches','compare_revisions'],
   },

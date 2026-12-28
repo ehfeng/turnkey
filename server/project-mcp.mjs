@@ -1,6 +1,7 @@
 import {finishRangeText} from '../shared/finish-range-data.mjs';
 import {catalogMetadata, mcpVersion} from './mcp-catalog.mjs';
 import {impactContents, impactResource, impactText, isSiteUpdate, withImpactTemplate} from './renovation-mcp.mjs';
+import {comparisonContents,comparisonResource,withComparisonTemplate} from './comparison-mcp.mjs';
 import {checkMcpCall, mcpDocumentation, mcpTools} from './mcp-surface.mjs';
 import { jsonResponse, projectError, projectErrorHeaders, readJsonRequest } from './project-api.mjs';
 
@@ -64,7 +65,7 @@ function validateProtocol(headers, id, method, params, version) {
 
 function discovery(service, legacy) {
   const capabilities = { tools: {} };
-  if (service.renovationApp) capabilities.resources = {};
+  if (service.renovationApp || service.comparisonApp) capabilities.resources = {};
   // ChatGPT uses the draft capability, including on 2026-07-28 connections.
   // https://developers.openai.com/plugins/build/mcp-events#advertise-event-support
   if (service.events?.webhook) capabilities.events = {};
@@ -157,16 +158,19 @@ export async function handleProjectMcpRequest(request, service) {
       case 'ping': return respond({});
       case 'resources/list':
       case 'resources/templates/list': {
-        if (!service.renovationApp) return unknown();
+        if (!service.renovationApp && !service.comparisonApp) return unknown();
         if (params.cursor !== undefined) return jsonResponse(rpcError(id, -32602, 'This resource list is not paginated. Omit cursor.'));
-        const list = method === 'resources/list' ? {resources:[impactResource]} : {resourceTemplates:[]};
+        const resources=[service.renovationApp && impactResource,service.comparisonApp && comparisonResource].filter(Boolean);
+        const list = method === 'resources/list' ? {resources} : {resourceTemplates:[]};
         return respond({...list, ...(!legacy && privateCatalog)});
       }
       case 'resources/read': {
-        if (!service.renovationApp) return unknown();
+        if (!service.renovationApp && !service.comparisonApp) return unknown();
         // https://modelcontextprotocol.io/specification/2026-07-28/server/resources#error-handling
         if (typeof params.uri !== 'string') return jsonResponse(rpcError(id, -32602, 'Supply a resource URI.'));
-        if (params.uri !== impactResource.uri) return jsonResponse(rpcError(id, legacy ? -32002 : -32602, 'Resource not found.'));
+        if (service.comparisonApp && params.uri===comparisonResource.uri)
+          return respond({contents:[await comparisonContents(new URL(request.url).origin)], ...(!legacy && privateCatalog)});
+        if (!service.renovationApp || params.uri !== impactResource.uri) return jsonResponse(rpcError(id, legacy ? -32002 : -32602, 'Resource not found.'));
         return respond({contents:[await impactContents()], ...(!legacy && privateCatalog)});
       }
       case 'events/list':
@@ -188,7 +192,8 @@ export async function handleProjectMcpRequest(request, service) {
         const listed = await service.listTools(request, grant);
         // Account discovery has already filtered each project's catalog.
         const visible = service.catalogScope === 'account' ? listed : mcpTools(listed);
-        const tools = service.renovationApp ? visible.map(withImpactTemplate) : visible;
+        const tools = visible.map(tool=>service.comparisonApp && tool.name==='compare_revisions'
+          ? withComparisonTemplate(tool) : service.renovationApp ? withImpactTemplate(tool) : tool);
         const _meta = service.catalogScope === 'account'
           ? await catalogMetadata(tools,'account','app') : await catalogMetadata(tools);
         return respond({tools, _meta, ...(!legacy && privateCatalog)});
@@ -222,7 +227,13 @@ export async function handleProjectMcpRequest(request, service) {
             result = plan;
           }
           let content;
-          if (params.name==='show_finish_ranges') {
+          if (params.name==='compare_revisions' && result?.comparison) {
+            const {comparisonImages,...diff}=result;
+            // The ordinary result remains a usable semantic diff and link in
+            // text-only clients. Keep both PNGs out of the model context.
+            return respond({structuredContent:diff,content:[{type:'text',text:JSON.stringify(diff)}],
+              ...(comparisonImages && {_meta:{comparisonImages}}),isError:false});
+          } else if (params.name==='show_finish_ranges') {
             content = [{type:'text',text:finishRangeText(result)}];
           } else if (isSiteUpdate(params.name) && result?.impact) {
             content = [{type:'text',text:impactText(result)}];
