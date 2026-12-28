@@ -341,16 +341,20 @@ test('the card leaves scrolling to the chat and hands the selected view to the h
   await scrollConversation(page,image,'touch');
   await page.locator('iframe').evaluate(el=>el.style.width='320px');
   assert.ok(await frame.locator('main').evaluate(el=>el.scrollWidth<=el.clientWidth));
+  // The host controls panel height. The inline card's natural height varies
+  // with platform fonts and may already end above the floating composer.
+  await page.locator('iframe').evaluate(el=>el.style.height='680px');
   await composer.focus();
   // https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#occluding-rects
   await context({displayMode:'fullscreen',safeAreaInsets:{left:15,right:0,top:0,bottom:0},
     'openai/occludingRects':[{x:10,y:430,width:300,height:88}]});
   await live('B');
   assert.ok(await focused(composer),'a host-initiated expansion must leave the chat composer focused');
+  assert.equal(await frame.locator('main').evaluate(el=>el.offsetHeight),430);
   assert.ok(await reset.evaluate(el=>el.getBoundingClientRect().bottom<=430));
   assert.ok(await canvas.evaluate(el=>el.getBoundingClientRect().left>=15));
   await context({'openai/occludingRects':[]});
-  await sandbox.waitForFunction(()=>document.querySelector('main').offsetHeight>430);
+  await sandbox.waitForFunction(()=>document.querySelector('main').offsetHeight===680);
   await canvas.evaluate(node=>node.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
   await frame.getByText(/Interactive view unavailable/).waitFor();
   await canvas.waitFor({state:'detached'});
