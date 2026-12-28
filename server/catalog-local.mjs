@@ -47,7 +47,7 @@ export function catalogServicePlugin({ directory, env = process.env, authorize =
           res.writeHead(403, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ error: 'Open the local project on localhost to edit its catalog.' }));
         }
-        const request = new Request('http://' + req.headers.host + req.url, { method: req.method, headers: req.headers,
+        const request = new Request((req.socket.encrypted ? 'https://' : 'http://') + req.headers.host + req.url, { method: req.method, headers: req.headers,
           ...(req.method === 'POST' ? { body: Readable.toWeb(req), duplex: 'half' } : {}) });
         const response = await handleCatalogRequest(request, { store, env, authorize });
         res.writeHead(response.status, Object.fromEntries(response.headers));

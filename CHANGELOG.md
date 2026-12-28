@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.68.2
+
+Turnkey checks browser origins before routing requests to hosted and local APIs, including WebSocket upgrades. Signed previews still load in a sandbox. Hosted adapters can use [the same check](docs/hosted-worker.md#browser-origins) before custom routes. The MCP catalog, project format and permissions are unchanged.
+
 ## 0.68.1
 
 Shared compute hosts can authorize each request and select an isolated compiler through `createHostedSourceCompute`. The host can now bundle the same container lifecycle as a single-project deployment without patching its source. The Linux compiler, viewer controls and MCP contract are unchanged. See [source build options](docs/hosted-worker.md#source-build-options).

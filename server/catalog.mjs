@@ -1,3 +1,4 @@
+import { acceptsRequestOrigin } from './request-origin.mjs';
 import { catalogSource, normalizeCatalogDraft, reviewedModel } from '../shared/catalog.mjs';
 import { sha256Hex } from '../shared/digest.mjs';
 
@@ -78,6 +79,7 @@ export async function extractCatalogDraft(source, env, fetcher = fetch) {
 export async function handleCatalogRequest(request, { store, env = {}, authorize, extract = extractCatalogDraft }) {
   const path = new URL(request.url).pathname;
   if (!(path === '/api/catalog' || path.startsWith('/api/catalog/'))) return null;
+  if (!acceptsRequestOrigin(request)) return ok({ error: 'Open the catalog on the viewer’s own site.' }, 403);
   try {
     if (request.method === 'GET' && path === '/api/catalog') {
       return ok({ revisions: (await store.list()).map(row => row.schemaVersion ? summarizeCatalogRevision(row) : row) });
@@ -90,8 +92,6 @@ export async function handleCatalogRequest(request, { store, env = {}, authorize
     }
     if (!['/api/catalog/approve', '/api/catalog/extract'].includes(path)) return ok({ error: 'Unknown catalog endpoint.' }, 404);
     if (request.method !== 'POST') return ok({ error: 'Use POST for catalog edits.' }, 405);
-    const origin = request.headers.get('Origin');
-    if (origin && origin !== new URL(request.url).origin) return ok({ error: 'Open the catalog on the viewer’s own site.' }, 403);
     if (!authorize || !await authorize(request)) return ok({ error: 'An editing key is required to change the catalog.' }, 403);
     const input = await readJson(request);
     if (path.endsWith('/extract')) return ok({ draft: await extract(checkedInput(() => catalogSource(input?.source)), env) });

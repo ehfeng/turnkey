@@ -1,6 +1,7 @@
 // Account and project OAuth authorization servers. The host supplies its
 // canonical origin, allowed local callback port and existing membership system.
 import {readOAuthBody} from './oauth-body.mjs';
+import {rejectHostedRequest} from './hosted-request.mjs';
 import {browserBrand} from '../shared/browser-brand.mjs';
 import {isReviewerCopyId,isReviewerSubject} from '../shared/reviewer.mjs';
 import {createBearerProjectAuthorizer, createProjectResourceMetadata} from './project-api.mjs';
@@ -432,6 +433,8 @@ ${account && write && projectMembers ? '<p>It can also save private view links, 
   return {authorize,creationCheck,hasCreationGrant,eventGrant,eventGrantActive,matches:path=>allowed.has(path),async handle(request) {
     const url=new URL(request.url);
     if(url.origin!==origin || !allowed.has(url.pathname))return new Response(null,{status:404});
+    const blocked=rejectHostedRequest(request,{application:true});
+    if (blocked) return blocked;
     try {
       const path=url.pathname;
       if(path.startsWith('/.well-known/')) {

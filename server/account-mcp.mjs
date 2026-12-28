@@ -1,4 +1,5 @@
 import {roomContextSchema} from './public-schemas.mjs';
+import { acceptsRequestOrigin } from './request-origin.mjs';
 import {mcpVersion} from './mcp-catalog.mjs';
 import {editVariants, mcpDocumentation, mcpTools} from './mcp-surface.mjs';
 import {mapMcpDocumentation} from './project-mcp.mjs';
@@ -50,8 +51,7 @@ function combinedBatchInput(first, next) {
 // token or membership information is stored on the service between requests.
 export function createAccountMcpService({authenticate:authorize, projectService, createHome, manageHome, listProjectMembers, changeProjectMember, sharing, mallorn, publicDesign, publicDesignEnabled=()=>true, toolGroup=id=>id}) {
   async function authenticate(request, action='read') {
-    const origin = request.headers.get('Origin');
-    if (origin !== null && origin !== new URL(request.url).origin)
+    if (!acceptsRequestOrigin(request))
       throw new DesignError(403,'forbidden_origin','This origin is not authorized.');
     const grant = await authorize(request, action);
     if (!grant?.actor || !Array.isArray(grant.homes))

@@ -10,6 +10,7 @@ import {prepackInputs,transferBatch,uploadInputs} from './source-transfer.mjs';
 import {computeTiming} from './source-compute-timing.mjs';
 import {partGrant,restoreParts,saveParts} from './source-part-persistence.mjs';
 import {sceneFingerprintWithRecords,verifiedInventory} from './source-inventory.mjs';
+import {previewRequest} from './preview-request.mjs';
 import {historicalPreviewStyle,previewStylesResponse} from '../shared/preview-typography.mjs';
 import {retainedRenderer} from './source-render-host.mjs';
 import {draftRoomInputs} from './draft-room.mjs';
@@ -369,15 +370,18 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
   return {repository,build,logSourcePerformance,renderStill,...(prewarmEnabled?{prewarm}:{}),runtimeDigest,previewRoute,retainedSceneFingerprint,retainedSceneWithRecords,verifyRetainedPreview,previewInputScope,shareUnrenderedPreviews:true,roomDrafts,draftDetail};
 }
 
-export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin,previewTypography}) {
+export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin,previewTypography,editorOrigin}) {
   const url=new URL(request.url);
-  if(!['GET','HEAD'].includes(request.method)||url.origin!==allowedOrigin) return missing();
+  if(!['GET','HEAD'].includes(request.method)||url.protocol!=='https:'||url.origin!==allowedOrigin||
+      request.headers.has('Upgrade')) return missing();
+  if(editorOrigin!==undefined && !/^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]+)?$/.test(editorOrigin)) return missing();
   const asset=/^\/geometry\/([a-f0-9]{64})\/([a-f0-9]{64})$/.exec(url.pathname);
   const grant=asset ? request.headers.get('X-Turnkey-Preview') : url.pathname;
   const match=/^\/([A-Za-z0-9_-]{1,3000})\/([a-f0-9]{64})\/(.+)$/.exec(grant);
   if(!match || !safeFile(match[3]) || (asset && match[3]!=='index.html')) return missing();
   const [,token,mac]=match;
   const name=asset ? 'blobs/'+asset[2] : match[3];
+  if(!previewRequest(request,url.origin,new Set(editorOrigin?[editorOrigin]:[]),name,asset)) return missing();
   const signature=Uint8Array.from(mac.match(/../g),h=>parseInt(h,16));
   if(!await crypto.subtle.verify('HMAC',await signingKey(previewSecret),signature,encode.encode(token))) return missing();
   let projectId,outputId,expires,geometryScope;
@@ -407,9 +411,11 @@ export async function serveCloudflareSourcePreview(request,{bucket,previewSecret
   const item=await bucket.get(root+'files/'+id);
   if(!item) return missing();
   const types={'index.html':'text/html; charset=utf-8','viewer.js':'application/javascript','viewer.css':'text/css'};
+  const ancestors=editorOrigin ? '; frame-ancestors '+editorOrigin : '';
   const response=new Response(request.method==='HEAD'?null:item.body,{headers:{'Content-Type':types[name]??'application/json','Cache-Control':'no-store',
-    'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Access-Control-Allow-Origin':'*',
-    'Content-Security-Policy':"default-src 'none'; script-src "+allowedOrigin+"; style-src "+allowedOrigin+"; connect-src "+allowedOrigin+"; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'" }});
+    'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',Vary:'Origin',
+    'Content-Security-Policy':"default-src 'none'; script-src "+allowedOrigin+"; style-src "+allowedOrigin+"; connect-src "+allowedOrigin+"; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'"+ancestors }});
+  if(name!=='index.html' && request.headers.get('Origin')==='null') response.headers.set('Access-Control-Allow-Origin','null');
   if(name==='scene.json' && sha.test(geometryScope)) response.headers.set('X-Turnkey-Geometry',geometryScope);
   return adapt ? previewStylesResponse(request,response,previewTypography,id) : response;
 }

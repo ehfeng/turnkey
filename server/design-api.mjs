@@ -1,3 +1,4 @@
+import { acceptsRequestOrigin } from './request-origin.mjs';
 import { DesignError } from '../shared/design.mjs';
 
 const endpoint = '/api/designs';
@@ -39,15 +40,13 @@ export async function handleDesignRequest(request, { store, capabilities, author
   try {
     const url = new URL(request.url);
     if (!isDesignRoute(url.pathname)) throw new DesignError(404, 'not_found', 'Unknown design route.');
+    if (!acceptsRequestOrigin(request)) throw new DesignError(403, 'origin', 'Open the design on the project’s own site.');
     const suffix = url.pathname.slice(endpoint.length);
     let parts;
     try { parts = suffix ? suffix.slice(1).split('/').map(decodeURIComponent) : []; }
     catch { throw new DesignError(400, 'invalid_path', 'Invalid design path.'); }
     if (parts[0] === 'save' && parts.length === 1) {
       if (request.method !== 'POST') throw new DesignError(405, 'method', 'Use POST to save a design.');
-      if (request.headers.has('Origin') && request.headers.get('Origin') !== url.origin) {
-        throw new DesignError(403, 'origin', 'Open the design on the project’s own site.');
-      }
       const input = await readSave(request);
       if (authorizeSave && !await authorizeSave(request, input)) {
         throw new DesignError(403, 'unauthorized', 'Edit access is required to save this design.');

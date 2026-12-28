@@ -1,3 +1,4 @@
+import { acceptsRequestOrigin } from './request-origin.mjs';
 import {WebSocketServer} from 'ws';
 
 // Install alongside Vite HMR and the legacy walkthrough room service. A
@@ -13,7 +14,7 @@ export function installBranchUpgrades(server, {matches, prepare}) {
     try {
       const url = new URL(req.url, (req.socket.encrypted ? 'https://' : 'http://') + req.headers.host);
       const request = new Request(url, {method:'GET', headers:req.headers});
-      if (request.headers.get('Origin') && request.headers.get('Origin') !== url.origin) {
+      if (!acceptsRequestOrigin(request)) {
         throw Object.assign(new Error('Foreign origin'),{status:403});
       }
       const attach = await prepare(request,req);

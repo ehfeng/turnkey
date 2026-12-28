@@ -1,3 +1,4 @@
+import {rejectHostedRequest} from 'turnkey/hosted-request';
 import {DurableObject} from 'cloudflare:workers';
 import {createProjectAppCoordinator} from 'turnkey/project-app-coordinator';
 import {authorizeHomeAgent} from 'turnkey/home-directory';
@@ -30,6 +31,8 @@ async function authorize(request,{env,projectId,action,tool}) {
 
 export const ProjectCoordinator=createProjectAppCoordinator(DurableObject,{authorize,createSourceAuthoring:sourceHostFromBindings});
 export default {async fetch(request,env,ctx) {
+  const blocked=rejectHostedRequest(request,{application:true});
+  if (blocked) return blocked;
   const url=new URL(request.url),path=url.pathname;
   const root='/api/projects/'+encodeURIComponent(env.SOURCE_PROJECT_ID);
   // On a shared host the app owns unscoped routes and connector selection.

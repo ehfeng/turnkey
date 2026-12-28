@@ -1,3 +1,4 @@
+import { acceptsRequestOrigin } from './request-origin.mjs';
 import { JpegDecoder, WebPDecoder } from 'image-in-browser';
 import { DesignError } from '../shared/design.mjs';
 import { sha256Hex } from '../shared/digest.mjs';
@@ -109,10 +110,9 @@ export function createProjectAssetService({backend,authorize,projectId}) {
     const url=new URL(request.url);
     if (url.pathname!==prefix && !url.pathname.startsWith(prefix+'/')) return null;
     try {
+      if (!acceptsRequestOrigin(request)) throw new DesignError(403,'origin','Use the project origin.');
       const grant=await authorize(request,{projectId,action:request.method==='GET'?'read':'write',tool:'project_assets'});
       if (!grant) throw new DesignError(403,'forbidden','Project access is required.');
-      const origin=request.headers.get('Origin');
-      if (origin && origin!==url.origin) throw new DesignError(403,'origin','Use the project origin.');
       if (url.pathname===prefix && request.method==='POST') {
         if (request.headers.has('X-Turnkey-Editor')) {
           let expected;

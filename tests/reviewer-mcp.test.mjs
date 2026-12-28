@@ -77,7 +77,8 @@ test('the sample page uses the private session and live measurements, fails clos
   assert.match(html,/6 m²/);
   assert.match(html,/18 m²/);
   assert.ok(!html.includes('original') && !html.includes(cookie));
-  assert.equal((await request(page,{method:'POST',...options})).status,405);
+  assert.equal((await request(page,{method:'POST',...options})).status,403);
+  assert.equal((await request(page,{method:'POST',headers:{...options.headers,Origin:origin}})).status,405);
   assert.equal(await (await request(page,{method:'HEAD',...options})).text(),'');
   const rpc = await connectRpc(request,cookie);
   const authorize = directory.authorizeAccount.bind(directory);

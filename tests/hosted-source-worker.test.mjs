@@ -82,3 +82,18 @@ test('the direct source API closes while the home is archived even if its identi
   assert.equal((await branches()).status,200);
   assert.equal(grants.length,2);
 });
+
+test('the standalone source Worker denies siblings before selecting a project or asking for membership',async t=>{
+  const {env,member,grants}=sourceApp(t);
+  const calls=[];
+  env.PROJECTS.idFromName=id=>calls.push(id);
+  for(const path of ['/mcp','/api/projects/loft/mcp','/api/projects/loft/session','/api/projects/loft/branches/main/subscribe']) {
+    for(const headers of [{'Sec-Fetch-Site':'same-site'},{Origin:'https://fork.loft.example'},
+        {Referer:'https://fork.loft.example/'},{Upgrade:'websocket',Origin:'null'}]) {
+      const request=new Request('https://loft.example'+path,{headers:{...member,...headers}});
+      assert.equal((await worker.fetch(request,env)).status,403);
+    }
+  }
+  assert.deepEqual(calls,[]);
+  assert.deepEqual(grants,[]);
+});

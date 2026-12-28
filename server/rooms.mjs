@@ -1,3 +1,4 @@
+import { acceptsRequestOrigin } from './request-origin.mjs';
 import {
   COLLABORATION_PROTOCOL_VERSION, supportsCollaborationProtocol, INCOMPATIBLE_ROOM_MESSAGE,
   validDesignBase, validDesignHead, newRoomDesign, acceptsDesignJoin, electDesignCoordinator, roomDesignFields,
@@ -17,9 +18,7 @@ const bounded = value => {
   try { return JSON.stringify(value).length <= 16000; } catch { return false; }
 };
 function sameOrigin(req, allowedOrigin) {
-  if (!req.headers.origin) return true;
-  if (allowedOrigin && req.headers.origin === allowedOrigin) return true;
-  try { return new URL(req.headers.origin).host === req.headers.host; } catch { return false; }
+  return acceptsRequestOrigin(req, [allowedOrigin]);
 }
 const matches = (a, b) => {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -68,10 +67,10 @@ export function createRoomService({ allowedOrigin = process.env.TURNKEY_ALLOWED_
   function handleHttp(req, res, next) {
     const path = new URL(req.url, 'http://localhost').pathname;
     if (path !== '/api/rooms') return next?.();
-    if (req.headers.origin && sameOrigin(req, allowedOrigin)) { res.setHeader('Access-Control-Allow-Origin', req.headers.origin); res.setHeader('Vary', 'Origin'); }
-    if (req.method === 'OPTIONS' && sameOrigin(req, allowedOrigin)) { res.writeHead(204, { 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization' }); return res.end(); }
-    if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); return res.end(); }
     if (!sameOrigin(req, allowedOrigin)) { res.writeHead(403); return res.end(); }
+    if (req.headers.origin) { res.setHeader('Access-Control-Allow-Origin', req.headers.origin); res.setHeader('Vary', 'Origin'); }
+    if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization' }); return res.end(); }
+    if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); return res.end(); }
     let body = '', tooLarge = false;
     req.on('data', chunk => { if (!tooLarge) { body += chunk; if (body.length > MAX_MESSAGE) { tooLarge = true; body = ''; } } });
     req.on('end', () => {
