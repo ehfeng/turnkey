@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,readdir,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -83,8 +83,39 @@ test('a cached input never supplies the bytes for a Git attachment',async t=>{
   assert.deepEqual(steps,['POST','PUT','git','DELETE']);
 });
 
-test('only verified uploads can seed a job, with separate repository and owner scopes',async t=>{
-  const server=createSourceComputeServer({remotes:{[repositoryId]:remote,annex:remote},runtimeDigest});
+test('inventory admission is independent of cache capacity and controlled by the host',async t=>{
+  const config={remotes:{[repositoryId]:remote},runtimeDigest};
+  for(const option of [{maxInventoryEntries:-1},{inputAssetCache:{immutableLinks:'true'}},
+    {inputAssetCache:{maxEntries:1.5}},{inputAssetCache:{maxBytes:-1}}]) {
+    assert.throws(()=>createSourceComputeServer({...config,...option}),TypeError);
+  }
+  const inputAssetCache={immutableLinks:true,maxEntries:1,maxBytes:original.length};
+  const server=createSourceComputeServer({...config,inputAssetCache,maxInventoryEntries:2});
+  t.after(()=>server.close());
+  const request=(id,body,hash)=>dispatch(server,new Request('https://compute.invalid/jobs/'+id+(hash?'/assets/'+hash:''),{
+    method:hash?'PUT':'POST',body:hash?body:JSON.stringify(body)
+  }));
+  const input={repositoryId,cacheOwner:digest('editor'),checkoutCommit:'a'.repeat(40),runtimeDigest,assetBatch:1,
+    maxInventoryEntries:4,inputAssetCache:{maxEntries:4,maxBytes:1024}};
+  const next=Buffer.from('pine'),keys=[sha,digest(next)];
+  for(const field of ['retainedAssets','freshAssets']) {
+    assert.equal((await request(randomUUID(),{...input,[field]:[...keys,digest('clay')]})).status,400);
+  }
+  const id=randomUUID(),job={...input,retainedAssets:keys};
+  assert.deepEqual((await (await request(id,job)).json()).missingAssets,keys);
+  assert.equal((await request(id,original,sha)).status,200);
+  assert.equal((await request(id,next,keys[1])).status,200);
+  assert.deepEqual((await (await request(randomUUID(),job)).json()).missingAssets,[sha]);
+  assert.deepEqual((await (await request(randomUUID(),{...input,freshAssets:keys})).json()).missingAssets,keys);
+});
+
+function testModes(name,run) {
+  test('private copies '+name,t=>run(t,false));
+  test('immutable links '+name,t=>run(t,true));
+}
+
+testModes('only restore verified uploads in the same repository and owner scope',async(t,immutableLinks)=>{
+  const server=createSourceComputeServer({remotes:{[repositoryId]:remote,annex:remote},runtimeDigest,inputAssetCache:{immutableLinks}});
   t.after(()=>server.close());
   const request=(path,body,method='POST')=>dispatch(server,new Request('http://fixture'+path,{
     method,body:Buffer.isBuffer(body)?body:JSON.stringify(body)
@@ -109,7 +140,7 @@ test('only verified uploads can seed a job, with separate repository and owner s
     await request(path,undefined,'DELETE');
   }));
   const warm=job();
-  assert.deepEqual((await (await request(warm,input)).json()).missingAssets,[]);
+  await Promise.all([warm,job()].map(async path=>assert.deepEqual((await (await request(path,input)).json()).missingAssets,[])));
   assert.equal((await request(warm+'/assets/'+sha,original,'PUT')).status,409);
   assert.equal((await request(warm+'/build',{...input,remote,cleanBuild:true})).status,409);
   assert.equal((await request(warm+'/build',{...input,remote,cacheOwner:digest('another')})).status,409);
@@ -138,10 +169,29 @@ test('restoring mixed sizes fills an open lane and keeps misses in request order
   assert.deepEqual([...await cache.restore('scope',keys,root)],keys.filter(key=>key!==keys[2]));
 });
 
-test('verified job files survive eviction and damaged cache entries are discarded',async t=>{
+testModes('preserve pinned files across concurrent restores, collisions and cleanup',async(t,immutableLinks)=>{
+  const root=await mkdtemp(join(tmpdir(),'input-sharing-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const cache=createInputAssetCache({parent:root,...(immutableLinks?{immutableLinks}:{})});
+  const [source,a,b]=['source','one','two'].map(name=>join(root,name));
+  await writeFile(source,original);
+  await cache.remember('owner',sha,source,original.length);
+  const attach=path=>cache.attach('owner',sha,path);
+  assert.deepEqual(await Promise.all([attach(a),attach(b)]),[true,true]);
+  assert.equal((await stat(a)).ino===(await stat(b)).ino,immutableLinks);
+  if(!immutableLinks) await writeFile(a,'independent');
+  assert.equal(await attach(a),false,'existing files must be left alone');
+  assert.equal(await readFile(a,'utf8'),immutableLinks?original.toString():'independent');
+  await rm(a);
+  assert.equal(await attach(a),true);
+  await cache.close();
+  assert.deepEqual(await readFile(b),original);
+});
+
+testModes('survive eviction and reject damaged cache entries',async(t,immutableLinks)=>{
   const root=await mkdtemp(join(tmpdir(),'input-cache-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
-  const cache=createInputAssetCache({parent:root,maxEntries:2,maxBytes:8});
+  const cache=createInputAssetCache({parent:root,maxEntries:2,maxBytes:8,immutableLinks});
   const file=()=>join(root,randomUUID());
   const put=async value=>{
     const path=file();
@@ -167,6 +217,11 @@ test('verified job files survive eviction and damaged cache entries are discarde
   assert.equal(await hit('123456',rejected),false);
   await assert.rejects(readFile(rejected),{code:'ENOENT'});
   assert.deepEqual(await readdir(cacheDir),[]);
+  await put('aaa');
+  await rm(join(cacheDir,(await readdir(cacheDir))[0]));
+  assert.equal(await hit('aaa'),false);
+  await put('aaa');
+  assert.ok(await hit('aaa'),'a missing entry can be repaired');
   await cache.close();
   await assert.rejects(readdir(cacheDir),{code:'ENOENT'});
   assert.equal(await readFile(pinned,'utf8'),'aaa');

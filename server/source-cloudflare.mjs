@@ -5,11 +5,12 @@ import {elapsedMs,logPerformance} from './performance-log.mjs';
 import {createArtifactsSourceRepository} from './source-artifacts.mjs';
 import {projectError} from '../shared/project.mjs';
 import {withoutProjectExtensions} from '../shared/project-extensions.mjs';
-import {objectSizes} from './project-object-sizes.mjs';
+import {listedOutputSizes,objectSizes} from './project-object-sizes.mjs';
 import {prepackInputs,transferBatch,uploadInputs} from './source-transfer.mjs';
 import {computeTiming} from './source-compute-timing.mjs';
 import {partGrant,restoreParts,saveParts} from './source-part-persistence.mjs';
 import {sceneFingerprintWithRecords,verifiedInventory} from './source-inventory.mjs';
+import {previewRequest} from './preview-request.mjs';
 import {historicalPreviewStyle,previewStylesResponse} from '../shared/preview-typography.mjs';
 import {retainedRenderer} from './source-render-host.mjs';
 import {draftRoomInputs} from './draft-room.mjs';
@@ -67,7 +68,13 @@ function assetInputs(state) {
 export function prepackSourceInputs({retained,state}) {
   return prepackInputs({retained,inputs:assetInputs(state)});
 }
-export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},runtimeDigest,compute,bucket,retained,previewOrigin,previewSecret,roomDrafts=false,draftDetail,prewarmEnabled=true,assetPacksEnabled=true,logSourcePerformance=true}) {
+export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},
+  runtimeDigest,compute,bucket,retained,previewOrigin,previewSecret,roomDrafts=false,draftDetail,
+  prewarmEnabled=true,assetPacksEnabled=true,logSourcePerformance=true,
+  maxInventoryEntries=Number.MAX_SAFE_INTEGER,checkoutBaseline=false,outputListing}) {
+  if(!Number.isSafeInteger(maxInventoryEntries) || maxInventoryEntries<0 || typeof checkoutBaseline!=='boolean' ||
+      (outputListing!==undefined && ![outputListing?.minFiles,outputListing?.maxPages].every(n=>Number.isSafeInteger(n) && n>0)))
+    throw new TypeError('Invalid source transport limits.');
   const origin=new URL(previewOrigin);
   if(origin.protocol!=='https:' || origin.origin!==previewOrigin || origin.username || origin.password) throw new TypeError('Configure a dedicated HTTPS preview origin.');
   if(!compute?.fetch || !bucket?.put || !retained?.get || typeof previewSecret!=='string' || previewSecret.length<32) throw new TypeError('Configure private compute, preview storage and signing credentials.');
@@ -122,7 +129,9 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
   async function prepareInputs(job,hashes,cacheOwner,cleanBuild,commit,metrics) {
     // The project registry, never a compute cache hit, authorizes a blob.
     // Hosts without metadata support upload every available asset.
-    const registered=cacheOwner && typeof retained.info==='function';
+    // Above the negotiated protocol limit, transfer the full inputs directly.
+    // Cache capacity is a separate compute-side decision.
+    const registered=cacheOwner && hashes.size<=maxInventoryEntries && typeof retained.info==='function';
     const sizes=registered && retained.registeredSizes?.(hashes);
     const inputs=registered ? [...hashes].filter(hash=>sizes ? sizes.has(hash) : retained.info(hash)) : [...hashes];
     const negotiate=registered && !cleanBuild && inputs.length>0;
@@ -195,7 +204,8 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     try {
       const result=await runBuild(input,metrics,started);
       metrics.outcome=result.status==='ready'?'ready':'failed';
-      if(metrics.computeState || metrics.packetReads || metrics.restorePartsMs!==undefined || metrics.savePartsMs!==undefined) {
+      if(metrics.computeState || metrics.packetReads || metrics.restorePartsMs!==undefined ||
+         metrics.savePartsMs!==undefined || metrics.listedOutputFileCount!==undefined) {
         // Stored profiles describe the original build. The source_preview
         // event records this request's actual wait even for a replay.
         const {mode,roomDraft,cleanBuild,includeStill,outcome,...timings}=metrics;
@@ -233,15 +243,20 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
         ...(typeof input.workingCopyId==='string' && Number.isSafeInteger(input.draftVersion)
           ? {workingCopyId:input.workingCopyId,draftVersion:input.draftVersion}:{}),
         ...(!source.cleanBuild && !draftRoomId && input.continuationId ? {continuationId:input.continuationId}:{}),
+        ...(input.skipHandoff===true?{skipHandoff:true}:{}),
         ...(input.deferValidation===true && input.draftPreview===true && !source.cleanBuild?{deferValidation:true}:{}),
         ...(input.prepareStill?{prepareStill:true}:{}),...(draftRoomId?{draftRoomId,draftDetail}:{})};
+      const baselineCommit=parallel && checkoutBaseline ? input.state?.importProvenance?.sourceBindings?.baselineCommit : undefined;
+      if(baselineCommit!==undefined && !sourceOid(baselineCommit)) throw Error('Invalid checkout baseline.');
       let result;
       const restoreJob=restore ? timed('restorePartsMs',()=>restoreParts(parts)).then(count=>{metrics.restoredParts=count;}) : undefined;
       if(parallel) {
         // Drain both operations (including revocation) before DELETE, even if
         // one fails. Only compilation may consume the prepared directory.
         const [files,checkout]=await Promise.allSettled([
-          timed('uploadMs',()=>upload(restoreJob)),timed('checkoutMs',()=>withReadToken('checkout',{runtimeDigest})),restoreJob
+          timed('uploadMs',()=>upload(restoreJob)),
+          timed('checkoutMs',()=>withReadToken('checkout',{runtimeDigest,baselineCommit})),
+          restoreJob
         ]);
         if(files.status==='rejected') throw files.reason;
         if(checkout.status==='rejected') throw checkout.reason;
@@ -265,10 +280,16 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       const outputs=new Map(entries.map(([name,hash])=>[hash,name]));
       metrics.outputFiles=outputs.size;
       metrics.writtenFiles=metrics.writtenBytes=0;
-      const sizes=await objectSizes(bucket,prefix+'files/',outputs.keys());
+      const sizes=outputListing
+        ? await listedOutputSizes(bucket,prefix+'files/',outputs.keys(),outputListing)
+        : await objectSizes(bucket,prefix+'files/',outputs.keys());
+      if(outputListing) metrics.listedOutputFileCount=sizes.size;
       await transferBatch(outputs,async ([hash,name])=>{
         const key=prefix+'files/'+hash;
-        if(sizes ? sizes.get(hash)>0 : await bucket.head(key)) return;
+        if(outputListing) {
+          const size=sizes.get(hash)??(await bucket.head(key))?.size;
+          if(Number.isSafeInteger(size) && size>0) return;
+        } else if(sizes ? sizes.get(hash)>0 : await bucket.head(key)) return;
         const file=await call('jobs/'+job+'/output/'+name,null,'GET');
         const length=Number(file.headers.get('content-length'));
         if(!Number.isSafeInteger(length)||length<=0) throw new Error('The output must have a known length.');
@@ -349,15 +370,18 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
   return {repository,build,logSourcePerformance,renderStill,...(prewarmEnabled?{prewarm}:{}),runtimeDigest,previewRoute,retainedSceneFingerprint,retainedSceneWithRecords,verifyRetainedPreview,previewInputScope,shareUnrenderedPreviews:true,roomDrafts,draftDetail};
 }
 
-export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin,previewTypography}) {
+export async function serveCloudflareSourcePreview(request,{bucket,previewSecret,allowedOrigin,previewTypography,editorOrigin}) {
   const url=new URL(request.url);
-  if(!['GET','HEAD'].includes(request.method)||url.origin!==allowedOrigin) return missing();
+  if(!['GET','HEAD'].includes(request.method)||url.protocol!=='https:'||url.origin!==allowedOrigin||
+      request.headers.has('Upgrade')) return missing();
+  if(editorOrigin!==undefined && !/^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]+)?$/.test(editorOrigin)) return missing();
   const asset=/^\/geometry\/([a-f0-9]{64})\/([a-f0-9]{64})$/.exec(url.pathname);
   const grant=asset ? request.headers.get('X-Turnkey-Preview') : url.pathname;
   const match=/^\/([A-Za-z0-9_-]{1,3000})\/([a-f0-9]{64})\/(.+)$/.exec(grant);
   if(!match || !safeFile(match[3]) || (asset && match[3]!=='index.html')) return missing();
   const [,token,mac]=match;
   const name=asset ? 'blobs/'+asset[2] : match[3];
+  if(!previewRequest(request,url.origin,new Set(editorOrigin?[editorOrigin]:[]),name,asset)) return missing();
   const signature=Uint8Array.from(mac.match(/../g),h=>parseInt(h,16));
   if(!await crypto.subtle.verify('HMAC',await signingKey(previewSecret),signature,encode.encode(token))) return missing();
   let projectId,outputId,expires,geometryScope;
@@ -387,9 +411,11 @@ export async function serveCloudflareSourcePreview(request,{bucket,previewSecret
   const item=await bucket.get(root+'files/'+id);
   if(!item) return missing();
   const types={'index.html':'text/html; charset=utf-8','viewer.js':'application/javascript','viewer.css':'text/css'};
+  const ancestors=editorOrigin ? '; frame-ancestors '+editorOrigin : '';
   const response=new Response(request.method==='HEAD'?null:item.body,{headers:{'Content-Type':types[name]??'application/json','Cache-Control':'no-store',
-    'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Access-Control-Allow-Origin':'*',
-    'Content-Security-Policy':"default-src 'none'; script-src "+allowedOrigin+"; style-src "+allowedOrigin+"; connect-src "+allowedOrigin+"; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'" }});
+    'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',Vary:'Origin',
+    'Content-Security-Policy':"default-src 'none'; script-src "+allowedOrigin+"; style-src "+allowedOrigin+"; connect-src "+allowedOrigin+"; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'"+ancestors }});
+  if(name!=='index.html' && request.headers.get('Origin')==='null') response.headers.set('Access-Control-Allow-Origin','null');
   if(name==='scene.json' && sha.test(geometryScope)) response.headers.set('X-Turnkey-Geometry',geometryScope);
   return adapt ? previewStylesResponse(request,response,previewTypography,id) : response;
 }

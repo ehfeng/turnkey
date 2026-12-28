@@ -14,6 +14,8 @@ For a fast whole-house preview followed by strict review, measure time to the fi
 
 The handoff matches editor scope, repository, commit, draft version, runtime, policy, input inventory and ordered state. The coordinator keeps the attempt ID in memory and skips pairing when a check is already pending or settled. The compute process holds at most four snapshots totaling 64 MiB, budgeting raw JSON in UTF-8. A snapshot expires after two minutes. The next eligible request removes expired entries. Review still checks placement and surfaces. Room previews and clean builds skip this handoff.
 
+From 0.68.0 the coordinator also tells compute to skip the legacy handoff when no strict build needs the result. An absent attempt ID alone cannot convey this because older coordinators omit it on every request.
+
 For a deterministic fixture compare the strict output ID and scene fingerprint with a clean review of the same version. Test a missed handoff as well as a hit. See the [compiler benchmark](https://github.com/ehfeng/turnkey/blob/main/tests/benchmarks/README.md#whole-house-review-in-0670).
 
 ## Query from an agent session

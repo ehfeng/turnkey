@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHash} from 'node:crypto';
-import {SourceCompute} from '../server/source-container.mjs';
+import {SourceCompute,createHostedSourceCompute} from '../server/source-container.mjs';
 import {computeTiming,withComputeTiming} from '../server/source-compute-timing.mjs';
 
 const runtimeDigest='a'.repeat(64);
@@ -54,6 +54,50 @@ function fixture(t,health,serverOutput=new Promise(()=>{})) {
   });
   return {actor,state,container};
 }
+
+test('shared hosts authorize each request before starting or joining a scoped compiler',async t=>{
+  const {actor,state,container}=fixture(t,ready);
+  const host={
+    seedEnvironment:()=>undefined,allowSeedRequest:()=>false,
+    async resolveRequest(ctx,registry,request) {
+      assert.equal(ctx,actor.ctx);
+      assert.equal(registry,registryOnly);
+      const scope=request.headers.get('scope');
+      if(!scope) return null;
+      return {env:actor.env,request:new Request(request,{headers:{}}),scope};
+    }
+  };
+  const registryOnly={};
+  assert.throws(()=>createHostedSourceCompute(actor.ctx,registryOnly),/required/);
+  assert.throws(()=>createHostedSourceCompute(actor.ctx,registryOnly,{}),/Incomplete/);
+  assert.throws(()=>createHostedSourceCompute(actor.ctx,registryOnly,{...host,seedEnvironment:()=>({})}),/seed identity/);
+  const shared=createHostedSourceCompute(actor.ctx,registryOnly,host);
+  await assert.rejects(shared.start(),/authorized request/);
+  const denied=await shared.fetch(job());
+  assert.equal(denied.status,403);
+  assert.equal(denied.headers.get('Cache-Control'),'no-store');
+  assert.equal(state.starts,0);
+  const send=scope=>{
+    const request=job();
+    request.headers.set('scope',scope);
+    return shared.fetch(request);
+  };
+  const results=await Promise.all([send('east'),send('west'),send('east')]);
+  assert.deepEqual(results.map(r=>r.status),[200,403,200]);
+  assert.equal(state.starts,1);
+  assert.deepEqual(container.labels,{runtime:runtimeDigest,sourceScope:createHash('sha256').update('east').digest('hex')});
+  assert.equal((await shared.fetch(job())).status,403);
+  assert.equal(state.forwarded.length,2);
+  const revived=new SourceCompute(actor.ctx,registryOnly,host);
+  const next=job();
+  next.headers.set('scope','east');
+  assert.equal((await revived.fetch(next)).status,200);
+  assert.equal(state.starts,1);
+  const different=job();
+  different.headers.set('scope','west');
+  assert.equal((await new SourceCompute(actor.ctx,registryOnly,host).fetch(different)).status,200);
+  assert.equal(state.starts,2);
+});
 
 test('cold startup can take twelve seconds without reinstalling or replaying queued jobs',async t=>{
   let canceled=0;

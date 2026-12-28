@@ -16,8 +16,11 @@ const attempt=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{
 export function createSourceHandoffs() {
   const entries=new Map();
   return {open({repositoryId,cacheOwner,commit,state,workingCopyId,draftVersion,continuationId,
-    draftPreview=false,deferValidation=false,draftRoomId,draftDetail,cleanBuild=false,
+    draftPreview=false,deferValidation=false,skipHandoff=false,draftRoomId,draftDetail,cleanBuild=false,
     incrementalPolicy,runtimeDigest,inputs}) {
+    // A current coordinator can rule out any consumer. Omission preserves
+    // deterministic handoffs for older coordinators without attempt IDs.
+    if(skipHandoff!==false) return;
     // Only the coordinator can pair the two phases of a particular attempt.
     // Older coordinators can still transfer deterministic edits by input.
     const paired=continuationId!==undefined;

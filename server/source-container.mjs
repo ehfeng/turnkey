@@ -1,5 +1,5 @@
 import {SourceOSSeed,installPackages,packageEnv,snapshotRevision,snapshotRoute,sourceSnapshotId,startContainer} from './source-container-os.mjs';
-import {elapsedMs} from './performance-log.mjs';
+import {elapsedMs} from './elapsed-ms.mjs';
 import {withComputeTiming} from './source-compute-timing.mjs';
 import {sha256Hex} from '../shared/digest.mjs';
 
@@ -38,34 +38,56 @@ createSourceComputeServer({remotes:JSON.parse(process.env.TURNKEY_REMOTES),runti
   incrementalPolicy:JSON.parse(process.env.TURNKEY_INCREMENTAL_RETAINED ?? '[]')}).listen(8080,'0.0.0.0');`;
 
 const hashLabel=values=>sha256Hex(new TextEncoder().encode(JSON.stringify(values)));
+const forbidden=()=>new Response('Forbidden',{status:403,headers:{'Cache-Control':'no-store'}});
+
+// A named entry point makes a missing host contract a bundling error. Older
+// constructors would silently ignore an extra argument.
+export function createHostedSourceCompute(ctx,env,host) {
+  if(!host) throw new TypeError('A source compute host is required.');
+  return new SourceCompute(ctx,env,host);
+}
 
 export class SourceCompute {
+  #host;
   #session=null;
   #seed=null;
   #pending=0;
   #lease=speculativeIdle;
   #closing=null;
-  constructor(ctx,env) {
+  constructor(ctx,env,host) {
     this.ctx=ctx;
-    this.env=env;
-    const seed=sourceSnapshotId(env);
-    if(seed&&ctx.id?.equals(seed)) this.#seed=new SourceOSSeed(ctx,env);
+    if(host!==undefined) {
+      for(const name of ['seedEnvironment','allowSeedRequest','resolveRequest']) {
+        if(typeof host?.[name]!=='function') throw new TypeError('Incomplete source compute host.');
+      }
+      this.#host=host;
+    }
+    // A shared seed needs only the OS recipe and namespace. Never retain a
+    // project registry or a capability on the seed instance.
+    const os=host ? host.seedEnvironment(ctx,env) : env;
+    const seed=os && sourceSnapshotId(os);
+    if(seed && ctx.id?.equals(seed)) {
+      this.env=os;
+      this.#seed=new SourceOSSeed(ctx,os);
+    } else {
+      if(host && os!==undefined) throw new TypeError('Unexpected source seed identity.');
+      this.env=env;
+    }
   }
-  async start() {return (await this.#open(false)).port;}
-  async #ready(prewarm) {
+  async start() {
+    if(this.#host) throw new Error('A shared compiler requires an authorized request.');
+    return (await this.#open(false,this.env)).port;
+  }
+  async #ready(prewarm,env,scope) {
     const {container}=this.ctx;
-    const digest=this.env.SOURCE_RUNTIME_SHA256;
-    const remote=this.env.SOURCE_REPOSITORY_REMOTE, id=this.env.SOURCE_REPOSITORY_ID;
+    const digest=env.SOURCE_RUNTIME_SHA256;
+    const remote=env.SOURCE_REPOSITORY_REMOTE, id=env.SOURCE_REPOSITORY_ID;
     if(!/^[a-f0-9]{64}$/.test(digest)||!id||new URL(remote).protocol!=='https:')
       throw new Error('Configure the trusted runtime digest and exact project repository.');
-    const configured=this.env.SOURCE_INCREMENTAL_RETAINED;
+    const configured=env.SOURCE_INCREMENTAL_RETAINED;
     const policy=typeof configured==='string' ? JSON.parse(configured) : configured??[];
     if(!Array.isArray(policy) || policy.length>128 ||
        policy.some(key=>typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))) throw new TypeError('Invalid retained builder policy.');
-    // The running server holds an exact Git allowlist. A deployment can
-    // change that allowlist or the retained policy without changing bytes.
-    const runtime=policy.length?await hashLabel([digest,policy]):digest;
-    const repository=await hashLabel([id,remote]);
     const readyPort=async signal=>{
       try {
         // A refused connection can leave a failed tunnel on the old handle.
@@ -79,14 +101,24 @@ export class SourceCompute {
         return (await result.json()).runtimeDigest===digest ? port : null;
       } catch {return null;}
     };
-    const labels={runtime,repository};
-    if(this.env.SOURCE_COMPUTE_CPU==='1') labels.cpu='1';
-    const revision=snapshotRevision(this.env);
-    if(revision) labels.os=revision;
-    if(this.env.SOURCE_BROWSER_RUNTIME==='chromium') labels.browser='chromium';
+    // A deployment can change the Git allowlist or retained policy while
+    // the runtime bytes stay the same. Check both before reusing a container.
+    const labels={runtime:digest};
+    if(this.#host) {
+      // The host supplies the full authorized identity, including the
+      // repository, runtime, retained policy and machine configuration.
+      if(scope!==null) labels.sourceScope=await sha256Hex(new TextEncoder().encode(scope));
+    } else {
+      if(policy.length) labels.runtime=await hashLabel([digest,policy]);
+      labels.repository=await hashLabel([id,remote]);
+      if(env.SOURCE_COMPUTE_CPU==='1') labels.cpu='1';
+      const revision=snapshotRevision(env);
+      if(revision) labels.os=revision;
+      if(env.SOURCE_BROWSER_RUNTIME==='chromium') labels.browser='chromium';
+    }
     if(container.running) {
       const running=(await container.inspect())?.labels;
-      if(['runtime','repository','cpu','os','browser'].every(key=>running?.[key]===labels[key])) {
+      if(['runtime','repository','cpu','os','browser','sourceScope'].every(key=>running?.[key]===labels[key])) {
         // A transient tunnel failure must not discard a healthy compiler
         // and its jobs. Retry only the read-only probe, never a client call.
         // Give an occupied compiler more time on the initial probe.
@@ -99,17 +131,17 @@ export class SourceCompute {
       }
       if(container.running) await container.destroy();
     }
-    await startContainer(container,this.env,labels);
+    await startContainer(container,env,labels);
     await container.setInactivityTimeout(prewarm?speculativeIdle:idle);
-    const archive=await this.env.SOURCE_RUNTIME.get('runtime/'+digest+'.tgz');
+    const archive=await env.SOURCE_RUNTIME.get('runtime/'+digest+'.tgz');
     if(!archive) throw new Error('The configured Turnkey runtime archive is missing.');
-    const installation=await container.exec(['sh','-c',setup],{stdin:archive.body,env:{TURNKEY_RUNTIME_SHA256:digest,...packageEnv(this.env)},stdout:'ignore',stderr:'pipe'});
+    const installation=await container.exec(['sh','-c',setup],{stdin:archive.body,env:{TURNKEY_RUNTIME_SHA256:digest,...packageEnv(env)},stdout:'ignore',stderr:'pipe'});
     const result=await installation.output();
     if(result.exitCode!==0) throw new Error('Turnkey runtime setup failed ('+result.exitCode+'): '+new TextDecoder().decode(result.stderr).slice(-1200));
     const server=await container.exec(['node','--input-type=module','-e',launch],{
       cwd:'/opt/turnkey',user:'65534:65534',env:{TURNKEY_RUNTIME_SHA256:digest,TURNKEY_REMOTES:JSON.stringify({[id]:remote}),HOME:'/tmp',
         ...(policy.length?{TURNKEY_INCREMENTAL_RETAINED:JSON.stringify(policy)}:{}),
-        ...(this.env.SOURCE_BROWSER_RUNTIME==='chromium'?{TURNKEY_SOURCE_BROWSER:'/usr/bin/chromium'}:{})},stdout:'ignore',stderr:'pipe'
+        ...(env.SOURCE_BROWSER_RUNTIME==='chromium'?{TURNKEY_SOURCE_BROWSER:'/usr/bin/chromium'}:{})},stdout:'ignore',stderr:'pipe'
     });
     let stopped=null;
     void server.output().then(output=>{stopped='exit '+output.exitCode+' '+new TextDecoder().decode(output.stderr).slice(-1200);},
@@ -125,12 +157,12 @@ export class SourceCompute {
     }
     throw new Error('Source compute did not pass its readiness check.');
   }
-  async #open(prewarm) {
+  async #open(prewarm,env,scope) {
     if(this.#seed) throw new Error('OS seed cannot serve compiler requests.');
     const started=performance.now();
     const {container,storage}=this.ctx;
     try {
-      const {port,reused}=await this.#ready(prewarm);
+      const {port,reused}=await this.#ready(prewarm,env,scope);
       // Only preserve an existing alarm when reusing the same compiler.
       const previous=prewarm&&reused?await storage.getAlarm():null;
       const remaining=previous?Math.max(1000,Math.min(previous-Date.now(),idle)):speculativeIdle;
@@ -143,7 +175,17 @@ export class SourceCompute {
     }
   }
   async fetch(request) {
-    if(this.#seed) return this.#seed.fetch(request);
+    if(this.#seed) {
+      if(this.#host && this.#host.allowSeedRequest(request)!==true) return forbidden();
+      return this.#seed.fetch(request);
+    }
+    let env=this.env,scope;
+    if(this.#host) {
+      const resolved=await this.#host.resolveRequest(this.ctx,env,request);
+      if(!(resolved?.request instanceof Request) || !resolved.env ||
+         (resolved.scope!==null && (typeof resolved.scope!=='string' || !resolved.scope))) return forbidden();
+      ({request,env,scope}=resolved);
+    }
     const path=new URL(request.url).pathname;
     if(path.startsWith(snapshotRoute)) return new Response(null,{status:404});
     const prewarm=path==='/prewarm';
@@ -152,17 +194,18 @@ export class SourceCompute {
     const started=job?performance.now():undefined;
     if(this.#closing) await this.#closing;
     if(!this.#pending&&!this.ctx.container.running) this.#session=null;
+    if(this.#session && this.#session.scope!==scope) return forbidden();
     if(!prewarm||!this.#session) this.#lease=prewarm?speculativeIdle:idle;
     this.#pending++;
     const prior=this.#session;
-    const opening=this.#session??={promise:this.#open(prewarm),ready:false,prewarm};
+    const opening=this.#session??={scope,promise:this.#open(prewarm,env,scope),ready:false,prewarm};
     // Snapshot before awaiting. Multiple callers can join the same startup
     // at different times, including one started by a speculative hint.
     const {ready,prewarm:computePrewarm}=opening;
     try {
       const session=await opening.promise;
       opening.ready=true;
-      if(prewarm) return Response.json({ok:true,runtimeDigest:this.env.SOURCE_RUNTIME_SHA256});
+      if(prewarm) return Response.json({ok:true,runtimeDigest:env.SOURCE_RUNTIME_SHA256});
       opening.prewarm=false;
       const timing=job && {
         computeState:ready?'ready':prior?'join':session.reused?'reused':'cold',

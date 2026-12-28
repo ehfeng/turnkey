@@ -122,14 +122,14 @@ function withoutDepthBias(document) {
 }
 
 async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy,runtimeDigest,partCache,geometry,
-  deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile,handoff}) {
+  deadlineAt,quickjsTimeoutMs=90_000,assemblyReserveMs=15_000,onProfile,handoff,compactInputs}) {
   const options={read,state,runtime:manifest.runtime,imports:manifest.imports,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,onProfile};
   const executed=new Set(),hits=new Set();
   async function run(group,key) {
     // Never change the inputs of a browser build, a clean build or a
     // shared invocation containing an unrecognized editor.
     let transfer;
-    if((partCache || handoff) && (group.runtime??'quickjs')==='quickjs') {
+    if(compactInputs && (group.runtime??'quickjs')==='quickjs') {
       if(group.isolation) transfer=materialTransfer(group.jobs,{isolatedRead:group.read});
       else {
         const plan=sharedBuilderPlan(group.jobs,group.read,group.imports);
@@ -145,7 +145,7 @@ async function buildDocuments(jobs,{inputs,read,state,manifest,incrementalPolicy
       for(const job of group.jobs) hits.add(job);
     } else {
       for(const job of group.jobs) executed.add(job);
-      docs=await runSourceBuilders({...group,jobs:transfer?.jobs??group.jobs,numericInputs:Boolean(partCache || handoff),
+      docs=await runSourceBuilders({...group,jobs:transfer?.jobs??group.jobs,numericInputs:compactInputs,
         ...(handoff && key?{onDocuments:text=>handoff.capture(key,text)}:{})});
     }
     return transfer?transfer.restore(docs):docs;
@@ -360,7 +360,10 @@ export async function compileSourceScene({state,read,readAsset,changedPathsSince
   if (jobs.length) onStage('Run source builders');
   const exchange=jobs.length && draftRoomId===undefined && (manifest.runtime??'quickjs')==='quickjs' &&
     (deferred ? handoff?.capture : !draftPreview && !deferValidation && handoff?.bytes) ? openBuilderHandoff(handoff) : undefined;
-  const {documents,cacheWrites,prepared,executed}=await buildDocuments(jobs,{inputs,read,state,manifest,geometry,handoff:exchange,
+  // Skipping the one-use result must not force large vertex arrays back
+  // through the VM on a deferred house preview without a part cache.
+  const compactInputs=Boolean(partCache || exchange || (deferred && draftRoomId===undefined));
+  const {documents,cacheWrites,prepared,executed}=await buildDocuments(jobs,{inputs,read,state,manifest,geometry,handoff:exchange,compactInputs,
     incrementalPolicy,runtimeDigest,partCache,deadlineAt,quickjsTimeoutMs,assemblyReserveMs,onProfile});
   onStage('Assemble geometry');
   geometry.preparedHits=prepared.size;

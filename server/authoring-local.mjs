@@ -7,6 +7,7 @@ import { dirname,join } from 'node:path';
 import { createPartCache } from './source-part-cache.mjs';
 import { sourcePreviewOutput } from './authoring-output.mjs';
 import { sceneFingerprintWithRecords, verifiedInventory } from './source-inventory.mjs';
+import { previewRequest } from './preview-request.mjs';
 import { historicalPreviewStyle } from '../shared/preview-typography.mjs';
 import { previewTypography } from './preview-typography-node.mjs';
 
@@ -129,11 +130,19 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
   const runtimeDigest=randomBytes(32).toString('hex');
   const parts=createPartCache();
   const geometryScope=randomBytes(32).toString('hex');
+  // Learn the actual loopback editor origins from the authenticated route,
+  // never from client-supplied preview headers. The editor can use localhost
+  // or the numeric address while the renderer listens on its own port.
+  const editors=new Set();
   const signature = (id,expiry) => createHmac('sha256',signingKey).update(id+'/'+expiry).digest('hex');
   const server = createServer(async(req,res) => {
     const deny = () => {res.writeHead(404);res.end();};
-    if (req.headers.host !== '127.0.0.1:'+server.address().port || !['GET','HEAD'].includes(req.method)) return deny();
-    const path = new URL(req.url,'http://127.0.0.1').pathname;
+    if (req.headers.host !== '127.0.0.1:'+server.address().port || !['GET','HEAD'].includes(req.method) ||
+        req.headers.upgrade!==undefined) return deny();
+    const origin = 'http://'+req.headers.host;
+    const url=URL.parse(req.url,origin);
+    if(url?.origin!==origin) return deny();
+    const path=url.pathname;
     const asset=/^\/geometry\/([a-f0-9]{64})\/([a-f0-9]{64})$/.exec(path);
     const grant=asset ? req.headers['x-turnkey-preview'] : path;
     const match = /^\/([a-f\d]{64})\/(\d{1,14})\/([a-f\d]{64})\/(index\.html|viewer\.(?:css|js)|scene\.json|blobs\/[a-f\d]{64})$/.exec(grant);
@@ -142,6 +151,7 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
     const name=asset ? 'blobs/'+asset[2] : match[4];
     if (+expiry<Date.now() || !timingSafeEqual(Buffer.from(mac),Buffer.from(signature(id,expiry)))) return deny();
     try {
+      if(!previewRequest({method:req.method,headers:new Headers(req.headers)},origin,editors,name,asset)) return deny();
       if(asset) {
         const hash=new Map(await inventory(id)).get(name);
         if(!hash) return deny();
@@ -163,10 +173,10 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
         if (digest!==expected) return deny();
         if (historicalPreviewStyle(digest)) data=Buffer.concat([data,Buffer.from('\n'+previewTypography)]);
       }
-      const origin = 'http://'+req.headers.host;
+      if(name!=='index.html' && req.headers.origin==='null') res.setHeader('Access-Control-Allow-Origin','null');
       res.writeHead(200,{'Content-Type':media.get(name) ?? 'application/json','Cache-Control':'no-store',
-        'Referrer-Policy':'no-referrer','Access-Control-Allow-Origin':'*','X-Content-Type-Options':'nosniff',
-        'Content-Security-Policy':"default-src 'none'; script-src "+origin+"; style-src "+origin+"; connect-src "+origin+"; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'"});
+        'Referrer-Policy':'no-referrer',Vary:'Origin','X-Content-Type-Options':'nosniff',
+        'Content-Security-Policy':"default-src 'none'; script-src "+origin+"; style-src "+origin+"; connect-src "+origin+"; font-src data:; img-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors "+[...editors].join(' ')});
       res.end(req.method==='HEAD'?undefined:data);
     } catch { deny(); }
   });
@@ -246,7 +256,9 @@ export async function startLocalSourcePreview({directory,repositoryPath,projectI
     async route(request) {
       const url = new URL(request.url);
       const match = /^([a-f\d]{64})\/index\.html$/.exec(url.pathname.slice(routeBase.length));
-      if (!['GET','HEAD'].includes(request.method) || !match) return new Response(null,{status:404});
+      if (!['GET','HEAD'].includes(request.method) || !url.pathname.startsWith(routeBase) || !match ||
+          url.protocol!=='http:' || !['127.0.0.1','localhost','[::1]'].includes(url.hostname)) return new Response(null,{status:404});
+      editors.add(url.origin);
       const expiry = String(Date.now()+60*60*1000), id=match[1];
       return new Response(null,{status:302,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
         Location:'http://127.0.0.1:'+server.address().port+'/'+id+'/'+expiry+'/'+signature(id,expiry)+'/index.html'+url.search}});

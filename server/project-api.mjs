@@ -1,3 +1,5 @@
+import { projectNavigation } from './hosted-request.mjs';
+import { acceptsRequestOrigin } from './request-origin.mjs';
 import {forkProposalToolName} from './design-request-tools.mjs';
 import {logPerformance} from './performance-log.mjs';
 import {evaluateProject,queryRevision} from './spatial-tools.mjs';
@@ -202,8 +204,9 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
   }));
   const documented = (value, definition) => ({ $schema: `/api/projects/${encodeURIComponent(store.projectId)}/schemas/project-v1.json#/$defs/${definition}`, ...value });
   async function authenticate(request, action = 'read', tool = 'discovery') {
-    const origin = request.headers.get('Origin');
-    if (origin && origin !== new URL(request.url).origin && !allowedOrigins.includes(origin)) fail(403, 'forbidden_origin', 'This origin is not authorized.');
+    if (!acceptsRequestOrigin(request, allowedOrigins) &&
+        !(action === 'read' && tool === 'source_preview' && projectNavigation(request)))
+      fail(403, 'forbidden_origin', 'This origin is not authorized.');
     const identity = typeof authorize === 'function' && await authorize(request, { projectId: store.projectId, action, tool });
     if (!identity || typeof identity !== 'object' || Array.isArray(identity)) fail(401, 'unauthorized', 'Authenticate with project access.');
     if (action === 'write' && (identity.actor === undefined || identity.actor === null)) fail(403, 'actor_required', 'An authenticated actor is required for changes.');

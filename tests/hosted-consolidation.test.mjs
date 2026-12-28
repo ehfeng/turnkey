@@ -12,7 +12,7 @@ import {mcpVersion} from '../server/mcp-catalog.mjs';
 import {insideFootprint} from '../preview/wall-classification.mjs';
 
 const renderPath='/app/render-page.js?v='+mcpVersion;
-const sandbox={Origin:'null','Sec-Fetch-Mode':'cors','Sec-Fetch-Dest':'script'};
+const sandbox={Origin:'null','Sec-Fetch-Site':'cross-site','Sec-Fetch-Mode':'cors','Sec-Fetch-Dest':'script'};
 
 test('only the public renderer bundle permits anonymous cross-origin script loading',async()=>{
   const worker=createHostedWorker();
@@ -21,7 +21,7 @@ test('only the public renderer bundle permits anonymous cross-origin script load
     assert.equal(url.searchParams.get('v'),mcpVersion);
     return new Response(request.method==='HEAD'?null:'script',{headers:{'Content-Type':'text/javascript'}});
   }}};
-  const load=(path,method='GET')=>worker.fetch(new Request('https://orchard.example'+path,{method,headers:sandbox}),env);
+  const load=(path,method='GET',headers=sandbox)=>worker.fetch(new Request('https://orchard.example'+path,{method,headers}),env);
   const script=await load(renderPath);
   assert.equal(script.status,200);
   assert.equal(script.headers.get('Access-Control-Allow-Origin'),'*');
@@ -29,9 +29,16 @@ test('only the public renderer bundle permits anonymous cross-origin script load
   assert.equal(script.headers.get('Cross-Origin-Resource-Policy'),'cross-origin');
   assert.equal(await script.text(),'script');
   assert.equal((await load(renderPath,'HEAD')).headers.get('Access-Control-Allow-Origin'),'*');
-  assert.equal((await load(renderPath,'POST')).status,405);
+  assert.equal((await load(renderPath,'GET',{...sandbox,Origin:'https://card.example'})).status,200);
+  assert.equal((await load(renderPath,'POST')).status,403);
+  for (const extra of [{Cookie:'private=1'},{Authorization:'Bearer example'},{Upgrade:'websocket'},
+    {Referer:'https://card.example/'},{'Sec-Fetch-Dest':'document'},{'Sec-Fetch-Mode':'navigate'}]) {
+    const denied=await load(renderPath,'GET',{...sandbox,...extra});
+    assert.equal(denied.status,403);
+    assert.equal(denied.headers.get('Access-Control-Allow-Origin'),null);
+  }
   const sibling=await load('/app/house-review.js?v='+mcpVersion);
-  assert.equal(sibling.status,200);
+  assert.equal(sibling.status,403);
   assert.equal(sibling.headers.get('Access-Control-Allow-Origin'),null);
 });
 

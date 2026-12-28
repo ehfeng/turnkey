@@ -78,6 +78,16 @@ test('mixed direct edits compact only material jobs, including scoped and isolat
   assert.deepEqual(strict.result,clean.result);
 });
 
+test('a skipped handoff without a part cache still compacts eligible preview inputs',async()=>{
+  const build=fixture();
+  const draft=await build({...deferred,skipHandoff:true});
+  assert.equal(draft.result.handoff,undefined);
+  assert.deepEqual(draft.runs.filter(e=>e.inputBytes<1000).map(e=>e.partId),['panel','panel','post','beam']);
+  const clean=await build({cleanBuild:true});
+  assert.ok(clean.runs.every(e=>e.inputBytes>30000));
+  assert.deepEqual(draft.result.blobs,clean.result.blobs);
+});
+
 test('draft and strict caches can cover different isolated jobs without losing geometry',async()=>{
   const build=fixture();
   const clean=await build({cleanBuild:true});

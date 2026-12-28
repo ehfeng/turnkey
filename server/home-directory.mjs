@@ -1,4 +1,5 @@
 import {createProjectDirectory, regionalStarter} from './project-directory.mjs';
+import {rejectHostedRequest} from './hosted-request.mjs';
 import {deletionPage} from './home-deletion-page.mjs';
 import {accountSessionDigest, createGoogleAccounts} from './account-google.mjs';
 import {createReviewerAuth} from './reviewer-auth.mjs';
@@ -494,6 +495,8 @@ export function createHomeDirectory(DurableObject) {
     }
 
     fetch(request) {
+      const blocked = rejectHostedRequest(request, {application:true});
+      if (blocked) return blocked;
       const {origin, pathname} = new URL(request.url);
       if (origin !== this.#env.IDENTITY_ORIGIN) return notFound();
       if (pathname === homeDeletionPath) return deletionPage(request, this.#accounts, this.#directory);

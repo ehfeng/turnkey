@@ -26,6 +26,26 @@ test('hosted review consumes shared QuickJS output once without publishing an at
   assert.equal(warm.outputId,(await build('clean')).outputId);
 });
 
+test('hosted compute skips unused handoffs while preserving older coordinators',async t=>{
+  const fixture=await compilerFixture();
+  t.after(fixture.close);
+  await fixture.edit(0);
+  const {build}=await fixture.subject();
+  const skipped=await build('fast',{skipHandoff:true});
+  assert.equal(skipped.profile.work.builderRuns,3);
+  assert.equal(skipped.skipHandoff,undefined);
+  const strict=await build();
+  assert.equal(strict.profile.incremental.handoffHits,0);
+  assert.equal(strict.profile.work.builderRuns,3);
+  assert.equal(strict.outputId,(await build('clean')).outputId);
+  // An older coordinator sends neither the flag nor an attempt ID.
+  await fixture.edit(1);
+  await build('fast');
+  const legacy=await build();
+  assert.equal(legacy.profile.incremental.handoffHits,1);
+  assert.equal(legacy.profile.work.builderRuns,0);
+});
+
 test('hosted geometry survives a restart and strict validation agrees with an independent build',async t=>{
   const fixture=await compilerFixture();
   t.after(fixture.close);

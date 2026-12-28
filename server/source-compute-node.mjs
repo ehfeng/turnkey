@@ -43,14 +43,18 @@ async function json(req) {
   }
   return JSON.parse(Buffer.concat(chunks).toString());
 }
-export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000,incrementalPolicy=[]}) {
+export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000,incrementalPolicy=[],
+    inputAssetCache,maxInventoryEntries=Number.MAX_SAFE_INTEGER}) {
   if(!remotes || !Number.isSafeInteger(ttlMs)||ttlMs<60_000) throw new TypeError('Configure allowed project repositories and a build lifetime.');
+  if(!Number.isSafeInteger(maxInventoryEntries) || maxInventoryEntries<0) throw new TypeError('Invalid input inventory limit.');
   if(!Array.isArray(incrementalPolicy) || incrementalPolicy.length>128 ||
      incrementalPolicy.some(key=>typeof key!=='string'||!hash.test(key))) throw new TypeError('Invalid retained builder policy.');
   const parts=createPartCache();
   const handoffs=createSourceHandoffs();
   const scenes=createSceneRenderer();
-  const assets=createInputAssetCache();
+  // Only trusted server configuration controls file sharing and capacity.
+  // The number of inputs a job may offer is independent of what fits locally.
+  const assets=createInputAssetCache(inputAssetCache);
   const jobs=new Map();
   const remoteAllowed=(id,url)=>Object.hasOwn(remotes,id)&&remotes[id]===url;
   const git=createArtifactsGitWorker({allowedRemote:remoteAllowed});
@@ -112,7 +116,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           return send(400,{error:'Invalid fresh input job.'});
         const inventory=freshAssets===undefined ? retainedAssets : freshAssets;
         if(inventory!==undefined && (typeof cacheOwner!=='string' || !hash.test(cacheOwner) ||
-            !Array.isArray(inventory) || inventory.some(sha=>typeof sha!=='string'||!hash.test(sha)) ||
+            !Array.isArray(inventory) || inventory.length>maxInventoryEntries || inventory.some(sha=>typeof sha!=='string'||!hash.test(sha)) ||
             new Set(inventory).size!==inventory.length)) return send(400,{error:'Invalid retained input inventory.'});
         if(jobs.has(id)) return send(409,{error:'Job already exists.'});
         const directory=await mkdtemp(join(tmpdir(),'turnkey-build-'));
@@ -241,7 +245,7 @@ export function createSourceComputeServer({remotes,runtimeDigest,ttlMs=15*60_000
           const partCache=scope ? parts.snapshot(scope,directory,roomDraft?draftRoomId:undefined,draftPreview===true) : undefined;
           const handoff=handoffs.open({repositoryId,cacheOwner:job.partScope??cacheOwner,commit,state,inputs:job.inputs,runtimeDigest,incrementalPolicy,
             workingCopyId:input.workingCopyId,draftVersion:input.draftVersion,continuationId:input.continuationId,draftPreview,
-            deferValidation:input.deferValidation,draftRoomId,draftDetail,cleanBuild});
+            deferValidation:input.deferValidation,skipHandoff:input.skipHandoff,draftRoomId,draftDetail,cleanBuild});
           const compiled=await compileSourceInWorker({repositoryPath,sourceCommit:commit,state,blobRoot,draftPreview,
             deferValidation:draftPreview===true && !cleanBuild && input.deferValidation===true,
             ...(roomDraft?{draftRoomId,draftDetail}:{}),

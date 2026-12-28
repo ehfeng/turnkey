@@ -1,3 +1,4 @@
+import {acceptsRequestOrigin} from './request-origin.mjs';
 import {DesignError} from '../shared/design.mjs';
 import {jsonResponse, projectError, projectErrorHeaders, readJsonRequest} from './project-api.mjs';
 import {mcpDocumentation} from './mcp-surface.mjs';
@@ -59,7 +60,7 @@ async function unwrap(response) {
 export async function handlePublicApi(request, service) {
   try {
     const {pathname,origin,searchParams} = new URL(request.url);
-    if (request.headers.has('Upgrade') || (request.headers.has('Origin') && request.headers.get('Origin') !== origin))
+    if (request.headers.has('Upgrade') || !acceptsRequestOrigin(request))
       throw new DesignError(403,'forbidden_origin','This origin is not authorized.');
     const grant = await service.authenticate(request,'read','public_api');
     if (service.forGrant) service = service.forGrant(grant);

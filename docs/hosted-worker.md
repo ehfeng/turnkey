@@ -2,6 +2,30 @@
 
 A clean app checkout builds the Cloudflare Worker, browser and versions workspace. The Worker can serve a fixed project or route multiple homes through one account directory. House geometry, review files and photos are loaded for the selected project revision. Application deployments and project revisions are independent.
 
+## Source build options
+
+For 0.68.0, upgrade the compiler and project coordinator together. An older coordinator can still hand off deterministic results. An older compiler ignores the coordinator's request to skip unused captures. Neither case changes the strict validation requirement. No MCP arguments or storage migrations are required.
+
+Set these options only in trusted host configuration. They are optional and independent of design inputs.
+
+| Constructor | Option | Behavior |
+| --- | --- | --- |
+| `createSourceComputeServer` | `inputAssetCache` | Defaults to independent copies, 512 entries and 256 MiB. Set `maxEntries` and `maxBytes` to tune eviction. Only enable `immutableLinks` when all consumers treat every linked file as read-only. Each link shares the cache's file contents. Both modes verify the digest and enforce the per-file size limit. |
+| `createSourceComputeServer` and `createCloudflareSourceHost` | `maxInventoryEntries` | Set the same limit at both ends. The coordinator transfers larger sets individually. Compute rejects an oversized inventory. Omitting this option preserves the existing protocol with no additional count limit. |
+| `createCloudflareSourceHost` | `checkoutBaseline` | Defaults to false. Enable for a compute service that accepts an additional baseline commit during negotiated checkout. The exact target commit and runtime must still match. |
+| `createCloudflareSourceHost` | `outputListing` | Set positive integer `minFiles` and `maxPages` to keep verified positive sizes from a bounded list scan. Every unresolved output gets a separate metadata check. The default uses complete listings or individual lookups. |
+| `createSourceWorkingCopies` | `requireEditChanges` | Defaults to false for repositories that need a second lookup. Enable when `editWithChanges` must return the changed paths together with the commit. |
+
+### Shared compute hosts
+
+For a single project, continue using `SourceCompute`. For a shared namespace, compose a private Worker around `createHostedSourceCompute(ctx, env, host)` from `turnkey/source-container`. Delegate only `fetch` and `alarm`. The named export requires 0.68.1 or later. The host supplies three functions.
+
+- `seedEnvironment(ctx, env)` synchronously returns only the generic OS settings and namespace for an approved seed ID, or `undefined` for an ordinary compiler. The runtime checks the derived seed ID again.
+- `allowSeedRequest(request)` must return `true` synchronously to permit a request to the seed. Reject requests carrying project credentials.
+- `resolveRequest(ctx, env, request)` authenticates every request, including prewarm and requests joining an active compiler. Return `null` to deny access. On success return `{request, env, scope}` with credentials removed from the request and a minimal environment for the verified project. Use a stable nonempty string covering project, repository and remote, runtime, policy and machine settings as the scope. Only a dedicated single-project fallback may use `null`. A different scope cannot join a running session.
+
+Keep the current scope serialization stable across upgrades to reattach to an existing container. Before promotion, verify a rejected request, authorization during startup, credential removal, reuse on a matching scope and reinitialization after configuration changes. The compute Worker can roll forward independently if its Linux runtime inputs and protocol are unchanged.
+
 ## Regional project placement
 
 The account directory supplies a [Cloudflare location hint](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) when it first opens a new project's SQLite Durable Object. This covers both blank homes and private copies. Cloudflare chooses the actual location and may use a nearby region. A hint gives no residency guarantee. Existing homes stay in place and pending requests keep their original placement choice.
@@ -343,3 +367,11 @@ An event records the tool name, connector scope, Turnkey version, MCP protocol v
 For a "Preview status unavailable" page, note the time and the response's `CF-Ray` header. In the viewer's [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), filter on `event = preview_unavailable` and match `rayId` or the project and time. Enable persistent application logs on the Worker with query redaction. Invocation logging and traces can stay off.
 
 Check `stage` to locate the failed operation. Selection and status resolve the revision and its output. Inventory reads the pinned review information, visibility checks public access, and model verifies the stored manifest and scene. Archive and page cover compatibility and viewer rendering. A missing file and a digest mismatch have distinct reasons. For an exception, check `errorType`, `upstreamStatus`, `retryable`, `overloaded` and elapsed time when available. The event omits exception text, stacks, cookies, user identity and the request URL. A public request may receive a 404 for the same underlying failure.
+
+## Browser origins
+
+Run `rejectHostedRequest(request, {application:true})` from `turnkey/hosted-request` before dispatching custom routes on the identity host. Return its response if present. The hosted worker already runs this check. Use the default options for API-only entry points. Validate the destination host against your deployment configuration separately.
+
+A sibling host is a different origin even when the browser sends same-site cookies. Browser writes and upgrades with a session need an exact Origin. Normal page navigations, provider callbacks with their own state checks and anonymous published renderer assets have narrow exceptions. Native MCP and HTTP clients may still omit browser headers and must supply the usual credentials. Origin checks never grant access to a project.
+
+Set `IDENTITY_ORIGIN` on the signed preview worker to restrict embedding to the editor. Keep previews on a separate origin. Anonymous sandbox requests still need a valid preview grant.

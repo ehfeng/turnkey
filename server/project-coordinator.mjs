@@ -1,4 +1,5 @@
 // The Worker routes every project capability to one SQLite-backed Durable Object.
+import {projectNavigation, rejectHostedRequest} from './hosted-request.mjs';
 import { createProjectService, handleProjectRequest, jsonResponse, matchesEntity, privateCacheHeaders, projectError, projectErrorHeaders } from './project-api.mjs';
 import {createSourceWorkingCopies,guardSourcePublication} from './source-working-copies.mjs';
 import { createProjectStore } from './project-store.mjs';
@@ -33,6 +34,8 @@ function selection(request) {
 }
 
 export function routeProjectRequest(request,namespace,ctx) {
+  const blocked=projectNavigation(request) ? null : rejectHostedRequest(request);
+  if (blocked) return Promise.resolve(blocked);
   const target = selection(request);
   if (!target) return missing();
   const forward = () => namespace.get(namespace.idFromName(target.id)).fetch(request);

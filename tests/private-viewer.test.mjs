@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {homeApp} from './fixtures/home-app.mjs';
+import {homeApp,origin} from './fixtures/home-app.mjs';
 
 // Compare the exact same URL before and after creation. The sign-in link
 // echoes the request, so comparing two different slugs can hide a leak.
@@ -12,7 +12,8 @@ async function checkPrivateViewer(t, cases) {
     for (const headers of [{}, {Cookie:outsider}]) {
       for (const [method, suffix] of cases) {
         const path = '/willow-lodge' + suffix;
-        const response = await request(path, {method, headers});
+        const browserWrite = headers.Cookie && !['GET','HEAD'].includes(method);
+        const response = await request(path, {method, headers:browserWrite ? {...headers,Origin:origin} : headers});
         assert.equal(response.status, 404, method+' '+path);
         results.push({headers:[...response.headers], body:await response.text()});
       }

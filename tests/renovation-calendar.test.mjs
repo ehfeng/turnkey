@@ -112,7 +112,7 @@ test('only editors can manage a feed, and a valid link is required even on a pub
   }
   for (const action of ['create','revoke']) {
     assert.equal((await request(calendar+action,{headers:{Cookie:owner}})).status,404);
-    assert.equal((await post(calendar+action,owner,{},{Origin:'https://other.example'})).status,404);
+    assert.equal((await post(calendar+action,owner,{},{Origin:'https://other.example'})).status,403);
     assert.equal((await post(calendar+action,owner,{},{'Content-Type':'text/plain'})).status,404);
   }
   const key = await create();

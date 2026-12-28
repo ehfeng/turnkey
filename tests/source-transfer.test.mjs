@@ -37,7 +37,7 @@ test('cold restoration reserves a transfer lane only until the restore finishes'
 // R2Bucket.list(options) on Workers returns objects with key and size. A
 // truncated page can be shorter than limit, and only then carries a cursor.
 // https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#list
-function fixture(t) {
+function fixture(t,options={}) {
   const db=new DatabaseSync(':memory:');
   t.after(()=>db.close());
   let reads=0;
@@ -94,18 +94,63 @@ function fixture(t) {
     }
     if(action==='checkout') return Response.json({id,runtimeDigest,commit});
     const job=await req.json();
+    if(options.maxInventoryEntries<hashes.length) {
+      assert.equal(job.assetBatch,undefined);
+      assert.equal(job.retainedAssets,undefined);
+      assert.equal(job.freshAssets,undefined);
+      return Response.json({id,checkoutCommit:commit,runtimeDigest});
+    }
     assert.equal(job.assetBatch,1);
     if(config.start) await config.start(job);
     const start=Response.json({id,checkoutCommit:commit,runtimeDigest,missingAssets:config.missing,assetBatch:config.batch});
     return config.timing ? withComputeTiming(start,config.timing) : start;
   }};
-  const host=createCloudflareSourceHost({projectId,retained,compute,bucket,artifacts:{get:async()=>repo},
+  const host=createCloudflareSourceHost({...options,projectId,retained,compute,bucket,artifacts:{get:async()=>repo},
     name:'model',id:repositoryId,initialCommit:commit,runtimeDigest,previewSecret:'z'.repeat(40),previewOrigin:'https://preview.invalid'});
   const state={model:{meshes:hashes.map(assetRevision=>({assetRevision}))}};
   const build=(cleanBuild=false)=>host.build({projectId,sourceCommit:commit,state,cacheOwner:'editor',cleanBuild});
   return {build,seen,config,stored,bucket,events,state,retained,sql,reads:()=>reads,scope:()=>host.previewInputScope({state}),
     verify:()=>host.verifyRetainedPreview({outputId,sceneFingerprint})};
 }
+
+test('the transport inventory cap falls back to verified single uploads, including clean builds',async t=>{
+  for(const clean of [false,true]) {
+    const f=fixture(t,{maxInventoryEntries:hashes.length-1});
+    await f.build(clean);
+    assert.deepEqual(f.seen,inputs);
+    assert.equal(f.events.filter(e=>e==='single').length,hashes.length);
+  }
+});
+
+// R2Bucket.list and head return numeric byte sizes. A short page can be
+// truncated. Only a positive match skips HEAD when using partial results.
+// https://developers.cloudflare.com/r2/api/workers/workers-api-reference/#list
+test('a bounded output scan checks unresolved files individually, including a broken page',async t=>{
+  for(const maxPages of [1,2]) {
+    const f=fixture(t,{outputListing:{minFiles:4,maxPages}});
+    f.config.missing=[];
+    const {list,head}=f.bucket;
+    let pages=0,heads=0;
+    f.bucket.list=async options=>{
+      if(!options.prefix.endsWith('/files/')) return list(options);
+      pages++;
+      if(options.cursor) throw Error('Unavailable');
+      const page=await list(options);
+      page.objects[1].size=0;
+      page.objects[2].size='10';
+      return page;
+    };
+    f.bucket.head=key=>{
+      if(key.includes('/files/')) heads++;
+      return head(key);
+    };
+    const result=await f.build();
+    assert.equal(pages,maxPages);
+    assert.equal(result.profile.host.listedOutputFileCount,2);
+    assert.equal(heads,Object.keys(files).length-2);
+    assert.equal(result.profile.host.writtenFiles,0);
+  }
+});
 
 test('input registration and storage verification are batched and overlap private job setup',async t=>{
   const f=fixture(t),listed=Promise.withResolvers();

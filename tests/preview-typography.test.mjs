@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {copyFile,mkdir,mkdtemp,readFile,rm,symlink,writeFile} from 'node:fs/promises';
+import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {startLocalSourcePreview} from '../server/authoring-local.mjs';
+import {isLocalDesignEditor} from '../server/local-editor-access.mjs';
 import {previewTypography} from '../server/preview-typography-node.mjs';
 import {createCloudflareSourceHost,serveCloudflareSourcePreview} from '../server/source-cloudflare.mjs';
 import {previewStylesResponse} from '../shared/preview-typography.mjs';
@@ -130,4 +132,84 @@ test('local signed preview adapts only the browser response and preserves the sa
   }
   await writeFile(join(root,'viewer.css'),original.replace('white','black'));
   assert.equal((await fetch(css)).status,404);
+});
+
+test('local preview redirects preserve opaque sandbox reads and signed standalone geometry',async t=>{
+  const directory=await scratch(t);
+  const mesh=digest('{"panel":true}');
+  const data={
+    ['blobs/'+mesh]:'{"panel":true}',
+    'index.html':html+'<script defer src="./viewer.js"></script>',
+    'scene.json':JSON.stringify({mesh}),
+    'viewer.css':original,
+    'viewer.js':`(async()=>{
+      const scene=await (await fetch('./scene.json')).json();
+      const blob=await (await fetch('./blobs/'+scene.mesh)).json();
+      if(blob.panel) document.querySelector('h1').textContent=window.origin==='null'?'opaque':'standalone';
+    })()`
+  };
+  const files=Object.fromEntries(Object.entries(data).map(([name,value])=>[name,digest(value)]));
+  const id=digest(JSON.stringify(files)),root=join(directory,'source-previews',id);
+  await mkdir(join(root,'blobs'),{recursive:true});
+  for(const [file,bytes] of Object.entries(data)) await writeFile(join(root,file),bytes);
+  await writeFile(join(root,'manifest.json'),JSON.stringify({files}));
+  const host=await startLocalSourcePreview({directory,projectId});
+  t.after(()=>host.close());
+  const path='/api/projects/'+projectId+'/source-previews/'+id+'/index.html?scope=house';
+  const editor=createServer(async(req,res)=>{
+    if(!isLocalDesignEditor(req)) {res.writeHead(403);return res.end();}
+    if(req.url==='/') {
+      res.writeHead(200,{'Content-Type':'text/html'});
+      return res.end(`<iframe src="${path}" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>`);
+    }
+    const response=await host.route(new Request('http://'+req.headers.host+req.url,{headers:req.headers}));
+    res.writeHead(response.status,Object.fromEntries(response.headers));
+    res.end();
+  });
+  await new Promise((resolve,reject)=>editor.once('error',reject).listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>editor.close(resolve)));
+  const site='http://127.0.0.1:'+editor.address().port;
+  const redirect=await fetch(site+path,{redirect:'manual'});
+  assert.equal(redirect.status,302);
+  assert.equal(redirect.headers.get('Referrer-Policy'),'no-referrer');
+  const link=new URL(redirect.headers.get('Location'));
+  assert.equal(link.search,'?scope=house');
+  const page=await fetch(link);
+  assert.equal(page.headers.get('Access-Control-Allow-Origin'),null);
+  assert.ok(page.headers.get('Content-Security-Policy').endsWith('frame-ancestors '+site));
+  const opaque={Origin:'null','Sec-Fetch-Site':'cross-site'};
+  const foreign='http://127.0.0.1:1';
+  for(const file of ['scene.json','blobs/'+mesh,'viewer.css','viewer.js']) {
+    const url=new URL(file,link);
+    const result=await fetch(url,{headers:opaque});
+    assert.equal(result.status,200);
+    assert.equal(result.headers.get('Access-Control-Allow-Origin'),'null');
+    assert.equal(result.headers.has('Access-Control-Allow-Credentials'),false);
+    assert.equal(result.headers.get('Vary'),'Origin');
+    for(const headers of [{Origin:foreign},{Referer:foreign+'/'},{'Sec-Fetch-Site':'same-site'}])
+      assert.equal((await fetch(url,{headers})).status,404);
+  }
+  const scene=await fetch(new URL('scene.json',link));
+  const geometry=new URL('/geometry/'+scene.headers.get('X-Turnkey-Geometry')+'/'+mesh,link);
+  const grant={'X-Turnkey-Preview':link.pathname};
+  const item=await fetch(geometry,{headers:grant});
+  assert.equal(item.status,200);
+  assert.equal(item.headers.get('Access-Control-Allow-Origin'),null);
+  const conditional={...grant,'If-None-Match':item.headers.get('ETag')};
+  assert.equal((await fetch(geometry,{headers:conditional})).status,304);
+  for(const headers of [{...conditional,...opaque},{...conditional,Origin:foreign},{}])
+    assert.equal((await fetch(geometry,{headers})).status,404);
+  const invalid=new URL('scene.json',link);
+  invalid.pathname=invalid.pathname.replace(id,'0'.repeat(64));
+  assert.equal((await fetch(invalid,{headers:opaque})).status,404);
+  if(process.env.PLAYWRIGHT_MODULE) {
+    const {chromium}=await import(process.env.PLAYWRIGHT_MODULE);
+    const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE});
+    t.after(()=>browser.close());
+    const page=await browser.newPage();
+    await page.goto(site);
+    await page.frameLocator('iframe').getByText('opaque',{exact:true}).waitFor({timeout:5000});
+    await page.goto(site+path);
+    await page.getByText('standalone',{exact:true}).waitFor({timeout:5000});
+  }
 });

@@ -1,3 +1,4 @@
+import { acceptsRequestOrigin } from './request-origin.mjs';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createDesignStore } from './design-store.mjs';
@@ -53,6 +54,7 @@ export function designServicePlugin({ projectRoot, projectId, seedSnapshot, vali
     server.httpServer?.once('close', () => { db?.close(); });
     server.middlewares.use(async (req, res, next) => {
       if (!handlesRequest((req.url || '').split('?')[0])) return next();
+      if (!acceptsRequestOrigin(req)) { res.writeHead(403); return res.end(); }
       try {
         const url = new URL(req.url, (req.socket.encrypted ? 'https://' : 'http://') + req.headers.host);
         const init = { method: req.method, headers: req.headers };

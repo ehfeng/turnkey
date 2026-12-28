@@ -1,8 +1,11 @@
+import {rejectHostedRequest} from 'turnkey/hosted-request';
 // Optional isolated, read-only staging site. Automation provides a short-lived
 // Secure, HttpOnly __Host-turnkey-review cookie minted by a trusted operator.
 // A project API cookie, account token or membership grant is never sent to the browser.
 export default {
   async fetch(request,env) {
+    const blocked=rejectHostedRequest(request);
+    if (blocked) return blocked;
     const url=new URL(request.url);
     const missing=()=>new Response(null,{status:404,headers:{'Cache-Control':'no-store'}});
     if(url.origin!==env.REVIEW_ORIGIN || !['GET','HEAD'].includes(request.method) || request.headers.has('Upgrade')) return missing();
