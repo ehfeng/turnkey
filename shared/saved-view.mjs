@@ -47,15 +47,20 @@ export function readComparisonPair(params, revisionId) {
   if (camera && camera.length <= 512) {
     try { initialPose = normalizedPose(JSON.parse(camera)); } catch { /* Fit the model instead. */ }
   }
-  return {compareTo, initialPose};
+  // Changing the visible side never changes the order of the saved pair.
+  const initialSide = params.getAll('side').length === 1 && params.get('side') === 'b' ? 1 : 0;
+  return {compareTo, initialPose, initialSide};
 }
 
-export function comparisonLink(base, projectId, revision, compareTo, room, pose) {
+export function comparisonLink(base, projectId, revision, compareTo, room, pose, active = 0) {
   // Never carry over a session, invitation hash or editor parameters.
   const url = new URL('/design.html', base);
   url.username = url.password = '';
   const params = new URLSearchParams({projectId, revision});
-  if (revision !== compareTo) params.set('compareTo', compareTo);
+  if (revision !== compareTo) {
+    params.set('compareTo', compareTo);
+    if (active === 1) params.set('side', 'b');
+  }
   if (room) params.set('room', room);
   const camera = normalizedPose(pose);
   if (camera) params.set('camera', JSON.stringify(camera));

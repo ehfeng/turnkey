@@ -92,7 +92,7 @@ const workflows = [
   },
   {
     id:'compare_alternatives', title:'Explore and compare alternatives',
-    guide:'Use compare_revisions with exact saved IDs (from and to) for a 3D A/B comparison and semantic diff. Supply roomId to focus on one room. Share viewerUrl when available. Check branch permissions before creating or deleting an alternative.',
+    guide:'Use compare_revisions with exact saved IDs (from and to) for A/B previews and a semantic diff. Supply roomId to focus on one room. Select a preview to open 3D. Share viewerUrl when available. Check branch permissions before creating or deleting an alternative.',
     tools:['list_branches','get_branch_tree','list_project_history','get_revision_neighbors','create_branch','compare_revisions','delete_branch'],
     requires:['list_branches','compare_revisions'],
   },

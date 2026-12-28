@@ -90,7 +90,7 @@ function href(selector) {
   if (selector.branch || selector.revision || selector.checkpoint) url.pathname = '/design.html';
   if (roomId) url.searchParams.set('room', roomId);
   else url.searchParams.delete('room');
-  for (const key of ['revision', 'branch', 'checkpoint', 'turnkeyTypography', 'scope', 'compareTo', 'camera']) url.searchParams.delete(key);
+  for (const key of ['revision', 'branch', 'checkpoint', 'turnkeyTypography', 'scope', 'compareTo', 'side', 'camera']) url.searchParams.delete(key);
   for (const [key, value] of Object.entries(selector)) {
     if (value) url.searchParams.set(key, value);
     else url.searchParams.delete(key);

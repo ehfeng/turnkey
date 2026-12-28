@@ -27,7 +27,7 @@ export function reviewLocation(url, params, revisionId) {
 export function historicalReviewLocation(url, revisionId, scope) {
   const next = reviewLocation(url, new URLSearchParams({scope}), revisionId);
   const stale = ['branch','designBranch','projectBranch','checkpoint','designCheckpoint','projectCheckpoint',
-    'projectMergePlan','historyScope','compareCamera','compareTo','camera','floorNavigation','fallback','pane','session','sessionId','token'];
+    'projectMergePlan','historyScope','compareCamera','compareTo','side','camera','floorNavigation','fallback','pane','session','sessionId','token'];
   for (const key of stale) next.searchParams.delete(key);
   next.hash = '';
   return next;

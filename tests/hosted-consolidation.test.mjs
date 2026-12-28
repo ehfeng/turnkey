@@ -148,6 +148,7 @@ test('the Worker build embeds app assets while retaining existing archive storag
   assert.equal(cached.headers.get('Access-Control-Allow-Origin'),'*');
   const renderCode=await renderBundle.text();
   assert.match(renderCode,/window\.turnkeyMountComparisonStage\s*=/);
+  assert.match(renderCode,/window\.turnkeyRenderComparisonStills\s*=/);
   assert.match(renderCode,/window\.turnkeyRender\s*=/);
   assert.doesNotMatch(renderCode,/^import\s|^export\s|import\s*\(/m);
   const onboardingBundle=await get('/app/onboarding.js');

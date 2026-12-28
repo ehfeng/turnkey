@@ -126,7 +126,7 @@ export function createProjectComparison({dialog, request, root, projectId, href,
   const modes = element('div'), mode = element('button'), flip = element('button');
   const sides = [element('span'),element('span')];
   const copy = createCopyLinkButton('comparison', () => comparisonLink(location.href, projectId,
-    selected[0].headRevisionId, selected[1].headRevisionId, rooms.value, sharedPose));
+    selected[0].headRevisionId, selected[1].headRevisionId, rooms.value, sharedPose, active));
   modes.className = 'tk-comparison-modes';
   mode.type = flip.type = 'button';
   flip.className = 'tk-comparison-switch';
@@ -345,7 +345,7 @@ export function createProjectComparison({dialog, request, root, projectId, href,
     open(options) {
       snapshot = options;
       manual = flipping = Boolean(options.compareTo);
-      active = 0;
+      active = flipping && options.initialSide === 1 ? 1 : 0;
       if (flipping) {
         const available = comparisonHeads(snapshot, options.room);
         choices = [available[0].name, available.find(row => row.headRevisionId === options.compareTo).name];

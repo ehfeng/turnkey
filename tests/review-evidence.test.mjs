@@ -11,7 +11,7 @@ import {historicalReviewLocation, reviewLocation} from '../preview/review-locati
 const rooms=[{id:'workshop',levelId:'ground'},{id:'loft',levelId:'roof'}];
 test('a historical link keeps the host route and project but leaves the previous revision and review session',()=>{
   const original=new URL('https://viewer.example/embed/house?projectId=fixture&site=north&branch=one&checkpoint=first&revision=old&scope=room/other&view=plan#room=qa&token=invite');
-  for(const key of ['room','projectRevision','designVersion','version','projectBranch','designBranch','projectCheckpoint','designCheckpoint','projectMergePlan','compare','compareTo','camera','previews','history','token','sessionId'])
+  for(const key of ['room','projectRevision','designVersion','version','projectBranch','designBranch','projectCheckpoint','designCheckpoint','projectMergePlan','compare','compareTo','side','camera','previews','history','token','sessionId'])
     original.searchParams.set(key,'stale');
   const next=historicalReviewLocation(original,'v2:roof','level/roof');
   assert.equal(next.pathname,'/embed/house');
@@ -101,7 +101,7 @@ test('a read-only embedded pair can switch synchronized previews without a photo
   await page.evaluate(async camera=>{
     (await window.ready).dispose();
     host.replaceChildren();
-    const params=new URLSearchParams({room:'workshop',revision:'current-point',compareTo:'blue-point',camera:JSON.stringify(camera)});
+    const params=new URLSearchParams({room:'workshop',revision:'current-point',compareTo:'blue-point',side:'b',camera:JSON.stringify(camera)});
     const state={model:{schemaVersion:1,levels:[{id:'ground',name:'Ground floor',elevationMm:0}],
       rooms:[{id:'workshop',name:'Workshop',levelId:'ground',polygonMm:[[0,0],[4500,0],[4500,3300],[0,3300]]}],
       walls:[],openings:[]},design:{schemaVersion:1,geometryRevision:'saved',instances:[]}};
@@ -114,12 +114,16 @@ test('a read-only embedded pair can switch synchronized previews without a photo
   const active=page.locator('.comparison-card:not([inert])');
   const body=i=>page.locator('iframe').nth(i).contentFrame().locator('body[data-received]');
   await flip.waitFor();
+  await active.getByRole('link',{name:'Open revision blue-point'}).waitFor();
+  await body(1).waitFor();
+  assert.deepEqual(JSON.parse(await body(1).getAttribute('data-received')),camera);
+  await page.keyboard.press('Space');
+  await active.getByRole('link',{name:'Open revision current-poin'}).waitFor();
   await body(0).waitFor();
   assert.deepEqual(JSON.parse(await body(0).getAttribute('data-received')),camera);
   assert.equal(await page.locator('#compare-room').inputValue(),'workshop');
   await page.keyboard.press('Space');
   await active.getByRole('link',{name:'Open revision blue-point'}).waitFor();
-  assert.deepEqual(JSON.parse(await body(1).getAttribute('data-received')),camera);
   await body(1).evaluate((_,pose)=>parent.postMessage({type:'turnkey.compare.camera',pose},'*'),pose);
   await flip.click();
   await body(0).waitFor();

@@ -103,6 +103,7 @@ test('compare three pinned room options, inspect fork history, accept one and de
   const link=new URL(await page.evaluate(()=>window.pairURL));
   assert.equal(link.searchParams.get('revision'),base.revisionId);
   assert.equal(link.searchParams.get('compareTo'),tips.maple);
+  assert.equal(link.searchParams.get('side'),'b');
   assert.equal(link.searchParams.get('room'),'reading');
   assert.ok(JSON.parse(link.searchParams.get('camera')).zoom>0);
   await page.setViewportSize({width:390,height:844});
@@ -189,12 +190,16 @@ test('compare three pinned room options, inspect fork history, accept one and de
   assert.equal((await call('/branches')).branches.length,6);
   // Neither saved revision is a branch head anymore.
   await page.goto(link.href);
-  await active.getByRole('link',{name:'Open revision '+base.revisionId.slice(0,12)}).waitFor();
+  const openedB=active.getByRole('link',{name:'Open revision '+tips.maple.slice(0,12)});
+  await openedB.waitFor();
+  const individual=new URL(await openedB.getAttribute('href'));
+  for (const key of ['compareTo','side','camera']) assert.ok(!individual.searchParams.has(key));
   assert.equal(await page.locator('#compare-room').inputValue(),'reading');
   assert.equal(await cards.count(),2);
   await page.keyboard.press('Space');
-  await active.getByRole('link',{name:'Open revision '+tips.maple.slice(0,12)}).waitFor();
+  await active.getByRole('link',{name:'Open revision '+base.revisionId.slice(0,12)}).waitFor();
   assert.equal(await active.getByRole('button').count(),0);
+  link.searchParams.delete('side');
   link.searchParams.set('compareTo','missing');
   await page.goto(link.href);
   await page.locator('#comparison-status').filter({hasText:'B ·'}).waitFor();

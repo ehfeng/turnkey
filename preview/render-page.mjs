@@ -1,9 +1,10 @@
 // Browser Run and the sandboxed comparison card share this self-contained
 // renderer. The bundle contains no project state or executable project builders.
 import {createProjectStage} from './project-stage.mjs';
-import {mountComparisonStage} from './comparison-stage.mjs';
+import {mountComparisonStage, renderComparisonStills} from './comparison-stage.mjs';
 
 window.turnkeyMountComparisonStage = mountComparisonStage;
+window.turnkeyRenderComparisonStills = renderComparisonStills;
 
 const geometry = new Map();
 let stage, basePose;

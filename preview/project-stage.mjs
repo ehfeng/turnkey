@@ -86,7 +86,8 @@ export function createProjectStage(container, options = {}) {
     throw error;
   }
   const environment = roomEnvironmentTextures(renderer);
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const {offscreenSize} = options;
+  renderer.setPixelRatio(offscreenSize ? 1 : Math.min(devicePixelRatio, 2));
   const background = getComputedStyle(container).getPropertyValue('--parchment').trim() || '#F3EDE1';
   renderer.setClearColor(background, paper ? 0 : 1);
   const prepareLighting = options.still && background.toLowerCase() === lightingBackground &&
@@ -103,6 +104,7 @@ export function createProjectStage(container, options = {}) {
   light.position.set(4, 8, 6);
   scene.add(light);
   const camera = new THREE.PerspectiveCamera(40, 1, 0.005, 1000);
+  const verticalFov = camera.fov;
   const modelBounds = new THREE.Box3(), referenceBounds = new THREE.Box3();
   const direction = new THREE.Vector3(), nearest = new THREE.Vector3();
   function updateDepthRange(bounds) {
@@ -475,12 +477,16 @@ export function createProjectStage(container, options = {}) {
   });
   let width, height;
   function resize() {
-    const w = container.clientWidth, h = container.clientHeight;
+    const w = offscreenSize?.width ?? container.clientWidth, h = offscreenSize?.height ?? container.clientHeight;
     if (!w || !h || (w === width && h === height)) return;
     width = w;
     height = h;
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
+    // A comparison can move from a landscape still to a portrait panel.
+    // Hold the field of view on the shorter edge without changing the pose.
+    if (options.fitShortEdge) camera.fov = camera.aspect >= 1 ? verticalFov :
+      2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(verticalFov) / 2) / camera.aspect));
     camera.updateProjectionMatrix();
     if (model.root.children.length) {
       floorPicker?.clear();
@@ -488,8 +494,8 @@ export function createProjectStage(container, options = {}) {
     }
   }
   resize();
-  const observer = new ResizeObserver(resize);
-  observer.observe(container);
+  const observer = offscreenSize ? null : new ResizeObserver(resize);
+  observer?.observe(container);
   function fit(roomId, levelId = null) {
     stopSettling();
     exitWalk();
@@ -920,7 +926,7 @@ export function createProjectStage(container, options = {}) {
       orbitHint?.remove();
       setReviewReference(null);
       endPick?.();
-      observer.disconnect();
+      observer?.disconnect();
       frames.clear();
       fixtures?.dispose();
       floorPicker?.dispose();

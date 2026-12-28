@@ -4,10 +4,13 @@ import {isReviewerHomeId} from '../shared/reviewer.mjs';
 
 const uri='ui://turnkey/design-comparison-'+mcpVersion+'.html';
 const mimeType='text/html;profile=mcp-app';
-const description='Compare two saved designs from the same angle. Choose Explore 3D to rotate and zoom, then Done to resume scrolling the chat.';
+const description='Switch between matched previews of two saved designs. Select the image to view the comparison in 3D when available.';
+// Keep the first view inline even on hosts that prefer fullscreen.
+// https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#display-modes
+const display={availableDisplayModes:['inline','fullscreen'],preferredDisplayMode:'inline'};
 export const comparisonUri=uri;
 export function comparisonResource(origin) {
-  const ui={prefersBorder:true,csp:{connectDomains:[],resourceDomains:[origin]}};
+  const ui={...display,prefersBorder:true,csp:{connectDomains:[],resourceDomains:[origin]}};
   return {uri,name:'Saved design comparison',mimeType,description,_meta:{ui}};
 }
 
@@ -22,7 +25,7 @@ export async function comparisonContents(origin) {
   // alias for Turnkey's external app origin, leaving sandbox selection to each host.
   // https://claude.com/docs/connectors/building/mcp-apps/troubleshooting#uidomain-validation-fails
   // https://developers.openai.com/plugins/build/chatgpt-ui
-  return {uri,mimeType,text:designComparisonHtml(script.href),_meta:{ui,'openai/widgetDomain':origin,'openai/widgetDescription':description,
+  return {uri,mimeType,text:designComparisonHtml(script.href),_meta:{ui,'openai/ui':display,'openai/widgetDomain':origin,'openai/widgetDescription':description,
     'openai/widgetCSP':{connect_domains:[],resource_domains:[origin],redirect_domains:[origin]}}};
 }
 

@@ -1,5 +1,6 @@
 import {createProjectStage} from './project-stage.mjs';
-import {addShortcut, keyHint, learnShortcut, matchesPlainKey, setShortcutActive, shortcutHelp, shortcutKeys} from './keyboard-hints.mjs';
+import {keyHint, learnShortcut, shortcutHelp, shortcutKeys} from './keyboard-hints.mjs';
+import {normalizedPose} from '../shared/saved-view.mjs';
 
 const shortcuts = ['camera.pan', 'camera.orbit', 'camera.zoom', 'camera.fit'];
 const arrows = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,1], ArrowDown:[0,-1]};
@@ -34,44 +35,27 @@ function enableCameraKeys(canvas, stage, reset) {
   };
 }
 
-// OrbitControls claims wheel events and sets touch-action:none on its canvas.
-// Keep the whole viewer out of hit testing until the reader opts in. The
-// browser can then scroll the chat across the frame without relaying events.
-function bindExploreButton(button, viewport, canvas) {
-  const card = button.closest('article');
-  const listeners = new AbortController();
-  const {signal} = listeners;
-  const label = document.createTextNode('');
-  button.replaceChildren(label);
-  addShortcut(button, 'comparison.done');
-  function setActive(active) {
-    viewport.inert = !active;
-    viewport.style.pointerEvents = active ? '' : 'none';
-    label.data = active ? 'Done' : 'Explore 3D';
-    button.toggleAttribute('data-active', active);
-    setShortcutActive(button, active);
+// Render both inline images offscreen with one short-lived WebGL context.
+// The detached canvas can never capture scrolling, touch or keyboard input.
+export async function renderComparisonStills(states, roomId, {signal, pose} = {}) {
+  const stage = await mountComparisonStage(null, states, roomId, {signal, pose});
+  function capture() {
+    signal?.throwIfAborted();
+    if (stage.canvas.getContext('webgl2')?.isContextLost() !== false) throw Error('Preview renderer unavailable.');
+    return stage.canvas.toDataURL();
   }
-  setActive(false);
-  button.addEventListener('click', () => {
-    const activate = viewport.inert;
-    setActive(activate);
-    (activate ? canvas : button).focus({preventScroll:true});
-  }, {signal});
-  card.addEventListener('keydown', event => {
-    if (viewport.inert || !matchesPlainKey(event, 'Escape')) return;
-    event.preventDefault();
-    event.stopPropagation();
-    learnShortcut('comparison.done');
-    setActive(false);
-    button.focus({preventScroll:true});
-  }, {signal});
-  window.addEventListener('blur', () => setActive(false), {signal});
-  return () => listeners.abort();
+  try {
+    const first = capture();
+    await stage.select(1);
+    return {images:[first, capture()], pose:stage.readPose()};
+  } finally {
+    stage.dispose();
+  }
 }
 
 // A single camera, renderer and canvas survive every switch. The scene
 // reconciler reuses unchanged geometry from the previous saved version.
-export async function mountComparisonStage(host, states, roomId, {signal, exploreButton} = {}) {
+export async function mountComparisonStage(host, states, roomId, {signal, selected = 0, pose} = {}) {
   signal?.throwIfAborted();
   if (!Array.isArray(states) || states.length !== 2 ||
       states.some(state => !state?.model?.rooms?.some(room => !roomId || room.id === roomId))) {
@@ -79,13 +63,13 @@ export async function mountComparisonStage(host, states, roomId, {signal, explor
   }
   const viewport = document.createElement('div');
   Object.assign(viewport.style, {position:'relative', width:'100%', height:'100%'});
-  host.append(viewport);
-  let stage, canvas, unbind, disposed = false, generation = 0;
+  host?.append(viewport);
+  const initialPose = normalizedPose(pose);
+  let stage, canvas, disposed = false, generation = 0;
   function dispose() {
     if (disposed) return;
     disposed = true;
     signal?.removeEventListener('abort', dispose);
-    unbind?.();
     if (canvas) canvas.onkeydown = null;
     // Removing first lets the stage release the WebGL context immediately.
     viewport.remove();
@@ -99,23 +83,25 @@ export async function mountComparisonStage(host, states, roomId, {signal, explor
     if (index !== 0 && index !== 1) throw RangeError('Choose design A or B.');
     const request = ++generation;
     const isCurrent = () => !disposed && generation === request;
-    await stage.update(states[index], roomId, {fitView:request === 1, showShell:false, isCurrent});
+    await stage.update(states[index], roomId, {fitView:request === 1 && !initialPose, showShell:false, isCurrent});
     if (!isCurrent()) return;
     if (!stage.status().complete) throw Error('This comparison needs geometry outside the card.');
+    if (request === 1 && initialPose) stage.applyPose(initialPose);
+    if (!host) return stage.finishStill();
     canvas.setAttribute('aria-label', '3D design ' + (index ? 'B' : 'A') +
       '. Drag to orbit, right-drag to pan and scroll or pinch to zoom. Use arrows to pan, Shift and arrows to orbit, plus or minus to zoom and Home to fit.');
   }
   try {
     // Only the supplied typed geometry is available in a read-only embed.
-    stage = createProjectStage(viewport, {authored:true, fetchAsset:() => ({ok:false})});
+    stage = createProjectStage(viewport, {authored:true, fetchAsset:() => ({ok:false}),
+      fitShortEdge:true, still:!host, offscreenSize:host ? undefined : {width:960,height:640}});
     canvas = viewport.querySelector('canvas');
     Object.assign(canvas.style, {display:'block', width:'100%', height:'100%', outlineOffset:'-3px'});
-    enableCameraKeys(canvas, stage, reset);
-    if (exploreButton) unbind = bindExploreButton(exploreButton, viewport, canvas);
+    if (host) enableCameraKeys(canvas, stage, reset);
     signal?.addEventListener('abort', dispose, {once:true});
-    await select(0);
+    await select(selected);
     signal?.throwIfAborted();
-    return {select, reset, dispose};
+    return {canvas, select, reset, readPose:stage.readPose, onFrame:stage.onFrame, dispose};
   } catch (error) {
     dispose();
     throw error;

@@ -18,7 +18,15 @@ test('comparison links preserve two exact revisions and an optional bounded came
   assert.equal(link.href.split('?')[0],'https://fixture.test/design.html');
   assert.deepEqual(Object.fromEntries(link.searchParams),
     {projectId:'courtyard',revision:'v:a',compareTo:'v:b',room:'reading',camera:JSON.stringify(pose)});
-  assert.deepEqual(readComparisonPair(link.searchParams,'v:a'),{compareTo:'v:b',initialPose:pose});
+  assert.deepEqual(readComparisonPair(link.searchParams,'v:a'),{compareTo:'v:b',initialPose:pose,initialSide:0});
+  const alternate = comparisonLink(link, 'courtyard', 'v:a', 'v:b', 'reading', pose, 1);
+  assert.equal(alternate.searchParams.get('side'),'b');
+  assert.deepEqual(readComparisonPair(alternate.searchParams,'v:a'),{compareTo:'v:b',initialPose:pose,initialSide:1});
+  assert.equal(comparisonLink(alternate, 'courtyard', 'v:a', 'v:b', 'reading', pose, 0).href,link.href);
+  alternate.searchParams.append('side','a');
+  assert.equal(readComparisonPair(alternate.searchParams,'v:a').initialSide,0);
+  alternate.searchParams.set('side','unknown');
+  assert.equal(readComparisonPair(alternate.searchParams,'v:a').initialSide,0);
   for (const camera of ['{','null','1'.repeat(513), JSON.stringify({...pose,zoom:0}),JSON.stringify({...pose,target:[0,0,1e20]})]) {
     link.searchParams.set('camera',camera);
     assert.equal(readComparisonPair(link.searchParams,'v:a').initialPose,undefined);

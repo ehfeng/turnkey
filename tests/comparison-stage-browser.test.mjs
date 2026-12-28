@@ -3,9 +3,9 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {build} from 'vite';
 
-test('a self-contained 3D comparison keeps the camera and canvas while switching saved designs', {
-  skip:!process.env.PLAYWRIGHT_MODULE, timeout:60000,
-}, async t => {
+const browserTest = {skip:!process.env.PLAYWRIGHT_MODULE, timeout:60000};
+
+async function fixture(t, deviceScaleFactor = 1) {
   const entry = fileURLToPath(new URL('../preview/comparison-stage.mjs',import.meta.url));
   const [bundle] = await build({configFile:false,publicDir:false,logLevel:'silent',
     build:{write:false,lib:{entry,name:'Comparison',formats:['iife']}}});
@@ -13,7 +13,7 @@ test('a self-contained 3D comparison keeps the camera and canvas while switching
   const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE,
     args:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']});
   t.after(()=>browser.close());
-  const page = await browser.newPage({viewport:{width:375,height:510},hasTouch:true});
+  const page = await browser.newPage({viewport:{width:375,height:510},hasTouch:true,deviceScaleFactor});
   page.setDefaultTimeout(6000);
   const errors = [];
   page.on('pageerror',error=>errors.push(error.message));
@@ -23,7 +23,7 @@ test('a self-contained 3D comparison keeps the camera and canvas while switching
     window.fetches = 0;
     window.fetch = () => { fetches++; throw Error('Unexpected asset request'); };
     window.host = document.querySelector('main');
-    const roomId = 'print-room';
+    window.roomId = 'print-room';
     window.states = [900,3200].map(xMm=>({
       model:{schemaVersion:1,levels:[{id:'loft',name:'Loft',elevationMm:0}],
         rooms:[{id:roomId,name:'Print room',levelId:'loft',polygonMm:[[0,0],[4200,0],[4200,3000],[0,3000]]}],
@@ -34,6 +34,68 @@ test('a self-contained 3D comparison keeps the camera and canvas while switching
       design:{schemaVersion:1,geometryRevision:'loft',instances:[{
         id:'floor-press',roomId,assetRevision:'press',xMm,yMm:1400,zMm:0,yawDeg:0}]},
     }));
+  });
+  return {page,errors};
+}
+
+test('comparison stills release WebGL and open the selected design at the same pose', browserTest, async t => {
+  const {page,errors} = await fixture(t,2);
+  const stills = await page.evaluate(async () => {
+    // A paint-only change has no schematic. Confirm that a single detached
+    // renderer draws two different images even when the geometry is unchanged.
+    states[1] = structuredClone(states[0]);
+    for (const [index,state] of states.entries()) {
+      state.model.finishes = [{id:'paint',color:index ? '#88bbff' : '#cc6633'}];
+      state.model.walls[0].finishId = 'paint';
+    }
+    const contexts = new Set();
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type,...args) {
+      const context = getContext.call(this,type,...args);
+      if (type === 'webgl2') contexts.add(context);
+      return context;
+    };
+    window.pair = await Comparison.renderComparisonStills(states,roomId);
+    HTMLCanvasElement.prototype.getContext = getContext;
+    const [gl] = contexts;
+    return {contexts:contexts.size, lost:gl.isContextLost(), attached:document.querySelectorAll('canvas').length,
+      size:[gl.canvas.width,gl.canvas.height], distinct:pair.images[0]!==pair.images[1]};
+  });
+  assert.deepEqual(stills,{contexts:1,lost:true,attached:0,size:[960,640],distinct:true});
+  const same = await page.evaluate(async () => {
+    host.style.width = '480px';
+    window.app = await Comparison.mountComparisonStage(host,states,roomId,{selected:1,pose:pair.pose});
+    const initial = app.canvas.toDataURL()===pair.images[1];
+    await app.select(0);
+    return [initial,app.canvas.toDataURL()===pair.images[0]];
+  });
+  assert.deepEqual(same,[true,true]);
+  // Matching the short edge means that changing orientation keeps the same
+  // camera distance when fitting the same subject.
+  await page.evaluate(()=>{Object.assign(host.style,{width:'320px',height:'480px'});});
+  await page.waitForFunction(()=>app.canvas.width===640 && app.canvas.height===960);
+  assert.ok(await page.evaluate(()=>{
+    app.reset();
+    return app.readPose().position.every((value,i)=>Math.abs(value-pair.pose.position[i])<1e-8);
+  }));
+  await page.locator('canvas').press('Shift+ArrowLeft');
+  const rotated = await page.evaluate(()=>app.readPose());
+  assert.notDeepEqual(rotated,await page.evaluate(()=>pair.pose));
+  await page.evaluate(()=>{Object.assign(host.style,{width:'480px',height:'320px'});});
+  await page.waitForFunction(()=>app.canvas.width===960 && app.canvas.height===640);
+  assert.deepEqual(await page.evaluate(()=>app.readPose()),rotated);
+  assert.ok(await page.evaluate(async () => {
+    const pose = app.readPose(), rotatedImage = app.canvas.toDataURL();
+    app.dispose();
+    const latest = await Comparison.renderComparisonStills(states,roomId,{pose});
+    return latest.images[0]===rotatedImage && latest.images[1]!==pair.images[1] && fetches===0;
+  }));
+  assert.deepEqual(errors,[]);
+});
+
+test('a self-contained 3D comparison keeps the camera and canvas while switching saved designs', browserTest, async t => {
+  const {page,errors} = await fixture(t);
+  await page.evaluate(async () => {
     window.app = await Comparison.mountComparisonStage(host,states,roomId);
     const original = host.querySelector('canvas');
     window.pixels = () => original.toDataURL();

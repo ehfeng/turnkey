@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.70.0
+
+Saved comparisons now show two matched still images in chat. Scroll over the image or switch A/B below it. Select the image to open interactive 3D in a side panel or full screen where supported. Otherwise the image opens the private Turnkey viewer when available. The selected design and camera carry over into 3D and into copied comparison links.
+
+Upgrade the hosted viewer and its public renderer first, then the workspace and project coordinators. Refresh the MCP tool and resource catalogs. The `compare_revisions` arguments, preview compiler and standalone camera controls are unchanged.
+
 ## 0.69.1
 
 The embedded A/B comparison lets you scroll the chat over the room and switch designs immediately. Choose **Explore 3D** to rotate, pan or zoom. **Done**, Escape or moving focus back to the chat restores scrolling and keeps your angle.
