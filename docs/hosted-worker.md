@@ -2,6 +2,20 @@
 
 A clean app checkout builds the Cloudflare Worker, browser and versions workspace. The Worker can serve a fixed project or route multiple homes through one account directory. House geometry, review files and photos are loaded for the selected project revision. Application deployments and project revisions are independent.
 
+## Source build options
+
+For 0.68.0, upgrade the compiler and project coordinator together. An older coordinator can still hand off deterministic results. An older compiler ignores the coordinator's request to skip unused captures. Neither case changes the strict validation requirement. No MCP arguments or storage migrations are required.
+
+Set these options only in trusted host configuration. They are optional and independent of design inputs.
+
+| Constructor | Option | Behavior |
+| --- | --- | --- |
+| `createSourceComputeServer` | `inputAssetCache` | Defaults to independent copies, 512 entries and 256 MiB. Set `maxEntries` and `maxBytes` to tune eviction. Only enable `immutableLinks` when all consumers treat every linked file as read-only. Each link shares the cache's file contents. Both modes verify the digest and enforce the per-file size limit. |
+| `createSourceComputeServer` and `createCloudflareSourceHost` | `maxInventoryEntries` | Set the same limit at both ends. The coordinator transfers larger sets individually. Compute rejects an oversized inventory. Omitting this option preserves the existing protocol with no additional count limit. |
+| `createCloudflareSourceHost` | `checkoutBaseline` | Defaults to false. Enable for a compute service that accepts an additional baseline commit during negotiated checkout. The exact target commit and runtime must still match. |
+| `createCloudflareSourceHost` | `outputListing` | Set positive integer `minFiles` and `maxPages` to keep verified positive sizes from a bounded list scan. Every unresolved output gets a separate metadata check. The default uses complete listings or individual lookups. |
+| `createSourceWorkingCopies` | `requireEditChanges` | Defaults to false for repositories that need a second lookup. Enable when `editWithChanges` must return the changed paths together with the commit. |
+
 ## Regional project placement
 
 The account directory supplies a [Cloudflare location hint](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint) when it first opens a new project's SQLite Durable Object. This covers both blank homes and private copies. Cloudflare chooses the actual location and may use a nearby region. A hint gives no residency guarantee. Existing homes stay in place and pending requests keep their original placement choice.

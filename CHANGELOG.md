@@ -1,8 +1,14 @@
 # Changelog
 
+## 0.68.0
+
+Hosted compilers can now use the same verified input cache for independent copies and read-only hard links. A fast preview skips all builder handoffs when its review is already covered. Custom coordinators can configure checkout, output lookup and edit receipts without rewriting package source.
+
+MCP arguments are unchanged. Hosted edits may report Git reuse and fetched bytes. Refresh the source authoring documentation for the optional profile fields. See [host options and upgrade order](docs/hosted-worker.md#source-build-options).
+
 ## 0.67.1
 
-Fast whole-house previews skip reserving shared builder results when a strict check is already pending or complete. This keeps space available for drafts still awaiting review. Upgrade the project coordinator. The 0.67.0 compiler and MCP arguments stay the same.
+Fast whole-house previews skip pairing when a strict check is pending or complete. The legacy path can still save isolated and deterministic results. Upgrade the project coordinator. The 0.67.0 compiler and MCP arguments stay the same.
 
 ## 0.67.0
 

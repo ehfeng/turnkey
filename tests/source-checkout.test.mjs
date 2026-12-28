@@ -8,7 +8,8 @@ const files=Object.fromEntries(['index.html','scene.json','viewer.css','viewer.j
 const outputId=digest(JSON.stringify(files));
 const state={model:{meshes:[{id:'tile',assetRevision:hash,roomId:'atrium'}]}};
 
-function fixture(mode) {
+function fixture(mode,{checkoutBaseline=false,baselineCommit}={}) {
+  const model=baselineCommit===undefined ? state : {...state,importProvenance:{sourceBindings:{baselineCommit}}};
   const events=[],upload=Promise.withResolvers(),checkout=Promise.withResolvers(),revoked=Promise.withResolvers();
   const repo={
     info:async()=>({id:repositoryId,remote}),
@@ -58,6 +59,7 @@ function fixture(mode) {
     assert.equal(body.commit,commit);
     assert.equal(body.remote,remote);
     if(action==='checkout') {
+      assert.equal(body.baselineCommit,checkoutBaseline?baselineCommit:undefined);
       assert.equal(body.token,'fixture');
       assert.equal(body.state,undefined);
       events.push('checkout');
@@ -68,7 +70,8 @@ function fixture(mode) {
     }
     assert.equal(action,'build');
     events.push('build');
-    assert.deepEqual(body.state,state);
+    assert.deepEqual(body.state,model);
+    assert.equal(body.baselineCommit,undefined);
     if(mode==='legacy'||mode==='warm') {
       assert.equal(body.token,'fixture');
       assert.equal(body.prepared,undefined);
@@ -78,9 +81,9 @@ function fixture(mode) {
     }
     return Response.json({status:'ready',runtimeDigest,outputId,manifest:{files}});
   }};
-  const host=createCloudflareSourceHost({projectId,artifacts:{get:async()=>repo},name:'model',id:repositoryId,initialCommit:commit,
+  const host=createCloudflareSourceHost({projectId,artifacts:{get:async()=>repo},name:'model',id:repositoryId,initialCommit:commit,checkoutBaseline,
     runtimeDigest,compute,bucket:{head:async()=>true,put(){}},retained,previewOrigin:'https://preview.invalid',previewSecret:'z'.repeat(48)});
-  const build=host.build({projectId,sourceCommit:commit,state,cacheOwner:'member',cleanBuild:mode==='clean inventory'});
+  const build=host.build({projectId,sourceCommit:commit,state:model,cacheOwner:'member',cleanBuild:mode==='clean inventory'});
   return {build,events,upload,checkout};
 }
 
@@ -96,6 +99,17 @@ test('cold checkout overlaps PUT and releases its read token before inputs finis
   for(const key of ['checkoutMs','uploadMs','buildMs']) assert.ok(Number.isSafeInteger(logs[0][key]));
   assert.deepEqual(events.slice(0,3).sort(),['checkout','mint','upload']);
   assert.deepEqual(events.slice(3),['revoke','uploaded','build','delete']);
+});
+
+test('only configured checkouts receive a valid baseline and still require the exact commit receipt',async()=>{
+  for(const checkoutBaseline of [true,false]) {
+    const {build,checkout}=fixture('cold',{checkoutBaseline,baselineCommit:'b'.repeat(40)});
+    checkout.resolve();
+    assert.equal((await build).outputId,outputId);
+  }
+  const {build,events}=fixture('cold',{checkoutBaseline:true,baselineCommit:'main'});
+  await assert.rejects(build,/Invalid checkout baseline/);
+  assert.deepEqual(events,['delete']);
 });
 
 test('legacy replies and fully restored inputs use a single, credentialed build',async()=>{

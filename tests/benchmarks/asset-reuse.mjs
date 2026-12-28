@@ -6,7 +6,8 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {digest,transferFixture} from '../fixtures/asset-transfer.mjs';
 
-const roots={after:new URL('../../',import.meta.url)};
+const current=new URL('../../',import.meta.url);
+const roots={after:current,immutableLinks:current};
 if(process.argv[2]) roots.before=pathToFileURL(resolve(process.argv[2])+'/');
 const assets=Array.from({length:13},(_,i)=>Buffer.alloc(512*1024,i+1));
 const hashes=assets.map(digest);
@@ -16,7 +17,10 @@ for(const [name,root] of Object.entries(roots)) {
   const {createCloudflareSourceHost}=await import(new URL('server/source-cloudflare.mjs',root));
   const {createSourceComputeServer}=await import(new URL('server/source-compute-node.mjs',root));
   samples[name]={run:async()=>{
-    const fixture=await transferFixture(createCloudflareSourceHost,createSourceComputeServer);
+    const server=name==='immutableLinks'
+      ? options=>createSourceComputeServer({...options,inputAssetCache:{immutableLinks:true}})
+      : createSourceComputeServer;
+    const fixture=await transferFixture(createCloudflareSourceHost,server);
     try {
       assets.forEach((data,i)=>fixture.blobs.set(hashes[i],data));
       return {
@@ -50,6 +54,10 @@ function summarize(rows) {
 }
 const results={iterations};
 for(const [name,{rows}] of Object.entries(samples)) results[name]=summarize(rows);
+for(const [key,{medianMs,...counts}] of Object.entries(results.after)) {
+  const {medianMs:linkedMs,...linked}=results.immutableLinks[key];
+  assert.deepEqual(linked,counts);
+}
 if(results.before) results.saved=Object.fromEntries(Object.keys(results.after).map(key=>{
   const before=results.before[key],after=results.after[key];
   return [key,{bytes:before.bytes-after.bytes,uploads:before.uploads-after.uploads,

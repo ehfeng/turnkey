@@ -111,6 +111,19 @@ for(const isolated of [false,true]) test('exact deferred handoff repeats strict 
   assert.equal((await build()).runs,draft.runs,'a handoff can only be consumed once');
 });
 
+test('an explicit skip prevents capturing deterministic, isolated and paired results',async()=>{
+  const {input,build,handoffs}=fixture({isolated:true});
+  const skip={...deferred,skipHandoff:true};
+  assert.equal(handoffs.open({...input,...skip,continuationId:crypto.randomUUID()}),undefined);
+  const draft=await build(skip);
+  assert.equal(draft.runs,3);
+  assert.equal(draft.result.handoff,undefined);
+  const strict=await build();
+  assert.equal(strict.incremental.handoffHits,0);
+  assert.equal(strict.runs,3);
+  assert.deepEqual(strict.result,(await build({cleanBuild:true})).result);
+});
+
 test('pending placements and verified inputs still reject an invalid handoff',async()=>{
   const {build,events}=fixture({pending:true});
   await build(deferred);

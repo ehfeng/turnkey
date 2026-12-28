@@ -5,7 +5,7 @@ import {elapsedMs,logPerformance} from './performance-log.mjs';
 import {createArtifactsSourceRepository} from './source-artifacts.mjs';
 import {projectError} from '../shared/project.mjs';
 import {withoutProjectExtensions} from '../shared/project-extensions.mjs';
-import {objectSizes} from './project-object-sizes.mjs';
+import {listedOutputSizes,objectSizes} from './project-object-sizes.mjs';
 import {prepackInputs,transferBatch,uploadInputs} from './source-transfer.mjs';
 import {computeTiming} from './source-compute-timing.mjs';
 import {partGrant,restoreParts,saveParts} from './source-part-persistence.mjs';
@@ -67,7 +67,13 @@ function assetInputs(state) {
 export function prepackSourceInputs({retained,state}) {
   return prepackInputs({retained,inputs:assetInputs(state)});
 }
-export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},runtimeDigest,compute,bucket,retained,previewOrigin,previewSecret,roomDrafts=false,draftDetail,prewarmEnabled=true,assetPacksEnabled=true,logSourcePerformance=true}) {
+export function createCloudflareSourceHost({projectId,artifacts,name,id,initialCommit,entrypoints=[],revisionBindings={},
+  runtimeDigest,compute,bucket,retained,previewOrigin,previewSecret,roomDrafts=false,draftDetail,
+  prewarmEnabled=true,assetPacksEnabled=true,logSourcePerformance=true,
+  maxInventoryEntries=Number.MAX_SAFE_INTEGER,checkoutBaseline=false,outputListing}) {
+  if(!Number.isSafeInteger(maxInventoryEntries) || maxInventoryEntries<0 || typeof checkoutBaseline!=='boolean' ||
+      (outputListing!==undefined && ![outputListing?.minFiles,outputListing?.maxPages].every(n=>Number.isSafeInteger(n) && n>0)))
+    throw new TypeError('Invalid source transport limits.');
   const origin=new URL(previewOrigin);
   if(origin.protocol!=='https:' || origin.origin!==previewOrigin || origin.username || origin.password) throw new TypeError('Configure a dedicated HTTPS preview origin.');
   if(!compute?.fetch || !bucket?.put || !retained?.get || typeof previewSecret!=='string' || previewSecret.length<32) throw new TypeError('Configure private compute, preview storage and signing credentials.');
@@ -122,7 +128,9 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
   async function prepareInputs(job,hashes,cacheOwner,cleanBuild,commit,metrics) {
     // The project registry, never a compute cache hit, authorizes a blob.
     // Hosts without metadata support upload every available asset.
-    const registered=cacheOwner && typeof retained.info==='function';
+    // Above the negotiated protocol limit, transfer the full inputs directly.
+    // Cache capacity is a separate compute-side decision.
+    const registered=cacheOwner && hashes.size<=maxInventoryEntries && typeof retained.info==='function';
     const sizes=registered && retained.registeredSizes?.(hashes);
     const inputs=registered ? [...hashes].filter(hash=>sizes ? sizes.has(hash) : retained.info(hash)) : [...hashes];
     const negotiate=registered && !cleanBuild && inputs.length>0;
@@ -195,7 +203,8 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
     try {
       const result=await runBuild(input,metrics,started);
       metrics.outcome=result.status==='ready'?'ready':'failed';
-      if(metrics.computeState || metrics.packetReads || metrics.restorePartsMs!==undefined || metrics.savePartsMs!==undefined) {
+      if(metrics.computeState || metrics.packetReads || metrics.restorePartsMs!==undefined ||
+         metrics.savePartsMs!==undefined || metrics.listedOutputFileCount!==undefined) {
         // Stored profiles describe the original build. The source_preview
         // event records this request's actual wait even for a replay.
         const {mode,roomDraft,cleanBuild,includeStill,outcome,...timings}=metrics;
@@ -233,15 +242,20 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
         ...(typeof input.workingCopyId==='string' && Number.isSafeInteger(input.draftVersion)
           ? {workingCopyId:input.workingCopyId,draftVersion:input.draftVersion}:{}),
         ...(!source.cleanBuild && !draftRoomId && input.continuationId ? {continuationId:input.continuationId}:{}),
+        ...(input.skipHandoff===true?{skipHandoff:true}:{}),
         ...(input.deferValidation===true && input.draftPreview===true && !source.cleanBuild?{deferValidation:true}:{}),
         ...(input.prepareStill?{prepareStill:true}:{}),...(draftRoomId?{draftRoomId,draftDetail}:{})};
+      const baselineCommit=parallel && checkoutBaseline ? input.state?.importProvenance?.sourceBindings?.baselineCommit : undefined;
+      if(baselineCommit!==undefined && !sourceOid(baselineCommit)) throw Error('Invalid checkout baseline.');
       let result;
       const restoreJob=restore ? timed('restorePartsMs',()=>restoreParts(parts)).then(count=>{metrics.restoredParts=count;}) : undefined;
       if(parallel) {
         // Drain both operations (including revocation) before DELETE, even if
         // one fails. Only compilation may consume the prepared directory.
         const [files,checkout]=await Promise.allSettled([
-          timed('uploadMs',()=>upload(restoreJob)),timed('checkoutMs',()=>withReadToken('checkout',{runtimeDigest})),restoreJob
+          timed('uploadMs',()=>upload(restoreJob)),
+          timed('checkoutMs',()=>withReadToken('checkout',{runtimeDigest,baselineCommit})),
+          restoreJob
         ]);
         if(files.status==='rejected') throw files.reason;
         if(checkout.status==='rejected') throw checkout.reason;
@@ -265,10 +279,16 @@ export function createCloudflareSourceHost({projectId,artifacts,name,id,initialC
       const outputs=new Map(entries.map(([name,hash])=>[hash,name]));
       metrics.outputFiles=outputs.size;
       metrics.writtenFiles=metrics.writtenBytes=0;
-      const sizes=await objectSizes(bucket,prefix+'files/',outputs.keys());
+      const sizes=outputListing
+        ? await listedOutputSizes(bucket,prefix+'files/',outputs.keys(),outputListing)
+        : await objectSizes(bucket,prefix+'files/',outputs.keys());
+      if(outputListing) metrics.listedOutputFileCount=sizes.size;
       await transferBatch(outputs,async ([hash,name])=>{
         const key=prefix+'files/'+hash;
-        if(sizes ? sizes.get(hash)>0 : await bucket.head(key)) return;
+        if(outputListing) {
+          const size=sizes.get(hash)??(await bucket.head(key))?.size;
+          if(Number.isSafeInteger(size) && size>0) return;
+        } else if(sizes ? sizes.get(hash)>0 : await bucket.head(key)) return;
         const file=await call('jobs/'+job+'/output/'+name,null,'GET');
         const length=Number(file.headers.get('content-length'));
         if(!Number.isSafeInteger(length)||length<=0) throw new Error('The output must have a known length.');

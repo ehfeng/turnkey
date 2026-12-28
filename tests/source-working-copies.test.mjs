@@ -46,11 +46,11 @@ async function fixture(t,buildExtras=()=>({}),runtimeDigest,sourceOptions={}) {
     ],walls:[],openings:[]},
     boards:{},viewer:{},design:{schemaVersion:1,geometryRevision:'fixture',instances:[]}
   }}).revisionId;
-  source=createSourceWorkingCopies({store,sql,transaction,repository,runtimeDigest,...sourceOptions,async build({sourceCommit,state,workingCopyId,draftPreview,view,cacheOwner,cleanBuild,deferValidation,continuationId}) {
+  source=createSourceWorkingCopies({store,sql,transaction,repository,runtimeDigest,...sourceOptions,async build({sourceCommit,state,workingCopyId,draftPreview,view,cacheOwner,cleanBuild,deferValidation,continuationId,skipHandoff}) {
     const bytes=await repository.read(sourceCommit,'design/vessel.mjs');
     if(bytes.toString().includes('broken')) return {status:'failed',diagnostics:['vessel syntax error']};
     const outputId=createHash('sha256').update(bytes).update(JSON.stringify(state)).digest('hex');
-    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...await buildExtras(workingCopyId,draftPreview,view,{cacheOwner,cleanBuild,state,deferValidation,continuationId})};
+    return {status:'ready',outputId,viewerUrl:'/source-previews/'+outputId,roomFingerprints:{observatory:createHash('sha256').update(bytes).digest('hex')},...await buildExtras(workingCopyId,draftPreview,view,{cacheOwner,cleanBuild,state,deferValidation,continuationId,skipHandoff})};
   }});
   const service=createProjectService({store,authorize:(req)=>({actor:req.headers.get('x-user')}),sourceAuthoring:source});
   const call=async(name,input,user='owner')=>{
@@ -190,6 +190,50 @@ test('hosted edits compute cumulative paths in one Git job, including reverts an
   assert.deepEqual((await edit(3,[{op:'delete',path:'extra.txt'}])).changedPaths,[]);
   assert.deepEqual(jobs.slice(3),['edit','changes']);
   assert.deepEqual(revoked.slice(3),['write','read']);
+});
+
+test('hosted edit receipts expose only the documented Git measurements and replay without another edit',async t=>{
+  const {call,base,repository,sql}=await fixture(t);
+  const {text}=await call('get_model_documentation',{topic:'source_authoring'});
+  assert.match(text,/fetchedPackBytes/);
+  assert.match(text,/reusedGitRepository/);
+  const {workingCopyId}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const path='design/vessel.mjs',edits=[{op:'write',path,text:'export const segments = 14;'}];
+  let calls=0,profile;
+  repository.editWithChanges=()=>{
+    calls++;
+    return {commit:'a'.repeat(40),changedPaths:[path],profile:{...profile,extra:'redact-me'}};
+  };
+  const edit=expectedDraftVersion=>call('edit_working_files',{workingCopyId,expectedDraftVersion,edits,operationId:'edit-'+expectedDraftVersion});
+  profile={fetchedPackBytes:0,reusedGitRepository:true};
+  const saved=await edit(0);
+  assert.deepEqual(saved.profile,profile);
+  assert.deepEqual(await edit(0),saved);
+  assert.equal(calls,1);
+  assert.ok(!JSON.stringify(sql.exec('SELECT result FROM source_receipts')).includes('redact-me'));
+  assert.equal((await call('get_working_copy',{workingCopyId})).profile,undefined);
+  profile={fetchedPackBytes:45,reusedGitRepository:false};
+  assert.deepEqual((await edit(1)).profile,profile);
+  let version=2;
+  for(const fields of [{fetchedPackBytes:-1},{fetchedPackBytes:1.5},{fetchedPackBytes:2**53},{reusedGitRepository:1}]) {
+    profile={fetchedPackBytes:0,reusedGitRepository:true,...fields};
+    assert.equal((await edit(version++)).profile,undefined);
+  }
+});
+
+test('a host requiring combined edit paths rejects incomplete results without advancing the draft',async t=>{
+  const {call,base,repository,source}=await fixture(t,undefined,undefined,{requireEditChanges:true});
+  const {workingCopyId}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const edit={workingCopyId,operationId:'edit',expectedDraftVersion:0,edits:[{op:'write',path:'test.txt',text:'hello'}]};
+  const commit='a'.repeat(40);
+  repository.changes=()=>assert.fail('unexpected second Git job');
+  for(const result of [{commit},{commit,changedPaths:null},{commit,changedPaths:[42]}]) {
+    repository.editWithChanges=()=>result;
+    await assert.rejects(source.edit(edit,{actor:'owner'}),/changed path list/);
+  }
+  assert.equal((await call('get_working_copy',{workingCopyId})).draftVersion,0);
+  repository.editWithChanges=()=>({commit,changedPaths:[]});
+  assert.equal((await call('edit_working_files',edit)).draftVersion,1);
 });
 
 test('source edits overlap startup with Git preparation only after ownership and version checks',async t=>{
@@ -1399,6 +1443,7 @@ test('MCP returns a fast draft before strict validation and shares that check wi
   assert.match((await call('get_model_documentation',{topic:'source_authoring'})).text,/backgroundValidation/);
   await assert.rejects(call('preview_working_copy',{...version,view:{backgroundValidation:'true'}}),/invalid_arguments/);
   await assert.rejects(call('preview_working_copy',{...version,view,continuationId:'client'}),/invalid_arguments/);
+  await assert.rejects(call('preview_working_copy',{...version,view,skipHandoff:true}),/invalid_arguments/);
   await assert.rejects(call('review_working_copy',{...version,continuationId:'client'}),/invalid_arguments/);
   await assert.rejects(call('preview_working_copy',{...version,view:{...view,cleanBuild:true}}),/invalid_view/);
   const result=await call('preview_working_copy',{...version,view});
@@ -1471,11 +1516,12 @@ test('an immediate review takes its queued continuation once, even after joined 
   assert.deepEqual(ids,[first,first,second,undefined,second,undefined]);
 });
 
-test('fresh deferred views skip paired captures during and after an explicit review',async t=>{
+test('fresh deferred views skip all captures during and after an explicit review',async t=>{
   const started=Promise.withResolvers(),release=Promise.withResolvers(),ids=[];
-  const {call,base,source}=await fixture(t,async(_,draftPreview,view,{continuationId})=>{
+  const {call,base,source}=await fixture(t,async(_,draftPreview,view,{continuationId,skipHandoff})=>{
     ids.push(continuationId);
-    if(draftPreview) return {draftPreview:true,...(view.includeStill?{still:cameraJpeg}:{})};
+    assert.equal(skipHandoff,draftPreview?true:undefined);
+    if(draftPreview) return {draftPreview:true,skipHandoff,...(view.includeStill?{still:cameraJpeg}:{})};
     started.resolve();
     await release.promise;
     return {strictValidated:true};
@@ -1493,13 +1539,34 @@ test('fresh deferred views skip paired captures during and after an explicit rev
   }
   const still=await call('preview_working_copy',{...version,view:{...view,includeStill:true}});
   assert.equal(still.validation.status,'passed');
+  assert.equal(still.skipHandoff,undefined);
   assert.deepEqual(ids,[undefined,undefined,undefined]);
+});
+
+test('a validated scene needs a review report but no capture from a later fast preview',async t=>{
+  const calls=[];
+  const {call,base,source}=await fixture(t,(_,draftPreview,view,{deferValidation,continuationId,skipHandoff})=>{
+    calls.push({deferValidation,continuationId,skipHandoff});
+    return deferValidation?{draftPreview:true}:{strictValidated:true};
+  },undefined,{shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  const version={workingCopyId,draftVersion};
+  await call('preview_working_copy',version);
+  const fast=await call('preview_working_copy',{...version,view:{backgroundValidation:true}});
+  assert.equal(fast.validation.status,'pending');
+  await source.drainValidations();
+  assert.ok((await call('review_working_copy',version)).reportId);
+  assert.deepEqual(calls,[
+    {deferValidation:undefined,continuationId:undefined,skipHandoff:undefined},
+    {deferValidation:true,continuationId:undefined,skipHandoff:true}
+  ]);
 });
 
 test('a pending or failed background check skips new captures and permits an explicit retry',async t=>{
   const started=Promise.withResolvers(),release=Promise.withResolvers(),drafts=[],reviews=[];
-  const {call,base,source}=await fixture(t,async(_,draftPreview,view,{continuationId})=>{
+  const {call,base,source}=await fixture(t,async(_,draftPreview,view,{continuationId,skipHandoff})=>{
     if(draftPreview) {
+      assert.equal(skipHandoff,drafts.length?true:undefined);
       drafts.push(continuationId);
       return {draftPreview:true,...(view.includeStill?{still:cameraJpeg}:{})};
     }
@@ -1578,10 +1645,26 @@ test('a failed background review leaves the draft visible and its version isolat
   assert.equal(store.listBranches()[0].headRevisionId,base);
 });
 
+test('a room camera skips capture even when the host compiles the whole house',async t=>{
+  const calls=[];
+  const {call,base,source}=await fixture(t,(_,draftPreview,view,{continuationId,skipHandoff})=>{
+    calls.push({view,continuationId,skipHandoff});
+    return draftPreview?{draftPreview:true}:{strictValidated:true};
+  },undefined,{shareUnrenderedPreviews:true});
+  const {workingCopyId,draftVersion}=await call('open_working_copy',{branch:'main',fromRevisionId:base,operationId:'open'});
+  await call('preview_working_copy',{workingCopyId,draftVersion,view:{roomId:'annex',backgroundValidation:true}});
+  await source.drainValidations();
+  assert.deepEqual(calls,[
+    {view:{},continuationId:undefined,skipHandoff:true},
+    {view:{},continuationId:undefined,skipHandoff:undefined}
+  ]);
+});
+
 test('finishing a background room check cannot certify a newer edit',async t=>{
   const tasks=[],started=Promise.withResolvers(),release=Promise.withResolvers();
-  const {call,base}=await fixture(t,async(id,draftPreview,view,{deferValidation,continuationId})=>{
+  const {call,base}=await fixture(t,async(id,draftPreview,view,{deferValidation,continuationId,skipHandoff})=>{
     assert.equal(continuationId,undefined);
+    assert.equal(skipHandoff,draftPreview?true:undefined);
     if(draftPreview) return {draftPreview:true,draftRoomId:view.roomId};
     assert.deepEqual(view,{});
     assert.equal(deferValidation,undefined);

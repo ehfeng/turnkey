@@ -77,7 +77,7 @@ async function readSourceBatch(repository,commit,paths,limit) {
 }
 
 export function createSourceWorkingCopies({store, sql, transaction, repository, build:compileSource, renderStill, prewarm, waitUntil, runtimeDigest, retainedSceneFingerprint, retainedSceneWithRecords, verifyRetainedPreview, previewInputScope,
-  shareUnrenderedPreviews=false,roomDrafts=false,draftDetail,logSourcePerformance=false,makeId=()=>crypto.randomUUID()}) {
+  shareUnrenderedPreviews=false,roomDrafts=false,draftDetail,requireEditChanges=false,logSourcePerformance=false,makeId=()=>crypto.randomUUID()}) {
   const projectId=store.projectId;
   if (!repository?.id || !sourceOid(repository.initialCommit) || typeof compileSource !== 'function') throw new TypeError('A project-scoped Git repository and verified build provider are required.');
   const build=input=>compileSource({...input,state:withoutProjectExtensions(input.state)});
@@ -206,15 +206,26 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       // lookup and token issuance after checking ownership and version.
       warmCompute();
       const changesFrom=previous.baseCommit??sourceOf(sourceRevision(row.base).state);
-      const result=typeof repository.editWithChanges==='function'
+      const combined=typeof repository.editWithChanges==='function';
+      const result=combined
         ? await repository.editWithChanges(previous.commit,input.edits,changesFrom)
         : {commit:await repository.edit(previous.commit,input.edits)};
-      const {commit}=result;
+      const commit=result?.commit;
       if (!sourceOid(commit)) throw new Error('Source writer returned an invalid commit.');
-      const changedPaths=result.changedPaths??await repository.changes(changesFrom,commit);
+      // Older Git workers return only a commit. A host that guarantees a
+      // combined response can reject incomplete results without a second job.
+      let changedPaths=result.changedPaths;
+      if (changedPaths==null && (!combined || !requireEditChanges)) changedPaths=await repository.changes(changesFrom,commit);
+      if (!Array.isArray(changedPaths) || !changedPaths.every(path=>typeof path==='string')) throw new Error('Source writer returned an invalid changed path list.');
+      // Only these two measurements may cross the repository boundary into
+      // the edit receipt. Keep them out of the versioned working copy.
+      const {fetchedPackBytes,reusedGitRepository}=result.profile??{};
+      const profile=Number.isSafeInteger(fetchedPackBytes) && fetchedPackBytes>=0 && typeof reusedGitRepository==='boolean'
+        ? {fetchedPackBytes,reusedGitRepository} : null;
       return ()=>{
         expect(draft(row.id,owner),row.version);
-        return advance(row,{...previous,commit,changedPaths});
+        const updated=advance(row,{...previous,commit,changedPaths});
+        return profile ? {...updated,profile} : updated;
       };
     });
   }
@@ -573,17 +584,21 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       metrics.scene=published?'revision':'build';
       if(options.includeStill) metrics.still='combined';
       if(!published) warmCompute();
-      // A new view cannot replace an existing check. Avoid capturing a
-      // large result that could evict another version's pending review.
-      const capture=deferValidation && !roomId && !published && !building.has(keyFor(strictView)) &&
-        !validationStatus(row.id,input.draftVersion);
+      // Only pair a fresh house preview with a future strict compile. A
+      // validated scene can already supply that compile before review runs.
+      const pairReview=deferValidation && !roomId && !published && !building.has(keyFor(strictView)) &&
+        !validationStatus(row.id,input.draftVersion) && !first(
+          'SELECT 1 FROM source_builds WHERE project=? AND draft=? AND version=? AND view=?',
+          row.id,input.draftVersion,strictView);
       // An immediate review may start the strict build before the background
       // job. Consume once, so retries and clean rebuilds run independently.
       const pending=viewKey===strictView ? validating.get(validationKey(row.id,input.draftVersion)) : undefined;
-      const continuationId=capture ? crypto.randomUUID() : pending?.continuationId;
+      const continuationId=pairReview ? crypto.randomUUID() : pending?.continuationId;
       if(pending) pending.continuationId=undefined;
-      const {strictValidated,continuationId:ignored,...raw}=published ?? await build({projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,
+      const {strictValidated,continuationId:ignored,skipHandoff:ignoredSkip,...raw}=published ?? await build({
+        projectId,repositoryId:repository.id,sourceCommit:v.commit,state,draftPreview,workingCopyId:row.id,
         ...(deferValidation?{deferValidation:true}:{}),
+        ...(deferValidation && !pairReview?{skipHandoff:true}:{}),
         ...(continuationId?{continuationId}:{}),
         ...(separateStill && !options.includeStill?{prepareStill:true}:{}),
         draftVersion:input.draftVersion,view:draftRoomId?{...options,roomId:draftRoomId}:options,cacheOwner,cleanBuild});
