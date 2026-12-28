@@ -7,7 +7,33 @@ import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 import {buildWorker,workerConfig} from '../hosted/build-worker.mjs';
 import {localWorkerConfig} from '../hosted/build-local-compatibility.mjs';
+import {createHostedWorker} from '../hosted/worker.mjs';
+import {mcpVersion} from '../server/mcp-catalog.mjs';
 import {insideFootprint} from '../preview/wall-classification.mjs';
+
+const renderPath='/app/render-page.js?v='+mcpVersion;
+const sandbox={Origin:'null','Sec-Fetch-Mode':'cors','Sec-Fetch-Dest':'script'};
+
+test('only the public renderer bundle permits anonymous cross-origin script loading',async()=>{
+  const worker=createHostedWorker();
+  const env={APP_ASSETS:{fetch(request) {
+    const url=new URL(request.url);
+    assert.equal(url.searchParams.get('v'),mcpVersion);
+    return new Response(request.method==='HEAD'?null:'script',{headers:{'Content-Type':'text/javascript'}});
+  }}};
+  const load=(path,method='GET')=>worker.fetch(new Request('https://orchard.example'+path,{method,headers:sandbox}),env);
+  const script=await load(renderPath);
+  assert.equal(script.status,200);
+  assert.equal(script.headers.get('Access-Control-Allow-Origin'),'*');
+  assert.equal(script.headers.get('Access-Control-Allow-Credentials'),null);
+  assert.equal(script.headers.get('Cross-Origin-Resource-Policy'),'cross-origin');
+  assert.equal(await script.text(),'script');
+  assert.equal((await load(renderPath,'HEAD')).headers.get('Access-Control-Allow-Origin'),'*');
+  assert.equal((await load(renderPath,'POST')).status,405);
+  const sibling=await load('/app/house-review.js?v='+mcpVersion);
+  assert.equal(sibling.status,200);
+  assert.equal(sibling.headers.get('Access-Control-Allow-Origin'),null);
+});
 
 test('the Worker build embeds app assets while retaining existing archive storage and object classes',async t=>{
   const root=await mkdtemp(join(tmpdir(),'turnkey-consolidation-'));
@@ -112,11 +138,17 @@ test('the Worker build embeds app assets while retaining existing archive storag
   assert.equal(adapter.status,200);
   assert.match(adapter.headers.get('Content-Type'),/javascript/);
   assert.match(await adapter.text(),/X-Turnkey-View/);
-  const renderBundle=await get('/app/render-page.js');
+  const renderBundle=await get(renderPath,{headers:sandbox});
   assert.equal(renderBundle.status,200);
   assert.match(renderBundle.headers.get('Content-Type'),/javascript/);
+  assert.equal(renderBundle.headers.get('Access-Control-Allow-Origin'),'*');
+  assert.equal(renderBundle.headers.get('Access-Control-Allow-Credentials'),null);
+  const cached=await get(renderPath,{headers:{...sandbox,'If-None-Match':renderBundle.headers.get('ETag')}});
+  assert.equal(cached.status,304);
+  assert.equal(cached.headers.get('Access-Control-Allow-Origin'),'*');
   const renderCode=await renderBundle.text();
-  assert.ok(renderCode.length>0);
+  assert.match(renderCode,/window\.turnkeyMountComparisonStage\s*=/);
+  assert.match(renderCode,/window\.turnkeyRender\s*=/);
   assert.doesNotMatch(renderCode,/^import\s|^export\s|import\s*\(/m);
   const onboardingBundle=await get('/app/onboarding.js');
   assert.equal(onboardingBundle.status,200);
@@ -149,6 +181,7 @@ test('the Worker build embeds app assets while retaining existing archive storag
   assert.ok(stylesheet, 'the workspace links to its bundled stylesheet');
   const styles = await get(stylesheet, {headers:{Cookie:'__Host-turnkey-editor='+'a'.repeat(64)}});
   assert.equal(styles.status, 200);
+  assert.equal(styles.headers.get('Access-Control-Allow-Origin'),null);
   const css = await styles.text();
   for (const name of brandFonts) {
     const font = await readFile(new URL('../preview/brand/'+name,import.meta.url));

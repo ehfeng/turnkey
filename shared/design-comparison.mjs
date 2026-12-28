@@ -1,22 +1,47 @@
 // This function also runs in an opaque, sandboxed MCP App frame. The host
 // supplies both previews with one tool result. Flipping never reads the network.
-function connectComparison() {
+function connectComparison(rendererUrl) {
   const root=document.querySelector('main'), link=root.querySelector('a');
   const status=root.querySelector('[role=status]'), card=root.querySelector('article');
   const flip=card.querySelector('button'), frame=card.querySelector('figure'), fallback=card.querySelector('small');
   const labels=[...flip.querySelectorAll('span')];
-  let observer,openLinks=false,id=1,generation=0,received=false;
-  const {send,theme,show,compat}={
+  const tools=card.querySelector('footer'), reset=tools.querySelector('button');
+  let observer,openLinks=false,id=1,received=false,loading,controller;
+  const {send,theme,loadViewer,show,compat}={
     send(body) {parent.postMessage({jsonrpc:'2.0',...body},'*');},
     theme(context) {
       if (context?.theme) document.documentElement.dataset.theme=context.theme;
     },
+    loadViewer() {
+      if (window.turnkeyMountComparisonStage) return window.turnkeyMountComparisonStage;
+      if (!rendererUrl) return;
+      // Only the server's public viewer code may load here. Neither the home
+      // nor its URL is sent to the script host. Model data arrives over MCP.
+      return loading ??= new Promise(resolve=>{
+        const script=document.createElement('script');
+        script.crossOrigin='anonymous';
+        script.referrerPolicy='no-referrer';
+        const timer=setTimeout(()=>resolve(),10000);
+        script.onload=script.onerror=()=>{
+          clearTimeout(timer);
+          resolve(window.turnkeyMountComparisonStage);
+        };
+        script.src=rendererUrl;
+        document.head.append(script);
+      });
+    },
     async show(result,metadata) {
-      const version=++generation;
+      controller?.abort();
+      controller=new AbortController();
+      const {signal}=controller;
       const info=result?.comparison;
       card.hidden=!info;
       status.hidden=!!info;
       frame.replaceChildren();
+      tools.hidden=true;
+      reset.onclick=null;
+      fallback.hidden=false;
+      fallback.textContent='Room previews unavailable.';
       flip.disabled=true;
       flip.removeAttribute('aria-label');
       flip.onclick=null;
@@ -40,35 +65,70 @@ function connectComparison() {
           link.hidden=false;
         }
       } catch { /* A missing or unusable viewer URL leaves the summary intact. */ }
-      const data=metadata?.comparisonImages;
-      fallback.hidden=Array.isArray(data) && data.length===2 && data.every(s=>typeof s==='string' && s);
-      if (!fallback.hidden) return;
-      const images=data.map((png,i)=>{
-        const image=new Image();
-        image.alt=titles[i]+' schematic';
-        image.src='data:image/png;base64,'+png;
-        return image;
-      });
-      // If a client strips or blocks either PNG, keep both labels, summary
-      // and the deep link. Don't mix a late preview with newer labels.
-      try {await Promise.all(images.map(image=>image.decode()));}
-      catch {
-        if (version===generation) fallback.hidden=false;
-        return;
-      }
-      if (version!==generation) return;
-      let selected=0;
-      const {display}={
+      let selected=0,stage,images=[];
+      const {display,still}={
         display() {
-          labels.forEach((el,i)=>el.classList.toggle('active',selected===i));
+          flip.disabled=!stage && !images.length;
+          labels.forEach((el,i)=>el.classList.toggle('active',!flip.disabled && selected===i));
           images.forEach((img,i)=>img.hidden=selected!==i);
+          if (flip.disabled) return flip.removeAttribute('aria-label');
           flip.setAttribute('aria-label','Showing '+titles[selected]+'. Switch to '+titles[1-selected]);
         },
+        async still() {
+          if (signal.aborted) return;
+          stage?.dispose();
+          stage=null;
+          tools.hidden=true;
+          frame.replaceChildren();
+          fallback.hidden=false;
+          fallback.textContent='Room previews unavailable.';
+          const data=metadata?.comparisonImages;
+          if (Array.isArray(data) && data.length===2 && data.every(s=>typeof s==='string' && s)) {
+            const pair=data.map((png,i)=>{
+              const image=new Image();
+              image.alt=titles[i]+' schematic';
+              image.src='data:image/png;base64,'+png;
+              return image;
+            });
+            try {
+              await Promise.all(pair.map(image=>image.decode()));
+              if (signal.aborted) return;
+              images=pair;
+              frame.append(...images);
+              fallback.textContent='Static preview';
+            } catch { /* Keep the summary and link if either PNG is blocked. */ }
+          }
+          display();
+        },
       };
-      display();
-      frame.append(...images);
-      flip.disabled=false;
-      flip.onclick=()=>{selected=1-selected;display();};
+      flip.onclick=async()=>{
+        selected=1-selected;
+        if (stage) {
+          try { await stage.select(selected); }
+          catch { return still(); }
+        }
+        if (!signal.aborted) display();
+      };
+      const states=metadata?.comparisonScene;
+      if (!Array.isArray(states) || states.length!==2) return still();
+      fallback.textContent='Loading 3D…';
+      try {
+        const mount=await loadViewer();
+        if (signal.aborted) return;
+        if (!mount) return still();
+        const viewport=document.createElement('div');
+        viewport.className='viewport';
+        frame.append(viewport);
+        const room=info.roomId ? states[0].model.rooms[0].id : undefined;
+        stage=await mount(viewport,states,room,{signal});
+        if (signal.aborted) return;
+        viewport.addEventListener('webglcontextlost',still,{capture:true,once:true,signal});
+        reset.onclick=()=>stage.reset();
+        tools.hidden=false;
+        fallback.hidden=!states.some(state=>state.design.instances.length);
+        fallback.textContent='Furniture shown as measured boxes.';
+        display();
+      } catch { return still(); }
     },
     // Older ChatGPT hosts expose output and widget-only metadata separately.
     // https://developers.openai.com/plugins/reference
@@ -109,6 +169,7 @@ function connectComparison() {
       show(msg.params?.structuredContent,msg.params?._meta);
     }
     if (msg.method==='ui/resource-teardown') {
+      controller?.abort();
       observer?.disconnect();
       send({id:msg.id,result:{}});
     }
@@ -119,7 +180,7 @@ function connectComparison() {
     protocolVersion:'2026-01-26',appCapabilities:{}}});
 }
 
-export function designComparisonHtml() {
+export function designComparisonHtml(rendererUrl) {
   return `<!doctype html><html lang="en">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Compare saved designs</title>
@@ -134,16 +195,24 @@ export function designComparisonHtml() {
   a:focus-visible,button:focus-visible {outline:2px solid var(--link);outline-offset:3px}
   p {margin:10px 0 0}
   small {color:var(--muted)}
-  button {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:0;margin:12px 0 0;
+  [hidden] {display:none!important}
+  article>button {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:0;margin:12px 0 0;
     background:none;width:100%;border:1px solid var(--line);border-radius:5px;color:var(--ink);
     font:500 13px/1.35 system-ui,sans-serif;overflow:hidden;cursor:pointer}
   button:disabled {cursor:default;opacity:1;border-width:1px 0;border-radius:0;text-align:left}
   button:disabled span {padding-left:0;border:0}
-  span {padding:8px;display:grid;align-items:center;min-height:28px;overflow-wrap:anywhere}
-  span+span {border-left:1px solid var(--line)}
+  article>button span {padding:8px;display:grid;align-items:center;min-height:28px;overflow-wrap:anywhere}
+  article>button span+span {border-left:1px solid var(--line)}
   .active {background:#af4221;color:#fffdf9}
   figure {margin:10px 0 0;border-radius:5px;background:#fbfaf6}
   figure:empty {display:none}
+  .viewport {position:relative;height:clamp(245px, 60vw,400px);overflow:hidden;border-radius:inherit}
+  .viewport canvas {display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+  .viewport canvas:active {cursor:grabbing}
+  .viewport canvas:focus-visible {outline:2px solid var(--link);outline-offset:-3px}
+  footer {display:flex;gap:12px;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px}
+  footer button {background:none;border:0;padding:10px 0;color:var(--link);font:inherit;white-space:nowrap;cursor:pointer}
+  @media(pointer:coarse){footer button{min-height:44px}}
   img:not([hidden]) {display:block;width:100%;max-height:320px;object-fit:contain;border-radius:inherit}
 </style>
 <main>
@@ -152,9 +221,10 @@ export function designComparisonHtml() {
     <header><h1></h1><a hidden target="_blank" rel="noopener noreferrer">Open in Turnkey ↗</a></header>
     <button type="button" disabled><span></span><span></span></button>
     <figure aria-live="polite"></figure>
-    <p></p>
+    <footer hidden>Drag to rotate · Scroll or pinch to zoom <button type="button">Reset view</button></footer>
     <small>Room previews unavailable.</small>
+    <p></p>
   </article>
 </main>
-<script>(${connectComparison.toString()})();</script></html>`;
+<script>(${connectComparison.toString()})(${JSON.stringify(rendererUrl ?? null).replaceAll('<','\\u003c')});</script></html>`;
 }

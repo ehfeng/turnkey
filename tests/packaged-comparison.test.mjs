@@ -71,6 +71,11 @@ test('the packaged MCP compares two pinned designs after the branch advances', a
   assert.equal(url.searchParams.get('revision'),from);
   assert.equal(url.searchParams.get('compareTo'),to);
   assert.ok(result.content.some(block=>block.text?.includes(diff.viewerUrl)));
+  const scene=result._meta.comparisonScene;
+  assert.deepEqual(scene.map(state=>state.design.instances[0].xMm),[900,3600]);
+  assert.equal(diff.comparisonScene,undefined);
+  assert.match(app.text,/\/app\/render-page\.js\?v=/);
+  assert.deepEqual(app._meta.ui.csp,{connectDomains:[],resourceDomains:[origin]});
   const images=result._meta.comparisonImages;
   assert.equal(images.length,2);
   assert.ok(images[0]!==images[1]);
@@ -83,6 +88,7 @@ test('the packaged MCP compares two pinned designs after the branch advances', a
     assert.ok(!JSON.stringify(diff).includes(images[i]));
   }
   const reverse=await call('compare_revisions',{from:to,to:from,roomId});
+  assert.deepEqual(reverse._meta.comparisonScene,[scene[1],scene[0]]);
   assert.ok(reverse._meta.comparisonImages[0]===images[1] && reverse._meta.comparisonImages[1]===images[0]);
   assert.equal(store.listBranches()[0].headRevisionId,newest);
   assert.equal(writes(),before);

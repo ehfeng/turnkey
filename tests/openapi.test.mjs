@@ -128,6 +128,7 @@ test('native operations return the documented fields through account HTTP',async
   const compared = await call('compare_revisions',{from:revisionId,to:saved.revisionId});
   assert.equal(new URL(compared.viewerUrl).searchParams.get('compareTo'),saved.revisionId);
   assert.ok(!Object.hasOwn(compared,'comparisonImages'));
+  assert.ok(!Object.hasOwn(compared,'comparisonScene'));
   await call('list_project_history',{head:saved.revisionId,limit:1});
   await call('create_branch',{fromRevisionId:revisionId,name:'alternative',operationId:'fork'});
   assert.deepEqual(checked,new Set(Object.values(paths).flatMap(({post})=>post ? [post.operationId] : [])));

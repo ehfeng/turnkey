@@ -1,7 +1,7 @@
 import {finishRangeText} from '../shared/finish-range-data.mjs';
 import {catalogMetadata, mcpVersion} from './mcp-catalog.mjs';
 import {impactContents, impactResource, impactText, isSiteUpdate, withImpactTemplate} from './renovation-mcp.mjs';
-import {comparisonContents,comparisonResource,withComparisonTemplate} from './comparison-mcp.mjs';
+import {comparisonContents,comparisonPreview,comparisonResource,comparisonUri,withComparisonTemplate} from './comparison-mcp.mjs';
 import {checkMcpCall, mcpDocumentation, mcpTools} from './mcp-surface.mjs';
 import { jsonResponse, projectError, projectErrorHeaders, readJsonRequest } from './project-api.mjs';
 
@@ -160,7 +160,7 @@ export async function handleProjectMcpRequest(request, service) {
       case 'resources/templates/list': {
         if (!service.renovationApp && !service.comparisonApp) return unknown();
         if (params.cursor !== undefined) return jsonResponse(rpcError(id, -32602, 'This resource list is not paginated. Omit cursor.'));
-        const resources=[service.renovationApp && impactResource,service.comparisonApp && comparisonResource].filter(Boolean);
+        const resources=[service.renovationApp && impactResource,service.comparisonApp && comparisonResource(new URL(request.url).origin)].filter(Boolean);
         const list = method === 'resources/list' ? {resources} : {resourceTemplates:[]};
         return respond({...list, ...(!legacy && privateCatalog)});
       }
@@ -168,7 +168,7 @@ export async function handleProjectMcpRequest(request, service) {
         if (!service.renovationApp && !service.comparisonApp) return unknown();
         // https://modelcontextprotocol.io/specification/2026-07-28/server/resources#error-handling
         if (typeof params.uri !== 'string') return jsonResponse(rpcError(id, -32602, 'Supply a resource URI.'));
-        if (service.comparisonApp && params.uri===comparisonResource.uri)
+        if (service.comparisonApp && params.uri===comparisonUri)
           return respond({contents:[await comparisonContents(new URL(request.url).origin)], ...(!legacy && privateCatalog)});
         if (!service.renovationApp || params.uri !== impactResource.uri) return jsonResponse(rpcError(id, legacy ? -32002 : -32602, 'Resource not found.'));
         return respond({contents:[await impactContents()], ...(!legacy && privateCatalog)});
@@ -228,11 +228,13 @@ export async function handleProjectMcpRequest(request, service) {
           }
           let content;
           if (params.name==='compare_revisions' && result?.comparison) {
-            const {comparisonImages,...diff}=result;
-            // The ordinary result remains a usable semantic diff and link in
-            // text-only clients. Keep both PNGs out of the model context.
-            return respond({structuredContent:diff,content:[{type:'text',text:JSON.stringify(diff)}],
-              ...(comparisonImages && {_meta:{comparisonImages}}),isError:false});
+            const {[comparisonPreview]:preview,...diff}=result;
+            const text=JSON.stringify(diff);
+            // Keep the model-facing diff intact. Budget optional card data
+            // against the full wire size, including the escaped text copy.
+            // https://claude.com/docs/connectors/building/mcp-apps/troubleshooting
+            const _meta=await preview?.(145000-text.length-JSON.stringify(text).length);
+            return respond({structuredContent:diff,content:[{type:'text',text}],...(_meta && {_meta}),isError:false});
           } else if (params.name==='show_finish_ranges') {
             content = [{type:'text',text:finishRangeText(result)}];
           } else if (isSiteUpdate(params.name) && result?.impact) {

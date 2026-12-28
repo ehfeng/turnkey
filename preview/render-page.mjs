@@ -1,6 +1,9 @@
-// This entry runs only in an isolated Browser Run page. Input consists of the
-// viewer's projected scene and geometry, never executable project builders.
+// Browser Run and the sandboxed comparison card share this self-contained
+// renderer. The bundle contains no project state or executable project builders.
 import {createProjectStage} from './project-stage.mjs';
+import {mountComparisonStage} from './comparison-stage.mjs';
+
+window.turnkeyMountComparisonStage = mountComparisonStage;
 
 const geometry = new Map();
 let stage, basePose;

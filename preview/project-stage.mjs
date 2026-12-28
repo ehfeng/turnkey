@@ -886,6 +886,12 @@ export function createProjectStage(container, options = {}) {
       draw();
     },
     orbit,
+    pan(x, y) {
+      if (controls.enabled && controls.enablePan) controls.pan(x, y);
+    },
+    zoom(factor) {
+      if (controls.enabled && controls.enableZoom && Number.isFinite(factor) && factor > 0) controls.dollyIn(1 / factor);
+    },
     capture() {
       // The stage preserves its drawing buffer. Read the last displayed pixels,
       // including intervening camera changes, without submitting another frame.

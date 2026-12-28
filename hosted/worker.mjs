@@ -105,7 +105,17 @@ function mayUseArchive(q) {
 async function dispatch(request, env, fetchLegacy, assets, ctx, url = new URL(request.url)) {
   const path=url.pathname;
   const isRead=request.method==='GET'||request.method==='HEAD';
-  if(path.startsWith('/app/') && !path.startsWith('/app/workspace/')) return isRead?assets.fetch(request):readonly();
+  if (path.startsWith('/app/') && !path.startsWith('/app/workspace/')) {
+    if (!isRead) return readonly();
+    const asset = await assets.fetch(request);
+    // MCP Apps load this code-only bundle anonymously from a sandboxed frame.
+    // Keep the workspace and all project data behind their own access checks.
+    if (path !== '/app/render-page.js' || !(asset.ok || asset.status === 304)) return asset;
+    const script = new Response(asset.body, asset);
+    script.headers.set('Access-Control-Allow-Origin', '*');
+    script.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+    return script;
+  }
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(env.PROJECT_ID || ''))
     return new Response('Project unavailable.', {status:503,headers:privateHeaders});
   if (env.IDENTITY_ORIGIN && (identityPaths.has(path) || editorCallbacks.has(path))) {

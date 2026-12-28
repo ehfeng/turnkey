@@ -1,12 +1,12 @@
 # Changelog
 
-## 0.68.0
+## 0.69.0
 
 In **Versions → Compare options**, choose **A/B comparison** to flip between two saved designs at the same camera. Space switches sides while the switch has focus. Copying the link preserves both revisions even after a branch advances. Opening it requires existing access to the home.
 
-The read-only MCP tool [`compare_revisions`](docs/project-api.md#compare-two-saved-designs) now returns a private viewer link and supports an interactive room card. Its optional `roomId` focuses the preview. The full design diff remains available in every client.
+The read-only MCP tool [`compare_revisions`](docs/project-api.md#compare-two-saved-designs) now returns a private viewer link and a 3D comparison card for compatible designs. Drag to rotate, pinch or scroll to zoom and switch between designs without losing your angle. Its optional `roomId` focuses the preview. The full design diff remains available in every client.
 
-Upgrade the app and workspace first, followed by the project coordinators. Refresh the client’s tool and resource catalogs. The preview compiler is unchanged.
+Upgrade the app and workspace first, including the public `/app/render-page.js` bundle, followed by the project coordinators. Refresh the client’s tool and resource catalogs. The preview compiler is unchanged.
 
 ## 0.67.1
 
