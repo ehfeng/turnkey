@@ -1,5 +1,7 @@
 # Benchmarks
 
+[Conversational editing project brief](agent-editing.md) · Run `node tests/benchmarks/agent-turn.mjs` for the local two-bench experiment.
+
 ## Whole-house review in 0.67.0
 
 Run `node tests/benchmarks/compiler-cache.mjs ../turnkey-0661 5 1 0 shared` against an installed 0.66.1 checkout to measure a fast preview followed by its pending strict review. The shared edit calls a function outside the deterministic direct-edit subset. The benchmark alternates order and checks output parity and builder counts.
