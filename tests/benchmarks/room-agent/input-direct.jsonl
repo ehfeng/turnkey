@@ -1,0 +1,6 @@
+{"id":"direct1","model":"direct","scenario":"single","saved":false,"distanceMm":1350,"parseMs":0.698,"editMs":1,"checkMs":629,"checkedMs":643,"pushMs":684,"visibleMs":694,"frameCount":3}
+{"id":"direct2","model":"direct","scenario":"single","saved":false,"distanceMm":1350,"parseMs":0.842,"editMs":2,"checkMs":470,"checkedMs":484,"pushMs":531,"visibleMs":550,"frameCount":3}
+{"id":"direct3","model":"direct","scenario":"single","saved":false,"distanceMm":1350,"parseMs":0.791,"editMs":1,"checkMs":308,"checkedMs":320,"pushMs":379,"visibleMs":401,"frameCount":3}
+{"id":"direct4","model":"direct","scenario":"single","saved":false,"distanceMm":1350,"parseMs":0.714,"editMs":1,"checkMs":369,"checkedMs":384,"pushMs":442,"visibleMs":460,"frameCount":3}
+{"id":"direct5","model":"direct","scenario":"single","saved":false,"distanceMm":1350,"parseMs":0.667,"editMs":1,"checkMs":313,"checkedMs":322,"pushMs":376,"visibleMs":399,"frameCount":3}
+{"id":"direct6","model":"direct","scenario":"single","saved":false,"distanceMm":1350,"parseMs":0.661,"editMs":1,"checkMs":339,"checkedMs":348,"pushMs":405,"visibleMs":430,"frameCount":3}

@@ -2,7 +2,8 @@
 // A separate authenticated runner forwards the two ordinary project tools.
 // No credentials, scripts or arbitrary tool names cross this file boundary.
 import assert from 'node:assert/strict';
-import {readFile,writeFile,rename,mkdir} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
+import {readFile,writeFile,rename,mkdir,link} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {isDeepStrictEqual as equal} from 'node:util';
@@ -25,13 +26,25 @@ async function receive(file,limit=180000) {
   throw Error('Timed out waiting for '+file);
 }
 const print=data=>console.log(JSON.stringify(data));
+let pendingResult;
 if(cmd==='begin'){
   const intro=await receive('intro');
-  await writeFile(join(dir,'start'),JSON.stringify(Date.now()),{flag:'wx',mode:0o600});
+  // Readers must never see an empty start file. A hard link publishes the
+  // complete timestamp atomically and still rejects a second participant.
+  const clock=join(dir,'start-'+process.pid);
+  await writeFile(clock,JSON.stringify(Date.now()),{flag:'wx',mode:0o600});
+  await link(clock,join(dir,'start'));
   print(intro);
 }else if(cmd==='edit'){
-  await send('edit',{input:JSON.parse(args[0]),at:Date.now()});
-  print(await receive('receipt'));
+  if(existsSync(join(dir,'variant'))){
+    let n=1;
+    while(existsSync(join(dir,'submission-'+n)))n++;
+    await send('submission-'+n,{raw:args.join(' '),at:Date.now()});
+    print(await receive('result-'+n));
+  }else{
+    await send('edit',{input:JSON.parse(args[0]),at:Date.now()});
+    print(await receive('receipt'));
+  }
 }else if(cmd==='finish'){
   await send('finish',{reply:args.join(' '),at:Date.now()});
   console.log('Recorded');
@@ -41,7 +54,8 @@ if(cmd==='begin'){
   await mkdir(dir,{mode:0o700});
   try{await measure();}
   catch(error){
-    await send('receipt',{error:error.message}).catch(()=>{});
+    if(!existsSync(join(dir,'receipt')))await send('receipt',{error:error.message}).catch(()=>{});
+    if(pendingResult)await send(pendingResult,{error:'Trial stopped.'}).catch(()=>{});
     throw error;
   }
 }else throw Error('Invalid step');
@@ -55,7 +69,8 @@ async function measure(){
   const {validateToolArguments}=await import('../../../server/project-api.mjs');
   const {roomEditTools}=await import('../../../server/room-edit-tools.mjs');
   const {revision,branches,decisions,editPath,plan}=JSON.parse(await readFile(join(root,'setup.json'),'utf8'));
-  const {branch,model,scenario,progressive=false}=plan.find(row=>row.id===id);
+  const {branch,model,scenario,progressive=false,contextMode,commandMode,repeat}=plan.find(row=>row.id===id);
+  if(contextMode)assert.equal(progressive,true,'Input trials require immediate checked previews');
   const {projectId,id:baseRevisionId,state}=revision;
   assert.equal(editPath,'typed');
   const current=branches.find(row=>row.name===branch);
@@ -63,20 +78,42 @@ async function measure(){
   assert.equal(current.canEdit,true);
   const context=await roomEditContext({projectId,listBranches:()=>branches,getRevision:()=>revision,
     relatedDecisions:()=>decisions},{branch,roomId},{writer:true,names:new Set(['apply_project_edits'])});
-  const fixture=cases[scenario];
+  const {intro,parseEdit}=await import('./input-variants.mjs');
+  const trials=contextMode&&await import('./input-cases.mjs');
+  const fixture=(contextMode?trials.inputCases:cases)[scenario];
   const save=fixture.outcome==='saved';
   assert.equal(save,branch!=='main');
   const meter=await createFrameMeter({dir});
   try{
     await meter.prepare(context);
-    await send('intro',{request:fixture.request,context,
-      instructions:'Run edit with one quoted JSON object {"actions":[...],"clearances":[{"instanceIds":["ID","ID"],"minimumMm":0}]}. '+
-        'Include both pairs in order. Omit minimumMm when no minimum is given. '+
-        'Use actions {"type":"move_toward","id":"ID","targetId":"ID","distanceMm":100} or {"type":"rotate_by","id":"ID","degrees":90}. '+
-        'The host binds the room, revision and requested preview or conditional save. Use whole mm. '+
-        'Then run finish with one quoted sentence giving outcome and both gaps, with mm after each.'});
+    const packet=intro(context,fixture.request,contextMode??'full',commandMode??'json');
+    if(contextMode)await send('variant',true);
+    await send('intro',packet);
     const start=await receive('start');
-    const {input,at:editAt}=await receive('edit');
+    let input,editAt,metrics;
+    if(contextMode){
+      // The answer key only gates the experiment. Never correct a submission
+      // on the agent's behalf or expose the expected command on a retry.
+      const limit=model==='race'?1:3;
+      let firstAt;
+      for(let attempts=1;attempts<=limit;attempts++){
+        const {raw,at}=await receive('submission-'+attempts);
+        pendingResult='result-'+attempts;
+        firstAt??=at;
+        try{
+          input=parseEdit(raw,commandMode,context);
+          assert.deepEqual(input,trials.expectedInputs[scenario]);
+          editAt=at;
+          metrics={contextMode,commandMode,repeat,attempts,firstTry:attempts===1,firstEditMs:firstAt-start,
+            promptBytes:Buffer.byteLength(JSON.stringify(packet)),editBytes:Buffer.byteLength(raw),readyMs:Date.now()-start};
+          break;
+        }catch(error){
+          await send(pendingResult,{error:attempts===limit?'Trial stopped.':'No change. Check requested actions, targets, measurements, order and format. Retry edit.'});
+          pendingResult=undefined;
+          if(attempts===limit)throw error;
+        }
+      }
+    }else ({input,at:editAt}=await receive('edit'));
     const scope={projectId,branch,baseRevisionId};
     const schema=roomEditTools.find(([name])=>name==='evaluate_room_edit')[2];
     validateToolArguments({...input,...scope,roomId},schema);
@@ -84,9 +121,12 @@ async function measure(){
     const {data:evaluation,at:checkedAt,elapsed:checkMs}=await call('check',{...scope,edits,queries});
     assert.equal(evaluation.baseRevisionId,baseRevisionId);
     assert.equal(evaluation.projectId,projectId);
+    assert.equal(evaluation.branch,branch);
+    assert.deepEqual(evaluation.affectedObjectIds.toSorted(),edits.map(e=>e.id).toSorted());
     assert.deepEqual(evaluation.results.map(r=>r.query),queries);
     const checked=checkRoomClearances(evaluation,input.clearances);
     assert.equal(checked.status,'pass');
+    assert.ok(checked.clearances.every(g=>g.status==='measured'&&(g.minimumMm===undefined||g.met===true)));
     const gaps=checked.clearances.map(row=>row.distanceMm);
     const pairsOK=fixture.gaps.every(([a,b,min],i)=>{
       const gap=checked.clearances[i];
@@ -138,12 +178,16 @@ async function measure(){
       await meter.push(result);
     }
     await send('receipt',result);
+    if(pendingResult){
+      await send(pendingResult,result);
+      pendingResult=undefined;
+    }
     const {reply,at:answerAt}=await receive('finish');
     await meter.reply(result);
     const {visibleAt,controlAt,pushAt,replyAt,frameCount,confirmAt,savedAt}=await meter.report();
     const posesOK=edits.length===Object.keys(fixture.poses).length&&edits.every(e=>equal(e.pose,fixture.poses[e.id]));
     const gapsOK=equal(gaps,fixture.gaps.map(g=>g[3]));
-    const row={id,model,scenario,...(progressive&&{progressive,confirmMs:confirmAt-start,savedMs:Math.round(savedAt-start)}),posesOK,gapsOK,reply,frameCount,checkMs,writeMs,
+    const row={id,model,scenario,...metrics,...(progressive&&{progressive,confirmMs:confirmAt-start,savedMs:Math.round(savedAt-start)}),posesOK,gapsOK,reply,frameCount,checkMs,writeMs,
       ...Object.fromEntries(Object.entries({editAt,checkedAt,resultAt,receivedAt,pushAt,visibleAt,answerAt,replyAt,controlAt})
         .map(([name,at])=>[name.replace('At','Ms'),Math.round(at-start)]))};
     await send('report',row);

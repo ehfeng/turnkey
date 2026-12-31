@@ -1,5 +1,7 @@
 # Faster room edits with Sol and Terra
 
+See [the input and parallelism study](input.md) for the effects of room size, command format, concurrent reads, two simultaneous agents and a single-move shortcut on first visible change.
+
 See [hosted first-visible measurements](hosted.md) for checked previews, confirmed saves and the reply-gated control.
 
 See the [multi-object follow-up](complex.md) for timed tests of the host SDK, conditional saves, blocked edits and previews.
