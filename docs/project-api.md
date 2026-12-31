@@ -353,6 +353,20 @@ For a what-if, call `room.evaluate({actions, clearances})` without an operation 
 - Only `saved: true` confirms a write. A blocked, warning, incomplete or unchanged result leaves the branch alone. The returned `edits` and `clearances` describe the candidate. The accompanying `context` describes the persisted revision and can seed a follow-up. Discard it on a change of user, project, branch, selection, decisions, permissions or version. A retry after someone else edits may have `stale: true`.
 - Source-backed homes use `working_copy`. Supply both `workingCopyId` and the current `draftVersion` for private draft inputs. Only the owner can read them. Source objects and generated geometry remain unchecked. Use the existing draft editing, preview and strict review process for publication. The relative actions require `typed` native geometry.
 
+### Show room edits before the agent replies
+
+When `evaluate_room_edit` or `apply_room_edit` advertises a room edit resource, mount the MCP App on its tool result. A client can preload the versioned template via `resources/read`. Keep the data scoped to the authorized user and tool call. The card receives the result through `ui/notifications/tool-result` or the client's tool output globals. No additional request, rendering service or assistant message is required.
+
+The schematic shows furniture locations and horizontal gaps. In `preview` mode it overlays the proposed poses on the current room. In `saved` mode it draws the confirmed revision. In `unchanged` mode it keeps the persisted furniture in place and reports the reason and proposed measurements. The card withholds the plan for incomplete geometry, a mismatched revision or a stale receipt. Full structured results remain available without a card.
+
+For a host that supports updating one panel twice, an explicitly requested save can start with a checked preview.
+
+```js
+const result = await room.applyWithPreview({actions, clearances, operationId}, showRoomResult);
+```
+
+The callback receives a passing **unsaved** preview before the host starts the write. A failed check leaves the room unchanged. The save repeats validation at the same pinned head and sends its own result. A new revision can still cause a conflict. Keep unsaved previews separate from the committed model and refresh on conflict. On transport errors, display the uncertainty and resolve the operation via its receipt or `room.apply` using the original input. This optional two-call flow adds a check. The existing `room.apply` method performs just one checked write.
+
 ### Check geometry and save clearance rules
 
 On a native model, read `get_model_documentation` with `topic: "spatial"` for examples. Both tools take read access. The HTTP equivalents are POST `/tools/query_geometry` and `/tools/evaluate_project_edits` under the project API. Source-backed revisions still require a working copy and full review.

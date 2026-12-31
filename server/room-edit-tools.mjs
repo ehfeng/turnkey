@@ -38,7 +38,7 @@ const context=object({
     ['id','originMm','yawDeg','polygonMm']),
   furniture:array(object({id,name:text,assetRevision:id,xMm:number,yMm:number,zMm:number,yawDeg:number,
     widthMm:dimension,depthMm:dimension,heightMm:dimension,placementEnvelope:{enum:['measured','declared','unknown']},
-    support:text,bounds:record,solidCount:{type:'integer'},supportInstanceId:id,wallMount:record},
+    support:text,offsetMm:point,bounds:record,solidCount:{type:'integer'},supportInstanceId:id,wallMount:record},
   ['id','placementEnvelope','widthMm','depthMm','heightMm'])),
   selection:{type:['object','null'],properties:{instanceId:id}},walls:array(record),openings:array(record),
   constraints:array(record),relatedDecisions:array(record),recordedDecisions:array(record),
@@ -48,7 +48,9 @@ const context=object({
 const {results,...report}=spatialReportSchema.properties;
 const checkedGap=object({...gap.properties,status:{enum:['measured','unknown']},distanceMm:number,
   previousDistanceMm:number,levelId:id,reason:{type:'string'},met:boolean},['instanceIds','status']);
-const common={...editBase,...report,saved:boolean,affectedObjectIds:array(id),clearances:array(checkedGap),
+const common={...editBase,...report,saved:boolean,
+  displayMode:{enum:['saved','preview','unchanged'],description:'Only preview shows a hypothetical layout. On a stale saved receipt, the revision describes an earlier save.'},
+  affectedObjectIds:array(id),clearances:array(checkedGap),
   edits:array(object({type:{const:'move_furniture'},id,pose:object({xMm:number,yMm:number,yawDeg:number},[])}))};
 const result=object({...common,revisionId:id,headRevisionId:id,context,contextUnavailable:boolean},Object.keys(common));
 

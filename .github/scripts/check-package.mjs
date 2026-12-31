@@ -51,6 +51,14 @@ async function checkMcp(entry, projectId, version) {
     assert.equal(tool.annotations.readOnlyHint,name!=='apply_room_edit');
     assert.ok(tool.outputSchema);
   }
+  const uri='ui://turnkey/room-edit-'+version+'.html';
+  for (const name of ['apply_room_edit','evaluate_room_edit']) {
+    const tool=tools.find(t=>t.name===name);
+    assert.equal(tool._meta.ui.resourceUri,uri);
+    assert.ok(tool.outputSchema.required.includes('displayMode'));
+  }
+  const card=await rpc('resources/read',{uri});
+  assert.match(card.contents[0].text,/ui\/notifications\/tool-result/);
   const batch = tools.find(tool => tool.name === 'apply_project_edits');
   const layouts = tools.find(tool => tool.name === 'evaluate_layouts');
   assert.equal(layouts.inputSchema.properties.candidates.maxItems, 50);
@@ -170,6 +178,7 @@ async function checkPackage(archive) {
   };
   const requiredFiles = [
     'bin/api.mjs', 'bin/credentials.mjs', 'server/public-api.mjs', 'server/public-openapi.mjs',
+    'server/room-edit-card-mcp.mjs', 'shared/room-edit-card.mjs',
     'server/room-edit-context.mjs', 'server/room-edit-tools.mjs', 'server/room-edits.mjs', 'server/spatial-report.mjs',
     'server/public-schemas.mjs', 'server/layout-tools.mjs', 'docs/public-api.md', 'docs/cli-api.md',
     'skills/turnkey-design/SKILL.md', 'skills/turnkey-design/scripts/compare-layouts.mjs',
@@ -248,7 +257,7 @@ async function checkPackage(archive) {
       'home-region.test.mjs','home-region-cleanup.test.mjs','home-region-resilience.test.mjs',
       'home-recovery.test.mjs','home-onboarding.test.mjs','project-directory.test.mjs',
       'signup-region.test.mjs','signup-placement.test.mjs','browser-directory-access.test.mjs','review-layout-access.test.mjs',
-      'room-edit-context.test.mjs','room-edits.test.mjs','room-edit-mcp.test.mjs',
+      'room-edit-card.test.mjs','room-edit-context.test.mjs','room-edits.test.mjs','room-edit-mcp.test.mjs',
       'public-api.test.mjs','cli-api.test.mjs','layout-tools.test.mjs','openapi.test.mjs',
       'permit-estimate.test.mjs','project-permits.test.mjs','work-history.test.mjs','permit-mcp.test.mjs','permit-hosted.test.mjs',
       'project-extensions.test.mjs','project-extension-api.test.mjs','project-extension-boundaries.test.mjs',

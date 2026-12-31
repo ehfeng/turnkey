@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.71.1
+
+MCP Apps clients can show a [room plan and clearance results](docs/project-api.md#show-room-edits-before-the-agent-replies) when a room edit returns. The card distinguishes saved layouts, hypothetical previews and unchanged rooms. For an explicit save, hosts can optionally show a checked preview while the write is pending.
+
+Upgrade the account MCP service first so it can serve the new card. Then upgrade the project coordinators and refresh both tool and resource catalogs. The card draws locally from the authorized tool response. Pinned viewer pages, the preview compiler and public v1 HTTP operations are unchanged.
+
 ## 0.71.0
 
 MCP clients can [preload the selected room](docs/project-api.md#preload-a-room-for-conversational-editing) with `get_room_edit_context` or the `turnkey/room-edit-session` helper. On native designs, try ordered furniture moves, rotations and clearance checks with `evaluate_room_edit`. For an explicit save, `apply_room_edit` checks the final layout and saves a passing change in one revision. Responses include the room for the next turn. Source drafts retain their preview and review workflow.

@@ -7,7 +7,7 @@ function invalid(message,path) {
 
 // Resolve references against the running poses. Only the final batch needs to
 // fit, so coupled moves can pass through an occupied position without writing it.
-function roomBatch(state,{roomId,actions,clearances=[]}) {
+export function roomBatch(state,{roomId,actions,clearances=[]}) {
   if (!state.model.rooms.some(room=>room.id===roomId))
     throw projectError(404,'room_not_found','Select a room from the base revision.',{roomId});
   if (!Array.isArray(actions)||!actions.length||actions.length>16)
@@ -73,9 +73,13 @@ export function planRoomEdit(projectId,input,{base,evaluate}) {
   const {branch,roomId,baseRevisionId}=input;
   const {edits,queries}=roomBatch(base.state,input);
   const {state,issues,affectedObjectIds}=evaluate(edits);
-  const {results,...report}=spatialReport(state,queries,issues,base.state);
+  const checked=checkRoomClearances(spatialReport(state,queries,issues,base.state),input.clearances);
+  return {state,result:{projectId,branch,roomId,baseRevisionId,saved:false,edits,affectedObjectIds,...checked}};
+}
+
+export function checkRoomClearances({results,...report},requested) {
   const clearances=results.map(({query:{instanceIds},...measurement},i)=>{
-    const {minimumMm}=input.clearances[i];
+    const {minimumMm}=requested[i];
     const result={instanceIds,...measurement};
     if (minimumMm===undefined) return result;
     result.minimumMm=minimumMm;
@@ -92,7 +96,7 @@ export function planRoomEdit(projectId,input,{base,evaluate}) {
     return result;
   });
   if (report.status==='pass'&&report.truncated) report.status='incomplete';
-  return {state,result:{projectId,branch,roomId,baseRevisionId,saved:false,edits,affectedObjectIds,clearances,...report}};
+  return {...report,clearances};
 }
 
 export function roomEdit(store,input,actor,save) {

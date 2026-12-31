@@ -1,5 +1,7 @@
 # Faster room edits with Sol and Terra
 
+See [hosted first-visible measurements](hosted.md) for checked previews, confirmed saves and the reply-gated control.
+
 See the [multi-object follow-up](complex.md) for timed tests of the host SDK, conditional saves, blocked edits and previews.
 
 **31 December 2026 · Local study on Turnkey `188a24f` · No live home or deployment changes**

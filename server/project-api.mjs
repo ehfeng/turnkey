@@ -317,15 +317,18 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
         const result=save
           ? await measureSave(name,{edits:input.actions},()=>roomEdit(store,input,context.actor,true))
           : roomEdit(store,input,context.actor,false);
+        // This describes the original operation. A retry can return an earlier
+        // save. The refreshed packet flags that revision as stale separately.
+        const displayMode=result.saved ? 'saved' : !save && result.status==='pass' ? 'preview' : 'unchanged';
         try {
           const {branch,roomId,baseRevisionId}=input;
           const packet=await roomEditContext(store,{branch,roomId,revisionId:result.revisionId??baseRevisionId},
             {actor:reader.actor,writer:writer?.actor,sourceAuthoring,geometryAssets,names});
-          return {...result,context:packet};
+          return {...result,displayMode,context:packet};
         } catch (error) {
           // A failed refresh must never hide an already committed operation.
           if (!result.saved) throw error;
-          return {...result,contextUnavailable:true};
+          return {...result,displayMode,contextUnavailable:true};
         }
       }
       case 'get_project_session': {
@@ -517,6 +520,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
   }
   return { projectId: store.projectId, authenticate, execute, editLayout, boardSnapshot, workflows, listTools: publicTools, schema: projectSchema,
     comparisonApp:names.has('compare_revisions'),
+    roomEditApp:names.has('evaluate_room_edit') || names.has('apply_room_edit'),
     permitHistory:names.has('record_permit_event'),permitEstimates:names.has('estimate_duration'),
     renovationApp:names.has('show_finish_ranges') || names.has('preview_site_update') || names.has('record_site_update') };
 }

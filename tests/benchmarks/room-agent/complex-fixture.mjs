@@ -1,7 +1,7 @@
 // A separate room and measured catalog, on the same synthetic project as the simple trials.
 import {openFixture} from './fixture.mjs';
 export const roomId='sunroom',branch='main';
-const pieces=[
+export const pieces=[
   ['sofa',1200,1000,1300,1300],
   ['table',1200,600,4300,1300],
   ['bench',1200,400,1300,5300],

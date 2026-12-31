@@ -2,6 +2,7 @@ import {finishRangeText} from '../shared/finish-range-data.mjs';
 import {catalogMetadata, mcpVersion} from './mcp-catalog.mjs';
 import {impactContents, impactResource, impactText, isSiteUpdate, withImpactTemplate} from './renovation-mcp.mjs';
 import {comparisonContents,comparisonPreview,comparisonResource,comparisonUri,withComparisonTemplate} from './comparison-mcp.mjs';
+import {roomEditContents,roomEditResource,withRoomEditTemplate} from './room-edit-card-mcp.mjs';
 import {checkMcpCall, mcpDocumentation, mcpTools} from './mcp-surface.mjs';
 import { jsonResponse, projectError, projectErrorHeaders, readJsonRequest } from './project-api.mjs';
 
@@ -63,9 +64,11 @@ function validateProtocol(headers, id, method, params, version) {
   }
 }
 
+const hasResources=service=>service.renovationApp || service.comparisonApp || service.roomEditApp;
+
 function discovery(service, legacy) {
   const capabilities = { tools: {} };
-  if (service.renovationApp || service.comparisonApp) capabilities.resources = {};
+  if (hasResources(service)) capabilities.resources = {};
   // ChatGPT uses the draft capability, including on 2026-07-28 connections.
   // https://developers.openai.com/plugins/build/mcp-events#advertise-event-support
   if (service.events?.webhook) capabilities.events = {};
@@ -158,16 +161,20 @@ export async function handleProjectMcpRequest(request, service) {
       case 'ping': return respond({});
       case 'resources/list':
       case 'resources/templates/list': {
-        if (!service.renovationApp && !service.comparisonApp) return unknown();
+        if (!hasResources(service)) return unknown();
         if (params.cursor !== undefined) return jsonResponse(rpcError(id, -32602, 'This resource list is not paginated. Omit cursor.'));
-        const resources=[service.renovationApp && impactResource,service.comparisonApp && comparisonResource(new URL(request.url).origin)].filter(Boolean);
+        const resources=[service.renovationApp && impactResource,
+          service.comparisonApp && comparisonResource(new URL(request.url).origin),
+          service.roomEditApp && roomEditResource].filter(Boolean);
         const list = method === 'resources/list' ? {resources} : {resourceTemplates:[]};
         return respond({...list, ...(!legacy && privateCatalog)});
       }
       case 'resources/read': {
-        if (!service.renovationApp && !service.comparisonApp) return unknown();
+        if (!hasResources(service)) return unknown();
         // https://modelcontextprotocol.io/specification/2026-07-28/server/resources#error-handling
         if (typeof params.uri !== 'string') return jsonResponse(rpcError(id, -32602, 'Supply a resource URI.'));
+        if (service.roomEditApp && params.uri===roomEditResource.uri)
+          return respond({contents:[await roomEditContents()], ...(!legacy && privateCatalog)});
         if (service.comparisonApp && params.uri===comparisonUri)
           return respond({contents:[await comparisonContents(new URL(request.url).origin)], ...(!legacy && privateCatalog)});
         if (!service.renovationApp || params.uri !== impactResource.uri) return jsonResponse(rpcError(id, legacy ? -32002 : -32602, 'Resource not found.'));
@@ -192,8 +199,11 @@ export async function handleProjectMcpRequest(request, service) {
         const listed = await service.listTools(request, grant);
         // Account discovery has already filtered each project's catalog.
         const visible = service.catalogScope === 'account' ? listed : mcpTools(listed);
-        const tools = visible.map(tool=>service.comparisonApp && tool.name==='compare_revisions'
-          ? withComparisonTemplate(tool) : service.renovationApp ? withImpactTemplate(tool) : tool);
+        const tools = visible.map(tool=>{
+          if (service.roomEditApp) tool=withRoomEditTemplate(tool);
+          if (service.comparisonApp) tool=withComparisonTemplate(tool);
+          return service.renovationApp ? withImpactTemplate(tool) : tool;
+        });
         const _meta = service.catalogScope === 'account'
           ? await catalogMetadata(tools,'account','app') : await catalogMetadata(tools);
         return respond({tools, _meta, ...(!legacy && privateCatalog)});
