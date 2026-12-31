@@ -16,6 +16,7 @@ import { sourceReadBatchSize } from './source-tools.mjs';
 import { createPreviewReuse, previewVerifier } from './source-preview-reuse.mjs';
 
 const error = (status,code,message,details={}) => { throw projectError(status,code,message,details); };
+const inputKinds=['model','design','catalog','records'];
 const notFound = () => error(404,'working_copy_not_found','The working copy or version is unavailable.');
 export function guardSourcePublication(authoring,state,parent,context) {
   if (authoring) return authoring.guard(state,parent,context);
@@ -229,11 +230,26 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       };
     });
   }
+  // Internal preload. Pin one owned, immutable version and read only the base
+  // components it inherits. Unlike get(), inspection never starts compute.
+  function roomEditSnapshot({workingCopyId,draftVersion},ctx) {
+    const row=draft(workingCopyId,ownerOf(ctx));
+    expect(row,draftVersion);
+    const v=version(row,row.version);
+    const inherited=inputKinds.filter(key=>!Object.hasOwn(v.inputs??{},key));
+    const revision=store.getRevision(row.base,{kinds:['source','importProvenance',...inherited]});
+    const metadata=describe(row,v,revision.state);
+    const validation=validationStatus(row.id,row.version);
+    if (validation) metadata.validation=validation;
+    const merged={...revision.state,...v.inputs};
+    const state=Object.fromEntries(inputKinds.map(key=>[key,merged[key]??null]));
+    return {draft:metadata,state:enforcePhysicalCoverage(state),revision};
+  }
   function readInput(input,ctx) {
     const row=draft(input.workingCopyId,ownerOf(ctx));
     const {inputs}=version(row,input.draftVersion);
     const component=input.component;
-    if(!['model','design','catalog','records'].includes(component)) error(400,'invalid_working_inputs','Unknown design component.');
+    if(!inputKinds.includes(component)) error(400,'invalid_working_inputs','Unknown design component.');
     const state=Object.hasOwn(inputs??{},component) ? inputs : store.getRevision(row.base,{kinds:[component]}).state;
     const value=enforcePhysicalCoverage(state)[component]??null;
     if(!input.group && !input.id) return {component,value,draftVersion:input.draftVersion};
@@ -248,7 +264,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       expect(row,input.expectedDraftVersion);
       const components=input.components;
       const keys=Object.keys(components??{});
-      if(!keys.length || keys.some(k=>!['model','design','catalog','records'].includes(k) ||
+      if(!keys.length || keys.some(k=>!inputKinds.includes(k) ||
           !components[k] || typeof components[k]!=='object' || Array.isArray(components[k]))) {
         error(400,'invalid_working_inputs','Supply one or more model, design, catalog or records components.');
       }
@@ -267,7 +283,7 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
       checkDesignFields(before.design);
       const after=applyModelOperations(before,input.edits,[]);
       const inputs={...v.inputs};
-      for(const key of ['model','design','catalog','records']) if(!equal(before[key]??null,after[key]??null)) {
+      for(const key of inputKinds) if(!equal(before[key]??null,after[key]??null)) {
         inputs[key]=after[key];
         if(key!=='records') warmAfterCommit();
       }
@@ -920,5 +936,5 @@ export function createSourceWorkingCopies({store, sql, transaction, repository, 
     if(first("SELECT 1 FROM source_builds b JOIN source_drafts d ON b.project=d.project AND b.draft=d.id WHERE b.project=? AND d.owner=? AND json_extract(b.result,'$.outputId')=? LIMIT 1",owner,outputId)) return true;
     return Boolean(first("SELECT 1 FROM source_merge_builds b JOIN project_merge_plans p ON b.project=p.project AND b.plan=p.id WHERE b.project=? AND json_extract(b.candidate,'$.source.build.outputId')=? AND json_extract(p.document,'$.actor')=? LIMIT 1",outputId,typeof ctx.actor==='string'?ctx.actor:canonical(ctx.actor)));
   }
-  return {projectId,guard,open,get,list,read,readBatch,drainValidations:()=>Promise.all(Array.from(validating.values(),job=>job.task)),...(typeof repository.readLimited==='function'?{search}:{}),edit,readInput,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,preparePinSave,canView};
+  return {projectId,guard,open,get,list,read,readBatch,drainValidations:()=>Promise.all(Array.from(validating.values(),job=>job.task)),...(typeof repository.readLimited==='function'?{search}:{}),edit,readInput,roomEditSnapshot,replaceInputs,updateModel,preview,review,reconcile,commit,restore,prepareMerge,preparePinSave,canView};
 }

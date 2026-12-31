@@ -8,8 +8,13 @@ description: Inspect, model and compare rooms and furniture in a Turnkey home th
 Use the user's connected Turnkey tools, or run `turnkey api list_homes` on a signed-in host. Match the requested home by ID, name or URL. Clarify ambiguous matches. Browser defaults do not select a project. Keep credentials out of scripts and output.
 
 - Discover HTTP operations with `turnkey api openapi --project-id ID`. To run one, pipe JSON to `turnkey api NAME --input - --project-id ID`. Connected assistants use the same named operations directly. For per-project schemas, request `get_model_documentation` with topic `tool/NAME`.
-- Resolve the intended branch once with `list_branches`. Pass its exact head as `revisionId` to `get_model_documentation`. Check `editPath`. For an empty project read `setup` and check measurements and assumptions before initialization.
-- Read `get_room_context` and its related decisions. Use `find_model_objects` for IDs. Room footprints and wall endpoints use level-local millimeters. Furniture uses room-local millimeters relative to the room origin and yaw. Use measured placement envelopes for clearance. A rendered box alone does not establish free space.
+- For one known room on MCP, use a current preloaded packet or call `get_room_edit_context` when available. It supplies the observed revision, editing path, access, poses, constraints and decisions. Check these before editing. For private source inputs pass both the working copy ID and current draft version. Read missing evidence separately if incomplete or truncated.
+- Without this packet, resolve the intended branch once with `list_branches`. Pass its exact head as `revisionId` to `get_model_documentation`. Check `editPath`. For an empty project read `setup` and check measurements and assumptions before initialization.
+- If you need the full room, read `get_room_context` and its related decisions. Use `find_model_objects` for IDs. Room footprints and wall endpoints use level-local millimeters. Furniture uses room-local millimeters relative to the room origin and yaw. Use measured placement envelopes for clearance. A rendered box alone does not establish free space.
+
+## Make one furniture change or a group of changes
+
+When `editPath` is `typed` and the room tools are available, use `evaluate_room_edit` for what-ifs. For an explicit save, `apply_room_edit` checks and saves the whole group in one call. Pass the observed revision as `baseRevisionId`, list ordered moves and rotations and include every requested clearance and minimum. See topic `room_edits`. Ask when the target or direction is unclear. Report the measured gaps and whether `saved` is true. Use the returned context for a follow-up on the same unchanged room. Refresh after a conflict or change to user, scope, decisions or version. Preserve the operation ID for identical retries.
 
 ## Explore alternatives
 

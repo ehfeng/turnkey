@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.71.0
+
+MCP clients can [preload the selected room](docs/project-api.md#preload-a-room-for-conversational-editing) with `get_room_edit_context` or the `turnkey/room-edit-session` helper. On native designs, try ordered furniture moves, rotations and clearance checks with `evaluate_room_edit`. For an explicit save, `apply_room_edit` checks the final layout and saves a passing change in one revision. Responses include the room for the next turn. Source drafts retain their preview and review workflow.
+
+Upgrade the project coordinators and the account MCP service, refresh the client's catalog and wire preloading into room selection. The viewer, public v1 API and preview compiler require no changes.
+
 ## 0.70.0
 
 Saved comparisons now show two matched still images in chat. Scroll over the image or switch A/B below it. Select the image to open interactive 3D in a side panel or full screen where supported. Otherwise the image opens the private Turnkey viewer when available. The selected design and camera carry over into 3D and into copied comparison links.

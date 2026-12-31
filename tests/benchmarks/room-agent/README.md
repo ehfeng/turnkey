@@ -1,5 +1,7 @@
 # Faster room edits with Sol and Terra
 
+See the [multi-object follow-up](complex.md) for timed tests of the host SDK, conditional saves, blocked edits and previews.
+
 **31 December 2026 · Local study on Turnkey `188a24f` · No live home or deployment changes**
 
 Give the agent the current room and let it express a relative change in one action. For the three requests here, that reduced the median time to a recorded answer from **9.04 to 4.29 seconds**. Both models got the correct result in every scored run. When the client had to fetch the room first, one combined lookup followed by that action took **5.65 seconds**.

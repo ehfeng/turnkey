@@ -71,7 +71,7 @@ All events carry the emitting package's `version`. It can differ between the pub
 | Event | Numeric key | Additional groups | What it measures |
 | --- | --- | --- | --- |
 | `mcp_tool_call` | `durationMs` | `tool`, `scope` | One external tool handler per call, through response creation. Excludes client transfer, model thinking and discovery. Forwarding does not count twice. See [outcomes](hosted-worker.md#inspect-mcp-usage). |
-| `project_edit` | `durationMs` | `operation` | Authorized `apply_project_edits` after schema validation or browser `layout_save`. Separate success, conflict, rejected and error. Asynchronous preview work can outlive this call. |
+| `project_edit` | `durationMs` | `operation` | Authorized `apply_project_edits`, `apply_room_edit` or browser `layout_save`. Separate success, conflict, rejected and error. A checked room edit that returns `saved: false` logs `unchanged`. The room edit timer covers the store transaction and excludes the return context refresh. Asynchronous preview work can outlive this call. |
 | `project_access` | `durationMs` | `operation`, `placement` | Account app time including directory access for successful project opens, layout saves and presence connections on newly created homes. |
 | `native_preview` | `durationMs` | `stage` | One actual job, including failures. Check `geometryUploads`, `geometryReused`, `sceneBytes` and the last stage reached. Separate repairs from regular saves and inherited output. |
 | `source_preview` | `durationMs` | `mode`, `scene`, `still` | Current wait for a scene or still, excluding review report generation. Separate preview, deferred, background and review work. Strict checks may wait on an existing preview (`previewWaitMs`). |
