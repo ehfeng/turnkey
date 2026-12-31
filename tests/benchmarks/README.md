@@ -1,5 +1,7 @@
 # Benchmarks
 
+[Sol and Terra room-edit trials](room-agent/README.md) · Run `node tests/benchmarks/room-agent/summarize.mjs` to compare the measured workflows.
+
 [Conversational editing project brief](agent-editing.md) · Run `node tests/benchmarks/agent-turn.mjs` for the local two-bench experiment.
 
 ## Whole-house review in 0.67.0
