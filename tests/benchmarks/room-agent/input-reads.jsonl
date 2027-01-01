@@ -1,0 +1,12 @@
+{"mode":"parallel","listMs":458,"docsMs":561,"roomMs":819,"allMs":820}
+{"mode":"serial","listMs":880,"roomMs":544,"docsMs":590,"allMs":2014}
+{"mode":"parallel","listMs":526,"docsMs":947,"roomMs":1292,"allMs":1292}
+{"mode":"serial","listMs":428,"roomMs":447,"docsMs":724,"allMs":1599}
+{"mode":"parallel","roomMs":308,"docsMs":310,"listMs":694,"allMs":694}
+{"mode":"serial","listMs":609,"roomMs":1094,"docsMs":489,"allMs":2193}
+{"mode":"parallel","docsMs":691,"listMs":738,"roomMs":840,"allMs":840}
+{"mode":"serial","listMs":748,"roomMs":669,"docsMs":349,"allMs":1768}
+{"mode":"parallel","roomMs":323,"listMs":349,"docsMs":580,"allMs":580}
+{"mode":"serial","listMs":507,"roomMs":394,"docsMs":503,"allMs":1405}
+{"mode":"parallel","roomMs":620,"docsMs":621,"listMs":720,"allMs":721}
+{"mode":"serial","listMs":893,"roomMs":1141,"docsMs":419,"allMs":2453}

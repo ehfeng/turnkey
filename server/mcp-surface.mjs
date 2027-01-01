@@ -48,14 +48,14 @@ const workflows = [
   {
     id:'inspect_design', title:'Inspect a saved design',
     guide:'Resolve the exact branch head. Use object IDs from that revision to read a room or measure geometry. Check relatedDecisions before suggesting changes. For an image, choose a room schematic or a saved 3D view where available.',
-    tools:['list_branches','get_project_revision','find_model_objects','get_room_context','measure_geometry','query_geometry','render_room',
+    tools:['list_branches','get_project_revision','find_model_objects','get_room_edit_context','get_room_context','measure_geometry','query_geometry','render_room',
       'render_view','get_model_documentation'],
     requires:['list_branches','get_project_revision'],
   },
   {
     id:'edit_model', title:'Edit a native model', editPath:'typed',
     guide:'Use this path when documentation for the exact revision reports editPath typed. Pass the selected branch and observed base revision. Compare furniture alternatives with evaluate_layouts when available. Check an edit batch with evaluate_project_edits. Save geometry and clearance constraints together.',
-    tools:['evaluate_layouts','evaluate_project_edits','apply_project_edits'],
+    tools:['evaluate_room_edit','apply_room_edit','evaluate_layouts','evaluate_project_edits','apply_project_edits'],
   },
   {
     id:'edit_source', title:'Edit a source-backed model', editPath:'working_copy',

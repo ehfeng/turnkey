@@ -1,0 +1,12 @@
+{"round":1,"modes":"rr","first":{"sent":0,"end":460},"second":{"sent":104,"end":402},"verified":true}
+{"round":1,"modes":"ww","first":{"sent":0,"end":2820},"second":{"sent":103,"end":6849},"verified":true}
+{"round":1,"modes":"rw","first":{"sent":0,"end":350},"second":{"sent":103,"end":3426},"verified":true}
+{"round":1,"modes":"wr","first":{"sent":1,"end":2888},"second":{"sent":104,"end":3225},"verified":true}
+{"round":2,"modes":"ww","first":{"sent":0,"end":3470},"second":{"sent":103,"end":6716},"verified":true}
+{"round":2,"modes":"rw","first":{"sent":0,"end":381},"second":{"sent":102,"end":4087},"verified":true}
+{"round":2,"modes":"wr","first":{"sent":0,"end":3003},"second":{"sent":102,"end":426},"verified":true}
+{"round":2,"modes":"rr","first":{"sent":0,"end":740},"second":{"sent":104,"end":816},"verified":true}
+{"round":3,"modes":"rw","first":{"sent":0,"end":279},"second":{"sent":101,"end":2798},"verified":true}
+{"round":3,"modes":"wr","first":{"sent":0,"end":3242},"second":{"sent":103,"end":3900},"verified":true}
+{"round":3,"modes":"rr","first":{"sent":0,"end":297},"second":{"sent":104,"end":428},"verified":true}
+{"round":3,"modes":"ww","first":{"sent":0,"end":3079},"second":{"sent":104,"end":6586},"verified":true}

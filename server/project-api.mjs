@@ -3,6 +3,9 @@ import { acceptsRequestOrigin } from './request-origin.mjs';
 import {forkProposalToolName} from './design-request-tools.mjs';
 import {logPerformance} from './performance-log.mjs';
 import {evaluateProject,queryRevision} from './spatial-tools.mjs';
+import {roomEditContext} from './room-edit-context.mjs';
+import {roomEdit} from './room-edits.mjs';
+import {isRoomEditTool,roomEditsEnabled} from './room-edit-tools.mjs';
 import {evaluateLayouts} from './layout-tools.mjs';
 import {presentComparison} from './comparison-mcp.mjs';
 import {roomContextSchema,renderSchema} from './public-schemas.mjs';
@@ -170,12 +173,15 @@ export function roomPreviewTool(custom = false) {
   return preview;
 }
 
-export function createProjectService({ store, authorize, roomContext, renderRoom, geometryAssets, boardTools = {}, workflows, workHistory, sourceAuthoring, layoutEditor, logEdits = false, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
+export function createProjectService({ store, authorize, roomContext, roomEditProjects, renderRoom, geometryAssets, boardTools = {}, workflows, workHistory, sourceAuthoring, layoutEditor, logEdits = false, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
   const editTypes = store.supportedEditTypes ?? [];
   const nativeModel = editTypes.includes('add_window');
   const historyTools = new Set(['get_work_history_sharing','set_work_history_sharing','estimate_duration']);
+  const supportsRoomEdits = roomEditsEnabled(roomEditProjects,store.projectId) && editTypes.includes('move_furniture') &&
+    ['getRevision','listBranches','relatedDecisions','createEditEvaluator','applyRoomEdit'].every(method=>typeof store[method]==='function');
   const enabled = projectToolsForEditTypes(editTypes).filter(tool =>
+    (supportsRoomEdits || !isRoomEditTool(tool.name)) &&
     (workHistory || !historyTools.has(tool.name)) && (!storeToolMethods[tool.name] || typeof store[storeToolMethods[tool.name]] === 'function'));
   if (workHistory?.projectId !== undefined && workHistory.projectId !== store.projectId) throw new TypeError('Work history belongs to a different project.');
   if (workflows && workflows.projectId !== store.projectId) throw new TypeError('Workflow store belongs to a different project.');
@@ -226,7 +232,9 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     const started = performance.now();
     let outcome = 'success';
     try {
-      return await run();
+      const result=await run();
+      if (operation==='apply_room_edit' && !result.saved) outcome='unchanged';
+      return result;
     } catch (error) {
       const status = error?.status;
       if (status === 409) outcome = 'conflict';
@@ -269,6 +277,15 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     if (name === 'apply_project_edits' || (name === 'evaluate_project_edits' && args.edits) || (name === 'edit_working_model' && !adapterNames.has(name))) {
       validateEdits(args.edits,descriptor.inputSchema.properties.edits.items.oneOf,'');
     }
+    if (name==='evaluate_room_edit' || name==='apply_room_edit') {
+      const variants=descriptor.inputSchema.properties.actions.items.oneOf;
+      args.actions.forEach((action,index)=>{
+        const path='/actions/'+index;
+        const variant=variants.find(item=>item.properties.type.const===action.type);
+        if (!variant) fail(400,'invalid_arguments','Unknown room action.',{path:path+'/type'});
+        validateToolArguments(action,variant,path);
+      });
+    }
     if (name === 'evaluate_layouts') {
       const variants = descriptor.inputSchema.properties.candidates.items.properties.edits.items.oneOf;
       args.candidates.forEach(({edits}, index) => validateEdits(edits,variants,'/candidates/'+index));
@@ -287,6 +304,36 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
     const { projectId: _project, ...input } = args;
     if (descriptor.mutates) input.actor = context.actor;
     switch (name) {
+      case 'get_room_edit_context': {
+        const writer=await editIdentity(request, input.workingCopyId ? 'edit_working_model' : 'apply_room_edit');
+        return roomEditContext(store,input,{actor:context.actor,writer:writer?.actor,sourceAuthoring,geometryAssets,names});
+      }
+      case 'evaluate_room_edit':
+      case 'apply_room_edit': {
+        const save=name==='apply_room_edit';
+        // A response preference must never change the persisted operation or
+        // make an identical retry with a different presentation conflict.
+        delete input.receiptOnly;
+        // Both responses include the current room, so require read access before committing.
+        const reader=save ? await authenticate(request,'read','get_room_edit_context') : context;
+        const writer=save ? context : await editIdentity(request,'apply_room_edit');
+        const result=save
+          ? await measureSave(name,{edits:input.actions},()=>roomEdit(store,input,context.actor,true))
+          : roomEdit(store,input,context.actor,false);
+        // This describes the original operation. A retry can return an earlier
+        // save. The refreshed packet flags that revision as stale separately.
+        const displayMode=result.saved ? 'saved' : !save && result.status==='pass' ? 'preview' : 'unchanged';
+        try {
+          const {branch,roomId,baseRevisionId}=input;
+          const packet=await roomEditContext(store,{branch,roomId,revisionId:result.revisionId??baseRevisionId},
+            {actor:reader.actor,writer:writer?.actor,sourceAuthoring,geometryAssets,names});
+          return {...result,displayMode,context:packet};
+        } catch (error) {
+          // A failed refresh must never hide an already committed operation.
+          if (!result.saved) throw error;
+          return {...result,displayMode,contextUnavailable:true};
+        }
+      }
       case 'get_project_session': {
         const writeIdentity = await editIdentity(request);
         const actor = writeIdentity?.actor ?? context.actor;
@@ -476,6 +523,7 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
   }
   return { projectId: store.projectId, authenticate, execute, editLayout, boardSnapshot, workflows, listTools: publicTools, schema: projectSchema,
     comparisonApp:names.has('compare_revisions'),
+    roomEditApp:names.has('evaluate_room_edit') || names.has('apply_room_edit'),
     permitHistory:names.has('record_permit_event'),permitEstimates:names.has('estimate_duration'),
     renovationApp:names.has('show_finish_ranges') || names.has('preview_site_update') || names.has('record_site_update') };
 }

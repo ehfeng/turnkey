@@ -13,7 +13,7 @@ Maintain one directory listing named **Turnkey** with the account server at `htt
 
 [OpenAI's update rules](https://developers.openai.com/plugins/deploy/app-review) apply per tool. A held change can leave the previous definition active. A missing tool can disappear after a scan. Keep old inputs working through rollout. Check the portal for held changes and test on an existing installation as well as a fresh one. A Git tag or a new [MCP Registry entry](hosted-worker.md#mcp-registry) alone cannot refresh clients.
 
-The public workflow builds the tested core package. Deploy it from your hosting repository, upgrading [affected project coordinators and the home directory](hosted-worker.md#home-management) before the app Worker. Check `tools/list` → `_meta["turnkey.place/catalog"]` for the account version, count and fingerprint. Check `get_model_documentation` on representative homes for `appVersion`, `coordinatorVersion` and `tool/<name>`. Compare against the portal inventory. Test edits and previews on disposable data if a change affects those services.
+The public workflow builds the tested core package. Deploy it from your hosting repository in the order specified by the [release notes](../CHANGELOG.md). For 0.72.0 on a 0.70.0 host, verify the account app and room card before upgrading [project coordinators](hosted-worker.md#home-management). Check `tools/list` → `_meta["turnkey.place/catalog"]` for the account version, count and fingerprint. Check `get_model_documentation` on representative homes for `appVersion`, `coordinatorVersion` and `tool/<name>`. Compare against the portal inventory. Test edits and previews on disposable data if a change affects those services.
 
 ## Prepare the first submission
 

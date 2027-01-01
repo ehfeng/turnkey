@@ -7,6 +7,7 @@ import { diffProjectStates, mergeProjectStates } from '../shared/project-merge.m
 
 import { modelEditTypes } from '../shared/project-model.mjs';
 import { applyTypedBatch, editConflict, evaluateTypedBatch, furnitureEditTypes } from './project-edits.mjs';
+import { planRoomEdit } from './room-edits.mjs';
 import { projectChangeGroups } from '../shared/project-change-groups.mjs';
 import { reviewDesignChanges, validateRevisionAnnotation } from '../shared/revision-annotation.mjs';
 import { createProjectRenovation } from './project-renovation.mjs';
@@ -539,6 +540,20 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   function evaluateEdits(input) {
     return createEditEvaluator(input).evaluate(input.edits);
   }
+  function applyRoomEdit(input) {
+    checkWriter(input.branch,input.actor);
+    // Record the original relative request, including its minimum gaps, before
+    // returning. A retry must not resolve a nudge again against a later head.
+    return operation('apply_room_edit',input,op=>{
+      const evaluator=createEditEvaluator(op);
+      const {state,result}=planRoomEdit(projectId,op,evaluator);
+      const {base}=evaluator;
+      if (result.status!=='pass'||sameJson(state,base.state)) return result;
+      const receipt=publish({...op,affectedObjectIds:result.affectedObjectIds},state,[base.id],
+        {normalizedParent:base,edits:result.edits});
+      return {...result,...receipt,saved:true};
+    });
+  }
   function applyEdits(input) {
     return operation('apply_edits',input,op=>{
       if (op.expectedHeadRevisionId !== undefined) checkHead(op.branch,op.expectedHeadRevisionId);
@@ -867,6 +882,7 @@ export function createProjectStore({sql,transaction,projectId,validateState,main
   const renovation = createProjectRenovation({sql,projectId,operation,emit,now});
   const permits = createProjectPermits({sql,projectId,transaction,operation,emit,now,first,rows,missing,getRevision,getRenovation:renovation.getRenovation});
   return {projectId,...renovation,...permits,commonBase,allowsBranchWrite,validateCommitCandidate,extensionDefinitions:extensions.definitions,supportedEditTypes:[...handlers.keys()],initializeProject,createCheckpoint,listCheckpoints,getCheckpoint,evaluateInitialState,createEditEvaluator,evaluateEdits,applyEdits,createProposal,updateBoards,
+    ...(handlers.get('move_furniture')===furnitureEditTypes.move_furniture && {applyRoomEdit}),
     listProposals:proposals.listProposals,getProposal:proposals.getProposal,commentProposal,declineProposal,
     relatedDecisions:proposals.relatedDecisions,listDecisions:proposals.listDecisions,getDecision:proposals.getDecision,recordForkDecision:proposals.recordForkDecision,
     branchChanges:sync.branchChanges,branchSnapshot:sync.branchSnapshot,getRevision,listBranches,defaultBranch,createBranch,deleteBranch,revisionNeighbors,branchTree,commit,history,compare,

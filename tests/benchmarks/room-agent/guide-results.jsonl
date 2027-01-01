@@ -1,0 +1,4 @@
+{"model":"sol","arm":"basic","picks":["B","A","C","F","D","G","H","E"]}
+{"model":"terra","arm":"guided","picks":["B","A","C","F","D","G","H","E"]}
+{"model":"sol","arm":"guided","picks":["B","A","C","F","D","G","H","E"]}
+{"model":"terra","arm":"basic","picks":["B","A","C","F","D","G","H","E"]}

@@ -1,7 +1,11 @@
 import {finishRangeText} from '../shared/finish-range-data.mjs';
+import {isCompleteRoomContext} from '../lib/room-agent-context.mjs';
+import {sameJson} from '../shared/project.mjs';
+import {meetsRoomMinimum} from './room-edits.mjs';
 import {catalogMetadata, mcpVersion} from './mcp-catalog.mjs';
 import {impactContents, impactResource, impactText, isSiteUpdate, withImpactTemplate} from './renovation-mcp.mjs';
 import {comparisonContents,comparisonPreview,comparisonResource,comparisonUri,withComparisonTemplate} from './comparison-mcp.mjs';
+import {roomEditContents,roomEditResource,withRoomEditTemplate} from './room-edit-card-mcp.mjs';
 import {checkMcpCall, mcpDocumentation, mcpTools} from './mcp-surface.mjs';
 import { jsonResponse, projectError, projectErrorHeaders, readJsonRequest } from './project-api.mjs';
 
@@ -11,7 +15,7 @@ export const supportedMcpVersions = [modernVersion, ...initializeVersions];
 const serverInfo = { name: 'turnkey-projects', version: mcpVersion };
 // Discovery and catalogs depend on the caller's current grants.
 const privateCatalog = { ttlMs: 0, cacheScope: 'private' };
-const defaultInstructions = 'Use list_branches with includeAccess to find the target branch and check permissions. Read get_model_documentation with its revisionId to check editPath. For native geometry and clearance rules see topic spatial. When listed, use evaluate_project_edits before apply_project_edits. For source revisions use open_working_copy and review the pinned preview before publishing. For an empty project read the setup topic. Review relatedDecisions in get_room_context before proposing changes. Check them again in prepare_merge. Read topics proposals and decisions to record individual choices. Record the decision when accepting or declining and include a rationale when known.';
+const defaultInstructions = 'If the target branch or access is unknown, use list_branches with includeAccess. Read get_model_documentation with its revisionId to check editPath. For native geometry and clearance rules see topic spatial. When listed, use evaluate_project_edits before apply_project_edits. For source revisions use open_working_copy and review the pinned preview before publishing. For an empty project read the setup topic. Review relatedDecisions in the selected room or get_room_context before proposing changes. Check them again in prepare_merge. Read topics proposals and decisions to record individual choices. Record the decision when accepting or declining and include a rationale when known.';
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasNamedArguments = params => typeof params.name === 'string' && (params.arguments === undefined || isObject(params.arguments));
 const rpcError = (id, code, message, data) => ({ jsonrpc: '2.0', id, error: { code, message, ...(data === undefined ? {} : { data }) } });
@@ -63,14 +67,60 @@ function validateProtocol(headers, id, method, params, version) {
   }
 }
 
+const hasResources=service=>service.renovationApp || service.comparisonApp || service.roomEditApp;
+
+// Only change the MCP envelope. Keep the full record for any refusal, stale
+// replay, incomplete report, or decision the user may still need to review.
+function roomReceipt(params,result) {
+  const save=params.name==='apply_room_edit', args=params.arguments;
+  if ((!save && params.name!=='evaluate_room_edit') || args?.receiptOnly!==true) return;
+  const context=result?.context;
+  if (!isCompleteRoomContext(context,save) || result.contextUnavailable || result.status!=='pass' || result.saved!==save ||
+      result.displayMode!==(save?'saved':'preview') || result.baseRevisionId!==args.baseRevisionId ||
+      result.schemaVersion!==1 || result.units!=='mm' || result.scope!=='native_static_geometry' || result.truncated!==false ||
+      ['issues','warnings','constraints'].some(k=>result[k]?.length!==0 || result.counts?.[k]!==0) ||
+      !Array.isArray(args.actions) || !Array.isArray(result.edits) || !result.edits.length ||
+      !Array.isArray(result.clearances) || result.clearances.length!==(args.clearances?.length??0) ||
+      result.clearances.some((gap,i)=>{
+        const rule=args.clearances[i];
+        return gap?.status!=='measured' || !Number.isFinite(gap.distanceMm) || gap.distanceMm<0 ||
+          gap.minimumMm!==rule.minimumMm || gap.met!==(rule.minimumMm===undefined?undefined:true) ||
+          (rule.minimumMm!==undefined && !meetsRoomMinimum(gap.distanceMm,rule.minimumMm)) ||
+          !sameJson(gap.instanceIds,rule.instanceIds);
+      })) return;
+  const revisionId=save?result.revisionId:result.baseRevisionId;
+  if (context.revisionId!==revisionId || (save && (revisionId===args.baseRevisionId || revisionId!==result.headRevisionId)) ||
+      context.constraints.length || context.relatedDecisions.length || context.recordedDecisions?.length ||
+      ['projectId','branch','roomId'].some(k=>context[k]!==args[k] || result[k]!==args[k])) return;
+  // Multiple actions on one piece resolve to a single final pose.
+  const ids=[...new Set(args.actions.map(action=>action.id))];
+  if (!sameJson(result.affectedObjectIds,ids) || result.edits.length!==ids.length) return;
+  let differsFromPersisted=false;
+  for (const [i,edit] of result.edits.entries()) {
+    const piece=context.furniture.find(item=>item.id===ids[i]);
+    if (!piece || edit?.type!=='move_furniture' || edit.id!==piece.id ||
+        !isObject(edit.pose) || !Object.keys(edit.pose).length) return;
+    for (const [key,value] of Object.entries(edit.pose)) {
+      if (!['xMm','yMm','yawDeg'].includes(key) || !Number.isFinite(value)) return;
+      if (piece[key]!==value) differsFromPersisted=true;
+    }
+  }
+  // A saved pose must match the persisted room. A preview must differ.
+  if (save ? differsFromPersisted : !differsFromPersisted) return;
+  const {context:packet,...receipt}=result;
+  return {structuredContent:receipt,content:[{type:'text',text:JSON.stringify(receipt)}],
+    _meta:{'turnkey.place/roomContext':packet},isError:false};
+}
+
 function discovery(service, legacy) {
   const capabilities = { tools: {} };
-  if (service.renovationApp || service.comparisonApp) capabilities.resources = {};
+  if (hasResources(service)) capabilities.resources = {};
   // ChatGPT uses the draft capability, including on 2026-07-28 connections.
   // https://developers.openai.com/plugins/build/mcp-events#advertise-event-support
   if (service.events?.webhook) capabilities.events = {};
   if (!legacy && service.events) capabilities.extensions = { 'io.modelcontextprotocol/events': {} };
   let instructions = service.instructions ?? defaultInstructions;
+  if (service.roomEditApp) instructions += ' For one room use preloaded context or get_room_edit_context when available for that project. For typed furniture use evaluate_room_edit for what-ifs or apply_room_edit for explicit checked saves. See room_edits.';
   if (service.renovationApp) instructions += ' For site reports, use get_renovation when available to match the task and version. Clarify ambiguous facts. Preview hypotheticals with preview_site_update and save confirmed completions or updated supplier ETAs with record_site_update. Count only reported active labor days. Explain the finish change and any booking to confirm. Use show_finish_ranges for a visual review of the current plan without making edits.';
   if (service.permitHistory) instructions += ' Record dated, confirmed permit milestones with record_permit_event separately from schedule updates.';
   if (service.permitEstimates) instructions += ' Use estimate_duration for time to first agency response only.';
@@ -158,16 +208,20 @@ export async function handleProjectMcpRequest(request, service) {
       case 'ping': return respond({});
       case 'resources/list':
       case 'resources/templates/list': {
-        if (!service.renovationApp && !service.comparisonApp) return unknown();
+        if (!hasResources(service)) return unknown();
         if (params.cursor !== undefined) return jsonResponse(rpcError(id, -32602, 'This resource list is not paginated. Omit cursor.'));
-        const resources=[service.renovationApp && impactResource,service.comparisonApp && comparisonResource(new URL(request.url).origin)].filter(Boolean);
+        const resources=[service.renovationApp && impactResource,
+          service.comparisonApp && comparisonResource(new URL(request.url).origin),
+          service.roomEditApp && roomEditResource].filter(Boolean);
         const list = method === 'resources/list' ? {resources} : {resourceTemplates:[]};
         return respond({...list, ...(!legacy && privateCatalog)});
       }
       case 'resources/read': {
-        if (!service.renovationApp && !service.comparisonApp) return unknown();
+        if (!hasResources(service)) return unknown();
         // https://modelcontextprotocol.io/specification/2026-07-28/server/resources#error-handling
         if (typeof params.uri !== 'string') return jsonResponse(rpcError(id, -32602, 'Supply a resource URI.'));
+        if (service.roomEditApp && params.uri===roomEditResource.uri)
+          return respond({contents:[await roomEditContents()], ...(!legacy && privateCatalog)});
         if (service.comparisonApp && params.uri===comparisonUri)
           return respond({contents:[await comparisonContents(new URL(request.url).origin)], ...(!legacy && privateCatalog)});
         if (!service.renovationApp || params.uri !== impactResource.uri) return jsonResponse(rpcError(id, legacy ? -32002 : -32602, 'Resource not found.'));
@@ -192,8 +246,11 @@ export async function handleProjectMcpRequest(request, service) {
         const listed = await service.listTools(request, grant);
         // Account discovery has already filtered each project's catalog.
         const visible = service.catalogScope === 'account' ? listed : mcpTools(listed);
-        const tools = visible.map(tool=>service.comparisonApp && tool.name==='compare_revisions'
-          ? withComparisonTemplate(tool) : service.renovationApp ? withImpactTemplate(tool) : tool);
+        const tools = visible.map(tool=>{
+          if (service.roomEditApp) tool=withRoomEditTemplate(tool);
+          if (service.comparisonApp) tool=withComparisonTemplate(tool);
+          return service.renovationApp ? withImpactTemplate(tool) : tool;
+        });
         const _meta = service.catalogScope === 'account'
           ? await catalogMetadata(tools,'account','app') : await catalogMetadata(tools);
         return respond({tools, _meta, ...(!legacy && privateCatalog)});
@@ -210,6 +267,8 @@ export async function handleProjectMcpRequest(request, service) {
           // A remote project coordinator has already encoded its MCP result,
           // including images, errors and any scope challenge.
           if (result instanceof Response) return await respond(result);
+          const receipt=roomReceipt(params,result);
+          if (receipt) return respond(receipt);
           // Revisions retain a stable site-relative viewer path. Chat clients
           // receive a clickable link on the origin of this MCP connection.
           if (['initialize_project','preview_working_copy','review_working_copy','commit_working_copy'].includes(params.name) && result) {
