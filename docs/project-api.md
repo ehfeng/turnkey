@@ -353,6 +353,46 @@ For a what-if, call `room.evaluate({actions, clearances})` without an operation 
 - Only `saved: true` confirms a write. A blocked, warning, incomplete or unchanged result leaves the branch alone. The returned `edits` and `clearances` describe the candidate. The accompanying `context` describes the persisted revision and can seed a follow-up. Discard it on a change of user, project, branch, selection, decisions, permissions or version. A retry after someone else edits may have `stale: true`.
 - Source-backed homes use `working_copy`. Supply both `workingCopyId` and the current `draftVersion` for private draft inputs. Only the owner can read them. Source objects and generated geometry remain unchecked. Use the existing draft editing, preview and strict review process for publication. The relative actions require `typed` native geometry.
 
+### Send a smaller room to the agent
+
+Use `turnkey/room-agent` in an authenticated host for a complete, measured native room. The model proposes a structured change. The host holds the full room, chooses preview or save, and sends standard room tools to MCP. The server checks the whole proposed layout. The host can show an English outcome and ordered gap measurements without sending the result through the model again.
+
+```js
+import {createRoomAgent} from 'turnkey/room-agent';
+
+// call(name, args) returns structuredContent or throws on any MCP error.
+// inspect reads the live editor synchronously, including its signed-in actor.
+const agent = createRoomAgent(call, () => ({
+  actor: editor.userId, projectId: editor.projectId, branch: editor.branch,
+  revisionId: editor.head, roomId: editor.roomId, instanceId: editor.selectedItem,
+  canEdit: editor.canEdit, live: editor.subscribed,
+  accessVersion: editor.accessVersion, decisionVersion: editor.decisionVersion,
+}));
+await agent.preload(); // optional, on room selection
+
+// Example with an explicit save and an independently known minimum.
+const turn = await agent.prepare({
+  mode: 'save', operationId,
+  requiredGaps: [{instanceIds: ['chair', 'desk'], minimumMm: 800}],
+});
+const proposal = await askForJson({request, ...turn.packet});
+// e.g. {do: [{move: 'chair', to: 'desk', mm: 100}],
+//       gaps: [{a: 'chair', b: 'desk', min: 800}]}
+const reply = await turn.submit(proposal);
+if (reply.question) showPlainText(reply.question);
+else if (reply.confirmation) showPlainText(reply.confirmation);
+else reviewFullResult(reply.result);
+```
+
+- Give the model only the request and `turn.packet`. Shared facts apply to every row in the table. The column names match row order. Optional per-item facts appear under `details`. Omit `mode` for a preview. An `ask` response ends the turn without an edit. Use plain text for all model and room content.
+- Authorize the proposed action scope in the host. A selected item helps interpretation and does not restrict the batch to that item. Save mode permits a valid batch in this room. Supply `requiredGaps` for independently known pairs and thresholds. The host rejects any mismatch in order, pair or minimum. Validation cannot determine whether a proposal captures the entire user request. Keep ambiguous or unsupported edits in the normal review workflow.
+- Keep one adapter per authenticated editor. Supply nonempty string identifiers, including version strings from actual access and decision updates. Only set `live` with reliable head, membership and decision signals. Without these versions the helper skips preloading and reads at preparation and again before dispatch. Call `agent.clear()` on sign-out, selection or scope changes, missed events, lost subscriptions and authorization changes. An observed change also invalidates reuse.
+- By default each request gets the complete model-facing room. To reuse the conversation after a checked result, call `agent.prepare({previous: turn})` for the next preview, or add explicit save options. Supply the exact previous turn only if the model retains the original prompt, instructions and every intervening command and update. The host sends absolute changes to the persisted layout. A preview or refusal contributes no saved poses. Omit `previous` on a new thread, truncation, or any uncertainty. A fresh compact request can be cheaper when a client would resend long histories.
+- Keep the original MCP arguments and operation ID in the transport for recovery. Each turn dispatches at most once. A local format error can be corrected before dispatch. After a lost or late response, reconcile the original operation before submitting another intent. A null confirmation calls for inspecting the actual result. A saved operation can have an unavailable or superseded room.
+- A confirmation verifies the resolved poses, persisted state, outcome and requested measurements. The simple text covers clean saves, previews and failed minimums when the evidence is complete and the measurements are exact whole millimeters. Keep the full response for warnings, unsupported geometry, richer explanations and any other result. Source drafts still require the working-copy workflow.
+
+For a **one-off direct MCP edit**, `receiptOnly: true` on `evaluate_room_edit` or `apply_room_edit` can omit the repeated room from both text and structured output. The complete room travels in `_meta["turnkey.place/roomContext"]` on eligible successes. This saves model input only in clients that withhold metadata from the model. It does not remove a model call. Keep the default when planning follow-ups, using the adapter above, or displaying the card without metadata support. Refresh with `get_room_edit_context` before a later edit if the packet is missing. On a mixed-version service check the selected project's schema as well as account discovery.
+
 ### Show room edits before the agent replies
 
 When `evaluate_room_edit` or `apply_room_edit` advertises a room edit resource, mount the MCP App on its tool result. A client can preload the versioned template via `resources/read`. Keep the data scoped to the authorized user and tool call. The card receives the result through `ui/notifications/tool-result` or the client's tool output globals. No additional request, rendering service or assistant message is required.

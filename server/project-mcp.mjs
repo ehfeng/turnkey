@@ -1,4 +1,7 @@
 import {finishRangeText} from '../shared/finish-range-data.mjs';
+import {isCompleteRoomContext} from '../lib/room-agent-context.mjs';
+import {sameJson} from '../shared/project.mjs';
+import {meetsRoomMinimum} from './room-edits.mjs';
 import {catalogMetadata, mcpVersion} from './mcp-catalog.mjs';
 import {impactContents, impactResource, impactText, isSiteUpdate, withImpactTemplate} from './renovation-mcp.mjs';
 import {comparisonContents,comparisonPreview,comparisonResource,comparisonUri,withComparisonTemplate} from './comparison-mcp.mjs';
@@ -65,6 +68,49 @@ function validateProtocol(headers, id, method, params, version) {
 }
 
 const hasResources=service=>service.renovationApp || service.comparisonApp || service.roomEditApp;
+
+// Only change the MCP envelope. Keep the full record for any refusal, stale
+// replay, incomplete report, or decision the user may still need to review.
+function roomReceipt(params,result) {
+  const save=params.name==='apply_room_edit', args=params.arguments;
+  if ((!save && params.name!=='evaluate_room_edit') || args?.receiptOnly!==true) return;
+  const context=result?.context;
+  if (!isCompleteRoomContext(context,save) || result.contextUnavailable || result.status!=='pass' || result.saved!==save ||
+      result.displayMode!==(save?'saved':'preview') || result.baseRevisionId!==args.baseRevisionId ||
+      result.schemaVersion!==1 || result.units!=='mm' || result.scope!=='native_static_geometry' || result.truncated!==false ||
+      ['issues','warnings','constraints'].some(k=>result[k]?.length!==0 || result.counts?.[k]!==0) ||
+      !Array.isArray(args.actions) || !Array.isArray(result.edits) || !result.edits.length ||
+      !Array.isArray(result.clearances) || result.clearances.length!==(args.clearances?.length??0) ||
+      result.clearances.some((gap,i)=>{
+        const rule=args.clearances[i];
+        return gap?.status!=='measured' || !Number.isFinite(gap.distanceMm) || gap.distanceMm<0 ||
+          gap.minimumMm!==rule.minimumMm || gap.met!==(rule.minimumMm===undefined?undefined:true) ||
+          (rule.minimumMm!==undefined && !meetsRoomMinimum(gap.distanceMm,rule.minimumMm)) ||
+          !sameJson(gap.instanceIds,rule.instanceIds);
+      })) return;
+  const revisionId=save?result.revisionId:result.baseRevisionId;
+  if (context.revisionId!==revisionId || (save && (revisionId===args.baseRevisionId || revisionId!==result.headRevisionId)) ||
+      context.constraints.length || context.relatedDecisions.length || context.recordedDecisions?.length ||
+      ['projectId','branch','roomId'].some(k=>context[k]!==args[k] || result[k]!==args[k])) return;
+  // Multiple actions on one piece resolve to a single final pose.
+  const ids=[...new Set(args.actions.map(action=>action.id))];
+  if (!sameJson(result.affectedObjectIds,ids) || result.edits.length!==ids.length) return;
+  let differsFromPersisted=false;
+  for (const [i,edit] of result.edits.entries()) {
+    const piece=context.furniture.find(item=>item.id===ids[i]);
+    if (!piece || edit?.type!=='move_furniture' || edit.id!==piece.id ||
+        !isObject(edit.pose) || !Object.keys(edit.pose).length) return;
+    for (const [key,value] of Object.entries(edit.pose)) {
+      if (!['xMm','yMm','yawDeg'].includes(key) || !Number.isFinite(value)) return;
+      if (piece[key]!==value) differsFromPersisted=true;
+    }
+  }
+  // A saved pose must match the persisted room. A preview must differ.
+  if (save ? differsFromPersisted : !differsFromPersisted) return;
+  const {context:packet,...receipt}=result;
+  return {structuredContent:receipt,content:[{type:'text',text:JSON.stringify(receipt)}],
+    _meta:{'turnkey.place/roomContext':packet},isError:false};
+}
 
 function discovery(service, legacy) {
   const capabilities = { tools: {} };
@@ -220,6 +266,8 @@ export async function handleProjectMcpRequest(request, service) {
           // A remote project coordinator has already encoded its MCP result,
           // including images, errors and any scope challenge.
           if (result instanceof Response) return await respond(result);
+          const receipt=roomReceipt(params,result);
+          if (receipt) return respond(receipt);
           // Revisions retain a stable site-relative viewer path. Chat clients
           // receive a clickable link on the origin of this MCP connection.
           if (['initialize_project','preview_working_copy','review_working_copy','commit_working_copy'].includes(params.name) && result) {

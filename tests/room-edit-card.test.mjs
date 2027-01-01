@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {roomEditCardHtml} from '../shared/room-edit-card.mjs';
 
 const context={
-  projectId:'amber',branch:'main',revisionId:'r1',roomId:'den',scope:'native',stale:false,
+  projectId:'amber',branch:'main',revisionId:'r1',roomId:'den',scope:'native',editPath:'typed',stale:false,
   room:{id:'den',name:'Garden room',originMm:[6000,500],yawDeg:90,
     polygonMm:[[6000,500],[6000,5500],[2000,5500],[2000,500]]},
   furniture:[
@@ -55,9 +55,9 @@ test('the isolated card immediately projects preview poses and keeps confirmed s
   },roomEditCardHtml());
   await page.waitForFunction(()=>window.ready);
   const frame=page.frameLocator('iframe');
-  const show=result=>page.locator('iframe').evaluate((frame,structuredContent)=>{
-    frame.contentWindow.postMessage({jsonrpc:'2.0',method:'ui/notifications/tool-result',params:{structuredContent}},'*');
-  },result);
+  const show=(structuredContent,_meta)=>page.locator('iframe').evaluate((frame,params)=>{
+    frame.contentWindow.postMessage({jsonrpc:'2.0',method:'ui/notifications/tool-result',params},'*');
+  },{structuredContent,_meta});
   const piece=id=>frame.locator('[data-piece="'+id+'"]');
   const current={displayMode:'current',context};
   await show(current);
@@ -95,9 +95,31 @@ test('the isolated card immediately projects preview poses and keeps confirmed s
 
   // A legacy client can deliver its globals before the first MCP event.
   const app=page.frames()[1];
-  const legacy=result=>app.evaluate(toolOutput=>{
-    window.dispatchEvent(new CustomEvent('openai:set_globals',{detail:{globals:{toolOutput}}}));
-  },result);
+  const legacy=(toolOutput,toolResponseMetadata)=>app.evaluate(globals=>{
+    window.dispatchEvent(new CustomEvent('openai:set_globals',{detail:{globals}}));
+  },{toolOutput,toolResponseMetadata});
+  const {context:previewRoom,...onlyPreview}={...preview,projectId:'amber',branch:'main',roomId:'den'};
+  const metadata=room=>({'turnkey.place/roomContext':room});
+  await show(onlyPreview,metadata(previewRoom));
+  await frame.locator('[data-mode="preview"]').waitFor();
+  assert.match(await piece('seat').getAttribute('transform'),/translate\(1300 -1400\)/);
+  const {context:savedRoom,...onlySaved}={...saved,projectId:'amber',branch:'main',roomId:'den'};
+  await show(onlySaved,metadata(savedRoom));
+  await frame.locator('[data-mode="saved"]').waitFor();
+  assert.match(await piece('seat').getAttribute('transform'),/translate\(1700 -1400\)/);
+  await show(onlyPreview);
+  await frame.getByText(/unavailable/).waitFor();
+  assert.deepEqual(await frame.locator('.gap strong').allTextContents(),['1,600 mm','1,380 mm']);
+  await legacy(onlyPreview,metadata(previewRoom));
+  assert.equal(await frame.locator('[data-piece]').count(),3);
+  for (const patch of [{roomId:'other'},{branch:'other'},{projectId:'other'},{revisionId:'r2'},{stale:true},
+    {headRevisionId:'r3'},{editPath:'working_copy'},{scope:'source_inputs'},{truncated:true},{incomplete:true}]) {
+    await legacy(onlyPreview,metadata({...previewRoom,...patch}));
+    assert.equal(await frame.locator('svg').count(),0);
+    assert.doesNotMatch(await frame.locator('article').innerText(),/Garden room|Chair/);
+  }
+  await legacy(preview,metadata({...previewRoom,room:{...previewRoom.room,name:'Override'}}));
+  assert.equal(await frame.locator('h2').textContent(),'Garden room');
   for (const update of [{truncated:true},{revisionId:'wrong'},{furniture:[null]}, {room:{polygonMm:[[1,2]]}},
     {furniture:[{...context.furniture[1],offsetMm:0}]},{furniture:[{...context.furniture[0],widthMm:null}]}]) {
     await legacy({...preview,context:{...context,...update}});

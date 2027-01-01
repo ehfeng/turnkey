@@ -10,6 +10,8 @@ Explore [Mallorn House](https://turnkey.place/projects/mallorn-house) without si
 
 Ask your assistant to build a 3D model from your floor plan or measurements. The assistant authors the geometry and [saves the first revision](docs/project-api.md#save-an-agent-authored-model) in Turnkey. You and your collaborators can [check geometry and save clearance rules](docs/project-api.md#check-geometry-and-save-clearance-rules) on the same design.
 
+If you are building an editing client, [send a smaller room to the agent](docs/project-api.md#send-a-smaller-room-to-the-agent) and let Turnkey check and confirm the proposed change.
+
 [Investigate production performance](docs/performance.md) · [Changelog](CHANGELOG.md)
 
 ## Script a design study

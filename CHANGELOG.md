@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.72.0
+
+The optional [room agent client](docs/project-api.md#send-a-smaller-room-to-the-agent) shares repeated room facts, reuses verified geometry across follow-ups and can display a checked result without a second model response. It supports native furniture moves, rotations and static gap checks. The existing session API still works.
+
+Direct MCP clients can request `receiptOnly: true` for one-off edits. On eligible successes the card receives the room through result metadata. The default still returns the room in full. Upgrade the account MCP service and its card first, then the project coordinators. Refresh tool and resource catalogs and confirm the selected project supports the option before enabling it. Pinned viewers, the preview compiler and public v1 HTTP operations are unchanged.
+
 ## 0.71.1
 
 MCP Apps clients can show a [room plan and clearance results](docs/project-api.md#show-room-edits-before-the-agent-replies) when a room edit returns. The card distinguishes saved layouts, hypothetical previews and unchanged rooms. For an explicit save, hosts can optionally show a checked preview while the write is pending.

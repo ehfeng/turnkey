@@ -100,13 +100,24 @@ function connectRoomEdit() {
       }
       return plan;
     },
-    show(result) {
-      const context=result?.context, mode=result?.displayMode;
+    show(result,metadata) {
+      const mode=result?.displayMode;
       const saved=result?.saved===true, preview=mode==='preview'&&!saved;
       if (!['saved','unchanged','preview','current'].includes(mode)||saved!==(mode==='saved')) {
         root.textContent='No room result available.';
         return;
       }
+      const expected=saved?result.revisionId:result.baseRevisionId;
+      let context=result.context;
+      // Use metadata only from this exact result. Never draw or label an edit
+      // with a different project's, branch's or revision's private room.
+      const packet=metadata?.['turnkey.place/roomContext'];
+      if (context===undefined && !result.contextUnavailable && (saved||preview) &&
+          packet && expected && packet.revisionId===expected &&
+          (packet.headRevisionId===undefined||packet.headRevisionId===expected) &&
+          !packet.truncated && !packet.incomplete && packet.editPath==='typed' &&
+          packet.scope==='native' && packet.stale===false && packet.room?.id===result.roomId &&
+          ['projectId','branch','roomId'].every(k=>result[k] && packet[k]===result[k])) context=packet;
       const title=typeof context?.room?.name==='string'&&context.room.name.trim() ? context.room.name : 'Room plan';
       const card=element('article'), header=element('header');
       card.dataset.mode=mode;
@@ -115,7 +126,6 @@ function connectRoomEdit() {
       card.append(header);
       const plot=element('div','','plot');
       const mismatch=['projectId','branch','roomId'].some(key=>result[key]!==undefined&&context?.[key]!==result[key]);
-      const expected=saved?result.revisionId:result.baseRevisionId;
       if (context?.stale) card.append(element('p','This revision has been superseded. Refresh the room to see the latest layout.'));
       else if (context?.truncated||context?.incomplete) card.append(element('p','Room details are incomplete. Refresh the room to see the full layout.'));
       else if (!context||mismatch||(expected&&expected!==context.revisionId)||context.scope==='source_inputs'||
@@ -160,16 +170,16 @@ function connectRoomEdit() {
       observer.observe(root);
     }
     if (msg.method==='ui/notifications/host-context-changed') theme(msg.params);
-    if (msg.method==='ui/notifications/tool-result') show(msg.params?.structuredContent);
+    if (msg.method==='ui/notifications/tool-result') show(msg.params?.structuredContent,msg.params?._meta);
     if (msg.method==='ui/resource-teardown') {
       observer?.disconnect();
       send({id:msg.id,result:{}});
     }
   });
-  if (window.openai?.toolOutput) show(window.openai.toolOutput);
+  if (window.openai?.toolOutput) show(window.openai.toolOutput,window.openai.toolResponseMetadata);
   window.addEventListener('openai:set_globals',event=>{
-    const output=event.detail?.globals?.toolOutput;
-    if (output) show(output);
+    const globals=event.detail?.globals;
+    if (globals?.toolOutput) show(globals.toolOutput,globals.toolResponseMetadata);
   });
   send({id:1,method:'ui/initialize',params:{appInfo:{name:'Turnkey',version:'1.0.0'},
     protocolVersion:'2026-01-26',appCapabilities:{}}});

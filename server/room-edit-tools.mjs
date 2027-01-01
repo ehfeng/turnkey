@@ -24,7 +24,8 @@ const actions={type:'object',required:['type'],oneOf:[
   relative('move_away','Move directly away from the current target origin, rounding each displacement component to the nearest mm.'),
   {...input({type:{const:'rotate_by'},id,degrees:integer}),description:'Add signed degrees to the current room-local yaw.'},
 ]};
-const change={...editBase,actions:{...array(actions),minItems:1,maxItems:16,
+const change={...editBase,receiptOnly:{type:'boolean',description:'MCP only. For a one-off edit, omit repeated context on clean success. Refresh before a follow-up.'},
+  actions:{...array(actions),minItems:1,maxItems:16,
   description:'Ordered actions on furniture instance IDs in one room. Later actions see earlier moves. Only the final layout is checked.'},
   clearances:{...array(gap),minItems:1,maxItems:16,description:'Measure static horizontal footprint gaps on the final candidate. Excludes door swings and walking routes.'}};
 const text={type:'string'}, record={type:'object'};
@@ -57,8 +58,8 @@ const result=object({...common,revisionId:id,headRevisionId:id,context,contextUn
 export const roomEditTools=[
   ['get_room_edit_context','Preload one room at the current branch head, with revisionId, editPath, access, furniture, constraints and decisions. Pass workingCopyId and draftVersion together to inspect private draft inputs. Generated geometry is unchecked.',
     {...input({...snapshot,...draft},Object.keys(scope)),dependentRequired:{workingCopyId:['draftVersion'],draftVersion:['workingCopyId']}},false,context],
-  ['evaluate_room_edit','Try relative furniture moves and rotations on a typed room without saving. Returns the candidate gaps, issues and current room context. Use this for what-if requests.',
+  ['evaluate_room_edit','Try relative furniture moves and rotations on a typed room without saving. Returns the candidate gaps, issues and by default the current room context. Use this for what-if requests.',
     input(change,[...Object.keys(editBase),'actions']),false,result],
-  ['apply_room_edit','For an explicit save on a typed room, check and apply ordered relative furniture actions atomically. Unmet minimum gaps, unknowns, warnings and conflicts prevent saving. Check saved and reuse context for follow-ups. Retry identical arguments with the same operationId.',
+  ['apply_room_edit','For an explicit save on a typed room, check and apply ordered relative furniture actions atomically. Unmet minimum gaps, unknowns, warnings and conflicts prevent saving. Check saved and reuse current context when returned. Retry identical arguments with the same operationId.',
     input({...change,operationId:id},[...Object.keys(editBase),'actions','operationId']),true,result],
 ];

@@ -1,6 +1,6 @@
 {
   "name": "turnkey",
-  "version": "0.71.1",
+  "version": "0.72.0",
   "private": true,
   "description": "Renovation design app, hosted Worker, and tools for versioned house projects",
   "type": "module",
@@ -19,6 +19,7 @@
     "./renderer-resources": "./lib/renderer-resources.mjs",
     "./collaboration-protocol": "./shared/collaboration-protocol.mjs",
     "./room-edit-session": "./lib/room-edit-session.mjs",
+    "./room-agent": "./lib/room-agent.mjs",
     "./rooms": "./server/rooms.mjs",
     "./vite": "./lib/project-config.mjs",
     "./design": "./shared/design.mjs",

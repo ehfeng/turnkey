@@ -1,5 +1,7 @@
 # Consistent room edits with fewer tokens and model turns
 
+See the [0.72.0 client comparison](client-study.md) for the matched Sol and Terra trials, separate direct MCP measurements and the cost of resending history. Run `node client-summary.mjs` here to replay both workflows and compare the recorded counts.
+
 Start with [the effort and quality study](effort.md). Measure correct outcomes and user corrections alongside total tokens and sequential agent decisions. Use the earlier timing studies to diagnose the experience, without a fixed latency target.
 
 See the [four parallel investigations](parallel-study.md) for a combined hosted test of preloaded context and shorter commands, concurrent save probes and targeted guidance.

@@ -311,6 +311,9 @@ export function createProjectService({ store, authorize, roomContext, renderRoom
       case 'evaluate_room_edit':
       case 'apply_room_edit': {
         const save=name==='apply_room_edit';
+        // A response preference must never change the persisted operation or
+        // make an identical retry with a different presentation conflict.
+        delete input.receiptOnly;
         // Both responses include the current room, so require read access before committing.
         const reader=save ? await authenticate(request,'read','get_room_edit_context') : context;
         const writer=save ? context : await editIdentity(request,'apply_room_edit');
