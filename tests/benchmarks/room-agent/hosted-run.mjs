@@ -70,7 +70,7 @@ async function measure(){
   const {roomEditTools}=await import('../../../server/room-edit-tools.mjs');
   const {revision,branches,decisions,editPath,plan}=JSON.parse(await readFile(join(root,'setup.json'),'utf8'));
   const {branch,model,scenario,progressive=false,contextMode,commandMode,repeat,structured}=plan.find(row=>row.id===id);
-  const commands=structured&&await import('./save-commands.mjs');
+  const commands=structured&&await import('./tiny-commands.mjs');
   const refusal=structured&&scenario==='blocked';
   if(structured)assert.equal(contextMode,'full');
   if(contextMode&&!refusal)assert.equal(progressive,true,'Input trials require immediate checked previews');

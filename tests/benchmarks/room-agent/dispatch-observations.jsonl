@@ -1,0 +1,6 @@
+{"id":"check1","delay":200,"checkMs":522,"writeMs":3658,"readSentMs":204,"readDoneMs":4074,"saw":"new","createdMs":3565,"verified":true}
+{"id":"check2","delay":1400,"checkMs":318,"writeMs":2869,"readSentMs":1403,"readDoneMs":3519,"saw":"new","createdMs":2791,"verified":true}
+{"id":"check3","delay":800,"checkMs":310,"writeMs":2874,"readSentMs":804,"readDoneMs":3285,"saw":"new","createdMs":2783,"verified":true}
+{"id":"check4","delay":1400,"checkMs":317,"writeMs":2810,"readSentMs":1403,"readDoneMs":3208,"saw":"new","createdMs":2646,"verified":true}
+{"id":"check5","delay":200,"checkMs":305,"writeMs":3272,"readSentMs":203,"readDoneMs":3649,"saw":"new","createdMs":3189,"verified":true}
+{"id":"check6","delay":800,"checkMs":348,"writeMs":2530,"readSentMs":802,"readDoneMs":2978,"saw":"new","createdMs":2451,"verified":true}
