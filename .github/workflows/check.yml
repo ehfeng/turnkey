@@ -5,12 +5,21 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  schedule:
+    - cron: '23 10 * * *'
+  # Exercise the nightly checks on demand without publishing release artifacts.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Only replace older runs of the same PR. Release consumers look up each push by SHA.
+concurrency:
+  group: viewer-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  check:
+  regular:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,27 +31,90 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: Run every browser test in Chromium
+
+  chromium:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Include the PR merge commit's base parent for the file comparison.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Select browser tests
+        id: select
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          args=(--shard "$SHARD")
+          if [[ -n "$BASE" ]]; then args+=(--base "$BASE"); fi
+          node .github/scripts/browser-tests.mjs "${args[@]}" > "$RUNNER_TEMP/files"
+          if [[ -s "$RUNNER_TEMP/files" ]]; then
+            cat "$RUNNER_TEMP/files"
+            echo 'selected=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'No browser tests in this shard.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Run selected browser tests in Chromium
+        if: steps.select.outputs.selected == 'true'
         shell: bash
         env:
           PLAYWRIGHT_MODULE: playwright-core
         run: |
           set -euo pipefail
+          npm ci
           # Source builds and stills run in full Chromium with its sandbox on, as in
           # the build container. Ubuntu blocks that sandbox for unpackaged browsers.
           node_modules/.bin/playwright-core install chromium
           TURNKEY_SOURCE_BROWSER=$(node -p "require('playwright-core').chromium.executablePath()")
           export TURNKEY_SOURCE_BROWSER
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          # npm test skips tests gated on these variables. Find them by the gate so
-          # that a new browser test always runs here.
-          files=$(grep -lE 'PLAYWRIGHT_MODULE|TURNKEY_SOURCE_BROWSER' tests/*.mjs)
-          node --test --test-reporter=tap --test-concurrency=1 $files | tee "$RUNNER_TEMP/browser-tests.tap"
-          if ! grep -qx '# skipped 0' "$RUNNER_TEMP/browser-tests.tap"; then
-            echo "Every browser test must run here. Check the skipped tests above." >&2
-            exit 1
+          mapfile -t files < "$RUNNER_TEMP/files"
+          reports=("$RUNNER_TEMP/first.tap")
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            reports+=("$RUNNER_TEMP/second.tap")
           fi
+          # Run both samples even if the first fails. A retry can never hide a failure.
+          status=0
+          for report in "${reports[@]}"; do
+            node --test --test-reporter=tap --test-concurrency=1 "${files[@]}" | tee "$report" || status=$?
+          done
+          node .github/scripts/check-flakes.mjs "${reports[@]}"
+          exit "$status"
+
+  # Preserve the existing check status. Failed or skipped dependencies must block uploads.
+  check:
+    needs: [regular, chromium]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require regular tests and all browser shards
+        run: |
+          test "${{ needs.regular.result }}" = success
+          test "${{ needs.chromium.result }}" = success
+      - uses: actions/checkout@v4
+        if: github.event_name != 'pull_request'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: github.event_name != 'pull_request'
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        if: github.event_name != 'pull_request'
       - name: Pack the tested version
+        if: github.event_name != 'pull_request'
         id: package
         shell: bash
         run: |
@@ -55,10 +127,12 @@ jobs:
           npm pack --pack-destination "$RUNNER_TEMP"
           echo "archive=$RUNNER_TEMP/turnkey-$version.tgz" >> "$GITHUB_OUTPUT"
       - name: Install and test the archive in a clean project
+        if: github.event_name != 'pull_request'
         env:
           ARCHIVE: ${{ steps.package.outputs.archive }}
         run: node .github/scripts/check-package.mjs "$ARCHIVE"
       - name: Build the ChatGPT directory ZIP
+        if: github.event_name != 'pull_request'
         run: npm run pack:chatgpt -- --output "$RUNNER_TEMP/chatgpt"
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push'
@@ -67,7 +141,7 @@ jobs:
           path: ${{ runner.temp }}/chatgpt/*.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         with:
           name: viewer-${{ github.ref_name }}
           path: ${{ steps.package.outputs.archive }}
