@@ -127,6 +127,8 @@ npm test
 npm run dev -- --project ../my-house
 ```
 
+See [Check viewer](https://github.com/ehfeng/turnkey/blob/main/.github/CI.md) for PR test selection, nightly checks and instructions for reproducing a failed browser shard.
+
 The project argument identifies the directory containing the house files. Edit the application here and the project geometry in the project checkout, then inspect the printed local URL. Build the static site with `npm run build -- --project ../my-house`. Output goes into the project's `dist/`. Run `node bin/turnkey.mjs validate --project ../my-house` for generic format checks.
 
 ## Project interface
