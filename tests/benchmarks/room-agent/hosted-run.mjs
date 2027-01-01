@@ -69,8 +69,11 @@ async function measure(){
   const {validateToolArguments}=await import('../../../server/project-api.mjs');
   const {roomEditTools}=await import('../../../server/room-edit-tools.mjs');
   const {revision,branches,decisions,editPath,plan}=JSON.parse(await readFile(join(root,'setup.json'),'utf8'));
-  const {branch,model,scenario,progressive=false,contextMode,commandMode,repeat}=plan.find(row=>row.id===id);
-  if(contextMode)assert.equal(progressive,true,'Input trials require immediate checked previews');
+  const {branch,model,scenario,progressive=false,contextMode,commandMode,repeat,structured}=plan.find(row=>row.id===id);
+  const commands=structured&&await import('./save-commands.mjs');
+  const refusal=structured&&scenario==='blocked';
+  if(structured)assert.equal(contextMode,'full');
+  if(contextMode&&!refusal)assert.equal(progressive,true,'Input trials require immediate checked previews');
   const {projectId,id:baseRevisionId,state}=revision;
   assert.equal(editPath,'typed');
   const current=branches.find(row=>row.name===branch);
@@ -80,13 +83,15 @@ async function measure(){
     relatedDecisions:()=>decisions},{branch,roomId},{writer:true,names:new Set(['apply_project_edits'])});
   const {intro,parseEdit}=await import('./input-variants.mjs');
   const trials=contextMode&&await import('./input-cases.mjs');
-  const fixture=(contextMode?trials.inputCases:cases)[scenario];
+  const held=refusal&&await import('./spec-holdout.mjs');
+  const fixture=(refusal?held.holdouts:contextMode?trials.inputCases:cases)[scenario];
   const save=fixture.outcome==='saved';
-  assert.equal(save,branch!=='main');
+  assert.equal(save||!!refusal,branch!=='main');
   const meter=await createFrameMeter({dir});
   try{
     await meter.prepare(context);
-    const packet=intro(context,fixture.request,contextMode??'full',commandMode??'json');
+    const packet=structured?commands.commandPacket(context,fixture.request,commandMode):
+      intro(context,fixture.request,contextMode??'full',commandMode??'json');
     if(contextMode)await send('variant',true);
     await send('intro',packet);
     const start=await receive('start');
@@ -101,8 +106,8 @@ async function measure(){
         pendingResult='result-'+attempts;
         firstAt??=at;
         try{
-          input=parseEdit(raw,commandMode,context);
-          assert.deepEqual(input,trials.expectedInputs[scenario]);
+          input=(structured?commands.parseCommand:parseEdit)(raw,commandMode,context);
+          assert.deepEqual(input,(refusal?held.expectedHoldouts:trials.expectedInputs)[scenario]);
           editAt=at;
           metrics={contextMode,commandMode,repeat,attempts,firstTry:attempts===1,firstEditMs:firstAt-start,
             promptBytes:Buffer.byteLength(JSON.stringify(packet)),editBytes:Buffer.byteLength(raw),readyMs:Date.now()-start};
@@ -118,6 +123,7 @@ async function measure(){
     const schema=roomEditTools.find(([name])=>name==='evaluate_room_edit')[2];
     validateToolArguments({...input,...scope,roomId},schema);
     const {edits,queries}=roomBatch(state,{...input,roomId});
+    if(structured)metrics.checkSentMs=Date.now()-start;
     const {data:evaluation,at:checkedAt,elapsed:checkMs}=await call('check',{...scope,edits,queries});
     assert.equal(evaluation.baseRevisionId,baseRevisionId);
     assert.equal(evaluation.projectId,projectId);
@@ -125,6 +131,21 @@ async function measure(){
     assert.deepEqual(evaluation.affectedObjectIds.toSorted(),edits.map(e=>e.id).toSorted());
     assert.deepEqual(evaluation.results.map(r=>r.query),queries);
     const checked=checkRoomClearances(evaluation,input.clearances);
+    if(refusal){
+      assert.equal(checked.status,'blocked');
+      assert.deepEqual(checked.clearances.map(g=>[...g.instanceIds,g.minimumMm,g.distanceMm]),fixture.gaps);
+      assert.equal(checked.clearances[1].met,false);
+      await meter.unchanged();
+      const result={status:checked.status,saved:false,clearances:checked.clearances};
+      await send('receipt',result);
+      await send(pendingResult,result);
+      pendingResult=undefined;
+      const {reply,at}=await receive('finish');
+      const row={id,model,scenario,...metrics,status:'blocked',saved:false,reply,
+        editMs:editAt-start,checkedMs:checkedAt-start,answerMs:at-start,checkMs};
+      await send('report',row);
+      return print(row);
+    }
     assert.equal(checked.status,'pass');
     assert.ok(checked.clearances.every(g=>g.status==='measured'&&(g.minimumMm===undefined||g.met===true)));
     const gaps=checked.clearances.map(row=>row.distanceMm);
@@ -139,6 +160,7 @@ async function measure(){
     async function commit(){
       assert.ok(save&&branch!=='main');
       const op={...scope,operationId,expectedHeadRevisionId:baseRevisionId,edits};
+      if(structured)metrics.writeSentMs=Date.now()-start;
       const receipt=await call('write',op);
       resultAt=receipt.at;
       writeMs=receipt.elapsed;
@@ -179,7 +201,8 @@ async function measure(){
     }
     await send('receipt',result);
     if(pendingResult){
-      await send(pendingResult,result);
+      await send(pendingResult,structured?{status:result.status,saved:result.saved,
+        updated:result.edits.map(e=>e.id),clearances:result.clearances}:result);
       pendingResult=undefined;
     }
     const {reply,at:answerAt}=await receive('finish');

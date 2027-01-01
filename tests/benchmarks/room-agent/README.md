@@ -1,5 +1,7 @@
 # Faster room edits with Sol and Terra
 
+See [the hosted save investigation and structured command trials](save-path.md) for the difference between connector and service time, repeated writes, and how much shorter JSON saves from prompt to preview, confirmation and reply.
+
 See [where the wait went](spec-report.md) for deterministic multi-piece edits, provisional and checked previews, conversational fallbacks and the stale-room test. Run `node spec-html.mjs` here to build the offline report with captured frames in `dist/room-edit-report.html` at the repository root.
 
 See [the input and parallelism study](input.md) for the effects of room size, command format, concurrent reads, two simultaneous agents and a single-move shortcut on first visible change.
