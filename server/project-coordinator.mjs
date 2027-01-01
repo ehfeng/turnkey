@@ -65,7 +65,7 @@ export function createMainAccess(env,projectId,mainOwner) {
   };
 }
 
-export function createProjectCoordinator({authorize,validateState,createProjectExtensions,createWorkflows,createSourceAuthoring,imageFileOrigins,sendEventWebhook,
+export function createProjectCoordinator({authorize,validateState,createProjectExtensions,createWorkflows,createSourceAuthoring,imageFileOrigins,sendEventWebhook,roomEditProjects,
   namespace=env=>env.PROJECTS,bucket=env=>env.PROJECT_ASSETS,viewerAssets=env=>env.ASSETS,workflowIntervalMs=60_000}={}) {
   if (typeof authorize !== 'function') throw new TypeError('Supply a project membership authorizer.');
   if (!Number.isSafeInteger(workflowIntervalMs) || workflowIntervalMs<1000) throw new TypeError('Invalid workflow alarm interval.');
@@ -176,7 +176,7 @@ export function createProjectCoordinator({authorize,validateState,createProjectE
       const events=designRequests && env.HOME_DIRECTORY && designEventDelivery({projectId,env,sql,log:designRequests.eventLog,
         schedule:deadline=>this.schedule(deadline),send:sendEventWebhook ?? (request=>fetch(request))});
       const workHistory=createProjectWorkHistory({store,env,schedule:deadline=>this.schedule(deadline)});
-      const service=createProjectService({store,authorize:auth,workflows,workHistory,sourceAuthoring,boardTools,logEdits:true,
+      const service=createProjectService({store,authorize:auth,workflows,workHistory,sourceAuthoring,boardTools,roomEditProjects,logEdits:true,
         layoutEditor:createLayoutEditor({store,sourceAuthoring,retained,native:Boolean(home?.mallorn),transaction}),
         geometryAssets:{retained,sourceRepository:sourceConfig?.repository,readBuildFile(outputId,path,sha256) {
           const key = path === 'manifest.json' ? 'manifests/'+outputId : 'files/'+sha256;

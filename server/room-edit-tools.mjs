@@ -55,6 +55,14 @@ const common={...editBase,...report,saved:boolean,
   edits:array(object({type:{const:'move_furniture'},id,pose:object({xMm:number,yMm:number,yawDeg:number},[])}))};
 const result=object({...common,revisionId:id,headRevisionId:id,context,contextUnavailable:boolean},Object.keys(common));
 
+// A trusted host can limit the rollout to exact project IDs. An omitted list
+// preserves the normal package behavior. Empty or invalid lists admit nobody.
+export function roomEditsEnabled(projects,projectId) {
+  return projects===undefined || (Array.isArray(projects) &&
+    projects.every(id=>typeof id==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(id)) && projects.includes(projectId));
+}
+export const isRoomEditTool=name=>roomEditTools.some(([key])=>name===key);
+
 export const roomEditTools=[
   ['get_room_edit_context','Preload one room at the current branch head, with revisionId, editPath, access, furniture, constraints and decisions. Pass workingCopyId and draftVersion together to inspect private draft inputs. Generated geometry is unchecked.',
     {...input({...snapshot,...draft},Object.keys(scope)),dependentRequired:{workingCopyId:['draftVersion'],draftVersion:['workingCopyId']}},false,context],

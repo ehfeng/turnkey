@@ -443,7 +443,7 @@ async function viewHome(request, context, rooms, canRender, viewerFiles) {
   }
 }
 
-export function createHostedWorker(compatibilityFetch, appAssets, {homeToolGroup} = {}) {
+export function createHostedWorker(compatibilityFetch, appAssets, {homeToolGroup,roomEditProjects} = {}) {
   return {
     fetch(request, bindings, ctx) {
       const blocked = rejectHostedRequest(request, {application:true});
@@ -451,7 +451,8 @@ export function createHostedWorker(compatibilityFetch, appAssets, {homeToolGroup
       const fetchLegacy = compatibilityFetch ? req => compatibilityFetch(req, bindings, ctx)
         : bindings.COMPATIBILITY && (req => bindings.COMPATIBILITY.fetch(req));
       const url = new URL(request.url);
-      const env = appAssets ? {...bindings,APP_ASSETS:appAssets} : bindings;
+      const env = appAssets || roomEditProjects!==undefined ? {...bindings,
+        ...(appAssets && {APP_ASSETS:appAssets}),...(roomEditProjects!==undefined && {ROOM_EDIT_PROJECTS:roomEditProjects})} : bindings;
       const assets = env.APP_ASSETS;
       if (url.pathname.startsWith('/api/v1/') || url.pathname === '/mcp' || url.pathname === '/.well-known/oauth-protected-resource/mcp' || url.pathname.startsWith('/oauth/') ||
           url.pathname === '/.well-known/oauth-authorization-server/oauth/account')

@@ -9,6 +9,7 @@ import {canCopyMallorn, createAccountHome} from './worker-mallorn.mjs';
 import {connectorPath} from '../shared/project-links.mjs';
 import {isReviewerCopyId,isReviewerHomeId,isReviewerSubject} from '../shared/reviewer.mjs';
 import {DesignError} from '../shared/design.mjs';
+import {roomEditsEnabled} from '../server/room-edit-tools.mjs';
 
 // The directory verifies the bearer token. Only the resulting subject and
 // scope cross the private binding to a coordinator, never a cookie or token.
@@ -20,7 +21,9 @@ export function serveAccountMcp(request, env, directory, render = renderView, ct
 
 export function hostedAccountService(request, env, directory, render = renderView, homeToolGroup) {
   let reviewer = false;
+  const roomEditProjects=env.ROOM_EDIT_PROJECTS;
   const options = {
+    roomEditProjects,
     async authenticate(req, action) {
       const grant = await directory.authorizeAccount(req.headers.get('Authorization'), action, {projectRoles:true});
       if (!grant.actor) throw Object.assign(new Error(grant.message), grant);
@@ -103,9 +106,13 @@ export function hostedAccountService(request, env, directory, render = renderVie
   const service = createAccountMcpService(options);
   // Public designs and events can reach projects outside the membership list.
   // A reviewer has only the isolated project, even on hosts with those features.
-  service.forGrant = grant => grant.reviewer === true
-    ? createAccountMcpService({authenticate:options.authenticate, projectService:options.projectService})
-    : service;
+  service.forGrant = grant => {
+    const scoped = grant.reviewer === true
+      ? createAccountMcpService({authenticate:options.authenticate, projectService:options.projectService,roomEditProjects})
+      : service;
+    if (roomEditProjects===undefined || grant.homes.some(({id})=>roomEditsEnabled(roomEditProjects,id))) return scoped;
+    return {...scoped,roomEditApp:false};
+  };
   if (env.DESIGN_REQUEST_PROJECTS?.length) {
     service.events=designEventEndpoint({
       origins:env.MCP_EVENT_WEBHOOK_ORIGINS,

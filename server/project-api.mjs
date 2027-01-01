@@ -5,7 +5,7 @@ import {logPerformance} from './performance-log.mjs';
 import {evaluateProject,queryRevision} from './spatial-tools.mjs';
 import {roomEditContext} from './room-edit-context.mjs';
 import {roomEdit} from './room-edits.mjs';
-import {roomEditTools} from './room-edit-tools.mjs';
+import {isRoomEditTool,roomEditsEnabled} from './room-edit-tools.mjs';
 import {evaluateLayouts} from './layout-tools.mjs';
 import {presentComparison} from './comparison-mcp.mjs';
 import {roomContextSchema,renderSchema} from './public-schemas.mjs';
@@ -173,15 +173,15 @@ export function roomPreviewTool(custom = false) {
   return preview;
 }
 
-export function createProjectService({ store, authorize, roomContext, renderRoom, geometryAssets, boardTools = {}, workflows, workHistory, sourceAuthoring, layoutEditor, logEdits = false, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
+export function createProjectService({ store, authorize, roomContext, roomEditProjects, renderRoom, geometryAssets, boardTools = {}, workflows, workHistory, sourceAuthoring, layoutEditor, logEdits = false, capabilities = {}, tools: adapters = [], allowedOrigins = [] }) {
   if (!store || typeof store.projectId !== 'string') throw new TypeError('A project-bound store is required.');
   const editTypes = store.supportedEditTypes ?? [];
   const nativeModel = editTypes.includes('add_window');
   const historyTools = new Set(['get_work_history_sharing','set_work_history_sharing','estimate_duration']);
-  const supportsRoomEdits = editTypes.includes('move_furniture') &&
+  const supportsRoomEdits = roomEditsEnabled(roomEditProjects,store.projectId) && editTypes.includes('move_furniture') &&
     ['getRevision','listBranches','relatedDecisions','createEditEvaluator','applyRoomEdit'].every(method=>typeof store[method]==='function');
   const enabled = projectToolsForEditTypes(editTypes).filter(tool =>
-    (supportsRoomEdits || !roomEditTools.some(([name])=>name===tool.name)) &&
+    (supportsRoomEdits || !isRoomEditTool(tool.name)) &&
     (workHistory || !historyTools.has(tool.name)) && (!storeToolMethods[tool.name] || typeof store[storeToolMethods[tool.name]] === 'function'));
   if (workHistory?.projectId !== undefined && workHistory.projectId !== store.projectId) throw new TypeError('Work history belongs to a different project.');
   if (workflows && workflows.projectId !== store.projectId) throw new TypeError('Workflow store belongs to a different project.');
