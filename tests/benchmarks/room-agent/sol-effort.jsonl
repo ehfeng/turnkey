@@ -1,0 +1,24 @@
+{"effort":"low","repeat":1,"arm":"fit","model":"sol","scenario":"add","proposal":{"insert":{"id":"oak-side-table","widest":"Oak side table","after":"sofa","gapMm":100,"before":"bookcase","minEndGapMm":150}}}
+{"effort":"low","repeat":1,"arm":"fit","model":"sol","scenario":"swap","proposal":{"run":{"replace":["old-left","old-right"],"units":[["left-drawer","drawer-45"],["right-drawer","drawer-75"]]}}}
+{"effort":"low","repeat":1,"arm":"fit","model":"sol","scenario":"paint","proposal":{"paint":{"wall":"breezeway-wall-0","finish":"sage"}}}
+{"effort":"low","repeat":1,"arm":"fit","model":"sol","scenario":"tweak","proposal":{"move":"end-table","to":"bookcase","mm":50,"gaps":[["end-table","sofa",150],["end-table","bookcase",150]]}}
+{"effort":"low","repeat":1,"arm":"fit","model":"sol","scenario":"tight","proposal":{"blocked":true}}
+{"effort":"low","repeat":1,"arm":"fit","model":"sol","scenario":"build","proposal":{"run":{"after":"dishwasher","gapMm":25,"until":"pantry","endGapMm":50,"units":[["new-base-left","base-60"],["new-wide-drawer","drawer-75"],["new-base-right","base-60"]]}}}
+{"effort":"low","repeat":2,"arm":"fit","model":"sol","scenario":"add","proposal":{"insert":{"id":"oak-side-table","widest":"Oak side table","after":"sofa","gapMm":100,"before":"bookcase","minEndGapMm":150}}}
+{"effort":"low","repeat":2,"arm":"fit","model":"sol","scenario":"swap","proposal":{"run":{"replace":["old-left","old-right"],"units":[["drawers-left","drawer-45"],["drawers-right","drawer-75"]]}}}
+{"effort":"low","repeat":2,"arm":"fit","model":"sol","scenario":"paint","proposal":{"paint":{"wall":"breezeway-wall-0","finish":"sage"}}}
+{"effort":"low","repeat":2,"arm":"fit","model":"sol","scenario":"tweak","proposal":{"move":"end-table","to":"bookcase","mm":50,"gaps":[["end-table","sofa",150],["end-table","bookcase",150]]}}
+{"effort":"low","repeat":2,"arm":"fit","model":"sol","scenario":"tight","proposal":{"blocked":true}}
+{"effort":"low","repeat":2,"arm":"fit","model":"sol","scenario":"build","proposal":{"run":{"after":"dishwasher","gapMm":25,"until":"pantry","endGapMm":50,"units":[["new-base-left","base-60"],["new-drawer","drawer-75"],["new-base-right","base-60"]]}}}
+{"effort":"medium","repeat":1,"arm":"fit","model":"sol","scenario":"add","proposal":{"insert":{"id":"oak-side-table","widest":"Oak side table","after":"sofa","gapMm":100,"before":"bookcase","minEndGapMm":150}}}
+{"effort":"medium","repeat":1,"arm":"fit","model":"sol","scenario":"swap","proposal":{"run":{"replace":["old-left","old-right"],"units":[["new-left","drawer-45"],["new-right","drawer-75"]]}}}
+{"effort":"medium","repeat":1,"arm":"fit","model":"sol","scenario":"paint","proposal":{"paint":{"wall":"breezeway-wall-0","finish":"sage"}}}
+{"effort":"medium","repeat":1,"arm":"fit","model":"sol","scenario":"tweak","proposal":{"move":"end-table","to":"bookcase","mm":50,"gaps":[["end-table","sofa",150],["end-table","bookcase",150]]}}
+{"effort":"medium","repeat":1,"arm":"fit","model":"sol","scenario":"tight","proposal":{"blocked":true}}
+{"effort":"medium","repeat":1,"arm":"fit","model":"sol","scenario":"build","proposal":{"run":{"after":"dishwasher","gapMm":25,"until":"pantry","endGapMm":50,"units":[["new-base-left","base-60"],["new-drawer","drawer-75"],["new-base-right","base-60"]]}}}
+{"effort":"medium","repeat":2,"arm":"fit","model":"sol","scenario":"add","proposal":{"insert":{"id":"oak-side-table","widest":"Oak side table","after":"sofa","gapMm":100,"before":"bookcase","minEndGapMm":150}}}
+{"effort":"medium","repeat":2,"arm":"fit","model":"sol","scenario":"swap","proposal":{"run":{"replace":["old-left","old-right"],"units":[["drawer-left","drawer-45"],["drawer-right","drawer-75"]]}}}
+{"effort":"medium","repeat":2,"arm":"fit","model":"sol","scenario":"paint","proposal":{"paint":{"wall":"breezeway-wall-0","finish":"sage"}}}
+{"effort":"medium","repeat":2,"arm":"fit","model":"sol","scenario":"tweak","proposal":{"move":"end-table","to":"bookcase","mm":50,"gaps":[["end-table","sofa",150],["end-table","bookcase",150]]}}
+{"effort":"medium","repeat":2,"arm":"fit","model":"sol","scenario":"tight","proposal":{"blocked":true}}
+{"effort":"medium","repeat":2,"arm":"fit","model":"sol","scenario":"build","proposal":{"run":{"after":"dishwasher","gapMm":25,"until":"pantry","endGapMm":50,"units":[["new-base-left","base-60"],["new-drawer","drawer-75"],["new-base-right","base-60"]]}}}

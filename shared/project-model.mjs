@@ -4,6 +4,7 @@ import { placementRelationships, roomToLevel, validPlacementEnvelope } from './p
 import { queryGeometry } from './spatial-queries.mjs';
 
 export {roomToLevel};
+export const hasProjectSource = state => Boolean(state?.source || state?.importProvenance?.sourceBindings);
 
 const groups = ['levels', 'rooms', 'walls', 'openings', 'finishes', 'meshes', 'calibrations'];
 const recordGroups = ['decisions', 'measurements', 'evidence', 'permits', 'validations'];
@@ -647,6 +648,25 @@ export const modelEditTypes = {
   add_door:addOpening('door',doorFields),
   resize_wall: {
     apply:(state,edit)=>editFields(state,edit,'walls',wallFields),
+  },
+  set_wall_finish: {
+    dependencies:(state,edit)=>state.model?.finishes?.find(finish=>finish.id===edit.finishId)??null,
+    apply(state,edit) {
+      checkFields(edit,['type','id','finishId']);
+      requiredDesignString(edit.id,'wall ID',1024);
+      requiredDesignString(edit.finishId,'finish ID',1024);
+      const model=requireModel(state), wall=findRecord(model,'walls',edit.id);
+      if (hasProjectSource(state)) {
+        throw new DesignError(409,'source_build_required','Change the wall finish in the source project and review the build.',{documentationTopic:'source_authoring'});
+      }
+      const mesh=model.meshes?.find(({replaces})=>replaces?.group==='walls' && replaces.id===wall.id);
+      if (mesh) {
+        throw new DesignError(409,'retained_wall_finish','This wall has a retained replacement mesh. Review its authored materials before changing the finish.',
+          {documentationTopic:'walls',entityId:wall.id,meshId:mesh.id});
+      }
+      wall.finishId=findRecord(model,'finishes',edit.finishId).id;
+      return [wall.id];
+    },
   },
   edit_opening: {
     apply(state,edit) {

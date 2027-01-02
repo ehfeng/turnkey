@@ -1,6 +1,6 @@
 # Benchmarks
 
-[Sol and Terra room-edit trials](room-agent/README.md) · Run `node tests/benchmarks/room-agent/summarize.mjs` to compare the measured workflows.
+[Sol Medium room conversations](room-agent/conversations.md) · Run `node --test tests/room-conversations.test.mjs` to replay the current benchmark locally.
 
 [Conversational editing project brief](agent-editing.md) · Run `node tests/benchmarks/agent-turn.mjs` for the local two-bench experiment.
 

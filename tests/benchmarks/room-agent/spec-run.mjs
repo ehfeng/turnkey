@@ -10,6 +10,7 @@ import {roomId} from './complex-fixture.mjs';
 import {intro,parseEdit} from './input-variants.mjs';
 import {specCases,keys} from './spec-cases.mjs';
 import {runProposal} from './spec-session.mjs';
+import {requireSol} from './participant.mjs';
 
 const [root,id]=process.argv.slice(2);
 assert.ok(id&&/^[a-z0-9-]+$/.test(id));
@@ -30,7 +31,9 @@ async function receive(name){
 }
 
 const {revision,branches,decisions,editPath,plan}=JSON.parse(await readFile(join(root,'setup.json'),'utf8'));
-const {model,branch,scenario}=plan.find(t=>t.id===id);
+const {model,branch,scenario,race}=plan.find(t=>t.id===id);
+requireSol(model);
+assert.ok(!race,'Expected a solo Sol trial.');
 const fixture=specCases[scenario];
 assert.equal(editPath,'typed');
 assert.notEqual(branch,'main');

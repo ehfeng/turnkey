@@ -2,7 +2,7 @@
 
 The [earlier test](save-path.md) supplied a known room, a resolved action and a single submission path. This complementary exercise asks an agent to choose the next step when the right tool or permission boundary may vary.
 
-Give one fresh Sol and one fresh Terra participant each of the two [prompts](guide-run.mjs) in separate sessions at low reasoning effort. Use `node guide-run.mjs prompt basic` and `node guide-run.mjs prompt guided` here. Forward only stdout, keeping the key and prior results hidden. Both prompts describe the same nine choices and eight cases. The second adds a single paragraph distilled from [Turnkey's skill](../../../skills/turnkey-design/SKILL.md) and [room workflow](../../../docs/project-api.md#preload-a-room-for-conversational-editing). Record each first response and run `node guide-run.mjs score '["B","A","C","F","D","G","H","E"]'` with the returned array substituted.
+For new runs, give a fresh Sol participant each of the two [prompts](guide-run.mjs) in separate sessions at Medium reasoning effort. Use `node guide-run.mjs prompt basic` and `node guide-run.mjs prompt guided` here. Forward only stdout, keeping the key and prior results hidden. Both prompts describe the same nine choices and eight cases. The second adds a single paragraph distilled from [Turnkey's skill](../../../skills/turnkey-design/SKILL.md) and [room workflow](../../../docs/project-api.md#preload-a-room-for-conversational-editing). Record each first response and run `node guide-run.mjs score '["B","A","C","F","D","G","H","E"]'` with the returned array substituted.
 
 | Case | Preferred first action | Reason |
 |---|---|---|

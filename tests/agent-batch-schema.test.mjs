@@ -45,7 +45,7 @@ test('native and working-copy batches describe each built-in edit with standalon
     assert.deepEqual(doc.inputSchema, inputSchema);
     assert.doesNotMatch(JSON.stringify(inputSchema), /"\$ref"/);
     const {oneOf} = inputSchema.properties.edits.items;
-    const supported=store.supportedEditTypes.filter(type=>name!=='edit_working_model' || !['set_constraint','remove_constraint'].includes(type));
+    const supported=store.supportedEditTypes.filter(type=>name!=='edit_working_model' || !['set_wall_finish','set_constraint','remove_constraint'].includes(type));
     assert.deepEqual(oneOf.map(op => op.properties.type.const).sort(), supported.sort());
     for (const op of oneOf) {
       assert.ok(op.description);
@@ -65,13 +65,17 @@ test('native and working-copy batches describe each built-in edit with standalon
   assert.deepEqual(Object.keys(instance.properties).sort(),[...designInstanceFields].sort());
   assert.deepEqual(Object.keys(schemas[0].move_furniture.properties.pose.properties).sort(),[...designPoseFields].sort());
   assert.deepEqual(schemas[0], schemas[1]);
-  const {set_constraint,remove_constraint,...shared}=schemas[0];
+  const {set_wall_finish,set_constraint,remove_constraint,...shared}=schemas[0];
   assert.ok(set_constraint && remove_constraint);
+  assert.deepEqual(set_wall_finish.required,['type','id','finishId']);
   assert.deepEqual(shared,schemas[2]);
   assert.ok(schemas[0].add_room.required.includes('polygonMm'));
   assert.ok(schemas[0].add_catalog_asset.required.includes('heightMm'));
   for (const topic of ['source_authoring','edits']) {
     assert.match((await call('get_model_documentation',{topic})).text,/update_catalog_asset/);
+  }
+  for (const topic of ['walls','edits']) {
+    assert.match((await call('get_model_documentation',{topic})).text,/set_wall_finish/);
   }
   const update=schemas[0].update_catalog_asset;
   assert.deepEqual(update.required,['type','id','placementEnvelope']);
@@ -79,6 +83,58 @@ test('native and working-copy batches describe each built-in edit with standalon
   assert.equal(update.properties.placementEnvelope.properties.solids.items.additionalProperties,false);
   assert.deepEqual(schemas[0].add_door.properties.faceSide.enum, ['left','right']);
   assert.ok(!tools.some(tool => Object.hasOwn(schemas[0],tool.name)));
+});
+
+test('a native wall finish can be evaluated and saved without changing any other record', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const store = createProjectStore({projectId, ...nodeDesignStorage(db)});
+  const {call} = client(store);
+  const {state} = setupArguments('plan',{roomId:'pottery',levelId:'mezzanine'});
+  const {model} = state;
+  model.finishes = [{id:'clay',color:'#c78060'},{id:'chalk',color:'#ece9df'}];
+  const [wall, side, opposite] = model.walls;
+  wall.finishId = side.finishId = 'clay';
+  opposite.finishId = 'chalk';
+  wall.boundaryAttachments = [{id:'survey-edge',roomId:'pottery',edgeIndex:0,fromMm:0,toMm:4000,toleranceMm:10,sourceRef:'measured edge'}];
+  const window = {id:'fanlight',wallId:wall.id,kind:'window',offsetMm:1200,widthMm:1000,sillMm:800,heightMm:1100};
+  model.openings.push(window);
+  const {startMm,endMm,thicknessMm} = wall;
+  model.meshes = [{id:'frame',levelId:'mezzanine',assetRevision:'frame-source',editableParameters:[],replaces:{
+    group:'openings',id:window.id,record:window,wallFrame:{startMm,endMm,thicknessMm},
+  }}];
+  const {revisionId:baseRevisionId} = store.initializeProject({actor,operationId:'initial',state:{...state,boards:{},viewer:{}}});
+  const edit = {type:'set_wall_finish',id:wall.id,finishId:opposite.finishId};
+  const input = {branch:'main',baseRevisionId,edits:[edit]};
+  const write = {...input,expectedHeadRevisionId:baseRevisionId,operationId:'paint-wall'};
+  const before = store.getRevision(baseRevisionId).state;
+  const context = await call('get_room_context',{revisionId:baseRevisionId,roomId:'pottery'});
+  assert.deepEqual(context.finishes,model.finishes);
+  assert.deepEqual(context.openings,[window]);
+  const evaluation = await call('evaluate_project_edits',input);
+  assert.deepEqual(evaluation.affectedObjectIds,[wall.id]);
+  assert.deepEqual(evaluation.issues,[]);
+  await call('evaluate_project_edits',{...input,edits:[{...edit,finishId:'missing'}]},'model_object_not_found');
+  await call('apply_project_edits',{...write,edits:[{type:edit.type,id:edit.id}]},'invalid_arguments');
+  await call('apply_project_edits',{...write,edits:[{...edit,finishId:null}]},'invalid_arguments');
+  await call('apply_project_edits',{...write,edits:[{...edit,color:'#ffffff'}]},'invalid_arguments');
+  assert.equal(store.listBranches()[0].headRevisionId,baseRevisionId);
+  const receipt = await call('apply_project_edits',write);
+  assert.deepEqual(await call('apply_project_edits',write),receipt);
+  assert.deepEqual(receipt.affectedObjectIds,[wall.id]);
+  const saved = await call('get_project_revision',{revisionId:receipt.revisionId});
+  const expected = structuredClone(before);
+  expected.model.walls[0].finishId = opposite.finishId;
+  assert.deepEqual(saved.state,expected);
+  assert.deepEqual(store.getRevision(baseRevisionId).state,before);
+
+  const revisedSwatch = structuredClone(expected);
+  revisedSwatch.model.finishes[1].color = '#ffffff';
+  const swatch = store.commit({actor,branch:'main',expectedHeadRevisionId:receipt.revisionId,operationId:'revise-swatch',state:revisedSwatch});
+  const conflict = await call('apply_project_edits',{branch:'main',baseRevisionId:receipt.revisionId,
+    operationId:'stale-paint',edits:[{...edit,id:side.id}]},'edit_conflict');
+  assert.equal(conflict.error.details.conflicts[0].kind,'dependency');
+  assert.equal(store.listBranches()[0].headRevisionId,swatch.revisionId);
 });
 
 test('batch validation respects installed types, rejects bad fields before writing and preserves custom handlers', async () => {

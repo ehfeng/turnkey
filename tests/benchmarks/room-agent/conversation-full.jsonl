@@ -1,0 +1,8 @@
+{"preview":{"paint":{"wall":"breezeway-wall-0","finish":"sage"}}}
+{"accept":true}
+{"save":{"insert":{"widest":"Oak side table","after":"sofa","gapMm":100,"before":"bookcase","minEndGapMm":150}}}
+{"ask":"A 10 cm move would leave only 10 cm by the bookcase. Would you like me to slide it 5 cm instead, leaving 15 cm on each side?"}
+{"save":{"do":[{"move":"piece-1","to":"bookcase","mm":50}],"gaps":[{"a":"sofa","b":"piece-1","min":150},{"a":"piece-1","b":"bookcase","min":150}]}}
+{"preview":{"run":{"replace":["old-left","old-right"],"units":["drawer-45","drawer-75"]}}}
+{"accept":true}
+{"save":{"run":{"after":"dishwasher","gapMm":25,"until":"pantry","endGapMm":50,"units":["base-60","drawer-75","base-60"]}}}

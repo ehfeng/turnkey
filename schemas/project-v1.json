@@ -1298,6 +1298,17 @@
       ],
       "additionalProperties": false
     },
+    "SetWallFinish": {
+      "type": "object",
+      "description": "Assign an existing finishId to one native typed wall by its stable id. Preserves the wall, openings, attached details, and shared finish definitions. A wall with a retained replacement mesh requires separate review.",
+      "properties": {
+        "type": {"const": "set_wall_finish"},
+        "id": {"$ref": "#/$defs/identifier"},
+        "finishId": {"$ref": "#/$defs/identifier"}
+      },
+      "required": ["type", "id", "finishId"],
+      "additionalProperties": false
+    },
     "EditOpening": {
       "type": "object",
       "properties": {

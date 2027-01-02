@@ -28,12 +28,16 @@ function initialState(variant) {
 }
 
 // Only the initial seed depends on the variant. Reopen the same database for each tool call.
-export function openFixture(dbPath,variant='oak') {
+export function openFixture(dbPath,variant='oak',setup) {
   const db=new DatabaseSync(dbPath);
   try {
     const store=createProjectStore({projectId,...nodeDesignStorage(db)});
     const head=()=>store.listBranches().find(row=>row.name==='main')?.headRevisionId;
-    if (!head()) store.initializeProject({actor,operationId:'seed',branch:'main',state:initialState(variant)});
+    if (!head()) {
+      const state=initialState(variant);
+      setup?.(state);
+      store.initializeProject({actor,operationId:'seed',branch:'main',state});
+    }
     const service=createProjectService({store,authorize:()=>({actor})});
     async function call(name,args={}) {
       const request=new Request('https://fixture.example/mcp',{method:'POST',

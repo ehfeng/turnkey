@@ -1,0 +1,7 @@
+{"preview":{"paint":{"wall":["breezeway-wall-0","breezeway-wall-1","breezeway-wall-2","breezeway-wall-3"],"finish":"sage"}}}
+{"preview":{"paint":{"wall":"breezeway-wall-0","finish":"sage"}}}
+{"accept":true}
+{"preview":{"insert":{"widest":"Oak side table","center":["sofa","bookcase"]}}}
+{"preview":{"insert":{"widest":"Walnut side table","center":["sofa","bookcase"]}}}
+{"accept":true}
+{"save":{"run":{"replace":["old-left","old-right"],"units":["drawer-45","drawer-75"]}}}

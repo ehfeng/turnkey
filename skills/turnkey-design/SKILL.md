@@ -14,6 +14,8 @@ Use the user's connected Turnkey tools, or run `turnkey api list_homes` on a sig
 
 ## Make one furniture change or a group of changes
 
+For native wall paint, use `set_wall_finish` when advertised with the wall ID and existing finish ID. Inspect shared walls and openings first. The full palette is in the pinned revision's `state.model.finishes`. Preserve the wall and window. Evaluate and save the same approved batch at the inspected head.
+
 When `editPath` is `typed` and the room tools are available, use `evaluate_room_edit` for what-ifs. For an explicit save, `apply_room_edit` checks and saves the whole group in one call. Pass the observed revision as `baseRevisionId`, list ordered moves and rotations and include every requested clearance and minimum. See topic `room_edits`. Ask when the target or direction is unclear. Report the measured gaps and whether `saved` is true. Use the returned context for a follow-up on the same unchanged room. Refresh after a conflict or change to user, scope, decisions or version. Preserve the operation ID for identical retries.
 
 ## Explore alternatives

@@ -353,6 +353,52 @@ For a what-if, call `room.evaluate({actions, clearances})` without an operation 
 - Only `saved: true` confirms a write. A blocked, warning, incomplete or unchanged result leaves the branch alone. The returned `edits` and `clearances` describe the candidate. The accompanying `context` describes the persisted revision and can seed a follow-up. Discard it on a change of user, project, branch, selection, decisions, permissions or version. A retry after someone else edits may have `stale: true`.
 - Source-backed homes use `working_copy`. Supply both `workingCopyId` and the current `draftVersion` for private draft inputs. Only the owner can read them. Source objects and generated geometry remain unchecked. Use the existing draft editing, preview and strict review process for publication. The relative actions require `typed` native geometry.
 
+### Preview and approve a room design
+
+In an authenticated native editor, `turnkey/room-designer` supports painting, measured furniture placement, replacing or extending a straight cabinet run, and guarded moves. Use the current room, including related decisions, to choose a command. A new proposal always starts from the saved design. A second preview replaces the first.
+
+```js
+import {createRoomDesigner} from 'turnkey/room-designer';
+
+const room = createRoomDesigner(call, () => ({
+  projectId: editor.projectId, branch: editor.branch, roomId: editor.roomId,
+  revisionId: editor.head, actor: editor.userId, canEdit: editor.canEdit,
+  live: editor.subscribed, accessVersion: editor.accessVersion,
+  decisionVersion: editor.decisionVersion,
+}));
+const preview = await room.prepare(); // no write permission this turn
+const shown = await preview.submit({preview: {paint: {wall: 'window-wall', finish: 'sage'}}});
+if (shown.receipt.mode === 'preview') showCandidate(shown.revisionId, shown.edits);
+
+// Only from a user gesture approving this exact preview
+async function onApprove(operationId) {
+  const saved = await room.approve(preview, operationId);
+  showPlainText(saved.confirmation);
+}
+```
+
+For conversational input, send the user request and `turn.packet` to the model and pass its one JSON response to `turn.submit`. Pass the exact previous **turn** to `prepare({previous, operationId})` only while the same chat retains its packet and command. Omit `operationId` to allow only previews and questions. The host owns permission and a unique stable ID per authorized write. A follow-up to a preview can save only with `{accept:true}`. A fresh `{preview:…}` revises it instead. An explicit approval gesture can use `approve` directly. Its returned `turn` is available for the next conversational step. A typed “yes” still goes through the model.
+
+- `call(name, args)` returns the authenticated MCP structured result or throws. The host checks live scope on reads and writes. Pass optional `wallId` or `instanceId` from the current selection. Call `room.clear()` on selection or account transitions, disconnect, or loss of chat history. Access and decision versions must change whenever their contents change. Without trusted signals, inspect the current revision and use the individual tools.
+- By default the client reads `get_room_edit_context` and `get_project_revision` together. If the editor already holds the exact authenticated, immutable revision, supply `{readRevision: ({projectId, revisionId}) => …}` as the third argument to `createRoomDesigner`. Return the complete revision including state. Keep the full state in the host. A new `current` replaces all facts. On a follow-up, `replaceTables` replaces just the named tables. The last preview and blocked candidate are never the saved geometry.
+- Use `receipt.mode` to distinguish `preview`, `saved`, `blocked` and `question`. Render `edits` against the inspected base and display `confirmation` or the clarification as plain text. Inspect the full result on warnings, ambiguous replies or conflicts. For an uncertain save check `get_operation_receipt` using the original ID before taking another action. Recheck access, decisions and the current head before continuing.
+
+#### Commands inside preview or save
+
+| Intent | Command |
+|---|---|
+| Match an existing wall finish | `{paint:{wall:'north',finish:'sage'}}` or an explicit array of wall IDs |
+| Fit the widest named piece | `{insert:{widest:'Oak side table',center:['sofa','shelf']}}` |
+| Fix the left gap and require a minimum on the right | `{insert:{widest:'Oak side table',after:'sofa',gapMm:100,before:'shelf',minEndGapMm:150}}` |
+| Replace a contiguous run and preserve both outside edges | `{run:{replace:['lower-a','lower-b'],units:['drawer-45','drawer-75']}}` |
+| Fill an exact span with adjoining units | `{run:{after:'oven',gapMm:25,until:'pantry',endGapMm:50,units:['base-60','drawer-75','base-60']}}` |
+| Move a piece conditionally | `{do:[{move:'table',to:'shelf',mm:100}],gaps:[{a:'table',b:'shelf',min:150}]}` |
+| Change just the distance of the preceding blocked move | `{reviseMm:50}` when offered, with the original direction and limits |
+
+Give `prepare` the exact ordered `requiredGaps` if known separately, as for `turnkey/room-agent`. Layout commands compile to `place_furniture` and `remove_furniture` on the host. They require strict placement validation, centered measured floor boxes, unrotated aligned anchors in increasing room-local x order, and matching depths for runs. The planner checks measured openings and conservatively reserves space near doors. Door swings, routes and fabrication details still need review. Ambiguous ties, unsupported geometry and incomplete inventories require full inspection. The compact client limits each inventory to 100 items.
+
+For direct MCP, check the advertised edit variants in `evaluate_project_edits` and `apply_project_edits` and read documentation topic `walls`. Use `{"type":"set_wall_finish","id":"north","finishId":"sage"}` on a native wall. Use `get_room_context` for assignments and the pinned revision's `state.model.finishes` for the complete palette. The finish applies to the entire wall. The compact client excludes walls shared with other rooms. Source builds and retained wall meshes need separate review. Evaluate the full batch and save the exact approved edits with both `baseRevisionId` and `expectedHeadRevisionId` set to the observed head. Relative moves use the room tools. The conversational commands are a client interface and do not add a free-text MCP endpoint.
+
 ### Send a smaller room to the agent
 
 Use `turnkey/room-agent` in an authenticated host for a complete, measured native room. The model proposes a structured change. The host holds the full room, chooses preview or save, and sends standard room tools to MCP. The server checks the whole proposed layout. The host can show an English outcome and ordered gap measurements without sending the result through the model again.

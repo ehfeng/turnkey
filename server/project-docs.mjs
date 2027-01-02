@@ -285,7 +285,7 @@ const editTools = [
 // Only these original edits have standalone compatibility handlers.
 export const legacyEditNames = new Set(editTools.map(([definition]) => schema.$defs[definition].properties.type.const));
 const batchEdits = [...editTools, ['AddRoom'], ['AddCatalogAsset'], ['UpdateCatalogAsset']];
-const nativeEdits = [...batchEdits, ['SetConstraint','Set a required or preferred minimum horizontal gap between two measured furniture footprints.'], ['RemoveConstraint','Explicitly remove a saved clearance rule by ID.']];
+const nativeEdits = [...batchEdits, ['SetWallFinish'], ['SetConstraint','Set a required or preferred minimum horizontal gap between two measured furniture footprints.'], ['RemoveConstraint','Explicitly remove a saved clearance rule by ID.']];
 const operationSchemas = new Map(nativeEdits.map(([definition, description]) => {
   const operation = standalone(schema.$defs[definition]);
   if (description) operation.description = description;
@@ -299,7 +299,7 @@ const extensionSchemas = new Map(['SetExtension','RemoveExtension','UpgradeExten
   return [operation.properties.type.const, operation];
 }));
 
-// Working copies share the original operations. Constraints and extensions are native only.
+// Working copies share the original operations. Wall finishes, constraints and extensions are native only.
 export const workingEditSchema = {
   type:'object', required:['type'], oneOf:batchEdits.map(([key])=>operationSchemas.get(schema.$defs[key].properties.type.const)),
 };
@@ -535,7 +535,13 @@ export function getProjectDocumentation({ projectId, topic, capabilities = {}, t
   if (topic === 'examples') {
     return {schemaVersion:1,topic,examples:workflowExamples(projectId).filter(example => !example.tool || installed.has(example.tool))};
   }
-  if (topic === 'edits') return {schemaVersion:1,topic,text:editGuide+' '+topics.edits,editTypes:capabilities.editTypes ?? []};
+  if (topic === 'edits' || topic === 'walls') {
+    const apply = tools.find(tool=>tool.name==='apply_project_edits');
+    const hasWallFinish = apply?.inputSchema.properties?.edits?.items?.oneOf?.some(op=>op.properties?.type?.const==='set_wall_finish');
+    const finishGuide = hasWallFinish ? ' On a native revision, use set_wall_finish with the wall id and an existing finishId. Inspect walls, openings and assigned finishes in get_room_context. For the full palette read state.model.finishes in get_project_revision at that revision. The edit preserves openings, attachments and shared finish definitions. Walls with retained replacement meshes require separate review.' : '';
+    if (topic === 'edits') return {schemaVersion:1,topic,text:editGuide+' '+topics.edits+finishGuide,editTypes:capabilities.editTypes ?? []};
+    return {schemaVersion:1,topic,schemaUrl:base+'/schemas/project-v1.json',text:topics.walls+finishGuide};
+  }
   if (topic === 'wall_openings') {
     const openings = ['add_door','add_window','edit_opening','remove_opening'];
     const batches = tools.filter(t=>['apply_project_edits','edit_working_model'].includes(t.name));

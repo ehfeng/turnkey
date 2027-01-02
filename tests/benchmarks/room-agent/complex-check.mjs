@@ -30,7 +30,7 @@ for(const arm of ['baseline','preload','prototype']) {
   for(const [name,scenario] of Object.entries(cases)) {
     const id=arm+'-'+name;
     test(id,()=>{
-      run(id,'setup',arm,name,'fixture');
+      run(id,'setup',arm,name,'sol');
       const {context}=run(id,'begin');
       if(arm==='baseline'){
         assert.equal(context,undefined);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createHouseModelScene,viewAssetRevisions} from '../lib/house-model.mjs';
 import {comparisonScene,comparisonRoomId} from '../server/comparison-scene.mjs';
+import {comparisonWallPose} from '../preview/comparison-wall-pose.mjs';
 
 const roomId='private-atelier', levelId='private-loft', assetRevision='a'.repeat(64);
 const hidden='https://private.example/photos';
@@ -69,6 +70,31 @@ test('paint alone is visible in 3D even with identical floor plans',()=>{
   const pair=comparisonScene(a,b,roomId);
   assert.deepEqual(pair.map(({model})=>model.finishes[0].color),['#8899aa','#cc5544']);
   assert.deepEqual(pair[0].model.walls,pair[1].model.walls);
+  assert.deepEqual(comparisonWallPose(pair,comparisonRoomId,40).target,[3.6,3.8,-.06]);
+});
+
+test('comparison framing follows one repainted wall after its aliases change',()=>{
+  const before=revision(), after=revision();
+  const wall=after.state.model.walls.shift();
+  after.state.model.walls.push({...wall,finishId:'private-rug'});
+  const frame=next=>comparisonWallPose(comparisonScene(before,next),undefined,40);
+  const pose=frame(after);
+  assert.deepEqual(pose.target,[3.6,3.8,-.06]);
+  assert.ok(pose.position[2]<pose.target[2] && pose.position[2]>-3);
+  const assigned=structuredClone(before);
+  assigned.state.model.walls[0].finishId='private-rug';
+  assert.deepEqual(frame(assigned),pose);
+  for (const otherChange of [
+    state=>{state.design.instances[1].xMm+=300;},
+    state=>{state.model.openings[1].widthMm+=100;},
+    state=>{state.model.rooms[1].finishId='private-paint';},
+    state=>{state.model.walls[0].finishId='private-rug';},
+    state=>{state.model.walls[1].heightMm+=200;},
+  ]) {
+    const mixed=structuredClone(after);
+    otherChange(mixed.state);
+    assert.equal(frame(mixed),undefined,otherChange.toString());
+  }
 });
 
 test('a supported item and a wall fixture retain their measured anchors through local aliases',()=>{

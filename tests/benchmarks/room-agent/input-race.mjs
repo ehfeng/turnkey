@@ -1,12 +1,20 @@
-// Pair two independent, single-attempt clients with one full/short hosted run.
-// Usage: node input-race.mjs ROOT ID sol|terra begin|edit|finish [quoted argument]
+// Pair two independent Sol clients, each with one attempt, on one full/short hosted run.
+// Usage: node input-race.mjs ROOT ID sol-a|sol-b begin|edit|finish [quoted argument]
 import {link,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
+import {requireSol} from './participant.mjs';
 
 const [root,id,agent,step,...args]=process.argv.slice(2);
-const peer=agent==='sol'?'terra':'sol';
-if (!id || !/^[a-z0-9-]+$/.test(id) || !['sol','terra'].includes(agent)) throw Error('Invalid trial or agent.');
+const [firstClient,secondClient]=['sol-a','sol-b'];
+if (!id || !/^[a-z0-9-]+$/.test(id) || ![firstClient,secondClient].includes(agent)) throw Error('Expected a trial ID and a Sol client label (sol-a or sol-b).');
+const {plan}=JSON.parse(await readFile(join(root,'setup.json'),'utf8'));
+const trial=plan.find(row=>row.id===id);
+requireSol(trial?.model);
+if (trial.race!==true || !trial.progressive || trial.contextMode!=='full' || trial.commandMode!=='short' || trial.structured) {
+  throw Error('Expected a progressive full/short trial for paired Sol clients.');
+}
+const peer=agent===firstClient?secondClient:firstClient;
 const dir=join(root,id);
 const print=value=>console.log(JSON.stringify(value));
 
@@ -65,9 +73,11 @@ if (step==='begin') {
   // The slower client records the comparison off the critical path. If
   // concurrent publishers both see each other, they produce the same data.
   if (await read('race-edit-'+peer)) {
-    const sol=await sample('sol',start),terra=await sample('terra',start);
-    const winner=sol.valid || terra.valid ? (await wait('submission-1')).agent : null;
-    await publish('race-summary-'+agent,{winner,skewMs:Math.abs(sol.releaseMs-terra.releaseMs),sol,terra});
+    const left=await sample(firstClient,start),right=await sample(secondClient,start);
+    const winner=left.valid || right.valid ? (await wait('submission-1')).agent : null;
+    await publish('race-summary-'+agent,{
+      winner,skewMs:Math.abs(left.releaseMs-right.releaseMs),[firstClient]:left,[secondClient]:right
+    });
     await first('race-summary-'+agent,'race-report');
   }
   if (!valid && !(await wait('race-edit-'+peer)).valid) print({error:'No eligible proposal. Trial stopped.'});

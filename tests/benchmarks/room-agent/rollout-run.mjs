@@ -8,6 +8,7 @@ import {isDeepStrictEqual as same} from 'node:util';
 import {createRoomAgent} from 'turnkey/room-agent';
 import {hostedFixture} from './hosted-fixture.mjs';
 import {scenarios,expected} from './client-study.mjs';
+import {requireSol} from './participant.mjs';
 
 const stages=['blocked','arrange','follow','afterPreview'];
 function check(ok,message){
@@ -27,8 +28,9 @@ function verifyReceipt(stage,reply){
 }
 
 export async function runPilot({projectId,seed,branch,model},relay){
+  requireSol(model);
   check([projectId,seed,branch].every(v=>typeof v==='string'&&v.trim().length>0)&&
-    ['sol','terra'].includes(model)&&branch!=='main','Expected a dedicated test project and a non-main branch.');
+    branch!=='main','Expected a dedicated test project and a non-main branch.');
   const tool=(name,args)=>relay({type:'tool',name,args:{projectId,...args}});
   const revision=revisionId=>tool('get_project_revision',{revisionId});
   const scope={projectId,branch,roomId:'sunroom'};

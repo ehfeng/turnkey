@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {performance} from 'node:perf_hooks';
 import {openFixture} from './fixture.mjs';
+import {requireSol} from './participant.mjs';
 
 const [id,cmd,...args]=process.argv.slice(2);
 if(!/^[a-z0-9-]{1,40}$/.test(id)) throw Error('Use a fresh lowercase trial ID.');
@@ -15,13 +16,15 @@ const scenarios={
 };
 const encode=JSON.stringify;
 if(cmd==='setup') {
-  const [arm,variant,model]=args;
+  const [arm,variant,requestedModel]=args;
+  const model=requireSol(requestedModel);
   if(!['lookup','full','compact','intent','bundle'].includes(arm)||!Object.hasOwn(scenarios,variant)) throw Error('Bad arm or case');
   mkdirSync(folder,{mode:0o700});
   writeFileSync(file,encode({id,arm,variant,model,events:[]}));
   process.exit();
 }
 const trial=JSON.parse(readFileSync(file));
+if(cmd!=='report')requireSol(trial.model);
 const {arm,variant,events}=trial, scenario=scenarios[variant];
 const guarded=arm==='intent'||arm==='bundle';
 const env=openFixture(join(folder,'home.sqlite'),variant), branch='main';

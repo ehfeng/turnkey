@@ -19,16 +19,22 @@ const barriers=['serial','parallel'].map(mode=>{
 
 const runs=races.map(({scenario,model,contextMode,commandMode,race,refresh,verified,posesOK,gapsOK,
   progressive,editMs,readyMs,checkedMs,visibleMs,savedMs})=>{
-  assert.ok(model==='race'&&contextMode==='full'&&commandMode==='short'&&progressive);
-  assert.ok(verified&&posesOK&&gapsOK&&race.sol.valid&&race.terra.valid);
-  assert.equal(race.skewMs,Math.abs(race.sol.releaseMs-race.terra.releaseMs));
+  assert.ok(['race','sol'].includes(model)&&contextMode==='full'&&commandMode==='short'&&progressive);
+  const archived=model==='race';
+  const clients=archived?['sol','terra']:['sol-a','sol-b'];
+  const [left,right]=clients.map(client=>race[client]);
+  assert.ok(left&&right&&verified&&posesOK&&gapsOK&&clients.includes(race.winner)&&race[race.winner].valid);
+  if(archived)assert.ok(left.valid&&right.valid);
+  assert.equal(race.skewMs,Math.abs(left.releaseMs-right.releaseMs));
   assert.equal(race[race.winner].editMs,editMs);
   assert.ok(Math.max(refresh.readyMs,readyMs)<=checkedMs&&checkedMs<=visibleMs&&visibleMs<savedMs);
   return {scenario,winner:race.winner,skewMs:race.skewMs,refreshMs:refresh.readyMs,
-    solMs:race.sol.editMs,terraMs:race.terra.editMs,editMs,readyMs,visibleMs,savedMs};
+    ...Object.fromEntries(clients.map(client=>[client+'Ms',race[client].editMs])),
+    editMs,readyMs,visibleMs,savedMs};
 });
-const raceMedians=Object.fromEntries(Object.keys(runs[0]).filter(k=>k.endsWith('Ms'))
-  .map(key=>[key,median(runs.map(r=>r[key]))]));
+const raceMetrics=new Set(runs.flatMap(row=>Object.keys(row).filter(key=>key.endsWith('Ms'))));
+const raceMedians=Object.fromEntries([...raceMetrics]
+  .map(key=>[key,median(runs.map(r=>r[key]).filter(Number.isFinite))]));
 
 for(const row of direct){
   assert.ok(row.model==='direct'&&row.saved===false&&row.distanceMm===1350);

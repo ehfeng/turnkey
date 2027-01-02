@@ -11,8 +11,9 @@ function median(values) {
 const stats=(group,keys)=>Object.fromEntries(keys.map(k=>[k,median(group.map(x=>x[k]))]));
 function report(input,arms,keys) {
   const summary=[];
+  const models=input.every(r=>r.model==='sol')?['sol']:['all','sol','terra'];
   for(const arm of arms) {
-    for(const model of ['all','sol','terra']) {
+    for(const model of models) {
       const group=input.filter(r=>r.arm===arm&&(model==='all'||model===r.model));
       const grades=group.flatMap(r=>r.correct);
       summary.push({arm,model,runs:group.length,correct:grades.filter(Boolean).length+'/'+grades.length,...stats(group,keys)});
