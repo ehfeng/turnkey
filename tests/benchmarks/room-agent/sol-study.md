@@ -1,6 +1,21 @@
 # Sol room editing benchmark
 
-Use GPT-6.2 Sol at low reasoning effort for new trials. Select the model in the agent host. The harness validates the participant label and cannot select or attest to a provider model.
+Use GPT-6.2 Sol at Low for routine checks. Use Medium for a matched comparison when changing the editing workflow. Select the model in the agent host. The harness validates the participant label and cannot select or attest to a provider model.
+
+## Does reasoning effort matter for the optimized path?
+
+Two fresh sessions per setting each received the same six requests on the `fit` workflow. Each session had its own directory. The task packets matched byte for byte across all four sessions. We replayed the first proposed command for each request against a disposable native project and checked the complete saved state. No retries or grader feedback.
+
+| Sol setting | First proposals correct | Saved | Correctly refused | Input tokens | Command tokens |
+|---|---:|---:|---:|---:|---:|
+| Low | 12/12 | 10 | 2 | 4,740 | 369 |
+| Medium | 12/12 | 10 | 2 | 4,740 | 364 |
+
+Both settings produced the same commands apart from new cabinet IDs. Both recognized the cabinet run that missed by 1 mm. The five-token difference came entirely from those IDs. Each request elicited one proposal by design. Hidden reasoning, quota usage, human corrections, automatic routing and the cost of discovering tools were outside this local comparison. These repeats test consistency on six tasks. They cannot establish equivalent performance on open-ended design work.
+
+The host offers Low and Medium for this test. ChatGPT can [automatically increase reasoning](https://help.openai.com/en/articles/20001275-agentic-tools-in-chatgpt) from Instant, and the [default model varies by plan](https://help.openai.com/en/articles/20001354-choosing-a-model-in-chatgpt). No direct mapping from Instant to Low is assumed. Turnkey’s MCP usage logs omit reasoning level. Keep trial counts separate from estimates of how often consumers use each setting.
+
+Run `node sol-effort-check.mjs` to verify the [recorded proposals](sol-effort.jsonl) or add `--tokens` for the same tokenization described below. For a new comparison use separate directories for each effort and repeat, select effort in the model host and follow the `fit` protocol below.
 
 ## First Sol-only repeat
 
@@ -13,7 +28,7 @@ Four fresh Sol sessions each handled the same six independent requests on synthe
 | Compact context, higher-level commands | 6/6 | 0 | 2,559 |
 | Same commands with automatic size selection | 6/6 | 0 | 2,552 |
 
-**58% fewer task tokens** between full context and automatic fitting. The task family was supplied in advance. Every workflow required one proposal per request, with no retries. The small sample cannot establish a reliability rate. We have not compared reasoning effort settings.
+**58% fewer task tokens** between full context and automatic fitting. The task family was supplied in advance. Every workflow required one proposal per request, with no retries. The small sample cannot establish a reliability rate. This earlier comparison held effort fixed at Low.
 
 The compact native workflow saved a 700 mm table in a disposable database. It left only 100 mm at the bookcase where the request required 150 mm. There was no collision, so ordinary placement validation accepted the change. The final workflow had Sol name the requested catalog family and specify the gaps. The client calculated the 650 mm maximum, selected a 600 mm oak table and left 200 mm to the bookcase. Keep measuring the exact requested conditions even when the tool returns success.
 
