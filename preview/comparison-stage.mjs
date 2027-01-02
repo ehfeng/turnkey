@@ -1,4 +1,5 @@
-import {createProjectStage} from './project-stage.mjs';
+import {createProjectStage, projectStageFov} from './project-stage.mjs';
+import {comparisonWallPose} from './comparison-wall-pose.mjs';
 import {keyHint, learnShortcut, shortcutHelp, shortcutKeys} from './keyboard-hints.mjs';
 import {normalizedPose} from '../shared/saved-view.mjs';
 
@@ -61,10 +62,11 @@ export async function mountComparisonStage(host, states, roomId, {signal, select
       states.some(state => !state?.model?.rooms?.some(room => !roomId || room.id === roomId))) {
     throw Error('Choose two saved designs that include this view.');
   }
+  const fittedPose = comparisonWallPose(states, roomId, projectStageFov);
+  const initialPose = normalizedPose(pose) ?? fittedPose;
   const viewport = document.createElement('div');
   Object.assign(viewport.style, {position:'relative', width:'100%', height:'100%'});
   host?.append(viewport);
-  const initialPose = normalizedPose(pose);
   let stage, canvas, disposed = false, generation = 0;
   function dispose() {
     if (disposed) return;
@@ -76,7 +78,9 @@ export async function mountComparisonStage(host, states, roomId, {signal, select
     stage?.dispose();
   }
   function reset() {
-    if (!disposed) stage.fit(roomId);
+    if (disposed) return;
+    if (fittedPose) stage.applyPose(fittedPose);
+    else stage.fit(roomId);
   }
   async function select(index) {
     if (disposed) return;

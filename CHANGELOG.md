@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.73.0 (unreleased)
+
+The optional [room designer client](docs/project-api.md#preview-and-approve-a-room-design) supports finish previews, measured cabinet runs, fitted furniture, corrections with retained clearance limits and exact preview approval. It passes tabular room facts and follow-up changes to the agent. The host can acknowledge a verified edit directly.
+
+Native MCP clients can discover `set_wall_finish` in the project edit tools. Single-wall comparisons automatically face the repainted wall unless the caller chose a camera. This release requires upgrading the account tool catalog and project coordinators, refreshing the client tools and verifying a disposable native project before enabling the new client. Upgrade comparison renderers separately for automatic framing. The source preview compiler and working-copy edit vocabulary are unchanged.
+
 ## 0.72.0
 
 The optional [room agent client](docs/project-api.md#send-a-smaller-room-to-the-agent) shares repeated room facts, reuses verified geometry across follow-ups and can display a checked result without a second model response. It supports native furniture moves, rotations and static gap checks. The existing session API still works.

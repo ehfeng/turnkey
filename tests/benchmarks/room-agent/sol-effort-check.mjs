@@ -1,4 +1,4 @@
-// Replay the two matched Sol effort settings offline. No model calls or live edits.
+// Replay Sol Medium offline. --archive includes the previous comparison. No model calls or live edits.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -10,8 +10,8 @@ const enc=process.argv.includes('--tokens')?
 const count=value=>enc.encode(JSON.stringify(value)).length;
 const trials=readFileSync(new URL('./sol-effort.jsonl',import.meta.url),'utf8').trim()
   .split('\n').map(line=>JSON.parse(line));
-const settings=['low','medium'],passes=[1,2];
-assert.equal(trials.length,settings.length*passes.length*sequence.length);
+const settings=process.argv.includes('--archive')?['low','medium']:['medium'],passes=[1,2];
+assert.equal(trials.filter(r=>settings.includes(r.effort)).length,settings.length*passes.length*sequence.length);
 const reference=new Map();
 for(const effort of settings){
   let saves=0,refusals=0,inputTokens=0,commandTokens=0;

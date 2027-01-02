@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {build} from 'vite';
+import {comparisonRoomId, comparisonScene} from '../server/comparison-scene.mjs';
 
 const browserTest = {skip:!process.env.PLAYWRIGHT_MODULE, timeout:60000};
 
@@ -40,14 +41,27 @@ async function fixture(t, deviceScaleFactor = 1) {
 
 test('comparison stills release WebGL and open the selected design at the same pose', browserTest, async t => {
   const {page,errors} = await fixture(t,2);
+  const original = await page.evaluate(() => states[0]);
+  const {model} = original;
+  model.levels[0].elevationMm = 1700;
+  model.finishes = [{id:'ochre',color:'#cc6633'},{id:'blue',color:'#88bbff'}];
+  model.walls = model.rooms[0].polygonMm.map((startMm,i,points) => ({
+    id:'room-wall-'+i, roomIds:[model.rooms[0].id], startMm, endMm:points[(i+1)%points.length],
+    thicknessMm:150, heightMm:2800, finishId:i === 2 ? 'blue' : 'ochre',
+  }));
+  model.openings = [{id:'street-window',kind:'window',wallId:model.walls[0].id,
+    offsetMm:1350,widthMm:1500,sillMm:900,heightMm:1200}];
+  const edited = structuredClone(original);
+  const repainted = edited.model.walls.shift();
+  edited.model.walls.push({...repainted, finishId:'blue'});
+  const pair = comparisonScene({state:original}, {state:edited}, model.rooms[0].id);
+  assert.equal(pair[0].model.openings[0].wallId,'wall');
+  assert.equal(pair[1].model.openings[0].wallId,'wall3');
+  await page.evaluate(({pair, comparisonRoomId}) => {
+    window.states = pair;
+    window.roomId = comparisonRoomId;
+  },{pair, comparisonRoomId});
   const stills = await page.evaluate(async () => {
-    // A paint-only change has no schematic. Confirm that a single detached
-    // renderer draws two different images even when the geometry is unchanged.
-    states[1] = structuredClone(states[0]);
-    for (const [index,state] of states.entries()) {
-      state.model.finishes = [{id:'paint',color:index ? '#88bbff' : '#cc6633'}];
-      state.model.walls[0].finishId = 'paint';
-    }
     const contexts = new Set();
     const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function(type,...args) {
@@ -62,6 +76,28 @@ test('comparison stills release WebGL and open the selected design at the same p
       size:[gl.canvas.width,gl.canvas.height], distinct:pair.images[0]!==pair.images[1]};
   });
   assert.deepEqual(stills,{contexts:1,lost:true,attached:0,size:[960,640],distinct:true});
+  const pose = await page.evaluate(() => pair.pose);
+  assert.ok(pose.target.every((value,i) => Math.abs(value-[2.1,3.1,-.075][i]) < 1e-8));
+  assert.ok(pose.position[2] < pose.target[2] && pose.position[2] > -3, 'camera faces the wall from inside the loft');
+  const changedPixels = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 960;
+    canvas.height = 640;
+    const ctx = canvas.getContext('2d',{willReadFrequently:true});
+    const [before,after] = await Promise.all(pair.images.map(async src => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      ctx.drawImage(image,0,0);
+      return ctx.getImageData(0,0,canvas.width,canvas.height).data;
+    }));
+    let count = 0;
+    for (let i = 0; i < before.length; i += 4) {
+      if (Math.abs(before[i]-after[i])+Math.abs(before[i+1]-after[i+1])+Math.abs(before[i+2]-after[i+2]) > 60) count++;
+    }
+    return count / (canvas.width * canvas.height);
+  });
+  assert.ok(changedPixels > .15, `wall paint changes ${Math.round(changedPixels * 100)}% of the image`);
   const same = await page.evaluate(async () => {
     host.style.width = '480px';
     window.app = await Comparison.mountComparisonStage(host,states,roomId,{selected:1,pose:pair.pose});

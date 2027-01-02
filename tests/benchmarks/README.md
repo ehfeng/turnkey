@@ -1,6 +1,6 @@
 # Benchmarks
 
-[Sol room-edit trials](room-agent/sol-study.md) · Run `node tests/benchmarks/room-agent/mixed-check.mjs` to check the current benchmark.
+[Sol Medium room conversations](room-agent/conversations.md) · Run `node --test tests/room-conversations.test.mjs` to replay the current benchmark locally.
 
 [Conversational editing project brief](agent-editing.md) · Run `node tests/benchmarks/agent-turn.mjs` for the local two-bench experiment.
 

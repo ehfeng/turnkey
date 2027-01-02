@@ -1,6 +1,8 @@
 # Consistent room edits with fewer tokens and model turns
 
-Use **GPT-6.2 Sol** for all new work. Start with the [Sol benchmark](sol-study.md) for paint, cabinet runs, adding furniture and adjusting its position. Run `node mixed-check.mjs` for the Sol replay. The scripts validate labels. Select Sol in the model host.
+Use **GPT-6.2 Sol at Medium** for new work. Start with the [room conversations](conversations.md) for paint, cabinets, fitting furniture, revisions and approvals. Run `node --test tests/room-conversations.test.mjs` from the project root. Select the model and effort in the host.
+
+For the earlier single-request tasks see the [Sol benchmark](sol-study.md) and run `node sol-effort-check.mjs` from this directory.
 
 ## Earlier studies
 

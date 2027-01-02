@@ -78,6 +78,29 @@ test('changing to inline leaves preserves the captured wall and replaces only it
   scene.dispose();
 });
 
+test('assigning a native wall finish preserves imported opening details and rejects imported wall replacements',()=>{
+  const {state,scene}=fixture();
+  state.model.finishes.push({id:'navy',color:navy});
+  const edit={type:'set_wall_finish',id:'south',finishId:'navy'};
+  assert.throws(()=>applyModelOperations(state,[edit]),error=>error.code==='retained_wall_finish' && error.details.meshId==='wall-capture');
+  assert.throws(()=>applyModelOperations({...state,source:{}},[edit]),error=>error.code==='source_build_required');
+  state.model.meshes.shift();
+  scene.update(state.model);
+  const window=scene.root.getObjectByName('mesh:window-frame');
+  assert.ok(window);
+  const original=scene.root.getObjectByName('wall:south').children;
+  assert.ok(original.length>1);
+  const cutout=original.map(({position,geometry})=>({position:position.toArray(),dimensions:geometry.parameters}));
+  const revised=applyModelOperations(state,[edit]);
+  scene.update(revised.model);
+  const painted=scene.root.getObjectByName('wall:south').children;
+  assert.deepEqual(painted.map(({position,geometry})=>({position:position.toArray(),dimensions:geometry.parameters})),cutout);
+  assert.ok(painted.every(solid=>solid.material.color.getHexString()===navy.slice(1)));
+  assert.equal(scene.root.getObjectByName('mesh:window-frame'),window);
+  assert.equal(scene.root.getObjectByName('sculpted-floor').material.color.getHexString(),ivory.slice(1));
+  scene.dispose();
+});
+
 test('an independently edited window preserves the surveyed door on both sides of the wall',()=>{
   const {state,scene}=fixture();
   for (const roomId of ['atelier','landing']) {

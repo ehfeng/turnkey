@@ -113,4 +113,4 @@ export function normalizeProjectState(value, { completeness = 'complete', valida
   return state;
 }
 
-export const hasProjectSource = state => Boolean(state?.source || state?.importProvenance?.sourceBindings);
+export {hasProjectSource} from './project-model.mjs';

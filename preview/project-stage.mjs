@@ -23,6 +23,7 @@ import {lightingBackground, lightingBlur, stillOrigin} from './still-lighting.mj
 import {applyRoomEnvironments,roomEnvironmentTextures} from './room-environment.mjs';
 
 const orbitArrows = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] };
+export const projectStageFov = 40;
 
 export function roomViewBounds(root, model, roomId, roomContext = [],viewOptions={}) {
   // Retained meshes can have frozen local transforms. Propagate those through
@@ -103,7 +104,7 @@ export function createProjectStage(container, options = {}) {
   const light = new THREE.DirectionalLight(0xfff7e9, 2.2);
   light.position.set(4, 8, 6);
   scene.add(light);
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.005, 1000);
+  const camera = new THREE.PerspectiveCamera(projectStageFov, 1, 0.005, 1000);
   const verticalFov = camera.fov;
   const modelBounds = new THREE.Box3(), referenceBounds = new THREE.Box3();
   const direction = new THREE.Vector3(), nearest = new THREE.Vector3();

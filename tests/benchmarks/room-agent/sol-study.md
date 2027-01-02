@@ -1,6 +1,6 @@
 # Sol room editing benchmark
 
-Use GPT-6.2 Sol at Low for routine checks. Use Medium for a matched comparison when changing the editing workflow. Select the model in the agent host. The harness validates the participant label and cannot select or attest to a provider model.
+Use GPT-6.2 Sol at Medium for all new runs. Start with the [multi-turn conversations](conversations.md). The comparisons below are historical. Select the model in the agent host. The harness validates the participant label and cannot select or attest to a provider model.
 
 ## Does reasoning effort matter for the optimized path?
 
@@ -15,7 +15,7 @@ Both settings produced the same commands apart from new cabinet IDs. Both recogn
 
 The host offers Low and Medium for this test. ChatGPT can [automatically increase reasoning](https://help.openai.com/en/articles/20001275-agentic-tools-in-chatgpt) from Instant, and the [default model varies by plan](https://help.openai.com/en/articles/20001354-choosing-a-model-in-chatgpt). No direct mapping from Instant to Low is assumed. Turnkey’s MCP usage logs omit reasoning level. Keep trial counts separate from estimates of how often consumers use each setting.
 
-Run `node sol-effort-check.mjs` to verify the [recorded proposals](sol-effort.jsonl) or add `--tokens` for the same tokenization described below. For a new comparison use separate directories for each effort and repeat, select effort in the model host and follow the `fit` protocol below.
+Run `node sol-effort-check.mjs` to verify the [recorded proposals](sol-effort.jsonl) or add `--tokens` for the same tokenization described below. Use `--archive` to include the earlier Low recordings.
 
 ## First Sol-only repeat
 
