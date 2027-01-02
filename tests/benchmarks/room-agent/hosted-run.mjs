@@ -7,10 +7,24 @@ import {readFile,writeFile,rename,mkdir,link} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {isDeepStrictEqual as equal} from 'node:util';
+import {requireSol} from './participant.mjs';
 
 const [root,id,cmd,...args]=process.argv.slice(2);
 if(!/^[a-z0-9-]+$/.test(id))throw Error('Use a trial ID.');
 const dir=join(root,id);
+let setup,trial;
+if(['begin','edit','finish','measure'].includes(cmd)){
+  setup=JSON.parse(await readFile(join(root,'setup.json'),'utf8'));
+  trial=setup.plan.find(row=>row.id===id);
+  assert.ok(trial,'Expected a trial in the hosted plan.');
+  requireSol(trial.model);
+  assert.ok(trial.race===undefined||typeof trial.race==='boolean','Expected a boolean race flag.');
+  if(trial.race){
+    assert.equal(cmd,'measure','Use input-race.mjs for paired Sol clients.');
+    assert.ok(trial.progressive&&trial.contextMode==='full'&&trial.commandMode==='short'&&!trial.structured,
+      'Expected a progressive full/short trial for paired Sol clients.');
+  }
+}
 async function send(file,data) {
   const path=join(dir,file);
   await writeFile(path+'.tmp',JSON.stringify(data),{mode:0o600,flag:'wx'});
@@ -68,8 +82,8 @@ async function measure(){
   const {roomBatch,checkRoomClearances}=await import('../../../server/room-edits.mjs');
   const {validateToolArguments}=await import('../../../server/project-api.mjs');
   const {roomEditTools}=await import('../../../server/room-edit-tools.mjs');
-  const {revision,branches,decisions,editPath,plan}=JSON.parse(await readFile(join(root,'setup.json'),'utf8'));
-  const {branch,model,scenario,progressive=false,contextMode,commandMode,repeat,structured}=plan.find(row=>row.id===id);
+  const {revision,branches,decisions,editPath}=setup;
+  const {branch,model,scenario,progressive=false,contextMode,commandMode,repeat,structured,race}=trial;
   const commands=structured&&await import('./tiny-commands.mjs');
   const refusal=structured&&scenario==='blocked';
   if(structured)assert.equal(contextMode,'full');
@@ -99,7 +113,7 @@ async function measure(){
     if(contextMode){
       // The answer key only gates the experiment. Never correct a submission
       // on the agent's behalf or expose the expected command on a retry.
-      const limit=model==='race'?1:3;
+      const limit=race?1:3;
       let firstAt;
       for(let attempts=1;attempts<=limit;attempts++){
         const {raw,at}=await receive('submission-'+attempts);

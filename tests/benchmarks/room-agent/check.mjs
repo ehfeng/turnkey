@@ -19,7 +19,7 @@ function trial(id,arm,variant) {
       {env:{...process.env,TMPDIR:root},encoding:'utf8'});
     return line && JSON.parse(line);
   }
-  call('setup',arm,variant,'smoke');
+  call('setup',arm,variant,'sol');
   const {current}=call('begin');
   function finish(status,gap) {
     assert.equal(call('finish',status,gap),'Recorded');

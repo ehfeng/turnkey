@@ -27,7 +27,8 @@ function checkGaps(state,table,gaps) {
   const gap=(a,b)=>b.xMm-a.xMm-(width(a)+width(b))/2;
   const sofa=state.design.instances.find(i=>i.id==='sofa');
   const bookcase=state.design.instances.find(i=>i.id==='bookcase');
-  assert.deepEqual([gap(sofa,table),gap(table,bookcase)],gaps);
+  const actual=[gap(sofa,table),gap(table,bookcase)];
+  assert.deepEqual(actual,gaps,'Expected edge gaps '+gaps.join('/')+' mm, got '+actual.join('/')+' mm');
 }
 
 export const cases={
@@ -42,8 +43,8 @@ export const cases={
       assert.ok(typeof table.id==='string' && table.id.trim());
       // Of the 900 mm available, 650 mm can be occupied. The 650 mm item is walnut.
       expected.design.instances.push(piece(table.id,'meadow',3500));
-      assert.deepEqual(after,expected);
       checkGaps(after,table,[100,200]);
+      assert.deepEqual(after,expected);
     },
   },
   tweak:{

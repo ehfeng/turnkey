@@ -57,10 +57,10 @@ The hosted floor plan and isometric tools returned schematics. Their fixed palet
 Use the repository dependencies and a Node release supporting `node:sqlite`. From this directory run
 
 ```sh
-node mixed-check.mjs
+node mixed-check.mjs --archive
 node --test insert-piece.mjs module-run.mjs wall-paint.mjs
 ```
 
-With `js-tiktoken@1.0.21` available to Node, run `node mixed-check.mjs --tokens`. The replay uses [local proposals](mixed-proposals.jsonl) and [hosted proposals](mixed-pilot.jsonl) against fresh local fixtures. It preserves the original rejected selection in the regression checks. It never contacts a hosted service.
+With `js-tiktoken@1.0.21` available to Node, run `node mixed-check.mjs --archive --tokens`. The replay uses [local proposals](mixed-proposals.jsonl) and [hosted proposals](mixed-pilot.jsonl) against fresh local fixtures. It preserves the original rejected selection in the regression checks. It never contacts a hosted service.
 
-For a new participant, create an empty scratch directory and run `node mixed-trial.mjs DIR ARM MODEL` from here. Choose an arm from `full`, `compact`, `intent` and `fit`, and a model label from `sol` and `terra`. Return each proposal as the last single-quoted JSON argument to the same command until complete. Give participants only those task packets. Keep prospective data separate from the checked-in observations.
+For new trials follow the [Sol-only protocol](sol-study.md).

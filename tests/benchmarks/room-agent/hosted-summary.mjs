@@ -27,8 +27,9 @@ function median(values){
 }
 const keys=['editMs','checkedMs','visibleMs','confirmed','controlMs','earlier','delivery','paint'];
 for(const row of rows.filter(r=>r.excluded))console.log('Excluded',row.id,row.excluded);
+const groups=rows.every(r=>r.model==='sol')?['sol']:['sol','terra','both'];
 console.table(['preview only','confirmed save','preview then save'].flatMap(path=>
-  ['sol','terra','both'].map(model=>{
+  groups.map(model=>{
     const set=rows.filter(r=>!r.excluded&&r.path===path&&(model==='both'||r.model===model));
     return {path,model,n:set.length,...Object.fromEntries(keys.map(k=>[k,median(set.map(r=>r[k]))]))};
   })));

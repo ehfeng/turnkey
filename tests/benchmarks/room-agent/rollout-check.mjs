@@ -18,49 +18,48 @@ test('pilot relay checks approved branches through the account MCP route and ref
     return result.structuredContent;
   }
   const {revisionId:seed}=await call('initialize_project',{branch:'main',operationId:'seed',state:hostedFixture()});
-  for(const model of ['sol','terra']){
-    const branch='pilot-'+model;
-    await call('create_branch',{name:branch,fromRevisionId:seed,operationId:'create-'+branch});
-    const replies=[],input={projectId,branch,seed,model,replies};
-    const scenarios=['blocked','arrange','follow','afterPreview'];
-    const edits=[],reads=[];
-    await assert.rejects(advancePilot({...input,branch:'main'}),/non-main/);
-    for(;;){
-      const step=await advancePilot(input);
-      if(step.type==='done'){
-        assert.deepEqual(step.results.map(r=>r.stage),scenarios);
-        assert.deepEqual(step.results.map(r=>r.outcome),['unchanged','saved','preview','saved']);
-        break;
-      }
-      if(step.type==='prompt'){
-        assert.ok(!JSON.stringify(step.packet).includes(projectId));
-        const scenario=scenarios[step.index-1];
-        const {command}=submissions.find(r=>r.arm==='client'&&r.model===model&&r.scenario===scenario);
-        replies.push(command);
-      }else{
-        assert.equal(step.type,'tool');
-        assert.equal(step.args.projectId,projectId);
-        if(step.name==='apply_room_edit'){
-          assert.equal(step.args.branch,branch);
-          edits.push(step.args);
-        }
-        if(step.name==='get_project_revision')reads.push(replies.length);
-        replies.push(await call(step.name,step.args));
-      }
+  const model='sol',branch='pilot-sol';
+  await call('create_branch',{name:branch,fromRevisionId:seed,operationId:'create-'+branch});
+  const replies=[],input={projectId,branch,seed,model,replies};
+  const scenarios=['blocked','arrange','follow','afterPreview'];
+  const edits=[],reads=[];
+  await assert.rejects(advancePilot({...input,model:'terra'}),/Sol/);
+  await assert.rejects(advancePilot({...input,branch:'main'}),/non-main/);
+  for(;;){
+    const step=await advancePilot(input);
+    if(step.type==='done'){
+      assert.deepEqual(step.results.map(r=>r.stage),scenarios);
+      assert.deepEqual(step.results.map(r=>r.outcome),['unchanged','saved','preview','saved']);
+      break;
     }
-    assert.equal(edits.length,6);
-    for(const i of [0,2,4])assert.deepEqual(edits[i+1],{...edits[i],receiptOnly:true});
-    assert.equal(reads.length,3);
-
-    const copy=structuredClone(input);
-    copy.replies[reads[0]].state.design.instances[0].xMm++;
-    await assert.rejects(advancePilot(copy),/seed/);
-    const forged=structuredClone(input);
-    forged.replies[reads.at(-1)].parentRevisionIds=[seed];
-    await assert.rejects(advancePilot(forged),/revision/);
-    const invalid=structuredClone(input);
-    invalid.replies.find(row=>row.do).do[0].deg++;
-    await assert.rejects(advancePilot(invalid),/authorized test case/);
+    if(step.type==='prompt'){
+      assert.ok(!JSON.stringify(step.packet).includes(projectId));
+      const scenario=scenarios[step.index-1];
+      const {command}=submissions.find(r=>r.arm==='client'&&r.model===model&&r.scenario===scenario);
+      replies.push(command);
+    }else{
+      assert.equal(step.type,'tool');
+      assert.equal(step.args.projectId,projectId);
+      if(step.name==='apply_room_edit'){
+        assert.equal(step.args.branch,branch);
+        edits.push(step.args);
+      }
+      if(step.name==='get_project_revision')reads.push(replies.length);
+      replies.push(await call(step.name,step.args));
+    }
   }
+  assert.equal(edits.length,6);
+  for(const i of [0,2,4])assert.deepEqual(edits[i+1],{...edits[i],receiptOnly:true});
+  assert.equal(reads.length,3);
+
+  const copy=structuredClone(input);
+  copy.replies[reads[0]].state.design.instances[0].xMm++;
+  await assert.rejects(advancePilot(copy),/seed/);
+  const forged=structuredClone(input);
+  forged.replies[reads.at(-1)].parentRevisionIds=[seed];
+  await assert.rejects(advancePilot(forged),/revision/);
+  const invalid=structuredClone(input);
+  invalid.replies.find(row=>row.do).do[0].deg++;
+  await assert.rejects(advancePilot(invalid),/authorized test case/);
   await settle();
 });

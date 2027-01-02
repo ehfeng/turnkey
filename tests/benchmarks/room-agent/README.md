@@ -1,6 +1,10 @@
 # Consistent room edits with fewer tokens and model turns
 
-For wall paint, cabinet runs, adding furniture and adjusting its position, see the [mixed room-edit benchmark](mixed-study.md). Run `node mixed-check.mjs` to replay all 60 proposals locally.
+Use **GPT-6.2 Sol** for all new work. Start with the [Sol benchmark](sol-study.md) for paint, cabinet runs, adding furniture and adjusting its position. Run `node mixed-check.mjs` for the Sol replay. The scripts validate labels. Select Sol in the model host.
+
+## Earlier studies
+
+The [original mixed benchmark](mixed-study.md) remains available via `node mixed-check.mjs --archive`. Earlier studies describe the participants used when the data was collected.
 
 See the [0.72.0 client comparison](client-study.md) for the matched Sol and Terra trials, separate direct MCP measurements and the cost of resending history. Run `node client-summary.mjs` here to replay both workflows and compare the recorded counts.
 
@@ -109,4 +113,4 @@ node run.mjs example01 begin
 
 For a timed trial give a fresh agent only the `begin` command and the instruction to use one command per step, replacing `begin` as directed. Tell it to end with `finish saved GAP_MM` or `finish unchanged GAP_MM` using the measured candidate gap. Keep the code, answer key and previous results out of its context. Then run `node run.mjs example01 report`. Use a different ID for every trial. The model argument labels a run. Select the real model and effort in the agent host.
 
-The edit runner accepts `lookup`, `full`, `compact`, `bundle` or `intent` with `oak`, `ash` or `birch`. The [routing runner](route-run.mjs) uses `node route-run.mjs example02 setup compact terra`, then `begin`, `answer '<JSON>'` and `report` with that ID. Its formats are `full`, `compact`, `tuples` and `terse`. For repeated runs use a dedicated temporary directory via `TMPDIR` and keep it identical across each trial’s commands. Use synthetic inputs only.
+The edit runner accepts `lookup`, `full`, `compact`, `bundle` or `intent` with `oak`, `ash` or `birch`. The [routing runner](route-run.mjs) uses `node route-run.mjs example02 setup compact sol`, then `begin`, `answer '<JSON>'` and `report` with that ID. Its formats are `full`, `compact`, `tuples` and `terse`. For repeated runs use a dedicated temporary directory via `TMPDIR` and keep it identical across each trial’s commands. Use synthetic inputs only.

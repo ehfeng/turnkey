@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 
 const file=process.argv[2]??new URL('./complex-observations.jsonl',import.meta.url);
 const rows=readFileSync(file,'utf8').trim().split('\n').map(line=>JSON.parse(line));
-const models=['sol','terra'], cases=['arrange','diagonal','study'], arms=['baseline','preload','prototype'];
+const models=rows.every(r=>r.model==='sol')?['sol']:['sol','terra'], cases=['arrange','diagonal','study'], arms=['baseline','preload','prototype'];
 const passSize=models.length*cases.length*arms.length;
 assert.equal(rows.length,2*passSize);
 assert.equal(new Set(rows.map(r=>r.id)).size,rows.length);
@@ -20,7 +20,7 @@ function median(values){
   return values.length%2?sorted[middle]:(sorted[middle-1]+sorted[middle])/2;
 }
 const keys=['receiptMs','ms','replyMs','steps','mcpCalls','handlerMs','toolOutputBytes','agentInputBytes'];
-console.table(['all',...models,...cases].flatMap(group=>arms.map(arm=>{
+console.table([...(models.length===1?[]:['all']),...models,...cases].flatMap(group=>arms.map(arm=>{
   const runs=rows.filter(r=>r.arm===arm&&(group==='all'||r.model===group||r.scenario===group));
   const strict=runs.filter(r=>r.correct).length+'/'+runs.length;
   return {group,arm,strict,...Object.fromEntries(keys.map(k=>[k,+median(runs.map(r=>r[k])).toFixed(2)]))};

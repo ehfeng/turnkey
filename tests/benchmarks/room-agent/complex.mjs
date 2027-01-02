@@ -7,6 +7,7 @@ import {isDeepStrictEqual as equal} from 'node:util';
 import {preloadRoomEdit,resumeRoomEdit} from 'turnkey/room-edit-session';
 import {openFixture} from './fixture.mjs';
 import {seed,cases,roomId,branch} from './complex-fixture.mjs';
+import {requireSol} from './participant.mjs';
 
 const [id,cmd,...args]=process.argv.slice(2);
 if(!/^[a-z0-9-]{1,40}$/.test(id))throw Error('Use a fresh lowercase trial ID.');
@@ -15,14 +16,16 @@ const path=join(dir,'room.sqlite'),journal=join(dir,'trial.json');
 const encode=JSON.stringify, bytes=value=>Buffer.byteLength(encode(value));
 const record=value=>writeFileSync(journal,encode(value));
 if(cmd==='setup'){
-  const [arm,scenario,model]=args;
-  if(!['baseline','preload','prototype'].includes(arm)||!Object.hasOwn(cases,scenario)||!model)
-    throw Error('Expected baseline|preload|prototype arrange|diagonal|study MODEL');
+  const [arm,scenario,requestedModel]=args;
+  const model=requireSol(requestedModel);
+  if(!['baseline','preload','prototype'].includes(arm)||!Object.hasOwn(cases,scenario))
+    throw Error('Expected baseline|preload|prototype arrange|diagonal|study sol');
   mkdirSync(dir,{mode:0o700});
   record({id,arm,scenario,model,...await seed(path),events:[]});
   process.exit();
 }
 const trial=JSON.parse(readFileSync(journal));
+if(cmd!=='report')requireSol(trial.model);
 const {arm,events}=trial,scenario=cases[trial.scenario];
 const prototype=arm==='prototype';
 const started=Math.floor(performance.timeOrigin); // Include CLI startup, opening the project and fetching any context.

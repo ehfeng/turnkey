@@ -48,7 +48,7 @@ export function audit(rows){
 
 export function summary(rows){
   const {arms,blocks,flags}=audit(rows);
-  const models=['sol','terra','both'];
+  const models=rows.every(r=>r.model==='sol')?['sol']:['sol','terra','both'];
   const inModel=(r,model)=>model==='both'||r.model===model;
   const medians=models.flatMap(model=>arms.map(arm=>{
     const set=rows.filter(r=>!r.excluded&&r.arm===arm&&inModel(r,model));

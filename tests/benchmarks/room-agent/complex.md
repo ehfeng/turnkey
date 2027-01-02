@@ -68,4 +68,4 @@ node --test complex-check.mjs
 
 For a new run, select a fresh trial ID and set up the fixture, for example `node complex.mjs trial1 setup prototype arrange sol`. The last argument labels the participant. Select the actual model and low reasoning effort in the host. In a fresh session, instruct the participant to run `node complex.mjs trial1 begin`, follow the returned instructions using that same command prefix and ID one command at a time, and end with `finish` and the user reply. Keep the temporary directory consistent across invocations. Collect `node complex.mjs trial1 report` after the participant finishes.
 
-Repeat for every workflow (`baseline`, `preload`, `prototype`), request (`arrange`, `diagonal`, `study`) and model (`sol`, `terra`) in each of two passes. Put the 36 reports in a separate JSONL file in pass order and pass its path to `node complex-summary.mjs`.
+Repeat for every workflow (`baseline`, `preload`, `prototype`), request (`arrange`, `diagonal`, `study`) with Sol in each of two passes. Put the 18 reports in a separate JSONL file in pass order and pass its path to `node complex-summary.mjs`.
